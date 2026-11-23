@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   items that become known during the run.
 - TC tracking recipe: unstable batches are retried by whichever rank is free, as soon
   as the unstable attempt is written, instead of on the same rank.
+- `DerivedHDW` diagnostic for the Hot-Dry-Windy Index, a fire weather index from
+  near-surface wind speed and vapor pressure deficit.
 
 ### Changed
 
