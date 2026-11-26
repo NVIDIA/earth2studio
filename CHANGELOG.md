@@ -15,12 +15,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `CDS_ERA5` asks for all variables, pressure levels and times of a call in one
+  queued CDS request per dataset (and month) instead of one per variable and
+  time, and queues the requests together. Cache files are unchanged.
+- `IFS`, `IFS_FX`, `IFS_ENS`, `IFS_ENS_FX`, `AIFS_FX` and `AIFS_ENS_FX` read the
+  index of each GRIB file once and fetch the fields of a call with merged byte
+  range requests, instead of one sequential retrieve (index plus byte range)
+  per variable. Cache files are unchanged.
+- `GFS`, `GFS_FX`, `HRRR`, `HRRR_FX`, `GEFS_FX`, `GEFS_FX_721x1440`, `CFS_FX`
+  and `CFS_FX_Flux` merge the byte ranges of GRIB messages that lie close
+  together in a file into one ranged request. Cache files are unchanged.
+- `fetch_data` requests the valid times of all lead times from an analysis
+  source in one call when no valid time repeats, so the source can batch its
+  downloads across lead times.
+- Added `coalesce_byte_ranges`, `obstore_fetch_ranges_to_cache`,
+  `obstore_prefetch_ranges_to_cache` and `gather_settled` to
+  `earth2studio.data.utils` for fetching many byte ranges of an object with few
+  requests.
+
 ### Deprecated
 
 ### Removed
 
 ### Fixed
 
+- `CFS_FX` no longer downloads the shared byte range of `UGRD` and `VGRD` twice
+  when both wind components of a level are requested.
 - `CAMulator` converts the CO2 forcing from ppm to mol mol-1 in float64; the
   float32 round trip lost one ulp for some values and broke bitwise agreement
   with the CREDIT toolbox after a few steps.
