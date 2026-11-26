@@ -528,7 +528,8 @@ def test_gefs_batched_requests(fake_grib_store):
         "4:3000000:d=2024010100:VGRD:10 m above ground:anl:",
         "5:3000100:d=2024010100:HGT:500 mb:anl:",
     ]
-    ds = GEFS_FX(cache=True, verbose=False)
+    # Two workers: requests are merged down to the worker count
+    ds = GEFS_FX(cache=True, verbose=False, async_workers=2)
     store = fake_grib_store(ds, index)
     time = datetime(2024, 1, 1)
     lead_time = [timedelta(hours=0), timedelta(hours=6)]

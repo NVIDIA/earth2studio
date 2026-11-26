@@ -1881,6 +1881,7 @@ def coalesce_byte_ranges(
     ranges: Iterable[tuple[int, int]],
     max_gap: int = _RANGE_MERGE_GAP_BYTES,
     max_span: int = _RANGE_MERGE_SPAN_BYTES,
+    min_spans: int = 1,
 ) -> list[tuple[int, int]]:
     """Merges byte ranges of one object into fewer, larger spans.
 
@@ -1899,6 +1900,11 @@ def coalesce_byte_ranges(
         ranges
     max_span : int, optional
         Largest size in bytes of a merged span, by default 2 MiB
+    min_spans : int, optional
+        Number of spans to keep when there are at least as many separate
+        ranges: the largest merged spans are split again between two ranges
+        until this number is reached. Keeps that many requests in flight where
+        parallel streams set the download rate, by default 1
 
     Returns
     -------
@@ -1912,6 +1918,9 @@ def coalesce_byte_ranges(
         If a range has a negative offset or a length below one
     """
     spans: list[tuple[int, int]] = []
+    # Per span, the places it can be split again: (end of the part before, start
+    # of the part after) between two ranges that do not overlap
+    cuts: list[list[tuple[int, int]]] = []
     for offset, length in sorted(set(ranges)):
         if offset < 0 or length < 1:
             raise ValueError(f"Invalid byte range (offset={offset}, length={length})")
@@ -1923,9 +1932,31 @@ def coalesce_byte_ranges(
             if end <= last_end or (
                 offset - last_end <= max_gap and end - start <= max_span
             ):
+                if offset >= last_end:
+                    cuts[-1].append((last_end, offset))
                 spans[-1] = (start, max(end, last_end))
                 continue
         spans.append((offset, end))
+        cuts.append([])
+    while len(spans) < min_spans:
+        # Split the largest span that can be split, as close to its middle as
+        # the ranges allow
+        index = max(
+            (i for i in range(len(spans)) if cuts[i]),
+            key=lambda i: spans[i][1] - spans[i][0],
+            default=None,
+        )
+        if index is None:
+            break
+        start, end = spans[index]
+        left_end, right_start = min(
+            cuts[index], key=lambda cut: abs(cut[0] + cut[1] - start - end)
+        )
+        spans[index : index + 1] = [(start, left_end), (right_start, end)]
+        cuts[index : index + 1] = [
+            [cut for cut in cuts[index] if cut[0] < left_end],
+            [cut for cut in cuts[index] if cut[1] > right_start],
+        ]
     return spans
 
 
@@ -1943,6 +1974,7 @@ def obstore_prefetch_ranges_to_cache(
     max_gap: int = _RANGE_MERGE_GAP_BYTES,
     max_span: int = _RANGE_MERGE_SPAN_BYTES,
     semaphore: asyncio.Semaphore | None = None,
+    min_requests: int = 1,
     retries: int = 0,
     task_timeout: float | None = None,
     inflight: dict[str, asyncio.Future[str]] | None = None,
@@ -1980,6 +2012,9 @@ def obstore_prefetch_ranges_to_cache(
         default 0 (only adjacent ranges are merged)
     max_span : int, optional
         Largest size in bytes of one request, by default 2 MiB
+    min_requests : int, optional
+        Number of requests to keep when there are at least as many separate
+        ranges, see ``min_spans`` of :func:`coalesce_byte_ranges`, by default 1
     semaphore : asyncio.Semaphore | None, optional
         Bounds the requests in flight, shared between calls when several
         objects are fetched at once, by default None (unbounded)
@@ -2090,7 +2125,7 @@ def obstore_prefetch_ranges_to_cache(
                 futures[name].set_result(os.path.join(cache_dir, name))
 
     for start, end in coalesce_byte_ranges(
-        missing.values(), max_gap=max_gap, max_span=max_span
+        missing.values(), max_gap=max_gap, max_span=max_span, min_spans=min_requests
     ):
         members = [
             name
@@ -2125,6 +2160,7 @@ async def obstore_fetch_ranges_to_cache(
     max_gap: int = _RANGE_MERGE_GAP_BYTES,
     max_span: int = _RANGE_MERGE_SPAN_BYTES,
     semaphore: asyncio.Semaphore | None = None,
+    min_requests: int = 1,
     retries: int = 0,
     task_timeout: float | None = None,
 ) -> list[str]:
@@ -2151,6 +2187,9 @@ async def obstore_fetch_ranges_to_cache(
         default 0 (only adjacent ranges are merged)
     max_span : int, optional
         Largest size in bytes of one request, by default 2 MiB
+    min_requests : int, optional
+        Number of requests to keep when there are at least as many separate
+        ranges, see ``min_spans`` of :func:`coalesce_byte_ranges`, by default 1
     semaphore : asyncio.Semaphore | None, optional
         Bounds the requests in flight, by default None (unbounded)
     retries : int, optional
@@ -2179,6 +2218,7 @@ async def obstore_fetch_ranges_to_cache(
             cache_keys=cache_keys,
             max_gap=max_gap,
             max_span=max_span,
+            min_requests=min_requests,
             semaphore=semaphore,
             retries=retries,
             task_timeout=task_timeout,

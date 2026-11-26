@@ -1488,6 +1488,20 @@ def test_coalesce_byte_ranges():
     ) == [(0, 20), (20, 30), (30, 80)]
     # A range inside the previous span joins it even when the span is full
     assert coalesce_byte_ranges([(0, 30), (5, 5)], max_gap=0, max_span=10) == [(0, 30)]
+    # min_spans splits the largest spans again between two ranges
+    ranges = [(i * 10, 10) for i in range(8)]
+    assert coalesce_byte_ranges(ranges, min_spans=3) == [(0, 20), (20, 40), (40, 80)]
+    assert coalesce_byte_ranges(ranges, min_spans=20) == [
+        (i * 10, i * 10 + 10) for i in range(8)
+    ]
+    # A split leaves the bridged gap out and never cuts through a range
+    assert coalesce_byte_ranges(
+        [(0, 10), (15, 5), (40, 10)], max_gap=20, min_spans=2
+    ) == [(0, 20), (40, 50)]
+    assert coalesce_byte_ranges([(0, 30), (5, 5), (30, 10)], min_spans=5) == [
+        (0, 30),
+        (30, 40),
+    ]
     assert coalesce_byte_ranges([]) == []
     with pytest.raises(ValueError):
         coalesce_byte_ranges([(0, 0)])

@@ -482,9 +482,8 @@ class GFS:
             field[:3] for sample in samples for field in self._sample_fields(*sample)
         }
         files = sorted({(t, lt) for t, lt, _ in fields})
-        semaphore = asyncio.Semaphore(
-            resolve_async_workers(self._async_workers, len(fields))
-        )
+        workers = resolve_async_workers(self._async_workers, len(fields))
+        semaphore = asyncio.Semaphore(workers)
 
         async def fetch_index(t: datetime, lt: timedelta) -> dict[str, tuple[int, int]]:
             async with semaphore:
@@ -498,11 +497,16 @@ class GFS:
             found = self._lookup_record(indexes[(t, lt)], v, t, lt, warn=False)
             if found is not None:
                 ranges[self._grib_uri(t, lt)].add(found[:2])
+        # Object stores download faster with more streams in flight: merge
+        # requests only as far as the worker count stays in use
+        min_requests = (
+            1 if self._range_merge else max(1, -(-workers // max(1, len(ranges))))
+        )
         return [
             future
             for uri, byte_ranges in ranges.items()
             for future in self._prefetch_remote_ranges(
-                uri, sorted(byte_ranges), semaphore
+                uri, sorted(byte_ranges), semaphore, min_requests
             )
         ]
 
@@ -642,6 +646,7 @@ class GFS:
         path: str,
         ranges: Sequence[tuple[int, int]],
         semaphore: asyncio.Semaphore | None = None,
+        min_requests: int = 1,
     ) -> list[asyncio.Future[str]]:
         """Starts fetching byte ranges of a remote file into cache, merging requests
 
@@ -656,6 +661,9 @@ class GFS:
             Byte ranges to fetch as (offset, length) pairs
         semaphore : asyncio.Semaphore | None, optional
             Bounds the requests in flight, by default None
+        min_requests : int, optional
+            Number of requests to keep for this file when it has at least as many
+            separate ranges, by default 1
 
         Returns
         -------
@@ -675,6 +683,7 @@ class GFS:
                 for offset, _ in ranges
             ],
             semaphore=semaphore,
+            min_requests=min_requests,
             retries=self._retries,
             task_timeout=120.0,
             inflight=self._inflight_downloads,

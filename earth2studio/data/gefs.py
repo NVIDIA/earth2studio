@@ -437,14 +437,16 @@ class GEFS_FX:
                 ranges[task.gefs_file_uri].add(
                     (task.gefs_byte_offset, task.gefs_byte_length)
                 )
-        semaphore = asyncio.Semaphore(
-            resolve_async_workers(self._async_workers, len(tasks))
-        )
+        workers = resolve_async_workers(self._async_workers, len(tasks))
+        semaphore = asyncio.Semaphore(workers)
+        # Object stores download faster with more streams in flight: merge
+        # requests only as far as the worker count stays in use
+        min_requests = max(1, -(-workers // max(1, len(ranges))))
         return [
             future
             for uri, byte_ranges in ranges.items()
             for future in self._prefetch_remote_ranges(
-                uri, sorted(byte_ranges), semaphore
+                uri, sorted(byte_ranges), semaphore, min_requests
             )
         ]
 
@@ -626,6 +628,7 @@ class GEFS_FX:
         path: str,
         ranges: Sequence[tuple[int, int]],
         semaphore: asyncio.Semaphore | None = None,
+        min_requests: int = 1,
     ) -> list[asyncio.Future[str]]:
         """Starts fetching byte ranges of a remote file into cache, merging requests
 
@@ -640,6 +643,9 @@ class GEFS_FX:
             Byte ranges to fetch as (offset, length) pairs
         semaphore : asyncio.Semaphore | None, optional
             Bounds the requests in flight, by default None
+        min_requests : int, optional
+            Number of requests to keep for this file when it has at least as many
+            separate ranges, by default 1
 
         Returns
         -------
@@ -659,6 +665,7 @@ class GEFS_FX:
                 for offset, _ in ranges
             ],
             semaphore=semaphore,
+            min_requests=min_requests,
             retries=self._retries,
             task_timeout=120.0,
             inflight=self._inflight_downloads,

@@ -497,7 +497,8 @@ def test_cfs_batched_requests(fake_grib_store):
         "4:3000000:d=2024010100:PRMSL:mean sea level:anl:",
         "5:3000100:d=2024010100:END:surface:anl:",
     ]
-    ds = CFS_FX(source="aws", cache=True, verbose=False)
+    # Two workers: requests are merged down to the worker count
+    ds = CFS_FX(source="aws", cache=True, verbose=False, async_workers=2)
     store = fake_grib_store(ds, index)
     time = datetime(2024, 1, 1)
     lead_time = timedelta(hours=6)

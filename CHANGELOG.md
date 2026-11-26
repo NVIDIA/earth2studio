@@ -23,8 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   range requests, instead of one sequential retrieve (index plus byte range)
   per variable. Cache files are unchanged.
 - `GFS`, `GFS_FX`, `HRRR`, `HRRR_FX`, `GEFS_FX`, `GEFS_FX_721x1440`, `CFS_FX`
-  and `CFS_FX_Flux` merge the byte ranges of GRIB messages that are adjacent
-  in a file into one ranged request (NOMADS also across small gaps). Cache files are unchanged.
+  and `CFS_FX_Flux` merge the byte ranges of adjacent GRIB messages into one
+  ranged request once a call needs more messages than download workers (on
+  NOMADS always, also across small gaps). Cache files are unchanged.
 - `fetch_data` requests the valid times of all lead times from an analysis
   source in one call when no valid time repeats, so the source can batch its
   downloads across lead times.

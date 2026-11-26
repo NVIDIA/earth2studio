@@ -491,7 +491,8 @@ def test_gfs_batched_requests(fake_grib_store):
     import hashlib
     import os
 
-    ds = GFS(source="aws", cache=True, verbose=False)
+    # Two workers: requests are merged down to the worker count
+    ds = GFS(source="aws", cache=True, verbose=False, async_workers=2)
     store = fake_grib_store(ds, _BATCH_INDEX)
     time = [datetime(2024, 1, 1), datetime(2024, 1, 1, 6)]
     variable = ["t2m", "u10m", "v10m", "msl"]
@@ -525,7 +526,8 @@ def test_gfs_batched_requests(fake_grib_store):
 
 @pytest.mark.timeout(30)
 def test_gfs_fx_batched_requests(fake_grib_store):
-    ds = GFS_FX(source="aws", cache=False, verbose=False)
+    # Two workers: requests are merged down to the worker count
+    ds = GFS_FX(source="aws", cache=False, verbose=False, async_workers=2)
     store = fake_grib_store(ds, _BATCH_INDEX)
     data = ds(
         datetime(2024, 1, 1),
@@ -549,3 +551,14 @@ def test_gfs_batched_request_failure_falls_back(fake_grib_store):
     data = ds(datetime(2024, 1, 1), ["t2m", "u10m"])
     assert np.all(data.sel(variable="u10m").values == 1.0)
     assert (0, 100) in store.requests() and (100, 200) in store.requests()
+
+
+@pytest.mark.timeout(30)
+def test_gfs_requests_keep_worker_count(fake_grib_store):
+    # With more workers than messages nothing is merged: on object stores the
+    # streams in flight set the download rate
+    ds = GFS(source="aws", cache=False, verbose=False)
+    store = fake_grib_store(ds, _BATCH_INDEX)
+    ds(datetime(2024, 1, 1), ["t2m", "u10m", "v10m", "msl"])
+    assert len(store.index_gets) == 1
+    assert len(store.requests()) == 4
