@@ -14,12 +14,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import asyncio
 import hashlib
 import os
 import pathlib
 import shutil
 import uuid
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -36,8 +38,10 @@ from earth2studio.data.utils import (
     cancellable_to_thread,
     datasource_cache_root,
     decode_grib_message,
+    fetch_once,
     gather_with_concurrency,
     obstore_fetch_to_cache,
+    obstore_prefetch_ranges_to_cache,
     obstore_store_from_url,
     prep_forecast_inputs,
     prep_member_inputs,
@@ -145,6 +149,7 @@ class GEFS_FX:
         self._async_workers = async_workers
         self._retries = retries
         self._tmp_cache_hash: str | None = None
+        self._inflight_downloads: dict[str, asyncio.Future[str]] = {}
 
         if member not in self.GEFS_MEMBERS:
             raise ValueError(f"Invalid GEFS member {member}")
@@ -301,8 +306,10 @@ class GEFS_FX:
         )
 
         async_tasks = await self._create_tasks(time, lead_time, variable, member)
+        # Start downloading the grib messages of all tasks with few merged requests,
+        # the tasks then await the request holding their message
+        self._prefetch(async_tasks)
         coros = [self.fetch_wrapper(task, xr_array=xr_array) for task in async_tasks]
-
         await gather_with_concurrency(
             coros,
             max_workers=resolve_async_workers(self._async_workers, len(coros)),
@@ -403,6 +410,43 @@ class GEFS_FX:
                         )
                     )
         return tasks
+
+    def _prefetch(self, tasks: Sequence[GEFSAsyncTask]) -> list[asyncio.Future[str]]:
+        """Start downloading the grib messages of all tasks with few requests.
+
+        Starts reading the byte ranges of each grib file with merged ranged
+        requests into the same per message cache files ``_fetch_remote_file``
+        uses. The downloads are entered as in flight, so fetching a task
+        afterwards awaits the request holding its message instead of sending
+        its own.
+
+        Parameters
+        ----------
+        tasks : Sequence[GEFSAsyncTask]
+            Download tasks, each one grib message
+
+        Returns
+        -------
+        list[asyncio.Future[str]]
+            The started downloads, one per grib message
+        """
+        ranges: dict[str, set[tuple[int, int]]] = defaultdict(set)
+        for task in tasks:
+            # The last record of a file has no known length, it is fetched on its own
+            if task.gefs_byte_length is not None:
+                ranges[task.gefs_file_uri].add(
+                    (task.gefs_byte_offset, task.gefs_byte_length)
+                )
+        semaphore = asyncio.Semaphore(
+            resolve_async_workers(self._async_workers, len(tasks))
+        )
+        return [
+            future
+            for uri, byte_ranges in ranges.items()
+            for future in self._prefetch_remote_ranges(
+                uri, sorted(byte_ranges), semaphore
+            )
+        ]
 
     async def fetch_wrapper(
         self,
@@ -560,13 +604,64 @@ class GEFS_FX:
         filename = sha.hexdigest()
 
         key = path.removeprefix(self.GEFS_BUCKET_NAME + "/")
-        return await obstore_fetch_to_cache(
+        # Share one in-flight download per cache file (including the merged
+        # requests started by _prefetch) and publish it atomically
+        store = self.store
+        return await fetch_once(
+            self._inflight_downloads,
+            filename,
+            lambda: obstore_fetch_to_cache(
+                store,
+                key,
+                self.cache,
+                byte_offset=byte_offset,
+                byte_length=byte_length,
+                cache_key=filename,
+                atomic=True,
+            ),
+        )
+
+    def _prefetch_remote_ranges(
+        self,
+        path: str,
+        ranges: Sequence[tuple[int, int]],
+        semaphore: asyncio.Semaphore | None = None,
+    ) -> list[asyncio.Future[str]]:
+        """Starts fetching byte ranges of a remote file into cache, merging requests
+
+        Each range ends up in the cache file ``_fetch_remote_file`` uses for it and
+        is in flight for ``_fetch_remote_file`` until then.
+
+        Parameters
+        ----------
+        path : str
+            Path of the remote file, as passed to ``_fetch_remote_file``
+        ranges : Sequence[tuple[int, int]]
+            Byte ranges to fetch as (offset, length) pairs
+        semaphore : asyncio.Semaphore | None, optional
+            Bounds the requests in flight, by default None
+
+        Returns
+        -------
+        list[asyncio.Future[str]]
+            One future per range, resolving to its cache file
+        """
+        if self.store is None:
+            raise ValueError("Object store is not initialized")
+        return obstore_prefetch_ranges_to_cache(
             self.store,
-            key,
+            path.removeprefix(self.GEFS_BUCKET_NAME + "/"),
+            ranges,
             self.cache,
-            byte_offset=byte_offset,
-            byte_length=byte_length,
-            cache_key=filename,
+            # Same cache file names as _fetch_remote_file
+            cache_keys=[
+                hashlib.sha256((path + str(offset)).encode()).hexdigest()
+                for offset, _ in ranges
+            ],
+            semaphore=semaphore,
+            retries=self._retries,
+            task_timeout=120.0,
+            inflight=self._inflight_downloads,
         )
 
     def _grib_uri(

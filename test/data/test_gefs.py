@@ -436,13 +436,20 @@ def test_gefs_fetch_remote_file_key_and_cache(tmp_path, monkeypatch):
     captured = {}
 
     async def _fake_fetch_to_cache(
-        store, key, cache_dir, byte_offset=0, byte_length=None, cache_key=None
+        store,
+        key,
+        cache_dir,
+        byte_offset=0,
+        byte_length=None,
+        cache_key=None,
+        atomic=False,
     ):
         captured.update(
             key=key,
             byte_offset=byte_offset,
             byte_length=byte_length,
             cache_key=cache_key,
+            atomic=atomic,
         )
         return str(tmp_path / "cached")
 
@@ -462,6 +469,8 @@ def test_gefs_fetch_remote_file_key_and_cache(tmp_path, monkeypatch):
     )
     assert captured["byte_offset"] == 123
     assert captured["byte_length"] is None
+    # Published atomically, a concurrent reader never sees a partial file
+    assert captured["atomic"] is True
     # Cache file name hashes the ORIGINAL bucket-prefixed path for warm-cache
     # compatibility with the pre-obstore implementation
     expected = hashlib.sha256((path + "123").encode()).hexdigest()
@@ -506,3 +515,36 @@ def test_gefs_fetches_requested_members(source_class):
     assert seen[-1] == "gec00" and "ensemble" not in default.dims
     with pytest.raises(ValueError, match="Invalid GEFS members"):
         ds(time, lead, ["t2m"], member=["gep99"])
+
+
+@pytest.mark.timeout(30)
+def test_gefs_batched_requests(fake_grib_store):
+    # Two adjacent records, a large unrequested record, one more, then the
+    # last record of the file, which has no known length
+    index = [
+        "1:0:d=2024010100:TMP:2 m above ground:anl:",
+        "2:100:d=2024010100:UGRD:10 m above ground:anl:",
+        "3:200:d=2024010100:OTHER:surface:anl:",
+        "4:3000000:d=2024010100:VGRD:10 m above ground:anl:",
+        "5:3000100:d=2024010100:HGT:500 mb:anl:",
+    ]
+    ds = GEFS_FX(cache=True, verbose=False)
+    store = fake_grib_store(ds, index)
+    time = datetime(2024, 1, 1)
+    lead_time = [timedelta(hours=0), timedelta(hours=6)]
+    variable = ["t2m", "u10m", "v10m"]
+    data = ds(time, lead_time, variable)
+
+    # Per lead time (one GRIB file each): one index and two merged requests
+    assert len(store.index_gets) == 2
+    assert store.requests() == [(0, 200), (0, 200), (3000000, 3000100)] + [
+        (3000000, 3000100)
+    ]
+    for name, record in zip(variable, [0, 1, 3000000 // 100 % 251]):
+        expected = ds.lexicon[name][1](np.array(float(record)))
+        assert np.all(data.sel(variable=name).values == expected)
+
+    # A second call is served from the cache
+    store.ranges.clear()
+    ds(time, lead_time, variable)
+    assert not store.ranges

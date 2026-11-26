@@ -75,10 +75,104 @@ def mock_statistic_grib(monkeypatch, tmp_path):
 
         monkeypatch.setattr(ds, "_fetch_index", index)
         monkeypatch.setattr(ds, "_fetch_remote_file", remote)
+        # The records above are not real byte ranges, keep them off the network
+        monkeypatch.setattr(ds, "_prefetch_remote_ranges", lambda *a, **k: [])
         monkeypatch.setattr(f"earth2studio.data.{name}.decode_grib_message", decode)
         return calls
 
     return install
+
+
+class FakeGribStore:
+    """In-memory obspec store of GRIB files that share one index.
+
+    Every byte of a GRIB file holds the number of the 100 byte record it lies
+    in, so a decoded cache file tells which byte range it was cut from.
+    """
+
+    RECORD = 100
+
+    def __init__(self, index_lines, fail_merged=False):
+        self.index = "\n".join(index_lines).encode()
+        self.fail_merged = fail_merged
+        self.index_gets = []
+        self.ranges = []
+
+    async def get_async(self, key):
+        self.index_gets.append(key)
+        index = self.index
+
+        class Result:
+            async def buffer_async(self):
+                return index
+
+        return Result()
+
+    async def get_range_async(self, key, *, start, end=None, length=None):
+        end = start + length if end is None else end
+        self.ranges.append((key, start, end))
+        if self.fail_merged and end - start > self.RECORD:
+            raise ConnectionError("merged request refused")
+        records = np.arange(start, end) // self.RECORD % 251
+        return records.astype(np.uint8).tobytes()
+
+    def requests(self):
+        """Requested byte ranges without the object key, sorted"""
+        return sorted((start, end) for _, start, end in self.ranges)
+
+
+@pytest.fixture
+def fake_grib_store(monkeypatch, tmp_path):
+    """Serve a GRIB source from a :class:`FakeGribStore`, decoding record numbers."""
+    monkeypatch.setenv("EARTH2STUDIO_CACHE", str(tmp_path))
+
+    def install(ds, index_lines, fail_merged=False):
+        store = FakeGribStore(index_lines, fail_merged=fail_merged)
+        ds.store = store
+        name = type(ds).__module__.rsplit(".", 1)[-1]
+
+        def decode(grib_file, message_index=1):
+            with open(grib_file, "rb") as file:
+                data = file.read()
+            # One whole record per cache file, never a merged request
+            assert len(data) == FakeGribStore.RECORD and len(set(data)) == 1
+            return np.array(float(data[0] + 1000 * (message_index - 1)))
+
+        monkeypatch.setattr(f"earth2studio.data.{name}.decode_grib_message", decode)
+        return store
+
+    return install
+
+
+@pytest.fixture
+def grib_message():
+    """Build constant GRIB messages on the 0.25 degree global grid with eccodes."""
+    eccodes = pytest.importorskip("eccodes")
+    grid = {
+        "Ni": 1440,
+        "Nj": 721,
+        "latitudeOfFirstGridPointInDegrees": 90.0,
+        "longitudeOfFirstGridPointInDegrees": 0.0,
+        "latitudeOfLastGridPointInDegrees": -90.0,
+        "longitudeOfLastGridPointInDegrees": 359.75,
+        "iDirectionIncrementInDegrees": 0.25,
+        "jDirectionIncrementInDegrees": 0.25,
+    }
+
+    def build(value, edition=2, level=None, **keys):
+        kind = "sfc" if level is None else "pl"
+        handle = eccodes.codes_grib_new_from_samples(f"regular_ll_{kind}_grib{edition}")
+        try:
+            for key, key_value in {**grid, **keys}.items():
+                eccodes.codes_set(handle, key, key_value)
+            if level is not None:
+                eccodes.codes_set(handle, "level", int(level))
+            eccodes.codes_set_values(handle, np.full(1440 * 721, float(value)))
+            return eccodes.codes_get_message(handle)
+        finally:
+            eccodes.codes_release(handle)
+
+    return build
 
 
 @pytest.fixture
