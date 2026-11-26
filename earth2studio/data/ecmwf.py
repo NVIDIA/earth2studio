@@ -14,16 +14,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import asyncio
 import functools
 import hashlib
+import json
 import os
 import pathlib
 import shutil
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from time import sleep
 from typing import Any, Literal
 
 import numpy as np
@@ -34,6 +39,8 @@ from tqdm.asyncio import tqdm
 
 from earth2studio.data.utils import (
     _sync_async,
+    atomic_write_bytes,
+    coalesce_byte_ranges,
     datasource_cache_root,
     prep_data_inputs,
     prep_forecast_inputs,
@@ -125,6 +132,10 @@ class _ECMWFOpenDataSource(ABC):
     LON = np.linspace(0, 359.75, 1440)
     LEXICON: type[ECMWFOpenDataLexicon]
     ACCUMULATION_HOURS: dict[str, int] = {}
+    # Requests in flight when fetching fields with merged byte ranges, and the
+    # number of times a throttled request is tried again
+    MAX_CONCURRENT_REQUESTS = 8
+    BATCH_RETRIES = 3
 
     def __init__(
         self,
@@ -319,6 +330,9 @@ class _ECMWFOpenDataSource(ABC):
             )
 
         async_tasks = await self._create_tasks(time, lead_time, variable)
+        # Download everything that is not cached yet with as few retrieves as
+        # possible, the per variable tasks below then read from the cache
+        await self._prefetch(async_tasks, fc_type, members)
         func_map = map(
             functools.partial(
                 self._download_wrapper,
@@ -542,7 +556,7 @@ class _ECMWFOpenDataSource(ABC):
 
         xr_array[task.data_array_indices] = task.modifier(values)
 
-    async def _download_ifs_grib_cached(
+    def _cache_path(
         self,
         time: datetime,
         lead_time: timedelta,
@@ -552,7 +566,7 @@ class _ECMWFOpenDataSource(ABC):
         fc_type: str,
         members: list[int],
     ) -> str:
-        """Download GRIB2 file to (temporary) cache."""
+        """Cache file of one variable at one time and lead time."""
         if isinstance(level, str):
             level = [level]
 
@@ -568,7 +582,226 @@ class _ECMWFOpenDataSource(ABC):
         filename = hashlib.sha256(
             "_".join(str(x) for x in hash_parts).encode()
         ).hexdigest()
-        cache_path = os.path.join(self.cache, filename)
+        return os.path.join(self.cache, filename)
+
+    async def _prefetch(
+        self,
+        tasks: Sequence[ECMWFOpenDataAsyncTask],
+        fc_type: str,
+        members: list[int],
+    ) -> None:
+        """Download the fields of all tasks that are not cached yet with few requests.
+
+        A retrieve of the open data client downloads the index of the GRIB file
+        it reads from and then one byte range per field, and the retrieves of
+        this source run one after the other. Here the index of every GRIB file
+        is read once, the byte ranges of all fields needed from the file are
+        merged into few ranged requests, and each field is written to the same
+        cache file a retrieve of that field alone would produce, which the tasks
+        then read. Fields that cannot be fetched this way are retrieved one by
+        one afterwards.
+
+        Parameters
+        ----------
+        tasks : Sequence[ECMWFOpenDataAsyncTask]
+            Download tasks, each one variable at one time and lead time
+        fc_type : str
+            Forecast type of the request, one of "fc", "cf" or "pf"
+        members : list[int]
+            Ensemble members of the request, used for perturbed forecasts
+        """
+        # Cache files to fill per GRIB file (time, step, wave stream or not), by
+        # parameter and level
+        files: dict[tuple[datetime, int, bool], dict[tuple[str, str], str]] = (
+            defaultdict(dict)
+        )
+        for task in tasks:
+            for lead_time in (task.lead_time, task.previous_lead_time):
+                if lead_time is None or isinstance(task.level, list):
+                    continue
+                path = self._cache_path(
+                    task.time,
+                    lead_time,
+                    task.variable,
+                    task.levtype,
+                    task.level,
+                    fc_type,
+                    members,
+                )
+                if not pathlib.Path(path).is_file():
+                    step = int(lead_time.total_seconds() // 3600)
+                    level = task.level if task.levtype in ("pl", "sl") else ""
+                    files[(task.time, step, task.levtype == "wave")][
+                        (task.variable, level)
+                    ] = path
+        if not files:
+            return
+
+        try:
+            # The client and its session are synchronous: keep the event loop free
+            await asyncio.to_thread(self._download_fields, files, fc_type, members)
+        except Exception as error:
+            # Batching is an optimization, the per variable retrieves still work
+            logger.warning(
+                f"Batched {self._model} download failed "
+                f"({type(error).__name__}: {error}), retrieving the remaining "
+                "variables one by one"
+            )
+
+    def _download_fields(
+        self,
+        files: dict[tuple[datetime, int, bool], dict[tuple[str, str], str]],
+        fc_type: str,
+        members: list[int],
+    ) -> None:
+        """Download fields of GRIB files into cache with merged byte range requests.
+
+        Parameters
+        ----------
+        files : dict[tuple[datetime, int, bool], dict[tuple[str, str], str]]
+            Cache file of each (parameter, level) to fetch, per GRIB file given
+            by its (time, step, wave stream or not)
+        fc_type : str
+            Forecast type of the request
+        members : list[int]
+            Ensemble members of the request, used for perturbed forecasts
+        """
+        numbers = {str(number) for number in members}
+
+        def plan(
+            grib_file: tuple[datetime, int, bool],
+        ) -> tuple[str, dict[str, list[tuple[int, int]]]]:
+            """URL of a GRIB file and the byte ranges that make up each cache file"""
+            time, step, wave = grib_file
+            request: dict[str, Any] = {"date": time, "type": fc_type, "step": step}
+            if wave:
+                request["stream"] = "wave"
+            # Resolves the mirror, stream and file naming of the request
+            (url,) = self.client._get_urls(request, target=None, use_index=False).urls
+            index = self._http_get(os.path.splitext(url)[0] + ".index")
+            ranges: dict[str, list[tuple[int, int]]] = defaultdict(list)
+            for line in index.decode().splitlines():
+                if not line.strip():
+                    continue
+                entry = json.loads(line)
+                path = files[grib_file].get(
+                    (entry.get("param"), entry.get("levelist", ""))
+                ) or files[grib_file].get((entry.get("param"), ""))
+                if (
+                    path is None
+                    or entry.get("type") != fc_type
+                    or entry.get("step") != str(step)
+                    or (fc_type == "pf" and entry.get("number") not in numbers)
+                ):
+                    continue
+                ranges[path].append((int(entry["_offset"]), int(entry["_length"])))
+            # Fields the index does not hold completely are left to the retrieves
+            expected = len(numbers) if fc_type == "pf" else 1
+            return url, {
+                path: sorted(parts)
+                for path, parts in ranges.items()
+                if len(parts) >= expected
+            }
+
+        def fetch(span: tuple[str, int, int]) -> bytes:
+            url, start, end = span
+            return self._http_get(url, start, end)
+
+        grib_files = list(files)
+        with ThreadPoolExecutor(self.MAX_CONCURRENT_REQUESTS) as pool:
+            # A few GRIB files at a time, to bound the bytes held in memory
+            for i in range(0, len(grib_files), self.MAX_CONCURRENT_REQUESTS):
+                chunk = grib_files[i : i + self.MAX_CONCURRENT_REQUESTS]
+                plans = list(pool.map(plan, chunk))
+                # Byte ranges of a file that lie close together share one request
+                spans = [
+                    (url, start, end)
+                    for url, ranges in plans
+                    for start, end in coalesce_byte_ranges(
+                        [part for parts in ranges.values() for part in parts]
+                    )
+                ]
+                data = dict(zip(spans, pool.map(fetch, spans)))
+                for url, ranges in plans:
+                    for path, parts in ranges.items():
+                        # Messages in file order, as a retrieve of this field
+                        # writes them
+                        messages = []
+                        for offset, length in parts:
+                            span = next(
+                                span
+                                for span in spans
+                                if span[0] == url
+                                and span[1] <= offset
+                                and offset + length <= span[2]
+                            )
+                            start = offset - span[1]
+                            messages.append(data[span][start : start + length])
+                        atomic_write_bytes(path, b"".join(messages))
+
+    def _http_get(
+        self, url: str, start: int | None = None, end: int | None = None
+    ) -> bytes:
+        """Read an object, or a byte range of it, with the session of the client.
+
+        Parameters
+        ----------
+        url : str
+            URL of the object
+        start : int | None, optional
+            First byte of the range to read, by default None (whole object)
+        end : int | None, optional
+            End of the range to read (exclusive), by default None
+
+        Returns
+        -------
+        bytes
+            Content of the object or of the byte range
+
+        Raises
+        ------
+        OSError
+            If the request keeps failing or the server ignores the byte range
+        """
+        headers = {}
+        if start is not None and end is not None:
+            headers["Range"] = f"bytes={start}-{end - 1}"
+        for attempt in range(self.BATCH_RETRIES + 1):
+            response = self.client.session.get(
+                url, headers=headers, verify=self.client.verify, timeout=(10, 120)
+            )
+            # Throttled or briefly unavailable: wait a little and try again
+            if response.status_code in (429, 500, 502, 503, 504) and (
+                attempt < self.BATCH_RETRIES
+            ):
+                sleep(2.0 * 2**attempt)
+                continue
+            response.raise_for_status()
+            content = response.content
+            if headers and (
+                response.status_code != 206 or len(content) != end - start  # type: ignore[operator]
+            ):
+                raise OSError(f"Byte range {headers['Range']} not served for {url}")
+            return content
+        raise OSError(f"Request for {url} failed")  # pragma: no cover
+
+    async def _download_ifs_grib_cached(
+        self,
+        time: datetime,
+        lead_time: timedelta,
+        variable: str,
+        levtype: str,
+        level: str | list[str],
+        fc_type: str,
+        members: list[int],
+    ) -> str:
+        """Download GRIB2 file to (temporary) cache."""
+        if isinstance(level, str):
+            level = [level]
+
+        cache_path = self._cache_path(
+            time, lead_time, variable, levtype, level, fc_type, members
+        )
 
         if not pathlib.Path(cache_path).is_file():
             request: dict[str, Any] = {

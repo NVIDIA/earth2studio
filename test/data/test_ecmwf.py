@@ -15,6 +15,8 @@
 # limitations under the License.
 
 import asyncio
+import functools
+import json
 import pathlib
 import shutil
 from datetime import datetime, timedelta
@@ -175,6 +177,209 @@ def test_grib_request_uses_requested_members(monkeypatch, tmp_path):
     assert (perturbed["type"], perturbed["number"]) == ("pf", [2, 5])
     assert control["type"] == "cf" and "number" not in control
     assert perturbed["target"] != control["target"]
+
+
+_PARAM_VALUES = {"2t": 1, "msl": 2, "10u": 5, "t": 3, "u": 4}
+
+
+class _FakeOpenDataClient:
+    """Open data client serving GRIB files and their indexes from memory.
+
+    Each file holds, in this order, the surface fields 2t and msl, the unrequested
+    10u, and t and u at 500 and 850 hPa, once per ensemble member for perturbed
+    forecasts. Every message holds ``param * 100000 + level * 10 + step`` (plus a
+    quarter of the member number), so the output tells which message a variable
+    was read from.
+    """
+
+    verify = True
+    FIELDS = [("2t", None), ("msl", None), ("10u", None)] + [
+        (param, level) for param in ("t", "u") for level in (500, 850)
+    ]
+
+    def __init__(self, grib_message, serve_ranges=True, missing=(), throttle=0):
+        self.grib_message = grib_message
+        self.serve_ranges = serve_ranges
+        self.missing = missing
+        self.throttle = throttle
+        self.session = self
+        self.source = "aws"
+        self.gets = []
+        self.retrieves = []
+        self._files = {}
+
+    def _file(self, url):
+        """Content and index entries of the GRIB file at a URL"""
+        if url not in self._files:
+            _, step, _, fc_type = url.rsplit("/", 1)[1].split(".")[0].split("-")
+            step = int(step[:-1])
+            content, entries = b"", []
+            for param, level in self.FIELDS:
+                for number in (1, 2, 3) if fc_type == "pf" else (None,):
+                    value = _PARAM_VALUES[param] * 100000 + step
+                    value += 10 * (level or 0) + (number or 0) / 4
+                    keys = {"shortName": param, "stepRange": str(step)}
+                    entry = {"param": param, "type": fc_type, "step": str(step)}
+                    if number is not None:
+                        keys = {
+                            "productDefinitionTemplateNumber": 1,
+                            **keys,
+                            "perturbationNumber": number,
+                        }
+                        entry["number"] = str(number)
+                    if level is not None:
+                        entry["levelist"] = str(level)
+                    message = self.grib_message(value, level=level, **keys)
+                    entry.update(_offset=len(content), _length=len(message))
+                    content += message
+                    entries.append(entry)
+            self._files[url] = (content, entries)
+        return self._files[url]
+
+    def _get_urls(self, request, target=None, use_index=False):
+        stream = request.get("stream", "oper")
+        name = (
+            f"{request['date']:%Y%m%d%H}-{request['step']}h-{stream}-{request['type']}"
+        )
+        return Mock(urls=[f"https://fake/{name}.grib2"])
+
+    def get(self, url, headers=None, verify=True, timeout=None):
+        byte_range = (headers or {}).get("Range")
+        self.gets.append((url.rsplit("/", 1)[1], byte_range))
+        response = Mock(status_code=200)
+        if url.endswith(".index"):
+            _, entries = self._file(url[: -len(".index")] + ".grib2")
+            # Parameters missing from the index can still be retrieved
+            entries = [e for e in entries if e["param"] not in self.missing]
+            response.content = "\n".join(json.dumps(e) for e in entries).encode()
+        elif self.throttle:
+            self.throttle -= 1
+            response.status_code = 503
+        else:
+            content, _ = self._file(url)
+            response.content = content
+            if self.serve_ranges and byte_range:
+                start, end = (int(x) for x in byte_range[len("bytes=") :].split("-"))
+                response.content = content[start : end + 1]
+                response.status_code = 206
+        return response
+
+    def retrieve(self, request):
+        """Retrieve of a single field, as sent without batching"""
+        self.retrieves.append(request["param"])
+        url = self._get_urls(request).urls[0]
+        content, entries = self._file(url)
+        with open(request["target"], "wb") as file:
+            for entry in entries:  # index order is file order
+                level = request.get("levelist")
+                number = request.get("number")
+                if (
+                    entry["param"] == request["param"]
+                    and (level is None or entry.get("levelist") in level)
+                    and (number is None or int(entry["number"]) in number)
+                ):
+                    start = entry["_offset"]
+                    file.write(content[start : start + entry["_length"]])
+
+
+def _batch_source(monkeypatch, tmp_path, grib_message, **kwargs):
+    """IFS forecast source on a fake client; only touching byte ranges merge."""
+    monkeypatch.setattr(ecmwf_module, "datasource_cache_root", lambda: str(tmp_path))
+    client = _FakeOpenDataClient(grib_message, **kwargs)
+    monkeypatch.setattr(ecmwf_module.opendata, "Client", Mock(return_value=client))
+    monkeypatch.setattr(
+        ecmwf_module,
+        "coalesce_byte_ranges",
+        functools.partial(ecmwf_module.coalesce_byte_ranges, max_gap=0),
+    )
+    monkeypatch.setattr(ecmwf_module, "sleep", lambda seconds: None)
+    return IFS_FX(cache=True, verbose=False), client
+
+
+@pytest.mark.timeout(60)
+def test_ifs_batched_requests(monkeypatch, tmp_path, grib_message):
+    ds, client = _batch_source(monkeypatch, tmp_path, grib_message)
+    time = datetime(2025, 1, 1)
+    lead_time = [timedelta(hours=0), timedelta(hours=6)]
+    variable = ["t2m", "msl", "t500", "u500"]
+    da = ds(time, lead_time, variable)
+
+    # Per lead time (one GRIB file): the index and three byte ranges for four
+    # fields, 2t and msl being neighbours in the file. No retrieve per field.
+    assert not client.retrieves
+    for step in (0, 6):
+        name = f"2025010100-{step}h-oper-fc"
+        gets = [byte_range for file, byte_range in client.gets if name in file]
+        assert len(gets) == 4 and gets.count(None) == 1
+    expected = {"t2m": 100000, "msl": 200000, "t500": 305000, "u500": 405000}
+    for name, value in expected.items():
+        for j, step in enumerate([0, 6]):
+            field = da.sel(variable=name).isel(time=0, lead_time=j).values
+            assert np.all(field == value + step), (name, step)
+
+    # Cached fields are not requested again, new ones only as far as missing
+    client.gets.clear()
+    ds(time, lead_time, variable)
+    assert not client.gets
+    da = ds(time, lead_time[1:], ["t2m", "u850"])
+    assert len(client.gets) == 2 and not client.retrieves
+    assert np.all(da.sel(variable="u850").values == 408506)
+
+
+@pytest.mark.timeout(60)
+def test_ifs_batched_request_of_members(monkeypatch, tmp_path, grib_message):
+    ds, client = _batch_source(monkeypatch, tmp_path, grib_message)
+    da = asyncio.run(
+        ds._fetch_members(
+            datetime(2025, 1, 1), timedelta(hours=6), ["msl", "t2m"], "pf", [3, 1]
+        )
+    )
+    # One index and one byte range per requested member that is not a neighbour
+    assert not client.retrieves
+    assert [file for file, _ in client.gets][0] == "2025010100-6h-oper-pf.index"
+    np.testing.assert_array_equal(da["ensemble"], [3, 1])
+    values = da.isel(time=0, lead_time=0).values[..., 0, 0]
+    np.testing.assert_array_equal(
+        values, [[200006.75, 200006.25], [100006.75, 100006.25]]
+    )
+
+
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("failure", ["no_ranges", "incomplete", "throttled"])
+def test_ifs_batched_request_falls_back(monkeypatch, tmp_path, grib_message, failure):
+    kwargs = {
+        "no_ranges": {"serve_ranges": False},
+        "incomplete": {"missing": ("msl",)},
+        "throttled": {"throttle": 2},
+    }[failure]
+    ds, client = _batch_source(monkeypatch, tmp_path, grib_message, **kwargs)
+    da = ds(datetime(2025, 1, 1), timedelta(hours=6), ["t2m", "msl"])
+    np.testing.assert_array_equal(
+        da.isel(time=0, lead_time=0).values[:, 0, 0], [100006, 200006]
+    )
+    # Fields the merged requests do not deliver are retrieved one by one; a
+    # throttled request is tried again instead
+    assert (
+        sorted(client.retrieves)
+        == {
+            "no_ranges": ["2t", "msl"],
+            "incomplete": ["msl"],
+            "throttled": [],
+        }[failure]
+    )
+
+
+def test_opendata_client_file_urls():
+    # The merged requests rely on the client to name the GRIB file of a request
+    client = ecmwf_module.opendata.Client(source="aws", model="ifs")
+    request = {"date": datetime(2025, 1, 1), "type": "fc", "step": 6}
+    (url,) = client._get_urls(request, target=None, use_index=False).urls
+    assert url.endswith("/20250101/00z/ifs/0p25/oper/20250101000000-6h-oper-fc.grib2")
+    (url,) = client._get_urls(
+        dict(request, stream="wave"), target=None, use_index=False
+    ).urls
+    assert url.endswith("/20250101/00z/ifs/0p25/wave/20250101000000-6h-wave-fc.grib2")
+    assert client.session.get and client.verify is True
 
 
 def now6h():
