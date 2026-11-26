@@ -25,7 +25,14 @@ import threading
 import uuid
 import weakref
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -231,10 +238,25 @@ def _fetch_instantaneous(
         array = _select_labels(array, "lead_time", lead_time, source)
         return array.sel(variable=variables)
 
+    valid_times = [_offset_times(time, lead) for lead in lead_time]
+    fetched: xr.DataArray | None = None
+    if len(valid_times) > 1:
+        requested = np.concatenate(valid_times)
+        # Fetch the valid times of all lead times with one request, so the source
+        # can batch its downloads across them. Only when no valid time repeats:
+        # repeated labels are separate samples and stay separate requests.
+        if len(np.unique(requested)) == len(requested):
+            fetched = cast(DataSource, source)(
+                cast(TimeArray, requested), variables, **_members(member)
+            )
+            fetched = _select_labels(fetched, "time", requested, source)
+
     arrays = []
-    for lead in lead_time:
-        valid_time = _offset_times(time, lead)
-        array = cast(DataSource, source)(valid_time, variables, **_members(member))
+    for lead, valid_time in zip(lead_time, valid_times):
+        if fetched is None:
+            array = cast(DataSource, source)(valid_time, variables, **_members(member))
+        else:
+            array = fetched
         array = _select_labels(array, "time", valid_time, source)
         array = array.sel(variable=variables)
         array = array.expand_dims(
@@ -1340,6 +1362,35 @@ async def cancellable_to_thread(
         raise
 
 
+async def gather_settled(*aws: Awaitable[Any]) -> list[Any]:
+    """Awaits all awaitables to completion, then raises the first failure.
+
+    Unlike a plain ``asyncio.gather``, no awaitable is left running in the
+    background when another one fails, so work that did succeed (e.g. files
+    written to a cache) is complete before the error reaches the caller.
+
+    Parameters
+    ----------
+    *aws : Awaitable[Any]
+        Awaitables to run concurrently
+
+    Returns
+    -------
+    list[Any]
+        Results in the order of the awaitables
+
+    Raises
+    ------
+    BaseException
+        The first exception, in the order of the awaitables, if any failed
+    """
+    results = await asyncio.gather(*aws, return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+    return results
+
+
 def resolve_async_workers(
     async_workers: int | None, n_tasks: int, cap: int = 64
 ) -> int:
@@ -1572,7 +1623,7 @@ async def obstore_read_range(
     return bytes(data)
 
 
-def atomic_write_bytes(path: str | os.PathLike, data: bytes) -> None:
+def atomic_write_bytes(path: str | os.PathLike, data: bytes | memoryview) -> None:
     """Writes bytes to a file atomically via a same-directory temp file.
 
     Readers never observe a partially written file: content is written to a
@@ -1585,7 +1636,7 @@ def atomic_write_bytes(path: str | os.PathLike, data: bytes) -> None:
     ----------
     path : str | os.PathLike
         Destination file path
-    data : bytes
+    data : bytes | memoryview
         Content to write
     """
     path = os.fspath(path)
@@ -1813,6 +1864,322 @@ async def obstore_fetch_to_cache(
     else:
         await asyncio.to_thread(Path(cache_path).write_bytes, data)
     return cache_path
+
+
+# Defaults for merging byte ranges of one object into fewer ranged GETs. GRIB
+# messages a request needs are often adjacent or a few records apart; a gap of
+# 1 MiB removes most small requests for a few percent of extra bytes, while
+# the span cap keeps several streams in flight for large requests.
+_RANGE_MERGE_GAP_BYTES: int = 1024 * 1024
+_RANGE_MERGE_SPAN_BYTES: int = 16 * 1024 * 1024
+
+
+def coalesce_byte_ranges(
+    ranges: Iterable[tuple[int, int]],
+    max_gap: int = _RANGE_MERGE_GAP_BYTES,
+    max_span: int = _RANGE_MERGE_SPAN_BYTES,
+) -> list[tuple[int, int]]:
+    """Merges byte ranges of one object into fewer, larger spans.
+
+    Ranges that overlap, touch or lie at most ``max_gap`` bytes apart are
+    merged into one span, as long as the span stays within ``max_span`` bytes.
+    Every input range lies inside exactly one returned span. A single range
+    larger than ``max_span`` is returned as its own span.
+
+    Parameters
+    ----------
+    ranges : Iterable[tuple[int, int]]
+        Byte ranges as (offset, length) pairs, in any order
+    max_gap : int, optional
+        Largest number of unrequested bytes read between two ranges to merge
+        them, by default 1 MiB. Zero merges only overlapping or touching ranges
+    max_span : int, optional
+        Largest size in bytes of a merged span, by default 16 MiB
+
+    Returns
+    -------
+    list[tuple[int, int]]
+        Merged spans as (start, end) byte positions, end exclusive, sorted by
+        start
+
+    Raises
+    ------
+    ValueError
+        If a range has a negative offset or a length below one
+    """
+    spans: list[tuple[int, int]] = []
+    for offset, length in sorted(set(ranges)):
+        if offset < 0 or length < 1:
+            raise ValueError(f"Invalid byte range (offset={offset}, length={length})")
+        end = offset + length
+        if spans:
+            start, last_end = spans[-1]
+            # A range inside the current span always joins it, so that every
+            # range stays within a single span
+            if end <= last_end or (
+                offset - last_end <= max_gap and end - start <= max_span
+            ):
+                spans[-1] = (start, max(end, last_end))
+                continue
+        spans.append((offset, end))
+    return spans
+
+
+# Strong references to the span downloads started by
+# obstore_prefetch_ranges_to_cache, the event loop only keeps weak ones
+_range_downloads: set[asyncio.Task[None]] = set()
+
+
+def obstore_prefetch_ranges_to_cache(
+    store: AsyncReadableStore,
+    key: str,
+    ranges: Sequence[tuple[int, int]],
+    cache_dir: str,
+    cache_keys: Sequence[str] | None = None,
+    max_gap: int = _RANGE_MERGE_GAP_BYTES,
+    max_span: int = _RANGE_MERGE_SPAN_BYTES,
+    semaphore: asyncio.Semaphore | None = None,
+    retries: int = 0,
+    task_timeout: float | None = None,
+    inflight: dict[str, asyncio.Future[str]] | None = None,
+) -> list[asyncio.Future[str]]:
+    """Starts fetching many byte ranges of one object into one cache file each.
+
+    The batched counterpart of :func:`obstore_fetch_to_cache`: ranges that are
+    already cached are skipped, the remaining ones are merged with
+    :func:`coalesce_byte_ranges` and each merged span is read with a single
+    ranged GET in the background. The span is then cut back into the requested
+    ranges, each published atomically under its own cache file name, so the
+    cache layout is the same as fetching every range on its own.
+
+    Must be called on a running event loop. The downloads have started when
+    the function returns; each returned future completes as soon as the span
+    holding its range has arrived, so callers can process ranges while others
+    are still downloading. Cancelling all futures of a span cancels its
+    download.
+
+    Parameters
+    ----------
+    store : AsyncReadableStore
+        obspec-conforming store to read from (e.g. an obstore store)
+    key : str
+        Object key (bucket-relative path)
+    ranges : Sequence[tuple[int, int]]
+        Byte ranges to fetch as (offset, length) pairs
+    cache_dir : str
+        Directory to place the cache files in
+    cache_keys : Sequence[str] | None, optional
+        Cache file name of each range, by default None (sha256 of key +
+        offset, as in :func:`obstore_fetch_to_cache`)
+    max_gap : int, optional
+        Largest gap in bytes between two ranges read in one request, by
+        default 1 MiB
+    max_span : int, optional
+        Largest size in bytes of one request, by default 16 MiB
+    semaphore : asyncio.Semaphore | None, optional
+        Bounds the requests in flight, shared between calls when several
+        objects are fetched at once, by default None (unbounded)
+    retries : int, optional
+        Number of retries of each request on transient errors, by default 0
+    task_timeout : float | None, optional
+        Timeout in seconds of each request attempt, by default None
+    inflight : dict[str, asyncio.Future[str]] | None, optional
+        In-flight downloads by cache file name, as used by :func:`fetch_once`.
+        A range already in flight there is not requested again, and the ranges
+        started here are entered until they finish, so that a later
+        ``fetch_once`` of the same cache file awaits this download. By default
+        None
+
+    Returns
+    -------
+    list[asyncio.Future[str]]
+        One future per range, in the order of ``ranges``, resolving to the
+        path of its cache file. It raises FileNotFoundError if the object does
+        not exist and OSError if the store returns fewer bytes than requested.
+    """
+    if cache_keys is None:
+        cache_keys = [
+            sha256((key + str(offset)).encode()).hexdigest() for offset, _ in ranges
+        ]
+    if len(cache_keys) != len(ranges):
+        raise ValueError("cache_keys and ranges must have the same length")
+    loop = asyncio.get_running_loop()
+
+    def _retrieve(future: asyncio.Future[str]) -> None:
+        # Mark a failure as seen, the same error reaches every awaiting caller
+        if not future.cancelled():
+            future.exception()
+
+    # One future per cache file; ranges still to download are in ``missing``
+    futures: dict[str, asyncio.Future[str]] = {}
+    missing: dict[str, tuple[int, int]] = {}
+    for name, (offset, length) in zip(cache_keys, ranges):
+        if name in futures:
+            continue
+        shared = inflight.get(name) if inflight is not None else None
+        if shared is not None and shared.get_loop() is loop:
+            futures[name] = shared
+            continue
+        future: asyncio.Future[str] = loop.create_future()
+        future.add_done_callback(_retrieve)
+        futures[name] = future
+        path = os.path.join(cache_dir, name)
+        if Path(path).is_file():
+            future.set_result(path)
+            continue
+        missing[name] = (int(offset), int(length))
+        if inflight is not None:
+            inflight[name] = future
+
+            def _forget(done: asyncio.Future[str], name: str = name) -> None:
+                if inflight.get(name) is done:
+                    del inflight[name]
+
+            future.add_done_callback(_forget)
+
+    def _publish(start: int, data: bytes, members: list[str]) -> None:
+        view = memoryview(data)
+        for name in members:
+            offset, length = missing[name]
+            atomic_write_bytes(
+                os.path.join(cache_dir, name),
+                view[offset - start : offset - start + length],
+            )
+
+    async def _read(start: int, end: int) -> bytes:
+        try:
+            data = bytes(await store.get_range_async(key, start=start, end=end))
+        except (FileNotFoundError, obs.exceptions.NotFoundError):
+            raise FileNotFoundError(f"Object {key} not found in store") from None
+        if len(data) != end - start:
+            raise OSError(
+                f"Short read of {key}: expected {end - start} bytes at offset "
+                f"{start}, received {len(data)}"
+            )
+        return data
+
+    async def _fetch_span(start: int, end: int, members: list[str]) -> None:
+        try:
+            async with semaphore or contextlib.nullcontext():
+                data = await async_retry(
+                    _read,
+                    start,
+                    end,
+                    retries=retries,
+                    backoff=1.0,
+                    task_timeout=task_timeout,
+                    exceptions=(OSError, TimeoutError),
+                    no_retry=(FileNotFoundError,),
+                )
+            await asyncio.to_thread(_publish, start, data, members)
+        except asyncio.CancelledError:
+            for name in members:
+                futures[name].cancel()
+            raise
+        except Exception as error:
+            for name in members:
+                if not futures[name].done():
+                    futures[name].set_exception(error)
+            return
+        for name in members:
+            if not futures[name].done():
+                futures[name].set_result(os.path.join(cache_dir, name))
+
+    for start, end in coalesce_byte_ranges(
+        missing.values(), max_gap=max_gap, max_span=max_span
+    ):
+        members = [
+            name
+            for name, (offset, length) in missing.items()
+            if start <= offset and offset + length <= end and not futures[name].done()
+        ]
+        task = loop.create_task(_fetch_span(start, end, members))
+        _range_downloads.add(task)
+        task.add_done_callback(_range_downloads.discard)
+
+        def _cancel_span(
+            _: asyncio.Future[str],
+            task: asyncio.Task[None] = task,
+            members: list[str] = members,
+        ) -> None:
+            # Stop the download once nobody waits for any of its ranges
+            if all(futures[name].cancelled() for name in members):
+                task.cancel()
+
+        for name in members:
+            futures[name].add_done_callback(_cancel_span)
+
+    return [futures[name] for name in cache_keys]
+
+
+async def obstore_fetch_ranges_to_cache(
+    store: AsyncReadableStore,
+    key: str,
+    ranges: Sequence[tuple[int, int]],
+    cache_dir: str,
+    cache_keys: Sequence[str] | None = None,
+    max_gap: int = _RANGE_MERGE_GAP_BYTES,
+    max_span: int = _RANGE_MERGE_SPAN_BYTES,
+    semaphore: asyncio.Semaphore | None = None,
+    retries: int = 0,
+    task_timeout: float | None = None,
+) -> list[str]:
+    """Fetches many byte ranges of one object into one cache file per range.
+
+    Awaits all downloads started by :func:`obstore_prefetch_ranges_to_cache`,
+    see there for how ranges are merged into requests and cached.
+
+    Parameters
+    ----------
+    store : AsyncReadableStore
+        obspec-conforming store to read from (e.g. an obstore store)
+    key : str
+        Object key (bucket-relative path)
+    ranges : Sequence[tuple[int, int]]
+        Byte ranges to fetch as (offset, length) pairs
+    cache_dir : str
+        Directory to place the cache files in
+    cache_keys : Sequence[str] | None, optional
+        Cache file name of each range, by default None (sha256 of key +
+        offset, as in :func:`obstore_fetch_to_cache`)
+    max_gap : int, optional
+        Largest gap in bytes between two ranges read in one request, by
+        default 1 MiB
+    max_span : int, optional
+        Largest size in bytes of one request, by default 16 MiB
+    semaphore : asyncio.Semaphore | None, optional
+        Bounds the requests in flight, by default None (unbounded)
+    retries : int, optional
+        Number of retries of each request on transient errors, by default 0
+    task_timeout : float | None, optional
+        Timeout in seconds of each request attempt, by default None
+
+    Returns
+    -------
+    list[str]
+        Paths of the cache files, in the order of ``ranges``
+
+    Raises
+    ------
+    FileNotFoundError
+        If the object does not exist
+    OSError
+        If the store returns fewer bytes than requested
+    """
+    return await gather_settled(
+        *obstore_prefetch_ranges_to_cache(
+            store,
+            key,
+            ranges,
+            cache_dir,
+            cache_keys=cache_keys,
+            max_gap=max_gap,
+            max_span=max_span,
+            semaphore=semaphore,
+            retries=retries,
+            task_timeout=task_timeout,
+        )
+    )
 
 
 async def fetch_once(
