@@ -1867,11 +1867,14 @@ async def obstore_fetch_to_cache(
 
 
 # Defaults for merging byte ranges of one object into fewer ranged GETs. GRIB
-# messages a request needs are often adjacent or a few records apart; a gap of
-# 1 MiB removes most small requests for a few percent of extra bytes, while
-# the span cap keeps several streams in flight for large requests.
-_RANGE_MERGE_GAP_BYTES: int = 1024 * 1024
-_RANGE_MERGE_SPAN_BYTES: int = 16 * 1024 * 1024
+# messages a request needs are often adjacent or a few records apart, so small
+# requests can be merged for a few percent of extra bytes. On object stores the
+# total throughput grows with the number of streams in flight (measured on S3:
+# 64 x 1 MiB ranges reach about three times the rate of 4 x 16 MiB), so merged
+# requests stay small by default: fewer requests at the same download time.
+# Hosts that limit the request rate are better served with larger values.
+_RANGE_MERGE_GAP_BYTES: int = 256 * 1024
+_RANGE_MERGE_SPAN_BYTES: int = 2 * 1024 * 1024
 
 
 def coalesce_byte_ranges(
@@ -1892,9 +1895,10 @@ def coalesce_byte_ranges(
         Byte ranges as (offset, length) pairs, in any order
     max_gap : int, optional
         Largest number of unrequested bytes read between two ranges to merge
-        them, by default 1 MiB. Zero merges only overlapping or touching ranges
+        them, by default 256 KiB. Zero merges only overlapping or touching
+        ranges
     max_span : int, optional
-        Largest size in bytes of a merged span, by default 16 MiB
+        Largest size in bytes of a merged span, by default 2 MiB
 
     Returns
     -------
@@ -1973,9 +1977,9 @@ def obstore_prefetch_ranges_to_cache(
         offset, as in :func:`obstore_fetch_to_cache`)
     max_gap : int, optional
         Largest gap in bytes between two ranges read in one request, by
-        default 1 MiB
+        default 256 KiB
     max_span : int, optional
-        Largest size in bytes of one request, by default 16 MiB
+        Largest size in bytes of one request, by default 2 MiB
     semaphore : asyncio.Semaphore | None, optional
         Bounds the requests in flight, shared between calls when several
         objects are fetched at once, by default None (unbounded)
@@ -2144,9 +2148,9 @@ async def obstore_fetch_ranges_to_cache(
         offset, as in :func:`obstore_fetch_to_cache`)
     max_gap : int, optional
         Largest gap in bytes between two ranges read in one request, by
-        default 1 MiB
+        default 256 KiB
     max_span : int, optional
-        Largest size in bytes of one request, by default 16 MiB
+        Largest size in bytes of one request, by default 2 MiB
     semaphore : asyncio.Semaphore | None, optional
         Bounds the requests in flight, by default None (unbounded)
     retries : int, optional

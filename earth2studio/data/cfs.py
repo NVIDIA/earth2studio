@@ -192,6 +192,11 @@ class CFS_FX:
         self._retries = retries
         self._tmp_cache_hash: str | None = None
         self._inflight_downloads: dict[str, asyncio.Future[str]] = {}
+        # Limits for merging byte ranges into one request, defaults if empty.
+        # NOMADS limits the request rate: prefer few, larger merged requests
+        self._range_merge: dict[str, int] = (
+            {"max_gap": 2**20, "max_span": 16 * 2**20} if source == "nomads" else {}
+        )
         self.async_timeout = async_timeout
 
         if source == "nomads":
@@ -755,6 +760,7 @@ class CFS_FX:
             retries=self._retries,
             task_timeout=120.0,
             inflight=self._inflight_downloads,
+            **self._range_merge,
         )
 
     def _grib_uri(self, time: datetime, lead_time: timedelta) -> str:

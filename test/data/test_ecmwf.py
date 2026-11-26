@@ -15,7 +15,6 @@
 # limitations under the License.
 
 import asyncio
-import functools
 import json
 import pathlib
 import shutil
@@ -287,12 +286,8 @@ def _batch_source(monkeypatch, tmp_path, grib_message, **kwargs):
     monkeypatch.setattr(ecmwf_module, "datasource_cache_root", lambda: str(tmp_path))
     client = _FakeOpenDataClient(grib_message, **kwargs)
     monkeypatch.setattr(ecmwf_module.opendata, "Client", Mock(return_value=client))
-    monkeypatch.setattr(
-        ecmwf_module,
-        "coalesce_byte_ranges",
-        functools.partial(ecmwf_module.coalesce_byte_ranges, max_gap=0),
-    )
     monkeypatch.setattr(ecmwf_module, "sleep", lambda seconds: None)
+    monkeypatch.setattr(IFS_FX, "RANGE_MERGE_GAP", 0)
     return IFS_FX(cache=True, verbose=False), client
 
 

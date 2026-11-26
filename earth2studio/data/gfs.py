@@ -133,6 +133,8 @@ class GFS:
         self._retries = retries
         self._tmp_cache_hash: str | None = None
         self._inflight_downloads: dict[str, asyncio.Future[str]] = {}
+        # Limits for merging byte ranges into one request, defaults if empty
+        self._range_merge: dict[str, int] = {}
 
         self.store: ObjectStore | None = None
         if source == "aws":
@@ -154,6 +156,8 @@ class GFS:
             # https://nomads.ncep.noaa.gov/pub/data/nccf/com/gfs/prod/
             self.uri_prefix = "pub/data/nccf/com/gfs/prod/"
             self._store_url = "https://nomads.ncep.noaa.gov"
+            # NOMADS limits the request rate: prefer few, larger merged requests
+            self._range_merge = {"max_gap": 2**20, "max_span": 16 * 2**20}
 
             def _range(time: datetime) -> None:
                 if time + timedelta(days=10) < datetime.today():
@@ -674,6 +678,7 @@ class GFS:
             retries=self._retries,
             task_timeout=120.0,
             inflight=self._inflight_downloads,
+            **self._range_merge,
         )
 
     def _grib_uri(self, time: datetime, lead_time: timedelta) -> str:

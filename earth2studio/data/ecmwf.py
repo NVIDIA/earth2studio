@@ -136,6 +136,10 @@ class _ECMWFOpenDataSource(ABC):
     # number of times a throttled request is tried again
     MAX_CONCURRENT_REQUESTS = 8
     BATCH_RETRIES = 3
+    # Byte ranges at most this far apart share a request of at most this size.
+    # The mirrors throttle by request rate, so few, larger requests are preferred
+    RANGE_MERGE_GAP = 2**20
+    RANGE_MERGE_SPAN = 16 * 2**20
 
     def __init__(
         self,
@@ -718,7 +722,9 @@ class _ECMWFOpenDataSource(ABC):
                     (url, start, end)
                     for url, ranges in plans
                     for start, end in coalesce_byte_ranges(
-                        [part for parts in ranges.values() for part in parts]
+                        [part for parts in ranges.values() for part in parts],
+                        max_gap=self.RANGE_MERGE_GAP,
+                        max_span=self.RANGE_MERGE_SPAN,
                     )
                 ]
                 data = dict(zip(spans, pool.map(fetch, spans)))
