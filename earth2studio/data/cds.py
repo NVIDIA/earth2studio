@@ -124,10 +124,13 @@ class CDS_ERA5:
 
     Note
     ----
-    A CDS request waits in a queue, so a call sends as few requests as it can: one
-    per dataset (single levels, pressure levels) and month for all variables, levels
-    and times asked for, queued together. Pass all times of interest in one call
-    rather than calling once per time.
+    A CDS request waits in a queue, so a call sends as few requests as it can
+    without asking for fields it does not need: per dataset (single levels,
+    pressure levels) one request for all variables, levels and times whose years,
+    months, days and hours form a full cross product (for example the same hours
+    on several days, or the same day and hour of several months or years), queued
+    together. Pass all times of interest in one call rather than calling once per
+    time.
 
     Note
     ----
@@ -145,10 +148,6 @@ class CDS_ERA5:
     # Largest number of fields (variable x level x time) asked for in one CDS
     # request, about 2 MB each. Larger requests are split by day.
     MAX_FIELDS_PER_REQUEST = 1000
-    # Days of a month that need different hours are still asked for in one
-    # request when that request holds at most this many times the fields needed
-    MAX_OVERFETCH = 2.0
-
     CDS_LAT = np.linspace(90, -90, 721)
     CDS_LON = np.linspace(0, 359.75, 1440)
 
@@ -437,12 +436,13 @@ class CDS_ERA5:
     ) -> list[tuple[str, dict[str, Any], dict[tuple[int, datetime], str]]]:
         """Groups cache files to download into CDS requests
 
-        The variable, level, day and time lists of a CDS request form a cross
-        product. Variables are therefore grouped by dataset, level set and time
-        set, and the times of a group are split into blocks of days of one month
-        that share the same hours, so a request asks for exactly the fields
-        needed. The blocks of a month are merged into one request when its
-        cross product stays within ``MAX_OVERFETCH`` times the fields needed.
+        The variable, level, year, month, day and time lists of a CDS request
+        form a cross product. Variables are therefore grouped by dataset, level
+        set and time set, and the times of a group are split into blocks whose
+        years, months, days and hours form a full cross product: days of a month
+        that share the same hours, then months of a year that share the same
+        days and hours, then years that share the same months, days and hours.
+        A request asks for exactly the fields needed, never for more.
 
         Parameters
         ----------
@@ -474,37 +474,31 @@ class CDS_ERA5:
             hours_of_day: dict[tuple[int, int, int], set[int]] = defaultdict(set)
             for time in time_set:
                 hours_of_day[(time.year, time.month, time.day)].add(time.hour)
-            blocks: dict[tuple[int, int, tuple[int, ...]], list[int]] = defaultdict(
-                list
+            days_of_month: dict[tuple[int, int, tuple[int, ...]], list[int]] = (
+                defaultdict(list)
             )
             for (year, month, day), day_hours in sorted(hours_of_day.items()):
-                blocks[(year, month, tuple(sorted(day_hours)))].append(day)
-            # A request waits in the queue far longer than a few extra fields
-            # take to download: merge the blocks of a month when that is cheap
-            for year, month in sorted({block[:2] for block in blocks}):
-                merged = [block for block in blocks if block[:2] == (year, month)]
-                all_days = sorted(day for block in merged for day in blocks[block])
-                all_hours = tuple(
-                    sorted({hour for block in merged for hour in block[2]})
-                )
-                needed = sum(len(blocks[block]) * len(block[2]) for block in merged)
-                if len(merged) > 1 and len(all_days) * len(all_hours) <= (
-                    self.MAX_OVERFETCH * needed
-                ):
-                    for block in merged:
-                        del blocks[block]
-                    blocks[(year, month, all_hours)] = all_days
+                days_of_month[(year, month, tuple(sorted(day_hours)))].append(day)
+            # Months of one year with the same days and hours share a block
+            months_of_year: dict[tuple, list[int]] = defaultdict(list)
+            for (year, month, hours), days in sorted(days_of_month.items()):
+                months_of_year[(year, tuple(days), hours)].append(month)
+            # and so do years with the same months, days and hours
+            blocks: dict[tuple, list[int]] = defaultdict(list)
+            for (year, days, hours), months in sorted(months_of_year.items()):
+                blocks[(tuple(months), days, hours)].append(year)
 
-            for (year, month, hours), days in blocks.items():
-                fields_per_day = len(names) * len(level_set) * len(hours)
-                step = max(1, self.MAX_FIELDS_PER_REQUEST // fields_per_day)
-                for i in range(0, len(days), step):
+            fields_per_time = len(names) * len(level_set)
+            for (months, days, hours), years in blocks.items():
+                for part in self._split_block(
+                    years, list(months), list(days), fields_per_time * len(hours)
+                ):
                     body: dict[str, Any] = {
                         "variable": sorted(names),
                         "product_type": "reanalysis",
-                        "year": year,
-                        "month": month,
-                        "day": days[i : i + step],
+                        "year": part[0],
+                        "month": part[1],
+                        "day": part[2],
                         "time": [f"{hour:02d}:00" for hour in hours],
                         "format": "grib",
                         "download_format": "unarchived",
@@ -514,12 +508,53 @@ class CDS_ERA5:
                     targets = {
                         (CDS_PARAM_IDS[name], time): variables[(dataset, name)][time]
                         for name in names
-                        for day in days[i : i + step]
+                        for year in part[0]
+                        for month in part[1]
+                        for day in part[2]
                         for hour in hours
-                        if (time := datetime(year, month, day, hour)) in time_set
+                        for time in [datetime(year, month, day, hour)]
                     }
                     batches.append((dataset, body, targets))
         return batches
+
+    def _split_block(
+        self, years: list[int], months: list[int], days: list[int], fields_per_day: int
+    ) -> list[tuple[list[int], list[int], list[int]]]:
+        """Splits a block of times into requests within ``MAX_FIELDS_PER_REQUEST``
+
+        Parameters
+        ----------
+        years : list[int]
+            Years of the block
+        months : list[int]
+            Months of the block
+        days : list[int]
+            Days of the block
+        fields_per_day : int
+            Number of fields the request holds per day
+
+        Returns
+        -------
+        list[tuple[list[int], list[int], list[int]]]
+            Years, months and days of each request
+        """
+        limit = self.MAX_FIELDS_PER_REQUEST
+        if fields_per_day * len(days) * len(months) * len(years) <= limit:
+            return [(years, months, days)]
+        if len(years) > 1:
+            return [
+                part
+                for year in years
+                for part in self._split_block([year], months, days, fields_per_day)
+            ]
+        if len(months) > 1:
+            return [
+                part
+                for month in months
+                for part in self._split_block(years, [month], days, fields_per_day)
+            ]
+        step = max(1, limit // fields_per_day)
+        return [(years, months, days[i : i + step]) for i in range(0, len(days), step)]
 
     def _download_batches(
         self,

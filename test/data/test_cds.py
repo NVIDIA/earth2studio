@@ -205,14 +205,19 @@ class _FakeCDSClient:
 
             def download(self, target):
                 with open(target, "wb") as file:
+                    dates = [
+                        (year * 10000 + month * 100, day)
+                        for year in as_list(body["year"])
+                        for month in as_list(body["month"])
+                        for day in as_list(body["day"])
+                    ]
                     for name in as_list(body["variable"]):
                         for level in body.get("pressure_level", [None]):
-                            for day in as_list(body["day"]):
+                            for date, day in dates:
                                 for time in as_list(body["time"]):
                                     hour = int(time[:2])
                                     value = _CDS_VALUES[name] * 1000000
                                     value += 1000 * int(level or 0) + day * 24 + hour
-                                    date = body["year"] * 10000 + body["month"] * 100
                                     file.write(
                                         client.grib_message(
                                             value,
@@ -257,7 +262,7 @@ def test_cds_batched_requests(monkeypatch, tmp_path, grib_message):
     bodies = {str(body["variable"]): (dataset, body) for dataset, body in jobs}
     dataset, body = bodies["['10m_u_component_of_wind', '2m_temperature']"]
     assert dataset == "reanalysis-era5-single-levels" and "pressure_level" not in body
-    assert (body["year"], body["month"], body["day"]) == (2022, 3, [1, 2])
+    assert (body["year"], body["month"], body["day"]) == ([2022], [3], [1, 2])
     assert body["time"] == ["00:00"]
     dataset, body = bodies["['geopotential']"]
     assert dataset == "reanalysis-era5-pressure-levels"
@@ -289,34 +294,49 @@ def test_cds_batched_requests(monkeypatch, tmp_path, grib_message):
 @pytest.mark.timeout(60)
 def test_cds_batched_request_times(monkeypatch, tmp_path, grib_message):
     ds, jobs = _batch_source(monkeypatch, tmp_path, grib_message)
-    # Two days that need different hours share a job when it stays small ...
+    # A request never asks for more than the fields needed: two days that need
+    # different hours are two jobs
     time = [datetime.datetime(2022, 3, 1, 0), datetime.datetime(2022, 3, 2, 12)]
     da = ds(time, "t2m")
-    assert [(body["day"], body["time"]) for _, body in jobs] == [
-        ([1, 2], ["00:00", "12:00"])
+    assert sorted((body["day"], body["time"]) for _, body in jobs) == [
+        ([1], ["00:00"]),
+        ([2], ["12:00"]),
     ]
     for i, t in enumerate(time):
         assert np.all(da.isel(time=i).values == _field("2m_temperature", 0, t))
 
-    # ... but not when most of its fields would be unneeded
+    # Days with the same hours share a job, also across months and years when
+    # the days are the same
     jobs.clear()
-    ds([datetime.datetime(2022, 4, day, 6 * day) for day in (1, 2, 3)], "t2m")
-    assert sorted((body["day"], body["time"]) for _, body in jobs) == [
-        ([1], ["06:00"]),
-        ([2], ["12:00"]),
-        ([3], ["18:00"]),
+    ds([datetime.datetime(2022, 4, day, 6) for day in (1, 2, 3)], "t2m")
+    assert [(body["month"], body["day"]) for _, body in jobs] == [([4], [1, 2, 3])]
+    jobs.clear()
+    ds([datetime.datetime(2021, month, 1) for month in (1, 2, 3)], "t2m")
+    assert [(body["year"], body["month"], body["day"]) for _, body in jobs] == [
+        ([2021], [1, 2, 3], [1])
     ]
+    jobs.clear()
+    time = [datetime.datetime(year, 5, 23, 6) for year in (2018, 2019, 2020)]
+    da = ds(time, "t2m")
+    assert [(body["year"], body["month"], body["day"]) for _, body in jobs] == [
+        ([2018, 2019, 2020], [5], [23])
+    ]
+    assert da.shape[0] == 3 and not np.isnan(da.values).any()
 
-    # Months are separate jobs, and large jobs are split by day
+    # Months with different days are separate jobs, large jobs are split by day
     jobs.clear()
     ds.MAX_FIELDS_PER_REQUEST = 2
     time = [datetime.datetime(2022, 5, day) for day in (1, 2, 3)]
     ds(time + [datetime.datetime(2022, 6, 1)], "t2m")
     assert sorted((body["month"], body["day"]) for _, body in jobs) == [
-        (5, [1, 2]),
-        (5, [3]),
-        (6, [1]),
+        ([5], [1, 2]),
+        ([5], [3]),
+        ([6], [1]),
     ]
+    # and by year and month before that
+    jobs.clear()
+    ds([datetime.datetime(year, 7, 1) for year in (2018, 2019, 2020)], "t2m")
+    assert sorted(body["year"] for _, body in jobs) == [[2018], [2019], [2020]]
 
 
 @pytest.mark.timeout(60)
@@ -339,8 +359,9 @@ def test_cds_batched_tp06_fields(monkeypatch, tmp_path, grib_message):
     pathlib.Path(ds.cache).mkdir(parents=True, exist_ok=True)
     time = datetime.datetime(2022, 3, 2, 3)
     ds._prefetch([time], ["tp06"])
-    assert [(body["variable"], body["day"]) for _, body in jobs] == [
-        (["total_precipitation"], [1, 2])
+    assert sorted((body["variable"], body["day"]) for _, body in jobs) == [
+        (["total_precipitation"], [1]),
+        (["total_precipitation"], [2]),
     ]
     for hours in range(6):
         t = time - datetime.timedelta(hours=hours)
