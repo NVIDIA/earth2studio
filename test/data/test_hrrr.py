@@ -451,39 +451,3 @@ def test_hrrr_shared_index_download(monkeypatch, tmp_path):
     assert len(set(paths)) == 1
     assert len(calls) == 1 and calls[0][2] is True
     assert not ds._inflight_downloads
-
-
-@pytest.mark.timeout(30)
-def test_hrrr_batched_requests(fake_grib_store):
-    # Two adjacent records, a large unrequested record, one more
-    index = [
-        "1:0:d=2024010100:TMP:2 m above ground:anl:",
-        "2:100:d=2024010100:UGRD:10 m above ground:anl:",
-        "3:200:d=2024010100:OTHER:surface:anl:",
-        "4:3000000:d=2024010100:VGRD:10 m above ground:anl:",
-        "5:3000100:d=2024010100:HGT:500 mb:anl:",
-        "6:3000200:d=2024010100:END:surface:anl:",
-    ]
-    ds = HRRR(source="aws", cache=True, verbose=False)
-    store = fake_grib_store(ds, index)
-    time = datetime(2024, 1, 1)
-    variable = ["t2m", "u10m", "v10m", "z500"]
-    data = ds(time, variable)
-
-    # One index per product (wrfsfc, wrfprs); wrfsfc needs two merged requests
-    # for three variables, wrfprs one
-    assert len(store.index_gets) == 2
-    sfc = sorted(r[1:] for r in store.ranges if "wrfsfc" in r[0])
-    prs = sorted(r[1:] for r in store.ranges if "wrfprs" in r[0])
-    assert sfc == [(0, 200), (3000000, 3000100)]
-    assert prs == [(3000100, 3000200)]
-    for name, record in zip(
-        variable, [0, 1, 3000000 // 100 % 251, 3000100 // 100 % 251]
-    ):
-        expected = ds.lexicon[name][1](np.array(float(record)))
-        assert np.all(data.sel(variable=name).values == expected)
-
-    # A second call is served from the cache
-    store.ranges.clear()
-    ds(time, variable)
-    assert not store.ranges

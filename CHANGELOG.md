@@ -23,17 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   index of each GRIB file once and fetch the fields of a call with merged byte
   range requests, instead of one sequential retrieve (index plus byte range)
   per variable. Cache files are unchanged.
-- `GFS`, `GFS_FX`, `HRRR`, `HRRR_FX`, `GEFS_FX`, `GEFS_FX_721x1440`, `CFS_FX`
-  and `CFS_FX_Flux` merge the byte ranges of adjacent GRIB messages into one
-  ranged request once a call needs more messages than download workers (on
-  NOMADS always, also across small gaps). Cache files are unchanged.
 - `fetch_data` requests the valid times of all lead times from an analysis
   source in one call when no valid time repeats, so the source can batch its
   downloads across lead times.
-- Added `coalesce_byte_ranges`, `obstore_fetch_ranges_to_cache`,
-  `obstore_prefetch_ranges_to_cache` and `gather_settled` to
-  `earth2studio.data.utils` for fetching many byte ranges of an object with few
-  requests.
+- Added `coalesce_byte_ranges` to `earth2studio.data.utils` for merging byte
+  ranges of an object into fewer requests.
 
 ### Deprecated
 
@@ -41,8 +35,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `CFS_FX` no longer downloads the shared byte range of `UGRD` and `VGRD` twice
-  when both wind components of a level are requested.
 - `CAMulator` converts the CO2 forcing from ppm to mol mol-1 in float64; the
   float32 round trip lost one ulp for some values and broke bitwise agreement
   with the CREDIT toolbox after a few steps.

@@ -483,38 +483,3 @@ def test_cfs_available_offline_checks():
 @pytest.mark.live(timeout=30)
 def test_cfs_available_online():
     assert CFS_FX.available(_TEST_CYCLE)
-
-
-@pytest.mark.timeout(30)
-def test_cfs_batched_requests(fake_grib_store):
-    # A vector record (UGRD and VGRD share one byte range) next to a scalar
-    # record, a large unrequested record, one more
-    index = [
-        "1.1:0:d=2024010100:UGRD:500 mb:anl:",
-        "1.2:0:d=2024010100:VGRD:500 mb:anl:",
-        "2:100:d=2024010100:HGT:500 mb:anl:",
-        "3:200:d=2024010100:OTHER:surface:anl:",
-        "4:3000000:d=2024010100:PRMSL:mean sea level:anl:",
-        "5:3000100:d=2024010100:END:surface:anl:",
-    ]
-    # Two workers: requests are merged down to the worker count
-    ds = CFS_FX(source="aws", cache=True, verbose=False, async_workers=2)
-    store = fake_grib_store(ds, index)
-    time = datetime(2024, 1, 1)
-    lead_time = timedelta(hours=6)
-    variable = ["u500", "v500", "z500", "msl"]
-    data = ds(time, lead_time, variable)
-
-    # One index and two merged requests: the vector record is read once for
-    # both of its components
-    assert len(store.index_gets) == 1
-    assert store.requests() == [(0, 200), (3000000, 3000100)]
-    # v500 is the second message of the record u500 shares with it
-    for name, value in zip(variable, [0, 1000, 1, 3000000 // 100 % 251]):
-        expected = ds.LEXICON[name][1](np.array(float(value)))
-        assert np.all(data.sel(variable=name).values == expected)
-
-    # A second call is served from the cache
-    store.ranges.clear()
-    ds(time, lead_time, variable)
-    assert not store.ranges

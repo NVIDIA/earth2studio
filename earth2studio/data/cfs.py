@@ -14,14 +14,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import asyncio
 import hashlib
 import os
 import pathlib
 import shutil
 import uuid
-from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -39,10 +37,8 @@ from earth2studio.data.utils import (
     cancellable_to_thread,
     datasource_cache_root,
     decode_grib_message,
-    fetch_once,
     gather_with_concurrency,
     obstore_fetch_to_cache,
-    obstore_prefetch_ranges_to_cache,
     obstore_store_from_url,
     prep_forecast_inputs,
     resolve_async_workers,
@@ -191,12 +187,6 @@ class CFS_FX:
         self._async_workers = async_workers
         self._retries = retries
         self._tmp_cache_hash: str | None = None
-        self._inflight_downloads: dict[str, asyncio.Future[str]] = {}
-        # Limits for merging byte ranges into one request, defaults if empty.
-        # NOMADS limits the request rate: prefer few, larger merged requests
-        self._range_merge: dict[str, int] = (
-            {"max_gap": 2**20, "max_span": 16 * 2**20} if source == "nomads" else {}
-        )
         self.async_timeout = async_timeout
 
         if source == "nomads":
@@ -335,9 +325,6 @@ class CFS_FX:
         )
 
         tasks = await self._create_tasks(time, lead_time, variable)
-        # Start downloading the grib messages of all tasks with few merged requests,
-        # the tasks then await the request holding their message
-        self._prefetch(tasks)
         coros = [self.fetch_wrapper(task, xr_array=xr_array) for task in tasks]
         await gather_with_concurrency(
             coros,
@@ -438,47 +425,6 @@ class CFS_FX:
                         )
                     )
         return tasks
-
-    def _prefetch(self, tasks: Sequence[CFSAsyncTask]) -> list[asyncio.Future[str]]:
-        """Start downloading the grib messages of all tasks with few requests.
-
-        Starts reading the byte ranges of each grib file with merged ranged
-        requests into the same per message cache files ``_fetch_remote_file``
-        uses. The downloads are entered as in flight, so fetching a task
-        afterwards awaits the request holding its message instead of sending
-        its own.
-
-        Parameters
-        ----------
-        tasks : Sequence[CFSAsyncTask]
-            Download tasks, each one grib message
-
-        Returns
-        -------
-        list[asyncio.Future[str]]
-            The started downloads, one per grib message
-        """
-        ranges: dict[str, set[tuple[int, int]]] = defaultdict(set)
-        for task in tasks:
-            # The last record of a file has no known length, it is fetched on its own
-            if task.cfs_byte_length is not None and task.cfs_byte_length >= 0:
-                ranges[task.cfs_file_uri].add(
-                    (task.cfs_byte_offset, task.cfs_byte_length)
-                )
-        workers = resolve_async_workers(self._async_workers, len(tasks))
-        semaphore = asyncio.Semaphore(workers)
-        # Object stores download faster with more streams in flight: merge
-        # requests only as far as the worker count stays in use
-        min_requests = (
-            1 if self._range_merge else max(1, -(-workers // max(1, len(ranges))))
-        )
-        return [
-            future
-            for uri, byte_ranges in ranges.items()
-            for future in self._prefetch_remote_ranges(
-                uri, sorted(byte_ranges), semaphore, min_requests
-            )
-        ]
 
     async def fetch_wrapper(
         self,
@@ -703,73 +649,13 @@ class CFS_FX:
         key = path.removeprefix(self.CFS_AWS_BUCKET + "/").removeprefix(
             self.CFS_NOMADS_HOST + "/"
         )
-        # Share one in-flight download per cache file (including the merged
-        # requests started by _prefetch, and the vector siblings UGRD / VGRD
-        # that live in one byte range) and publish it atomically
-        store = self.store
-        return await fetch_once(
-            self._inflight_downloads,
-            filename,
-            lambda: obstore_fetch_to_cache(
-                store,
-                key,
-                self.cache,
-                byte_offset=byte_offset,
-                byte_length=byte_length,
-                cache_key=filename,
-                atomic=True,
-            ),
-        )
-
-    def _prefetch_remote_ranges(
-        self,
-        path: str,
-        ranges: Sequence[tuple[int, int]],
-        semaphore: asyncio.Semaphore | None = None,
-        min_requests: int = 1,
-    ) -> list[asyncio.Future[str]]:
-        """Starts fetching byte ranges of a remote file into cache, merging requests
-
-        Each range ends up in the cache file ``_fetch_remote_file`` uses for it and
-        is in flight for ``_fetch_remote_file`` until then.
-
-        Parameters
-        ----------
-        path : str
-            Path of the remote file, as passed to ``_fetch_remote_file``
-        ranges : Sequence[tuple[int, int]]
-            Byte ranges to fetch as (offset, length) pairs
-        semaphore : asyncio.Semaphore | None, optional
-            Bounds the requests in flight, by default None
-        min_requests : int, optional
-            Number of requests to keep for this file when it has at least as many
-            separate ranges, by default 1
-
-        Returns
-        -------
-        list[asyncio.Future[str]]
-            One future per range, resolving to its cache file
-        """
-        if self.store is None:
-            raise ValueError("Object store is not initialized")
-        return obstore_prefetch_ranges_to_cache(
+        return await obstore_fetch_to_cache(
             self.store,
-            path.removeprefix(self.CFS_AWS_BUCKET + "/").removeprefix(
-                self.CFS_NOMADS_HOST + "/"
-            ),
-            ranges,
+            key,
             self.cache,
-            # Same cache file names as _fetch_remote_file
-            cache_keys=[
-                hashlib.sha256((path + str(offset)).encode()).hexdigest()
-                for offset, _ in ranges
-            ],
-            semaphore=semaphore,
-            min_requests=min_requests,
-            retries=self._retries,
-            task_timeout=120.0,
-            inflight=self._inflight_downloads,
-            **self._range_merge,
+            byte_offset=byte_offset,
+            byte_length=byte_length,
+            cache_key=filename,
         )
 
     def _grib_uri(self, time: datetime, lead_time: timedelta) -> str:

@@ -20,8 +20,7 @@ import os
 import pathlib
 import shutil
 import uuid
-from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -40,16 +39,13 @@ from earth2studio.data.utils import (
     datasource_cache_root,
     decode_grib_message,
     fetch_once,
-    gather_settled,
     map_with_concurrency,
     obstore_fetch_to_cache,
-    obstore_prefetch_ranges_to_cache,
     obstore_store_from_url,
     plan_statistics,
     prep_data_inputs,
     prep_forecast_inputs,
     reduce_statistics,
-    resolve_async_workers,
 )
 from earth2studio.grids import with_grid_metadata
 from earth2studio.lexicon import GFSLexicon
@@ -133,8 +129,6 @@ class GFS:
         self._retries = retries
         self._tmp_cache_hash: str | None = None
         self._inflight_downloads: dict[str, asyncio.Future[str]] = {}
-        # Limits for merging byte ranges into one request, defaults if empty
-        self._range_merge: dict[str, int] = {}
 
         self.store: ObjectStore | None = None
         if source == "aws":
@@ -156,8 +150,6 @@ class GFS:
             # https://nomads.ncep.noaa.gov/pub/data/nccf/com/gfs/prod/
             self.uri_prefix = "pub/data/nccf/com/gfs/prod/"
             self._store_url = "https://nomads.ncep.noaa.gov"
-            # NOMADS limits the request rate: prefer few, larger merged requests
-            self._range_merge = {"max_gap": 2**20, "max_span": 16 * 2**20}
 
             def _range(time: datetime) -> None:
                 if time + timedelta(days=10) < datetime.today():
@@ -276,29 +268,23 @@ class GFS:
             verbose=self._verbose,
         )
 
-        def analysis_sample(t: datetime, v: str) -> tuple[datetime, timedelta, str]:
-            """Forecast sample holding the analysis (lead zero) field valid at ``t``"""
+        async def fetch_analysis(t: datetime, v: str) -> np.ndarray:
+            """Analysis (lead zero) field valid at ``t``"""
             # tp06 at an analysis time is the six hour forecast of the previous cycle
             self._validate_time([t - timedelta(hours=6) if v == "tp06" else t])
             if v == "tp06":
-                return t - timedelta(hours=6), timedelta(hours=6), v
-            return t, timedelta(hours=0), v
-
-        async def fetch_analysis(t: datetime, v: str) -> np.ndarray:
-            """Analysis (lead zero) field valid at ``t``"""
-            return await self._fetch_sample(*analysis_sample(t, v))
+                return await self._fetch_sample(
+                    t - timedelta(hours=6), timedelta(hours=6), v
+                )
+            return await self._fetch_sample(t, timedelta(hours=0), v)
 
         async def fetch_plain(job: tuple[int, int, str]) -> None:
             """Write one plain variable of one time into the output"""
             i, k, v = job
             xr_array[i, 0, k] = await fetch_analysis(time[i], v)
 
-        jobs = [(i, k, v) for k, v in plain for i in range(len(time))]
-        # Start downloading the grib messages of all jobs with few merged requests,
-        # the jobs then await the request holding their message
-        await self._prefetch([analysis_sample(time[i], v) for i, _, v in jobs])
         await map_with_concurrency(
-            jobs,
+            [(i, k, v) for k, v in plain for i in range(len(time))],
             fetch_plain,
             async_workers=self._async_workers,
             task_timeout=120.0,
@@ -323,7 +309,6 @@ class GFS:
         v: str,
         t: datetime,
         lt: timedelta,
-        warn: bool = True,
     ) -> tuple[int, int, Callable] | None:
         """Find the grib byte range and modifier of a variable in an index file
 
@@ -337,8 +322,6 @@ class GFS:
             Forecast initialization time
         lt : timedelta
             Forecast lead time
-        warn : bool, optional
-            Log a warning when the variable or its record is unknown, by default True
 
         Returns
         -------
@@ -349,8 +332,7 @@ class GFS:
         try:
             gfs_name, modifier = GFSLexicon[v]
         except KeyError:
-            if warn:
-                logger.warning(f"variable id {v} not found in GFS lexicon, good luck")
+            logger.warning(f"variable id {v} not found in GFS lexicon, good luck")
             gfs_name = v
 
             def modifier(x: np.array) -> np.array:
@@ -377,10 +359,9 @@ class GFS:
                 break
 
         if byte_length is None or byte_offset is None:
-            if warn:
-                logger.warning(
-                    f"Variable {v} not found in index file for time {t} at {lt}, values will be unset"
-                )
+            logger.warning(
+                f"Variable {v} not found in index file for time {t} at {lt}, values will be unset"
+            )
             return None
         # --8<-- [end:gfs-lexicon-lookup]
         return byte_offset, byte_length, modifier
@@ -406,109 +387,25 @@ class GFS:
             exceptions=(OSError, IOError, TimeoutError, ConnectionError),
         )
 
-    def _sample_fields(
+    async def _fetch_sample(
         self, time: datetime, lead_time: timedelta, v: str
-    ) -> list[tuple[datetime, timedelta, str, int]]:
-        """Grib fields that make up one sample of a forecast initialized at ``time``.
+    ) -> np.ndarray:
+        """Fetch one field of a forecast initialized at ``time``.
 
         ``tp06`` is the trailing six hour total. GFS accumulates in buckets that
         restart every six hours, so at leads that are not a multiple of six it is
         rebuilt from buckets: P(6,7) + P(0,6) - P(0,1) is the total at lead 7.
-
-        Parameters
-        ----------
-        time : datetime
-            Forecast initialization time
-        lead_time : timedelta
-            Forecast lead time
-        v : str
-            Earth2Studio variable name
-
-        Returns
-        -------
-        list[tuple[datetime, timedelta, str, int]]
-            Initialization time, lead time and variable of each field, with the
-            sign (1 or -1) the field enters the sample with
         """
         hours = int(lead_time.total_seconds() // 3600)
         if v == "tp06" and hours < 6:
             raise ValueError("GFS tp06 requires lead times of at least 6 hours")
         if v != "tp06" or hours % 6 == 0:
-            return [(time, lead_time, v, 1)]
+            return await self._fetch_field(time, lead_time, v)
         whole = timedelta(hours=6 * ((hours - 1) // 6))
-        return [
-            (time, lead_time, "tp", 1),
-            (time, whole, "tp", 1),
-            (time, lead_time - timedelta(hours=6), "tp", -1),
-        ]
-
-    async def _fetch_sample(
-        self, time: datetime, lead_time: timedelta, v: str
-    ) -> np.ndarray:
-        """Fetch one field of a forecast initialized at ``time``, see ``_sample_fields``"""
-        out: np.ndarray | None = None
-        for t, lt, name, sign in self._sample_fields(time, lead_time, v):
-            values = await self._fetch_field(t, lt, name)
-            if out is None:
-                out = values
-            elif sign > 0:
-                out += values
-            else:
-                out -= values
-        return out  # type: ignore[return-value]
-
-    async def _prefetch(
-        self, samples: Sequence[tuple[datetime, timedelta, str]]
-    ) -> list[asyncio.Future[str]]:
-        """Start downloading the grib messages of many samples with few requests.
-
-        Resolves every sample to the byte ranges of its grib messages, then starts
-        reading the ranges of each grib file with merged ranged requests into the
-        same per message cache files ``_fetch_remote_file`` uses. The downloads
-        are entered as in flight, so fetching a sample afterwards awaits the
-        request holding its message instead of sending its own.
-
-        Parameters
-        ----------
-        samples : Sequence[tuple[datetime, timedelta, str]]
-            Initialization time, lead time and variable of each sample
-
-        Returns
-        -------
-        list[asyncio.Future[str]]
-            The started downloads, one per grib message
-        """
-        fields = {
-            field[:3] for sample in samples for field in self._sample_fields(*sample)
-        }
-        files = sorted({(t, lt) for t, lt, _ in fields})
-        workers = resolve_async_workers(self._async_workers, len(fields))
-        semaphore = asyncio.Semaphore(workers)
-
-        async def fetch_index(t: datetime, lt: timedelta) -> dict[str, tuple[int, int]]:
-            async with semaphore:
-                return await self._fetch_index(self._grib_index_uri(t, lt))
-
-        indexes = dict(
-            zip(files, await gather_settled(*(fetch_index(*f) for f in files)))
-        )
-        ranges: dict[str, set[tuple[int, int]]] = defaultdict(set)
-        for t, lt, v in fields:
-            found = self._lookup_record(indexes[(t, lt)], v, t, lt, warn=False)
-            if found is not None:
-                ranges[self._grib_uri(t, lt)].add(found[:2])
-        # Object stores download faster with more streams in flight: merge
-        # requests only as far as the worker count stays in use
-        min_requests = (
-            1 if self._range_merge else max(1, -(-workers // max(1, len(ranges))))
-        )
-        return [
-            future
-            for uri, byte_ranges in ranges.items()
-            for future in self._prefetch_remote_ranges(
-                uri, sorted(byte_ranges), semaphore, min_requests
-            )
-        ]
+        out = await self._fetch_field(time, lead_time, "tp")
+        out += await self._fetch_field(time, whole, "tp")
+        out -= await self._fetch_field(time, lead_time - timedelta(hours=6), "tp")
+        return out
 
     async def fetch_array(
         self,
@@ -639,55 +536,6 @@ class GFS:
                 cache_key=filename,
                 atomic=True,
             ),
-        )
-
-    def _prefetch_remote_ranges(
-        self,
-        path: str,
-        ranges: Sequence[tuple[int, int]],
-        semaphore: asyncio.Semaphore | None = None,
-        min_requests: int = 1,
-    ) -> list[asyncio.Future[str]]:
-        """Starts fetching byte ranges of a remote file into cache, merging requests
-
-        Each range ends up in the cache file ``_fetch_remote_file`` uses for it and
-        is in flight for ``_fetch_remote_file`` until then.
-
-        Parameters
-        ----------
-        path : str
-            Path of the remote file, as passed to ``_fetch_remote_file``
-        ranges : Sequence[tuple[int, int]]
-            Byte ranges to fetch as (offset, length) pairs
-        semaphore : asyncio.Semaphore | None, optional
-            Bounds the requests in flight, by default None
-        min_requests : int, optional
-            Number of requests to keep for this file when it has at least as many
-            separate ranges, by default 1
-
-        Returns
-        -------
-        list[asyncio.Future[str]]
-            One future per range, resolving to its cache file
-        """
-        if self.store is None:
-            raise ValueError("Object store is not initialized")
-        return obstore_prefetch_ranges_to_cache(
-            self.store,
-            path.removeprefix(self.GFS_BUCKET_NAME + "/"),
-            ranges,
-            self.cache,
-            # Same cache file names as _fetch_remote_file
-            cache_keys=[
-                hashlib.sha256((path + str(offset)).encode()).hexdigest()
-                for offset, _ in ranges
-            ],
-            semaphore=semaphore,
-            min_requests=min_requests,
-            retries=self._retries,
-            task_timeout=120.0,
-            inflight=self._inflight_downloads,
-            **self._range_merge,
         )
 
     def _grib_uri(self, time: datetime, lead_time: timedelta) -> str:
@@ -917,17 +765,13 @@ class GFS_FX(GFS):
             i, j, k, v = job
             xr_array[i, j, k] = await self._fetch_sample(time[i], lead_time[j], v)
 
-        jobs = [
-            (i, j, k, v)
-            for k, v in plain
-            for i in range(len(time))
-            for j in range(len(lead_time))
-        ]
-        # Start downloading the grib messages of all jobs with few merged requests,
-        # the jobs then await the request holding their message
-        await self._prefetch([(time[i], lead_time[j], v) for i, j, _, v in jobs])
         await map_with_concurrency(
-            jobs,
+            [
+                (i, j, k, v)
+                for k, v in plain
+                for i in range(len(time))
+                for j in range(len(lead_time))
+            ],
             fetch_plain,
             async_workers=self._async_workers,
             task_timeout=120.0,

@@ -20,8 +20,7 @@ import hashlib
 import os
 import pathlib
 import shutil
-from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -40,16 +39,13 @@ from earth2studio.data.utils import (
     datasource_cache_root,
     decode_grib_message,
     fetch_once,
-    gather_settled,
     map_with_concurrency,
     obstore_fetch_to_cache,
-    obstore_prefetch_ranges_to_cache,
     obstore_store_from_url,
     plan_statistics,
     prep_data_inputs,
     prep_forecast_inputs,
     reduce_statistics,
-    resolve_async_workers,
 )
 from earth2studio.grids import with_grid_metadata
 from earth2studio.lexicon import HRRRFXLexicon, HRRRLexicon
@@ -215,11 +211,6 @@ class HRRR:
         # Object store is lazily initialized on first call
         self.store: ObjectStore | None = None
         self._inflight_downloads: dict[str, asyncio.Future[str]] = {}
-        # Limits for merging byte ranges into one request, defaults if empty.
-        # NOMADS limits the request rate: prefer few, larger merged requests
-        self._range_merge: dict[str, int] = (
-            {"max_gap": 2**20, "max_span": 16 * 2**20} if source == "nomads" else {}
-        )
 
     async def _async_init(self) -> None:
         """Async initialization of the object store
@@ -344,12 +335,8 @@ class HRRR:
             i, k, v = job
             xr_array[i, 0, k] = await self._fetch_sample(time[i], timedelta(0), v)
 
-        jobs = [(i, k, v) for k, v in plain for i in range(len(time))]
-        # Start downloading the grib messages of all jobs with few merged requests,
-        # the jobs then await the request holding their message
-        await self._prefetch([(time[i], timedelta(0), v) for i, _, v in jobs])
         await map_with_concurrency(
-            jobs,
+            [(i, k, v) for k, v in plain for i in range(len(time))],
             fetch_plain,
             async_workers=self._async_workers,
             task_timeout=120.0,
@@ -370,11 +357,15 @@ class HRRR:
         del xr_array.coords["lead_time"]
         return xr_array
 
-    def _record_key(self, lead_time: timedelta, v: str) -> tuple[str, str, Callable]:
-        """Grib product, index key and modifier of a variable at a lead time
+    async def _fetch_sample(
+        self, time: datetime, lead_time: timedelta, v: str
+    ) -> np.ndarray:
+        """Fetch one variable of one grib file, NaN if the record is missing
 
         Parameters
         ----------
+        time : datetime
+            Forecast initialization time
         lead_time : timedelta
             Forecast lead time
         v : str
@@ -382,9 +373,8 @@ class HRRR:
 
         Returns
         -------
-        tuple[str, str, Callable]
-            HRRR product holding the variable, key identifying its record in
-            the grib index of that product and the modifier of its values
+        np.ndarray
+            HRRR field on the native grid
         """
         try:
             hrrr_name_str, modifier = self.lexicon[v]  # type: ignore
@@ -414,28 +404,7 @@ class HRRR:
                 else f"{hours - 1:d}-{hours:d} hour acc fcst"
             )
             hrrr_key = f"{variable_name}::{level}::{accumulation}"
-        return product, hrrr_key, modifier
 
-    async def _fetch_sample(
-        self, time: datetime, lead_time: timedelta, v: str
-    ) -> np.ndarray:
-        """Fetch one variable of one grib file, NaN if the record is missing
-
-        Parameters
-        ----------
-        time : datetime
-            Forecast initialization time
-        lead_time : timedelta
-            Forecast lead time
-        v : str
-            Earth2Studio variable name
-
-        Returns
-        -------
-        np.ndarray
-            HRRR field on the native grid
-        """
-        product, hrrr_key, modifier = self._record_key(lead_time, v)
         index = await self._fetch_index(self._grib_index_uri(time, lead_time, product))
         for key, (byte_offset, byte_length) in index.items():
             if hrrr_key in key:
@@ -454,60 +423,6 @@ class HRRR:
             f"Variable {v} not found in index file for time {time} at {lead_time}, values will be unset"
         )
         return np.full((len(self.HRRR_Y), len(self.HRRR_X)), np.nan)
-
-    async def _prefetch(
-        self, samples: Sequence[tuple[datetime, timedelta, str]]
-    ) -> list[asyncio.Future[str]]:
-        """Start downloading the grib messages of many samples with few requests.
-
-        Resolves every sample to the byte range of its grib message, then starts
-        reading the ranges of each grib file with merged ranged requests into the
-        same per message cache files ``_fetch_remote_file`` uses. The downloads
-        are entered as in flight, so fetching a sample afterwards awaits the
-        request holding its message instead of sending its own.
-
-        Parameters
-        ----------
-        samples : Sequence[tuple[datetime, timedelta, str]]
-            Initialization time, lead time and variable of each sample
-
-        Returns
-        -------
-        list[asyncio.Future[str]]
-            The started downloads, one per grib message
-        """
-        records = {(t, lt, *self._record_key(lt, v)[:2]) for t, lt, v in samples}
-        files = sorted({record[:3] for record in records})
-        workers = resolve_async_workers(self._async_workers, len(records))
-        semaphore = asyncio.Semaphore(workers)
-
-        async def fetch_index(
-            t: datetime, lt: timedelta, product: str
-        ) -> dict[str, tuple[int, int]]:
-            async with semaphore:
-                return await self._fetch_index(self._grib_index_uri(t, lt, product))
-
-        indexes = dict(
-            zip(files, await gather_settled(*(fetch_index(*f) for f in files)))
-        )
-        ranges: dict[str, set[tuple[int, int]]] = defaultdict(set)
-        for t, lt, product, hrrr_key in records:
-            for key, byte_range in indexes[(t, lt, product)].items():
-                if hrrr_key in key:
-                    ranges[self._grib_uri(t, lt, product)].add(byte_range)
-                    break
-        # Object stores download faster with more streams in flight: merge
-        # requests only as far as the worker count stays in use
-        min_requests = (
-            1 if self._range_merge else max(1, -(-workers // max(1, len(ranges))))
-        )
-        return [
-            future
-            for uri, byte_ranges in ranges.items()
-            for future in self._prefetch_remote_ranges(
-                uri, sorted(byte_ranges), semaphore, min_requests
-            )
-        ]
 
     async def fetch_array(
         self,
@@ -643,55 +558,6 @@ class HRRR:
         except FileNotFoundError as e:
             logger.error(f"Failed to download file {path}, not found")
             raise e
-
-    def _prefetch_remote_ranges(
-        self,
-        path: str,
-        ranges: Sequence[tuple[int, int]],
-        semaphore: asyncio.Semaphore | None = None,
-        min_requests: int = 1,
-    ) -> list[asyncio.Future[str]]:
-        """Starts fetching byte ranges of a remote file into cache, merging requests
-
-        Each range ends up in the cache file ``_fetch_remote_file`` uses for it and
-        is in flight for ``_fetch_remote_file`` until then.
-
-        Parameters
-        ----------
-        path : str
-            Path of the remote file, as passed to ``_fetch_remote_file``
-        ranges : Sequence[tuple[int, int]]
-            Byte ranges to fetch as (offset, length) pairs
-        semaphore : asyncio.Semaphore | None, optional
-            Bounds the requests in flight, by default None
-        min_requests : int, optional
-            Number of requests to keep for this file when it has at least as many
-            separate ranges, by default 1
-
-        Returns
-        -------
-        list[asyncio.Future[str]]
-            One future per range, resolving to its cache file
-        """
-        if self.store is None:
-            raise ValueError("Object store is not initialized")
-        return obstore_prefetch_ranges_to_cache(
-            self.store,
-            path.removeprefix(self.uri_prefix).lstrip("/"),
-            ranges,
-            self.cache,
-            # Same cache file names as _fetch_remote_file
-            cache_keys=[
-                hashlib.sha256((path + str(offset)).encode()).hexdigest()
-                for offset, _ in ranges
-            ],
-            semaphore=semaphore,
-            min_requests=min_requests,
-            retries=self._retries,
-            task_timeout=120.0,
-            inflight=self._inflight_downloads,
-            **self._range_merge,
-        )
 
     def _grib_uri(
         self, time: datetime, lead_time: timedelta, product: str = "wrfsfc"
@@ -990,17 +856,13 @@ class HRRR_FX(HRRR):
             i, j, k, v = job
             xr_array[i, j, k] = await self._fetch_sample(time[i], lead_time[j], v)
 
-        jobs = [
-            (i, j, k, v)
-            for k, v in plain
-            for i in range(len(time))
-            for j in range(len(lead_time))
-        ]
-        # Start downloading the grib messages of all jobs with few merged requests,
-        # the jobs then await the request holding their message
-        await self._prefetch([(time[i], lead_time[j], v) for i, j, _, v in jobs])
         await map_with_concurrency(
-            jobs,
+            [
+                (i, j, k, v)
+                for k, v in plain
+                for i in range(len(time))
+                for j in range(len(lead_time))
+            ],
             fetch_plain,
             async_workers=self._async_workers,
             task_timeout=120.0,
