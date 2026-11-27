@@ -364,6 +364,18 @@ def test_ifs_batched_request_falls_back(monkeypatch, tmp_path, grib_message, fai
     )
 
 
+@pytest.mark.timeout(60)
+def test_ifs_batched_request_retry_waits(monkeypatch, tmp_path, grib_message):
+    # A throttled request waits 10 s, then twice as long each time up to 120 s
+    ds, client = _batch_source(monkeypatch, tmp_path, grib_message, throttle=6)
+    waits = []
+    monkeypatch.setattr(ecmwf_module, "sleep", waits.append)
+    monkeypatch.setattr(IFS_FX, "MAX_CONCURRENT_REQUESTS", 1)
+    da = ds(datetime(2025, 1, 1), timedelta(hours=6), ["t2m"])
+    assert waits == [10.0, 20.0, 40.0, 80.0, 120.0, 120.0]
+    assert client.retrieves == [] and not np.isnan(da.values).any()
+
+
 def test_opendata_client_file_urls():
     # The merged requests rely on the client to name the GRIB file of a request
     client = ecmwf_module.opendata.Client(source="aws", model="ifs")

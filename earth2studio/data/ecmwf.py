@@ -132,10 +132,13 @@ class _ECMWFOpenDataSource(ABC):
     LON = np.linspace(0, 359.75, 1440)
     LEXICON: type[ECMWFOpenDataLexicon]
     ACCUMULATION_HOURS: dict[str, int] = {}
-    # Requests in flight when fetching fields with merged byte ranges, and the
-    # number of times a throttled request is tried again
+    # Requests in flight when fetching fields with merged byte ranges
     MAX_CONCURRENT_REQUESTS = 8
-    BATCH_RETRIES = 3
+    # A throttled request is tried again after 10 s, then 20 s, 40 s, ... up to
+    # 120 s between tries. Every request starts again at the shortest wait
+    BATCH_RETRIES = 6
+    RETRY_WAIT = 10.0
+    RETRY_WAIT_MAX = 120.0
     # Byte ranges at most this far apart share a request of at most this size.
     # The mirrors throttle by request rate, so few, larger requests are preferred
     RANGE_MERGE_GAP = 2**20
@@ -776,11 +779,11 @@ class _ECMWFOpenDataSource(ABC):
             response = self.client.session.get(
                 url, headers=headers, verify=self.client.verify, timeout=(10, 120)
             )
-            # Throttled or briefly unavailable: wait a little and try again
+            # Throttled or briefly unavailable: wait and try again, longer each time
             if response.status_code in (429, 500, 502, 503, 504) and (
                 attempt < self.BATCH_RETRIES
             ):
-                sleep(2.0 * 2**attempt)
+                sleep(min(self.RETRY_WAIT * 2**attempt, self.RETRY_WAIT_MAX))
                 continue
             response.raise_for_status()
             content = response.content
