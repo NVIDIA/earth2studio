@@ -478,3 +478,85 @@ def test_ncar_read_object_store_dataset_errors():
     # Missing object
     with pytest.raises(FileNotFoundError):
         _read_object_store_dataset(store, "e5.oper.an.sfc/nope.nc", "2T", [0], [0], {})
+
+
+def test_ncar_block_reader_parallel_blocks():
+    import obstore as obs
+    from obstore.store import MemoryStore
+
+    from earth2studio.data.ncar import _ObstoreBlockCachedIO
+
+    data = bytes(np.random.default_rng(0).integers(0, 256, 1000, dtype=np.uint8))
+    store = MemoryStore()
+    obs.put(store, "file.nc", data)
+    reader = _ObstoreBlockCachedIO(
+        store,
+        "file.nc",
+        len(data),
+        block_size=64,
+        max_blocks=4,
+        max_parallel=3,
+        small_block_size=16,
+    )
+    fetched = []
+    fetch = reader._fetch_block
+    reader._fetch_block = lambda index: fetched.append(index) or fetch(index)
+
+    # A read over several blocks fetches each block once
+    reader.seek(100)
+    assert reader.read(200) == data[100:300]
+    assert sorted(fetched) == [1, 2, 3, 4] and reader.tell() == 300
+    # Cached blocks are not fetched again, a single missing block is
+    reader.seek(250)
+    assert reader.read(100) == data[250:350]
+    assert sorted(fetched) == [1, 2, 3, 4, 5]
+    # A read larger than the block cache still returns every byte
+    reader.seek(0)
+    assert reader.read() == data
+    reader.seek(990)
+    assert reader.read(100) == data[990:]
+    # Small reads outside of the cached blocks do not fetch full blocks
+    fetched.clear()
+    reader.seek(500)
+    assert reader.read(10) == data[500:510]
+    reader.seek(505)
+    assert reader.read(16) == data[505:521]
+    assert fetched == [] and sorted(reader._small_blocks) == [31, 32]
+    # Prefetched byte ranges are served without further requests
+    reader.prefetch([(645, 10), (130, 70), (0, 0)])
+    assert sorted(fetched) == [2, 3, 10]
+    reader.seek(130)
+    assert reader.read(70) == data[130:200]
+    reader.seek(645)
+    assert reader.read(10) == data[645:655]
+    assert len(fetched) == 3 and sorted(reader._small_blocks) == [31, 32]
+    reader.close()
+    assert reader._pool is None
+
+
+def test_ncar_prefetch_time_chunks(tmp_path):
+    from earth2studio.data.ncar import _ObstoreBlockCachedIO, _time_chunk_ranges
+
+    values = np.random.default_rng(1).random((4, 8, 16)).astype(np.float32)
+    path = tmp_path / "file.nc"
+    xr.Dataset({"VAR_2T": (("time", "latitude", "longitude"), values)}).to_netcdf(
+        path,
+        engine="h5netcdf",
+        encoding={"VAR_2T": {"chunksizes": (2, 4, 8), "zlib": True}},
+    )
+    data = path.read_bytes()
+    store = MemoryStore()
+    obs.put(store, "file.nc", data)
+    reader = _ObstoreBlockCachedIO(
+        store, "file.nc", len(data), block_size=128, max_blocks=64, small_block_size=32
+    )
+    # The four chunks of the third time step are fetched ahead of the read
+    ranges = _time_chunk_ranges(reader, "2T", [2, 3, 0])
+    assert list(ranges) == [2, 3, 0] and len(ranges[2]) == 4
+    assert ranges[2] == ranges[3] and ranges[2] != ranges[0]
+    reader.prefetch(ranges[2])
+    assert len(reader._blocks) > 0
+    with xr.open_dataset(reader, engine="h5netcdf", cache=False) as ds:
+        assert np.array_equal(ds["VAR_2T"].isel(time=[2]).values, values[[2]])
+    # Unknown variables are skipped, the read itself reports them
+    assert _time_chunk_ranges(reader, "nope", [0]) == {}

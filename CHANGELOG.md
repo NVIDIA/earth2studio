@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fetch_data` requests the valid times of all lead times from an analysis
   source in one call when no valid time repeats, so the source can batch its
   downloads across lead times.
+- `NCAR_ERA5` downloads the chunks of each requested time step in parallel
+  ahead of the read and reads the file metadata in small blocks, instead of
+  one 8 MiB block after the other. Cache files are unchanged.
 - Added `coalesce_byte_ranges` to `earth2studio.data.utils` for merging byte
   ranges of an object into fewer requests.
 
