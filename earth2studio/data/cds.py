@@ -90,12 +90,27 @@ class CDS_ERA5:
 
     - https://cds.climate.copernicus.eu/how-to-api
 
+    Note
+    ----
+    Variables on the 137 model levels (suffix ``k``, e.g. ``t137k``) are retrieved
+    from the ``reanalysis-era5-complete`` dataset, interpolated by CDS to the 0.25
+    degree grid. This dataset is served from the MARS tape archive, requests can
+    queue considerably longer than for the single and pressure level datasets,
+    and the preliminary data of the most recent months is not included. The
+    interpolation of the spectral fields (wind, temperature, vertical velocity)
+    differs from the one behind the 0.25 degree model level store of
+    :py:class:`earth2studio.data.ARCO_ERA5`, the two sources agree closely but not
+    exactly.
+
+    - https://confluence.ecmwf.int/display/CKB/How+to+download+ERA5
+
     Badges
     ------
     region:global dataclass:reanalysis dataset:era5 product:wind product:precip product:temp product:atmos provider:copernicus
     """
 
     MAX_BYTE_SIZE = 20000000
+    MODEL_LEVEL_DATASET = "reanalysis-era5-complete"
 
     CDS_LAT = np.linspace(90, -90, 721)
     CDS_LON = np.linspace(0, 359.75, 1440)
@@ -244,13 +259,20 @@ class CDS_ERA5:
             grib = xr.open_dataarray(
                 return_dict[i], engine="cfgrib", backend_kwargs={"indexpath": ""}
             )
+            level_coord = (
+                "hybrid"
+                if request.dataset == self.MODEL_LEVEL_DATASET
+                else "isobaricInhPa"
+            )
             for level, index, modifier in zip(
                 request.levels, request.indices, request.modifiers
             ):
                 if len(grib.values.shape) == 2:
                     da[0, index] = modifier(grib.values)
                 else:
-                    da[0, index] = modifier(grib.sel(isobaricInhPa=float(level)).values)
+                    da[0, index] = modifier(
+                        grib.sel({level_coord: float(level)}).values
+                    )
 
         return with_grid_metadata(da, "latlon-0.25deg")
 
@@ -348,6 +370,21 @@ class CDS_ERA5:
                 }
                 if dataset_name == "reanalysis-era5-pressure-levels":
                     rbody["pressure_level"] = level
+                elif dataset_name == self.MODEL_LEVEL_DATASET:
+                    # MARS request, the native spectral / reduced Gaussian
+                    # fields are interpolated to the 0.25 degree grid
+                    rbody = {
+                        "class": "ea",
+                        "expver": "1",
+                        "stream": "oper",
+                        "type": "an",
+                        "levtype": "ml",
+                        "param": variable,
+                        "levelist": "/".join(level),
+                        "date": time.strftime("%Y-%m-%d"),
+                        "time": time.strftime("%H:00:00"),
+                        "grid": "0.25/0.25",
+                    }
                 r = self.cds_client.retrieve(dataset_name, rbody)
                 # Queue request
                 while True:

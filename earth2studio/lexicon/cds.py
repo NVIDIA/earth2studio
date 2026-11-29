@@ -21,14 +21,26 @@ import numpy as np
 
 from .base import LexiconType
 
+# Model levels of ERA5 (L137), 1 is the top of the atmosphere, 137 the lowest level
+MDL_LEVELS = np.arange(1, 138)
+
 
 class CDS_ERA5Lexicon(metaclass=LexiconType):
     """Climate Data Store Lexicon
     CDS specified <dataset>::<Variable ID>::<Pressure Level>
 
+    Variables on the 137 model levels carry the suffix ``k`` (e.g. ``t137k`` is the
+    temperature on the lowest model level) and are specified as
+    reanalysis-era5-complete::<Parameter ID>::<Model Level>.
+
     Note
     ----
+    Geopotential and relative humidity are not archived on model levels. The
+    pressure on a model level follows from the surface pressure ``sp`` and the
+    L137 coefficients.
+
     Additional resources:
+    https://confluence.ecmwf.int/display/UDOC/L137+model+level+definitions
     https://cds.climate.copernicus.eu/cdsapp#!/dataset/reanalysis-era5-single-levels?tab=overview
     https://cds.climate.copernicus.eu/cdsapp#!/dataset/reanalysis-era5-pressure-levels?tab=overview
     https://codes.ecmwf.int/grib/param-db/?filter=grib2
@@ -153,6 +165,71 @@ class CDS_ERA5Lexicon(metaclass=LexiconType):
         "q925": "reanalysis-era5-pressure-levels::specific_humidity::925",
         "q1000": "reanalysis-era5-pressure-levels::specific_humidity::1000",
     }
+    # Model levels are served by a separate dataset (MARS archive), fields are
+    # requested by their ECMWF parameter id (https://codes.ecmwf.int/grib/param-db/)
+    # u component of wind
+    VOCAB.update(
+        {
+            f"u{level}k": f"reanalysis-era5-complete::131::{level}"
+            for level in MDL_LEVELS
+        }
+    )
+    # v component of wind
+    VOCAB.update(
+        {
+            f"v{level}k": f"reanalysis-era5-complete::132::{level}"
+            for level in MDL_LEVELS
+        }
+    )
+    # vertical velocity
+    VOCAB.update(
+        {
+            f"w{level}k": f"reanalysis-era5-complete::135::{level}"
+            for level in MDL_LEVELS
+        }
+    )
+    # temperature
+    VOCAB.update(
+        {
+            f"t{level}k": f"reanalysis-era5-complete::130::{level}"
+            for level in MDL_LEVELS
+        }
+    )
+    # specific humidity
+    VOCAB.update(
+        {
+            f"q{level}k": f"reanalysis-era5-complete::133::{level}"
+            for level in MDL_LEVELS
+        }
+    )
+    # specific cloud liquid water content
+    VOCAB.update(
+        {
+            f"clwc{level}k": f"reanalysis-era5-complete::246::{level}"
+            for level in MDL_LEVELS
+        }
+    )
+    # specific cloud ice water content
+    VOCAB.update(
+        {
+            f"ciwc{level}k": f"reanalysis-era5-complete::247::{level}"
+            for level in MDL_LEVELS
+        }
+    )
+    # specific rain water content
+    VOCAB.update(
+        {
+            f"crwc{level}k": f"reanalysis-era5-complete::75::{level}"
+            for level in MDL_LEVELS
+        }
+    )
+    # specific snow water content
+    VOCAB.update(
+        {
+            f"cswc{level}k": f"reanalysis-era5-complete::76::{level}"
+            for level in MDL_LEVELS
+        }
+    )
 
     @classmethod
     def get_item(cls, val: str) -> tuple[str, Callable]:

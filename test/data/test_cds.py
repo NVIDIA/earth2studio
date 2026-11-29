@@ -165,3 +165,90 @@ def test_cds_deprecation_warning():
 
     assert isinstance(data_source, CDS_ERA5)
     assert isinstance(data_source, CDS)
+
+
+class _FakeModelLevelReply:
+    """Completed CDS request that writes a model level GRIB file on download."""
+
+    def __init__(self, body, fields):
+        self.reply = {"request_id": "fake", "state": "completed"}
+        self._body = body
+        self._fields = fields
+
+    def update(self):
+        pass
+
+    def download(self, target):
+        import eccodes
+
+        with open(target, "wb") as file:
+            for level in self._body["levelist"].split("/"):
+                gid = eccodes.codes_grib_new_from_samples("regular_ll_pl_grib2")
+                for key, value in {
+                    "Ni": 1440,
+                    "Nj": 721,
+                    "latitudeOfFirstGridPointInDegrees": 90.0,
+                    "latitudeOfLastGridPointInDegrees": -90.0,
+                    "longitudeOfFirstGridPointInDegrees": 0.0,
+                    "longitudeOfLastGridPointInDegrees": 359.75,
+                    "iDirectionIncrementInDegrees": 0.25,
+                    "jDirectionIncrementInDegrees": 0.25,
+                    "typeOfLevel": "hybrid",
+                    "level": int(level),
+                    "paramId": int(self._body["param"]),
+                    "bitsPerValue": 24,
+                }.items():
+                    eccodes.codes_set(gid, key, value)
+                eccodes.codes_set_values(gid, self._fields[int(level)].ravel())
+                eccodes.codes_write(gid, file)
+                eccodes.codes_release(gid)
+
+
+class _FakeModelLevelClient:
+    def __init__(self, fields):
+        self.requests = []
+        self._fields = fields
+
+    def retrieve(self, dataset, body):
+        self.requests.append((dataset, body))
+        return _FakeModelLevelReply(body, self._fields)
+
+
+@pytest.mark.parametrize("variable", [["t137k"], ["t137k", "u5k", "t100k"]])
+def test_cds_model_levels(variable, tmp_path, monkeypatch):
+    """Model level variables are requested from reanalysis-era5-complete."""
+    monkeypatch.setenv("EARTH2STUDIO_CACHE", str(tmp_path))
+    rng = np.random.default_rng(0)
+    fields = {level: rng.random((721, 1440)) + level for level in (5, 100, 137)}
+    ds = CDS_ERA5(cache=True, verbose=False)
+    ds.cds_client = _FakeModelLevelClient(fields)
+    time = datetime.datetime(year=2021, month=7, day=10, hour=6)
+
+    data = ds(time, variable)
+
+    assert data.shape == (1, len(variable), 721, 1440)
+    assert np.array_equal(data.coords["variable"].values, np.array(variable))
+    for i, name in enumerate(variable):
+        level = int(name[1:-1])
+        assert np.allclose(data.values[0, i], fields[level], atol=1e-3)
+    # One request per parameter with all of its levels
+    requests = ds.cds_client.requests
+    assert [dataset for dataset, _ in requests] == ["reanalysis-era5-complete"] * len(
+        {name[0] for name in variable}
+    )
+    body = requests[0][1]
+    assert body == {
+        "class": "ea",
+        "expver": "1",
+        "stream": "oper",
+        "type": "an",
+        "levtype": "ml",
+        "param": "130",
+        "levelist": "/".join(n[1:-1] for n in variable if n.startswith("t")),
+        "date": "2021-07-10",
+        "time": "06:00:00",
+        "grid": "0.25/0.25",
+    }
+    # Served from the cache on the second call
+    ds(time, variable)
+    assert len(ds.cds_client.requests) == len(requests)
