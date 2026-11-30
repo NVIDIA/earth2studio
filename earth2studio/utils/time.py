@@ -109,6 +109,8 @@ def to_time_array(time: list[str] | list[datetime] | TimeArray) -> TimeArray:
     ------
     TypeError
         If element in iterable is not a value time object
+    ValueError
+        If the timestamps cannot share a datetime64 precision without loss
     """
     output = []
 
@@ -124,7 +126,34 @@ def to_time_array(time: list[str] | list[datetime] | TimeArray) -> TimeArray:
                 f"Invalid time data type provided {ts}, should be datetime, string or np.datetime64"
             )
 
-    return normalize_time_precision(np.array(output))
+    if not output:
+        return np.empty(0, dtype="datetime64[ns]")
+
+    def preserves_values(array: np.ndarray) -> bool:
+        # Compare in each original unit to avoid overflowing during comparison.
+        return all(
+            (
+                np.isnat(value)
+                if np.isnat(original)
+                else value.astype(original.dtype) == original
+            )
+            for original, value in zip(output, array)
+        )
+
+    array = np.array(output)
+    if preserves_values(array):
+        return normalize_time_precision(array)
+
+    # NumPy may have wrapped historical dates while promoting mixed units to
+    # nanoseconds. Find a coarser common precision only if every date survives
+    # the conversion exactly.
+    for unit in ("us", "ms", "s", "m", "h", "D"):
+        array = np.array(output, dtype=f"datetime64[{unit}]")
+        if preserves_values(array):
+            return normalize_time_precision(array)
+    raise ValueError(
+        "Time values cannot share a datetime64 unit without losing precision"
+    )
 
 
 def normalize_time_tolerance(

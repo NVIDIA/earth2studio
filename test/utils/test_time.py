@@ -129,3 +129,34 @@ def test_to_timearray_out_of_ns_range():
     out = to_time_array(time)
     assert out[0] == time[0]
     assert out[0].astype("datetime64[s]").item().year == 311
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_to_timearray_mixed_precision_preserves_climate_dates(reverse):
+    dates = [
+        np.datetime64("0311-01-01T00:00:00", "s"),
+        np.datetime64("2024-01-01T00:00:00.123456000", "ns"),
+        np.datetime64("2300-01-01T00:00:00", "s"),
+        np.datetime64("NaT", "ns"),
+    ]
+    if reverse:
+        dates.reverse()
+    actual = to_time_array(dates)
+    expected = np.array(dates, dtype="datetime64[us]")
+    assert actual.dtype == expected.dtype
+    np.testing.assert_array_equal(actual, expected)
+
+
+def test_to_timearray_rejects_incompatible_date_precisions():
+    dates = [
+        "0311-01-01T00:00:00",
+        "2024-01-01T00:00:00.123456789",
+    ]
+    with pytest.raises(ValueError, match="without losing precision"):
+        to_time_array(dates)
+
+
+def test_to_timearray_empty():
+    actual = to_time_array([])
+    assert actual.dtype == np.dtype("datetime64[ns]")
+    assert actual.size == 0
