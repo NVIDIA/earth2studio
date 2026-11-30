@@ -183,3 +183,47 @@ def test_order_for_groups_rejects_bad_shapes() -> None:
         order_for_groups(items, 3, 2)
     with pytest.raises(ValueError, match="member groups"):
         order_for_groups(items, 4, 4)
+
+
+def test_dlesym_campaign_uses_native_model_with_latlon_verification() -> None:
+    from hydra import compose, initialize_config_dir
+    from hydra.utils import get_class
+    from src.data import resolve_source
+    from src.output import regrid_spec
+    from test.conftest import CFG_DIR
+
+    from earth2studio.data import ARCO_ERA5
+    from earth2studio.grids import NearestRegridder, resolve_grid
+    from earth2studio.models.px import DLESyM
+
+    with initialize_config_dir(config_dir=str(CFG_DIR), version_base=None):
+        cfg = compose(
+            config_name="default", overrides=["campaign=dlesym_2021_seasonal"]
+        )
+
+    assert get_class(cfg.model.architecture) is DLESyM
+    # No raw lat/lon source should override the model's prepared default.
+    assert cfg.ic_source is None
+    assert (
+        resolve_source(cfg, "data", live=cfg.data_source, prefer_predownloaded=False)
+        is None
+    )
+    assert cfg.predownload.verification.enabled
+    assert get_class(cfg.predownload.verification.source._target_) is ARCO_ERA5
+    assert cfg.predownload.verification.source.cache is False
+
+    spec = regrid_spec(cfg)
+    assert spec is not None
+    assert spec.method == "nearest"
+    assert spec.target_grid.dims == ("lat", "lon")
+    assert spec.target_grid.shape == (721, 1440)
+    native = resolve_grid("healpix-l6-xy-north-clockwise-face")
+    assert NearestRegridder.supports(native, spec.target_grid)
+    assert list(cfg.scoring.metrics.rmse.reduction_dimensions) == ["lat", "lon"]
+    assert list(cfg.scoring.variables) == list(cfg.output.variables)
+
+    class _DLESyMStep:
+        step = np.timedelta64(96, "h")
+
+    assert len(initial_times(cfg)) == 3
+    assert final_lead_time(cfg, _DLESyMStep()) == np.timedelta64(768, "h")
