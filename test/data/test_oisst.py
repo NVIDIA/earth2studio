@@ -23,6 +23,7 @@ import netCDF4
 import numpy as np
 import obstore as obs
 import pytest
+import torch
 
 from earth2studio.data import OISST
 from earth2studio.grids import E2S_CRS, E2S_GRID_ID, LatLonGrid, infer_grid
@@ -129,6 +130,59 @@ def test_oisst_call_mock(tmp_path, monkeypatch, capsys, verbose):
     # No product within the lookback window
     with pytest.raises(FileNotFoundError):
         OISST(verbose=False)(datetime(2024, 1, 2), "sst")
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param(
+            "cuda:0",
+            marks=pytest.mark.skipif(
+                not torch.cuda.is_available(), reason="cuda missing"
+            ),
+        ),
+    ],
+)
+def test_oisst_output_backend(tmp_path, monkeypatch, device):
+    if device.startswith("cuda"):
+        cp = pytest.importorskip("cupy")
+
+    monkeypatch.setenv("EARTH2STUDIO_CACHE", str(tmp_path))
+    product = tmp_path / "product.nc"
+    _write_product(product, 0.0)
+
+    async def fetch(store, key, cache, **kwargs):
+        return str(product)
+
+    monkeypatch.setattr("earth2studio.data.oisst.obstore_fetch_to_cache", fetch)
+    requested = datetime(2024, 1, 1, 12)
+    result = OISST(device=device, verbose=False)(requested, "sst")
+
+    if device.startswith("cuda"):
+        assert isinstance(result.data, cp.ndarray)
+        assert result.data.device.id == 0
+        values = cp.asnumpy(result.data)
+    else:
+        assert isinstance(result.data, np.ndarray)
+        values = result.data
+
+    assert result.dims == ("time", "variable", "lat", "lon")
+    assert result.shape == (1, 1, 720, 1440)
+    assert result.attrs[E2S_CRS] == "EPSG:4326"
+    assert E2S_GRID_ID not in result.attrs
+    assert isinstance(infer_grid(result), LatLonGrid)
+    np.testing.assert_array_equal(result.time.values, [np.datetime64(requested)])
+    np.testing.assert_array_equal(result.coords["variable"].values, ["sst"])
+    np.testing.assert_array_equal(result.lat.values, OISST.LAT)
+    np.testing.assert_array_equal(result.lon.values, OISST.LON)
+    np.testing.assert_array_equal(
+        result.sst_date.values, [np.datetime64("2024-01-01", "ns")]
+    )
+    np.testing.assert_array_equal(
+        values[0, 0, :, 0],
+        np.arange(720, dtype=np.float32)[::-1] / 10 + np.float32(273.15),
+    )
 
 
 def test_oisst_overlapping_fetches_share_the_temporary_cache(tmp_path, monkeypatch):

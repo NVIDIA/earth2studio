@@ -79,7 +79,8 @@ class OISST:
     retries : int, optional
         Retries per file for transient failures, by default 3
     device : torch.device | str, optional
-        Device of the returned array, by default "cpu"
+        Device of the returned array, by default "cpu". CPU returns NumPy
+        arrays and CUDA returns CuPy arrays.
 
     Note
     ----
@@ -195,7 +196,8 @@ class OISST:
                 "sst_date": ("time", np.asarray(dates, dtype="datetime64[ns]")),
             },
         )
-        return with_grid_metadata(result).e2s.to_backend("auto", device=self.device)
+        backend = "cupy" if self.device.type == "cuda" else "numpy"
+        return with_grid_metadata(result).e2s.to_backend(backend, device=self.device)
 
     async def _fetch_date(self, requested: datetime) -> tuple[np.ndarray, datetime]:
         for offset in range(self.lag_days, self.lag_days + self.lookback_days):
