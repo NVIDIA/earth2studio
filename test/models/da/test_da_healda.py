@@ -43,6 +43,23 @@ NLAT = 5
 NLON = 10
 
 
+def test_metadata_keeps_signed_scan_angle_separate_from_zenith():
+    metadata = HealDA._compute_unified_metadata(
+        target_time_sec=torch.tensor(0),
+        lon=torch.zeros(4),
+        time=torch.zeros(4, dtype=torch.int64),
+        height=torch.full((4,), torch.nan),
+        pressure=torch.full((4,), torch.nan),
+        scan_angle=torch.tensor([-50.0, 0.0, 50.0, torch.nan]),
+        sat_zenith_angle=torch.full((4,), 60.0),
+        sol_zenith_angle=torch.zeros(4),
+    )
+    torch.testing.assert_close(
+        metadata[:, 22:24], torch.tensor([[-1, 1], [0, 0], [1, 1], [0, 0]]).float()
+    )
+    torch.testing.assert_close(metadata[:, 24:26], torch.tensor([[0.5, 0.25]] * 4))
+
+
 # ---------- Mock neural network ----------
 
 

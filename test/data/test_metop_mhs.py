@@ -279,6 +279,13 @@ def test_parse_native_mhs():
     # Minimal: MPHR + 1 MDR = 90 FOVs × 5 channels = 450 rows
     data = _build_native_file(n_scans=1)
     df = _parse_native_mhs(data)
+    scan = df["scan_angle"].to_numpy().reshape(_NUM_CHANNELS, _NUM_FOVS)
+    np.testing.assert_allclose(
+        scan[:, [0, 44, 45, 89]],
+        np.tile([-445 / 9, -5 / 9, 5 / 9, 445 / 9], (_NUM_CHANNELS, 1)),
+        atol=4e-6,
+    )
+    np.testing.assert_array_equal(df["satellite_za"], 10.0)
     assert len(df) == _NUM_FOVS * n_channels
     assert set(df["satellite"].unique()) == {"metop-b"}
     assert (df["variable"] == "mhs").all()

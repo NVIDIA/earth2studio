@@ -505,6 +505,13 @@ def test_parse_native_iasi():
 
     # sensor_indices are 1-based, sensor_index output matches directly
     assert set(df["sensor_index"].unique()) == {1, 101, 501}
+    scan = df["scan_angle"].to_numpy().reshape(len(ch_idx), 120)
+    np.testing.assert_allclose(
+        scan[:, [0, 1, 2, 3, 116, 118]],
+        np.tile([-47.705, -47.705, -48.955, -48.955, 48.981, 47.731], (len(ch_idx), 1)),
+        atol=4e-6,
+    )
+    np.testing.assert_array_equal(df["satellite_za"], 20.0)
 
 
 def test_parse_native_iasi_multiple_scans():
@@ -514,6 +521,9 @@ def test_parse_native_iasi_multiple_scans():
     expected_rows = 3 * _NUM_EFOVS * _NUM_IFOVS * len(ch_idx)
     assert len(df) == expected_rows
     assert set(df["satellite"].unique()) == {"metop-c"}
+    scan = df["scan_angle"].to_numpy().reshape(len(ch_idx), 3, 120)
+    np.testing.assert_allclose(scan[:, :, 0], -47.705, atol=4e-6)
+    np.testing.assert_allclose(scan[:, :, -1], 47.731, atol=4e-6)
 
 
 def test_parse_native_iasi_empty():

@@ -37,6 +37,7 @@ from earth2studio.data.utils import (
     prep_data_inputs,
     radiance_to_bt,
 )
+from earth2studio.data.utils_scan import nominal_scan_angle
 from earth2studio.lexicon import MetOpAVHRRLexicon
 from earth2studio.lexicon.base import E2STUDIO_SCHEMA
 from earth2studio.utils.imports import (
@@ -463,6 +464,9 @@ def _parse_native_avhrr(
 
     # Pixel indices of the 103 navigation tie points across track
     nav_cols = np.arange(4, 4 + _NAV_NUM_POINTS * 20, 20)[:_NAV_NUM_POINTS]
+    scan_angles = np.tile(nominal_scan_angle("avhrr", nav_cols + 1), n_scans).astype(
+        np.float32
+    )
 
     # Step 6: Read MDR records
     for i, scan_global_idx in enumerate(selected_scans):
@@ -590,7 +594,7 @@ def _parse_native_avhrr(
                 "class": obs_class,
                 "lat": lats,
                 "lon": lons,
-                "scan_angle": satza,
+                "scan_angle": scan_angles,
                 "sensor_index": np.full(n_pixels, ch_num, dtype=np.uint16),
                 "wavenumber": np.full(n_pixels, ch_wn, dtype=np.float64),
                 "solza": solza,

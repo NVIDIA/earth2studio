@@ -35,6 +35,7 @@ from earth2studio.data.utils import (
     prep_data_inputs,
     radiance_to_bt,
 )
+from earth2studio.data.utils_scan import nominal_scan_angle
 from earth2studio.lexicon import MetOpMHSLexicon
 from earth2studio.lexicon.base import E2STUDIO_SCHEMA
 from earth2studio.utils.imports import (
@@ -407,7 +408,10 @@ def _parse_native_mhs(data: bytes) -> pd.DataFrame:
     all_obs = np.empty(total_rows, dtype=np.float32)
     all_sensor_idx = np.empty(total_rows, dtype=np.uint16)
     all_wavenumber = np.empty(total_rows, dtype=np.float64)
-    all_scan_angle = np.tile(sat_za, n_valid_channels)  # scan angle ≈ sat zenith
+    all_scan_angle = np.tile(
+        nominal_scan_angle("mhs", np.arange(1, _NUM_FOVS + 1)),
+        n_scans * n_valid_channels,
+    ).astype(np.float32)
     all_quality = np.tile(quality, n_valid_channels)
 
     for i, ch_idx in enumerate(valid_channels):

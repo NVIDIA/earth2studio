@@ -851,11 +851,11 @@ class NNJAObsSat:
     composite of 30 fields of regard x 4 detectors), and the encoded
     ``FORN`` (1-30) for CrIS, whose ``FOVN``, the 1-9 detector index within
     the 3x3 field of regard, is the ``detector`` column (null for the other
-    sensors). ``scan_angle`` is
-    the signed nominal instrument look angle derived from the FOV for the
-    microwave sensors; it is always null for the IR sounders, whose scan
-    geometry is sensor-specific — use ``satellite_za`` (the unsigned
-    Earth-view zenith magnitude) for view-angle screening.
+    sensors). ``scan_angle`` is the signed nominal instrument look angle in
+    degrees, negative toward scan start. It uses GSI's default geometry for
+    each sensor, including the detector offsets for IASI and CrIS. Missing
+    or invalid geometry (including a missing CrIS detector) gives null.
+    ``satellite_za`` is the separate Earth-view zenith magnitude.
 
     ``elev`` (surface elevation) is populated only for CrIS, whose template
     carries ``HOLS``; the AIRS and IASI templates carry no surface-elevation

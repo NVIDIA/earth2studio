@@ -66,6 +66,7 @@ from earth2studio.data.utils_ir import (
     iasi_radiance_mw,
     wavenumber_cm_inverse,
 )
+from earth2studio.data.utils_scan import nominal_scan_angle
 from earth2studio.lexicon.base import E2STUDIO_SCHEMA, LexiconType
 from earth2studio.lexicon.nnja import NNJAObsSatLexicon
 
@@ -511,17 +512,6 @@ _NCEP_SATELLITE_NAME_BY_SAID: dict[int, str] = {
     784: "aqua",  # Aqua AIRS
 }
 NCEP_MICROWAVE_SATELLITES = frozenset(_NCEP_SATELLITE_NAME_BY_SAID.values())
-
-# Signed nominal cross-track geometry. These are the instrument defaults used
-# by GSI's ``satstep`` routine, not experiment-specific ``scaninfo`` overrides:
-# https://github.com/NOAA-EMC/GSI/blob/860d13740352004fca0136a8c3d0ac9dea30e0da/src/gsi/radinfo.f90#L1523-L1643
-_NCEP_MICROWAVE_SCAN_GEOMETRY: dict[str, tuple[float, float]] = {
-    "atms": (-52.725, 1.11),
-    "amsua": (-48.0 - 1.0 / 3.0, 3.0 + 1.0 / 3.0),
-    "amsub": (-48.95, 1.1),
-    "mhs": (-445.0 / 9.0, 10.0 / 9.0),
-}
-
 
 NCEP_MICROWAVE_OUTPUT_SCHEMA = pa.schema(
     [
@@ -1032,16 +1022,15 @@ def _field_channels(field: pa.Field) -> np.ndarray:
 
 
 # Footprint columns only some sensors' templates fill: surface height (HOLS) for the
-# ATOVS sensors and CrIS, the nominal scan angle for the microwave sensors, the CrIS
-# detector, and each sensor's provider footprint flags
+# ATOVS sensors and CrIS, the CrIS detector, and provider footprint flags.
 _SAT_SENSOR_FOOTPRINT = {
     "atms": ("scan_angle", "scan_quality", "granule_quality"),
     "mhs": ("elev", "scan_angle"),
     "amsua": ("elev", "scan_angle"),
     "amsub": ("elev", "scan_angle"),
-    "airs": (),
-    "iasi": ("footprint_quality",),
-    "cris": ("elev", "detector", "scan_quality"),
+    "airs": ("scan_angle",),
+    "iasi": ("scan_angle", "footprint_quality"),
+    "cris": ("scan_angle", "elev", "detector", "scan_quality"),
 }
 
 
@@ -3176,13 +3165,10 @@ def _sat_batch(
     channels = rows.axis.astype(np.int64)
     slots = len(rows.kept) * len(channels)
 
-    if sensor in _IR_SENSORS:
-        scan_angle: np.ndarray | None = None
-        elev = _column(batch, "HOLS") if is_cris else None
-    else:
-        start, step = _NCEP_MICROWAVE_SCAN_GEOMETRY[sensor]
-        scan_angle = start + (position - 1.0) * step
-        elev = _column(batch, "HOLS")
+    scan_angle = nominal_scan_angle(
+        sensor, position, _column(batch, "FOVN") if is_cris else None
+    )
+    elev = _column(batch, "HOLS") if sensor not in ("airs", "iasi") else None
 
     observations: dict[str, np.ndarray] = {}
     if sensor == "airs":
