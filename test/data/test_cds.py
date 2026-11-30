@@ -26,9 +26,6 @@ from earth2studio.data import CDS, CDS_ERA5
 
 CDS_API_URL = "https://cds.climate.copernicus.eu/api"
 
-# Live-test deadlines total 225 s across all parameterized cases, leaving 75 s
-# of the 300 s file budget for collection, restarts, and the remaining tests.
-
 
 @pytest.fixture(autouse=True)
 def _set_cdsapi_url(monkeypatch):
