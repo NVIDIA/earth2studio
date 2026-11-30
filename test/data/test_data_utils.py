@@ -45,7 +45,6 @@ from earth2studio.data import (
 from earth2studio.data.utils import (
     async_retry,
     cancellable_to_thread,
-    coalesce_byte_ranges,
     datasource_cache_root,
     ensure_utc,
     gather_with_concurrency,
@@ -1467,28 +1466,6 @@ async def test_obstore_read_chunked_not_found():
 
     with pytest.raises(FileNotFoundError):
         await obstore_read_chunked(_MissingStore(), "missing/key.h5")
-
-
-def test_coalesce_byte_ranges():
-    # Touching and overlapping ranges merge without reading unrequested bytes
-    assert coalesce_byte_ranges([(10, 5), (0, 10), (12, 8)], max_gap=0) == [(0, 20)]
-    # Duplicates count once, a gap larger than max_gap starts a new span
-    assert coalesce_byte_ranges([(0, 10), (0, 10), (15, 5)], max_gap=4) == [
-        (0, 10),
-        (15, 20),
-    ]
-    assert coalesce_byte_ranges([(0, 10), (15, 5)], max_gap=5) == [(0, 20)]
-    # A span never grows beyond max_span, but a single large range is kept whole
-    assert coalesce_byte_ranges(
-        [(0, 10), (10, 10), (20, 10), (30, 50)], max_gap=0, max_span=20
-    ) == [(0, 20), (20, 30), (30, 80)]
-    # A range inside the previous span joins it even when the span is full
-    assert coalesce_byte_ranges([(0, 30), (5, 5)], max_gap=0, max_span=10) == [(0, 30)]
-    assert coalesce_byte_ranges([]) == []
-    with pytest.raises(ValueError):
-        coalesce_byte_ranges([(0, 0)])
-    with pytest.raises(ValueError):
-        coalesce_byte_ranges([(-1, 4)])
 
 
 @pytest.fixture

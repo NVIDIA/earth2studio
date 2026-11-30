@@ -19,7 +19,7 @@ import json
 import pathlib
 import shutil
 from datetime import datetime, timedelta
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import numpy as np
 import pytest
@@ -191,19 +191,19 @@ class _FakeOpenDataClient:
     was read from.
     """
 
-    verify = True
     FIELDS = [("2t", None), ("msl", None), ("10u", None)] + [
         (param, level) for param in ("t", "u") for level in (500, 850)
     ]
 
-    def __init__(self, grib_message, serve_ranges=True, missing=(), throttle=0):
+    def __init__(self, grib_message, missing=(), failing_steps=()):
         self.grib_message = grib_message
-        self.serve_ranges = serve_ranges
+        # Parameters left out of the index
         self.missing = missing
-        self.throttle = throttle
-        self.session = self
+        # Steps whose GRIB file refuses multi-range reads
+        self.failing_steps = failing_steps
         self.source = "aws"
-        self.gets = []
+        # Reads of the store: (file name, number of byte ranges or None)
+        self.reads = []
         self.retrieves = []
         self._files = {}
 
@@ -242,26 +242,22 @@ class _FakeOpenDataClient:
         )
         return Mock(urls=[f"https://fake/{name}.grib2"])
 
-    def get(self, url, headers=None, verify=True, timeout=None):
-        byte_range = (headers or {}).get("Range")
-        self.gets.append((url.rsplit("/", 1)[1], byte_range))
-        response = Mock(status_code=200)
-        if url.endswith(".index"):
-            _, entries = self._file(url[: -len(".index")] + ".grib2")
-            # Parameters missing from the index can still be retrieved
-            entries = [e for e in entries if e["param"] not in self.missing]
-            response.content = "\n".join(json.dumps(e) for e in entries).encode()
-        elif self.throttle:
-            self.throttle -= 1
-            response.status_code = 503
-        else:
-            content, _ = self._file(url)
-            response.content = content
-            if self.serve_ranges and byte_range:
-                start, end = (int(x) for x in byte_range[len("bytes=") :].split("-"))
-                response.content = content[start : end + 1]
-                response.status_code = 206
-        return response
+    async def get_async(self, key):
+        """Whole object read of the store, used for the index files"""
+        self.reads.append((key, None))
+        _, entries = self._file(f"https://fake/{key[: -len('.index')]}.grib2")
+        # Parameters missing from the index can still be retrieved
+        entries = [e for e in entries if e["param"] not in self.missing]
+        content = ("\n".join(json.dumps(e) for e in entries) + "\n\n").encode()
+        return Mock(buffer_async=AsyncMock(return_value=content))
+
+    async def get_ranges_async(self, key, *, starts, ends):
+        """Multi-range read of the store"""
+        self.reads.append((key, len(starts)))
+        if any(f"-{step}h-" in key for step in self.failing_steps):
+            raise OSError("Too many requests")
+        content, _ = self._file(f"https://fake/{key}")
+        return [content[start:end] for start, end in zip(starts, ends)]
 
     def retrieve(self, request):
         """Retrieve of a single field, as sent without batching"""
@@ -282,12 +278,13 @@ class _FakeOpenDataClient:
 
 
 def _batch_source(monkeypatch, tmp_path, grib_message, **kwargs):
-    """IFS forecast source on a fake client; only touching byte ranges merge."""
+    """IFS forecast source on a fake client that is also the store of the mirror."""
     monkeypatch.setattr(ecmwf_module, "datasource_cache_root", lambda: str(tmp_path))
     client = _FakeOpenDataClient(grib_message, **kwargs)
     monkeypatch.setattr(ecmwf_module.opendata, "Client", Mock(return_value=client))
-    monkeypatch.setattr(ecmwf_module, "sleep", lambda seconds: None)
-    monkeypatch.setattr(IFS_FX, "RANGE_MERGE_GAP", 0)
+    monkeypatch.setattr(
+        ecmwf_module, "HTTPStore", Mock(from_url=Mock(return_value=client))
+    )
     return IFS_FX(cache=True, verbose=False), client
 
 
@@ -299,13 +296,14 @@ def test_ifs_batched_requests(monkeypatch, tmp_path, grib_message):
     variable = ["t2m", "msl", "t500", "u500"]
     da = ds(time, lead_time, variable)
 
-    # Per lead time (one GRIB file): the index and three byte ranges for four
-    # fields, 2t and msl being neighbours in the file. No retrieve per field.
+    # Per lead time (one GRIB file): the index and one multi-range read for
+    # the four fields. No retrieve per field.
     assert not client.retrieves
-    for step in (0, 6):
-        name = f"2025010100-{step}h-oper-fc"
-        gets = [byte_range for file, byte_range in client.gets if name in file]
-        assert len(gets) == 4 and gets.count(None) == 1
+    assert sorted(client.reads) == [
+        (f"2025010100-{step}h-oper-fc.{kind}", ranges)
+        for step in (0, 6)
+        for kind, ranges in (("grib2", 4), ("index", None))
+    ]
     expected = {"t2m": 100000, "msl": 200000, "t500": 305000, "u500": 405000}
     for name, value in expected.items():
         for j, step in enumerate([0, 6]):
@@ -313,11 +311,15 @@ def test_ifs_batched_requests(monkeypatch, tmp_path, grib_message):
             assert np.all(field == value + step), (name, step)
 
     # Cached fields are not requested again, new ones only as far as missing
-    client.gets.clear()
+    client.reads.clear()
     ds(time, lead_time, variable)
-    assert not client.gets
+    assert not client.reads
     da = ds(time, lead_time[1:], ["t2m", "u850"])
-    assert len(client.gets) == 2 and not client.retrieves
+    assert client.reads == [
+        ("2025010100-6h-oper-fc.index", None),
+        ("2025010100-6h-oper-fc.grib2", 1),
+    ]
+    assert not client.retrieves
     assert np.all(da.sel(variable="u850").values == 408506)
 
 
@@ -329,9 +331,12 @@ def test_ifs_batched_request_of_members(monkeypatch, tmp_path, grib_message):
             datetime(2025, 1, 1), timedelta(hours=6), ["msl", "t2m"], "pf", [3, 1]
         )
     )
-    # One index and one byte range per requested member that is not a neighbour
+    # One index read and one byte range per field and requested member
     assert not client.retrieves
-    assert [file for file, _ in client.gets][0] == "2025010100-6h-oper-pf.index"
+    assert client.reads == [
+        ("2025010100-6h-oper-pf.index", None),
+        ("2025010100-6h-oper-pf.grib2", 4),
+    ]
     np.testing.assert_array_equal(da["ensemble"], [3, 1])
     values = da.isel(time=0, lead_time=0).values[..., 0, 0]
     np.testing.assert_array_equal(
@@ -340,40 +345,39 @@ def test_ifs_batched_request_of_members(monkeypatch, tmp_path, grib_message):
 
 
 @pytest.mark.timeout(60)
-@pytest.mark.parametrize("failure", ["no_ranges", "incomplete", "throttled"])
-def test_ifs_batched_request_falls_back(monkeypatch, tmp_path, grib_message, failure):
-    kwargs = {
-        "no_ranges": {"serve_ranges": False},
-        "incomplete": {"missing": ("msl",)},
-        "throttled": {"throttle": 2},
-    }[failure]
-    ds, client = _batch_source(monkeypatch, tmp_path, grib_message, **kwargs)
-    da = ds(datetime(2025, 1, 1), timedelta(hours=6), ["t2m", "msl"])
+def test_ifs_batched_request_falls_back(monkeypatch, tmp_path, grib_message):
+    # Fields the multi-range reads do not deliver are retrieved one by one: msl
+    # is missing from every index, and the file of step 6 cannot be read
+    ds, client = _batch_source(
+        monkeypatch, tmp_path, grib_message, missing=("msl",), failing_steps=(6,)
+    )
+    lead_time = [timedelta(hours=0), timedelta(hours=6)]
+    da = ds(datetime(2025, 1, 1), lead_time, ["t2m", "msl"])
     np.testing.assert_array_equal(
-        da.isel(time=0, lead_time=0).values[:, 0, 0], [100006, 200006]
+        da.isel(time=0).values[:, :, 0, 0], [[100000, 200000], [100006, 200006]]
     )
-    # Fields the merged requests do not deliver are retrieved one by one; a
-    # throttled request is tried again instead
-    assert (
-        sorted(client.retrieves)
-        == {
-            "no_ranges": ["2t", "msl"],
-            "incomplete": ["msl"],
-            "throttled": [],
-        }[failure]
-    )
+    # One file failing does not stop the other: t2m of step 0 came batched
+    assert sorted(client.retrieves) == ["2t", "msl", "msl"]
 
 
 @pytest.mark.timeout(60)
-def test_ifs_batched_request_retry_waits(monkeypatch, tmp_path, grib_message):
-    # A throttled request waits 10 s, then twice as long each time up to 120 s
-    ds, client = _batch_source(monkeypatch, tmp_path, grib_message, throttle=6)
-    waits = []
-    monkeypatch.setattr(ecmwf_module, "sleep", waits.append)
-    monkeypatch.setattr(IFS_FX, "MAX_CONCURRENT_REQUESTS", 1)
-    da = ds(datetime(2025, 1, 1), timedelta(hours=6), ["t2m"])
-    assert waits == [10.0, 20.0, 40.0, 80.0, 120.0, 120.0]
-    assert client.retrieves == [] and not np.isnan(da.values).any()
+def test_ifs_batched_request_of_wave_stream(monkeypatch, tmp_path, grib_message):
+    # Wave variables are read from the GRIB file of the wave stream
+    ds, client = _batch_source(monkeypatch, tmp_path, grib_message)
+    target = tmp_path / "field.grib2"
+    grib_file = ecmwf_module._GribFile(datetime(2025, 1, 1), 6, True)
+    error = asyncio.run(
+        ds._fetch_fields(grib_file, {("2t", ""): str(target)}, "fc", [0])
+    )
+    assert error is None and target.read_bytes()[:4] == b"GRIB"
+    assert client.reads == [
+        ("2025010100-6h-wave-fc.index", None),
+        ("2025010100-6h-wave-fc.grib2", 1),
+    ]
+    # Nothing is read from the file when the index holds none of the fields
+    client.reads.clear()
+    asyncio.run(ds._fetch_fields(grib_file, {("nope", ""): str(target)}, "fc", [0]))
+    assert client.reads == [("2025010100-6h-wave-fc.index", None)]
 
 
 def test_opendata_client_file_urls():
@@ -386,7 +390,16 @@ def test_opendata_client_file_urls():
         dict(request, stream="wave"), target=None, use_index=False
     ).urls
     assert url.endswith("/20250101/00z/ifs/0p25/wave/20250101000000-6h-wave-fc.grib2")
-    assert client.session.get and client.verify is True
+
+
+def test_opendata_store_of_mirror(monkeypatch):
+    # One object store per mirror host, the rest of the URL is the key
+    monkeypatch.setattr(ecmwf_module.opendata, "Client", Mock())
+    ds = IFS_FX(cache=False, verbose=False)
+    store, key = ds._store("https://data.ecmwf.int/forecasts/20250101/file.grib2")
+    assert key == "forecasts/20250101/file.grib2"
+    assert ds._store("https://data.ecmwf.int/other.index") == (store, "other.index")
+    assert ds._store("https://storage.googleapis.com/a/b")[0] is not store
 
 
 def now6h():

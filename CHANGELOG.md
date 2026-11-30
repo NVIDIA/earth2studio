@@ -12,8 +12,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `Pipeline` lead-time reductions per stream, such as weekly means with `LeadWindow`.
-- `coalesce_byte_ranges` in `earth2studio.data.utils` for merging byte ranges
-  of an object into fewer requests.
 
 ### Changed
 
@@ -22,9 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   queues the requests together. Times are grouped so that no request asks for
   fields that are not needed. Cache files are unchanged.
 - `IFS`, `IFS_FX`, `IFS_ENS`, `IFS_ENS_FX`, `AIFS_FX` and `AIFS_ENS_FX` read the
-  index of each GRIB file once and fetch the fields of a call with merged byte
-  range requests, instead of one sequential retrieve (index plus byte range)
-  per variable. Cache files are unchanged.
+  index of each GRIB file once and fetch the fields of a call with one
+  multi-range read per file, instead of one sequential retrieve (index plus
+  byte range) per variable. Cache files are unchanged.
 - `fetch_data` requests the valid times of all lead times from an analysis
   source in one call when no valid time repeats, so the source can batch its
   downloads across lead times.

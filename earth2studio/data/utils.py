@@ -25,14 +25,7 @@ import threading
 import uuid
 import weakref
 from collections import OrderedDict
-from collections.abc import (
-    Awaitable,
-    Callable,
-    Collection,
-    Iterable,
-    Mapping,
-    Sequence,
-)
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -1594,7 +1587,7 @@ async def obstore_read_range(
     return bytes(data)
 
 
-def atomic_write_bytes(path: str | os.PathLike, data: bytes | memoryview) -> None:
+def atomic_write_bytes(path: str | os.PathLike, data: bytes) -> None:
     """Writes bytes to a file atomically via a same-directory temp file.
 
     Readers never observe a partially written file: content is written to a
@@ -1607,7 +1600,7 @@ def atomic_write_bytes(path: str | os.PathLike, data: bytes | memoryview) -> Non
     ----------
     path : str | os.PathLike
         Destination file path
-    data : bytes | memoryview
+    data : bytes
         Content to write
     """
     path = os.fspath(path)
@@ -1835,66 +1828,6 @@ async def obstore_fetch_to_cache(
     else:
         await asyncio.to_thread(Path(cache_path).write_bytes, data)
     return cache_path
-
-
-# Defaults for merging byte ranges of one object into fewer ranged requests:
-# only adjacent ranges are merged, so no unrequested bytes are downloaded, and a
-# merged request stays small. Hosts that limit the request rate are better
-# served with a gap and a larger span.
-_RANGE_MERGE_GAP_BYTES: int = 0
-_RANGE_MERGE_SPAN_BYTES: int = 2 * 1024 * 1024
-
-
-def coalesce_byte_ranges(
-    ranges: Iterable[tuple[int, int]],
-    max_gap: int = _RANGE_MERGE_GAP_BYTES,
-    max_span: int = _RANGE_MERGE_SPAN_BYTES,
-) -> list[tuple[int, int]]:
-    """Merges byte ranges of one object into fewer, larger spans.
-
-    Ranges that overlap, touch or lie at most ``max_gap`` bytes apart are
-    merged into one span, as long as the span stays within ``max_span`` bytes.
-    Every input range lies inside exactly one returned span. A single range
-    larger than ``max_span`` is returned as its own span.
-
-    Parameters
-    ----------
-    ranges : Iterable[tuple[int, int]]
-        Byte ranges as (offset, length) pairs, in any order
-    max_gap : int, optional
-        Largest number of unrequested bytes read between two ranges to merge
-        them, by default 0, which merges only overlapping or touching
-        ranges
-    max_span : int, optional
-        Largest size in bytes of a merged span, by default 2 MiB
-
-    Returns
-    -------
-    list[tuple[int, int]]
-        Merged spans as (start, end) byte positions, end exclusive, sorted by
-        start
-
-    Raises
-    ------
-    ValueError
-        If a range has a negative offset or a length below one
-    """
-    spans: list[tuple[int, int]] = []
-    for offset, length in sorted(set(ranges)):
-        if offset < 0 or length < 1:
-            raise ValueError(f"Invalid byte range (offset={offset}, length={length})")
-        end = offset + length
-        if spans:
-            start, last_end = spans[-1]
-            # A range inside the current span always joins it, so that every
-            # range stays within a single span
-            if end <= last_end or (
-                offset - last_end <= max_gap and end - start <= max_span
-            ):
-                spans[-1] = (start, max(end, last_end))
-                continue
-        spans.append((offset, end))
-    return spans
 
 
 async def fetch_once(
