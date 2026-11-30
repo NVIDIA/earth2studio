@@ -136,7 +136,7 @@ def normalize_time_tolerance(
     ----------
     tolerance : TimeTolerance
         Time tolerance value. Can be:
-        - A single timedelta or np.timedelta64 (interpreted as symmetric +/- bounds)
+        - A nonnegative timedelta or np.timedelta64 (symmetric +/- bounds)
         - A tuple of (timedelta, timedelta) or (np.timedelta64, np.timedelta64)
           (interpreted as (lower_bound, upper_bound))
 
@@ -158,6 +158,9 @@ def normalize_time_tolerance(
     # Handle single value (symmetric tolerance)
     if isinstance(tolerance, (timedelta, np.timedelta64)):
         tol = np.timedelta64(tolerance)
+        # Check the sign in the original unit (including unitless zero).
+        if np.isnat(tol) or tol.astype(np.int64) < 0:
+            raise ValueError("Symmetric time tolerance must be nonnegative and not NaT")
         return (-tol, tol)
 
     # Handle tuple
@@ -172,6 +175,9 @@ def normalize_time_tolerance(
         # Convert both to np.timedelta64
         lower_td = np.timedelta64(lower)
         upper_td = np.timedelta64(upper)
+
+        if np.isnat(lower_td) or np.isnat(upper_td):
+            raise ValueError("TimeTolerance bounds must not be NaT")
 
         # Ensure lower <= upper
         if lower_td > upper_td:
