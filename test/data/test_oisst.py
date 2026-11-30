@@ -23,9 +23,11 @@ import netCDF4
 import numpy as np
 import obstore as obs
 import pytest
+import torch
 
 from earth2studio.data import OISST
 from earth2studio.grids import E2S_CRS, E2S_GRID_ID, LatLonGrid, infer_grid
+from earth2studio.utils.cupy import Earth2StudioAccessor
 
 
 def _write_product(path: Path, offset: float) -> None:
@@ -129,6 +131,30 @@ def test_oisst_call_mock(tmp_path, monkeypatch, capsys, verbose):
     # No product within the lookback window
     with pytest.raises(FileNotFoundError):
         OISST(verbose=False)(datetime(2024, 1, 2), "sst")
+
+
+@pytest.mark.parametrize(
+    "device,backend", [("cpu", "numpy"), ("cuda:0", "cupy"), ("cuda", "cupy")]
+)
+def test_oisst_requests_backend_matching_device(tmp_path, monkeypatch, device, backend):
+    monkeypatch.setenv("EARTH2STUDIO_CACHE", str(tmp_path))
+    product = tmp_path / "product.nc"
+    _write_product(product, 0.0)
+    requests = []
+
+    async def fetch(store, key, cache, **kwargs):
+        return str(product)
+
+    def to_backend(self, backend, *, device=None):
+        # The NumPy input is on the CPU, so "auto" would resolve to NumPy
+        # whatever the destination is
+        requests.append((backend, device))
+        return self._array
+
+    monkeypatch.setattr("earth2studio.data.oisst.obstore_fetch_to_cache", fetch)
+    monkeypatch.setattr(Earth2StudioAccessor, "to_backend", to_backend)
+    OISST(cache=False, verbose=False, device=device)(datetime(2024, 1, 1), "sst")
+    assert requests == [(backend, torch.device(device))]
 
 
 def test_oisst_overlapping_fetches_share_the_temporary_cache(tmp_path, monkeypatch):
