@@ -29,6 +29,7 @@ from earth2studio.run.work import (
     MANIFEST_NAME,
     ProgressStore,
     WorkItem,
+    _validate_items,
     barrier,
     distribute_work,
     member_seed,
@@ -100,6 +101,34 @@ def test_work_items_invalid_member_batch():
 def test_work_items_negative_final_lead_time():
     with pytest.raises(ValueError, match="non-negative"):
         work_items([T0], np.timedelta64(-1, "h"))
+
+
+@pytest.mark.parametrize("members", [None, 2])
+def test_work_items_rejects_nat_reference_time(members):
+    with pytest.raises(ValueError, match="time must not be NaT"):
+        work_items(
+            [T0, np.datetime64("NaT", "s")],
+            np.timedelta64(6, "h"),
+            members=members,
+        )
+
+
+@pytest.mark.parametrize("times", [[T0], []])
+def test_work_items_rejects_nat_final_lead_time(times):
+    with pytest.raises(ValueError, match="final_lead_time must not be NaT"):
+        work_items(times, np.timedelta64("NaT", "s"))
+
+
+@pytest.mark.parametrize(
+    "time, lead, message",
+    [
+        (np.datetime64("NaT", "s"), np.timedelta64(6, "h"), "time"),
+        (T0, np.timedelta64("NaT", "s"), "final_lead_time"),
+    ],
+)
+def test_validate_items_rejects_nat_in_explicit_work_items(time, lead, message):
+    with pytest.raises(ValueError, match=f"{message} must not be NaT"):
+        _validate_items([WorkItem(time=time, final_lead_time=lead)])
 
 
 def test_work_items_empty_members_rejected():

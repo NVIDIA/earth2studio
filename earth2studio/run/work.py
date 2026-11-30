@@ -102,12 +102,15 @@ def work_items(
     ValueError
         If ``member_batch`` is below 1, ``final_lead_time`` is negative, ``members``
         is empty, negative, or repeats a member ID, ``times`` repeats a
-        time, or the resulting items mix deterministic and ensemble members.
+        time, a timestamp or lead time is NaT, or the resulting items mix
+        deterministic and ensemble members.
     """
     if member_batch < 1:
         raise ValueError(f"member_batch must be >= 1, got {member_batch}")
 
     final_lead = np.timedelta64(final_lead_time, "s")
+    if np.isnat(final_lead):
+        raise ValueError("final_lead_time must not be NaT")
     if final_lead < np.timedelta64(0, "s"):
         raise ValueError(f"final_lead_time must be non-negative, got {final_lead_time}")
 
@@ -175,6 +178,10 @@ def _validate_items(items: Sequence[WorkItem]) -> None:
         )
     seen: set[tuple[int, int | None]] = set()
     for item in items:
+        if np.isnat(item.time):
+            raise ValueError("time must not be NaT")
+        if np.isnat(item.final_lead_time):
+            raise ValueError("final_lead_time must not be NaT")
         for time, _, member in _unit_keys(item):
             if (time, member) in seen:
                 label = np.datetime64(time, "s")
