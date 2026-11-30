@@ -45,6 +45,7 @@ from earth2studio.data.utils import (
     prep_data_inputs,
     radiance_to_bt,
 )
+from earth2studio.data.utils_scan import _nominal_cris_scan_angle
 from earth2studio.lexicon.base import E2STUDIO_SCHEMA
 from earth2studio.lexicon.jpss import JPSSCrISLexicon
 from earth2studio.utils.time import TimeTolerance, normalize_time_tolerance
@@ -86,55 +87,6 @@ _CRIS_NUM_CHANNELS: int = (
 
 _CRIS_NUM_FOR: int = 30  # Fields of Regard per scan line
 _CRIS_NUM_FOV: int = 9  # Fields of View per FOR (3x3 detector array)
-
-# Nominal CrIS look-angle geometry. The FOR center advances across the scan,
-# while each detector FOV is offset by the rotating 3x3 focal-plane geometry.
-# NOAA CrIS SDR ATBD (successor to JPSS document 474-00032):
-# https://www.star.nesdis.noaa.gov/jpss/documents/ATBD/D0001-M01-S01-002_JPSS_ATBD_CRIS-SDR_fsr_20180614.pdf
-# NCEP GSI implementation and geometry constants:
-# https://github.com/NOAA-EMC/GSI/blob/3c1f5fe2fbafd201d5125cfac38056bd7fbc4333/src/gsi/read_cris.f90#L208-L223
-_CRIS_SCAN_START_DEG: float = -48.330
-_CRIS_SCAN_STEP_DEG: float = 3.3331
-_CRIS_FOV_DISTANCE_RAD: np.ndarray = np.asarray(
-    [
-        2.71510e-2,
-        1.91986e-2,
-        2.71510e-2,
-        1.91986e-2,
-        0.0,
-        1.91986e-2,
-        2.71510e-2,
-        1.91986e-2,
-        2.71510e-2,
-    ],
-    dtype=np.float64,
-)
-_CRIS_FOV_DIRECTION_RAD: np.ndarray = np.asarray(
-    [4.77057, 3.98517, 3.19977, 5.55597, 0.0, 2.41437, 0.05818, 0.84358, 1.62897],
-    dtype=np.float64,
-)
-
-
-def _nominal_cris_scan_angle(
-    field_of_regard: np.ndarray, field_of_view: np.ndarray
-) -> np.ndarray:
-    """Return the nominal CrIS look angle in degrees for each footprint."""
-    field_of_regard = np.asarray(field_of_regard, dtype=np.int64)
-    field_of_view = np.asarray(field_of_view, dtype=np.int64)
-    if np.any((field_of_regard < 1) | (field_of_regard > _CRIS_NUM_FOR)):
-        raise ValueError("CrIS field_of_regard must be in the range 1--30")
-    if np.any((field_of_view < 1) | (field_of_view > _CRIS_NUM_FOV)):
-        raise ValueError("CrIS field_of_view must be in the range 1--9")
-
-    for_offset: np.ndarray = field_of_regard - 1
-    fov_offset: np.ndarray = field_of_view - 1
-    for_rotation = np.deg2rad(for_offset * _CRIS_SCAN_STEP_DEG)
-    angle = np.deg2rad(_CRIS_SCAN_START_DEG) + for_rotation
-    angle += _CRIS_FOV_DISTANCE_RAD[fov_offset] * np.sin(
-        _CRIS_FOV_DIRECTION_RAD[fov_offset] - for_rotation
-    )
-    return np.rad2deg(angle).astype(np.float32)
-
 
 # GSI / CRTM sensor_chan numbering for CrIS FSR.
 # https://www.star.nesdis.noaa.gov/jpss/documents/UserGuides/CrIS_SDR_Users_Guide1p1_20180405.pdf

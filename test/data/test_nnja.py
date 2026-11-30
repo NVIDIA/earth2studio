@@ -1647,6 +1647,54 @@ def test_microwave_wide_is_fixed_size_and_long_matches(fake_bufr):
     )
 
 
+@pytest.mark.parametrize(
+    "sensor,fields,expected",
+    [
+        ("airs", {"FOVN": [1.0, 90.0, 91.0, 1.5]}, [-48.9, 49.0, np.nan, np.nan]),
+        (
+            "iasi",
+            {"FOVN": [1.0, 3.0, 117.0, 119.0]},
+            [-47.705, -48.955, 48.981, 47.731],
+        ),
+        (
+            "cris",
+            {"FORN": [1.0, 30.0, 15.0, 15.0], "FOVN": [5.0, 5.0, None, 10.0]},
+            [-48.33, 48.3299, np.nan, np.nan],
+        ),
+    ],
+)
+def test_ir_scan_angles_survive_wide_to_long(fake_bufr, sensor, fields, expected):
+    channels = [16, 38]
+    mnemonic, entries = {
+        "airs": ("TMBR", lambda c: (0.0, 0.0, 250.0)),
+        "iasi": ("SCRA", lambda c: (1000.0,)),
+        "cris": ("SRAD", lambda c: (1e-4,)),
+    }[sensor]
+    if sensor == "cris":
+        fields = {
+            **fields,
+            **{
+                f"{name}{slot}": [0.0] * 4
+                for name in ("NFQF", "NCQF")
+                for slot in ("", "#2", "#3")
+            },
+        }
+    batch = _sat_batch(sensor, [T0] * 4, channels, entries, fields)
+    fake_bufr[sensor] = _FakeBufr([batch])
+    wide = decode_satellite(
+        sensor, sensor, {sensor: mnemonic}, T0, T0, channels=channels, decode_workers=1
+    )
+    np.testing.assert_allclose(wide["scan_angle"].to_numpy(), expected, atol=1e-5)
+    assert wide["scan_angle"].null_count == np.isnan(expected).sum()
+    long = _to_long(wide, [sensor], NCEP_MICROWAVE_OUTPUT_SCHEMA)
+    np.testing.assert_allclose(
+        long["scan_angle"].to_numpy(), np.repeat(expected, 2), atol=1e-5
+    )
+    np.testing.assert_allclose(long["satellite_za"].to_numpy(), 20.0)
+    assert long["sensor_index"].to_pylist() == channels * 4
+    assert long["observation"].null_count == 0
+
+
 def test_satellite_wide_is_one_matrix_over_the_channel_axis(fake_bufr):
     def entries(c):
         return (0.0, 200.0 + c)
@@ -1707,7 +1755,8 @@ def test_nnja_obs_sat_wide_frame_carries_channel_axis(fake_bufr, monkeypatch, tm
     assert frame["quality"].dtype == pd.ArrowDtype(pa.list_(pa.uint32(), 2))
     # Only IASI's own footprint columns
     assert "footprint_quality" in frame.columns
-    assert not {"detector", "granule_quality", "scan_angle"} & set(frame.columns)
+    assert "scan_angle" in frame.columns
+    assert not {"detector", "granule_quality"} & set(frame.columns)
 
 
 def test_nnja_obs_sat_wide_takes_one_sensor_per_call():

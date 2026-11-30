@@ -515,7 +515,9 @@ E2STUDIO_SCHEMA = pa.schema(
             "scan_angle",
             pa.float32(),
             nullable=True,
-            metadata={"description": "Satellite scan angle (degrees)"},
+            metadata={
+                "description": "Signed instrument look angle off nadir (degrees); negative toward scan start"
+            },
         ),
         pa.field(
             "sensor_index",

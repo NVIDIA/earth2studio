@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed MetOp AMSU-A, MHS, IASI, and AVHRR `scan_angle` to report signed nominal
+  instrument look angles instead of satellite zenith angles. NNJA AIRS, IASI,
+  and CrIS now also provide nominal scan angles when footprint geometry is known.
 - Fixed noisy StormScope Flash GOES forecasts when a missing input band masked
   every history patch; fill raw NaNs before normalization and patch masking.
 - `CAMulator` converts the CO2 forcing from ppm to mol mol-1 in float64; the

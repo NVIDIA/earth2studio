@@ -269,12 +269,23 @@ def test_parse_native_amsua():
     assert (df["class"] == "rad").all()
     assert "quality" in df.columns
     assert (df["quality"] == 0).all()  # default quality_val=0
+    scan = df["scan_angle"].to_numpy().reshape(n_channels, _NUM_FOVS)
+    np.testing.assert_allclose(
+        scan[:, [0, 14, 15, 29]],
+        np.tile([-145 / 3, -5 / 3, 5 / 3, 145 / 3], (n_channels, 1)),
+        atol=4e-6,
+    )
+    np.testing.assert_array_equal(df["satellite_za"], 10.0)
 
     # Multiple scans
     data = _build_native_file(spacecraft_id="M03", n_scans=3)
     df = _parse_native_amsua(data)
     assert len(df) == 3 * _NUM_FOVS * n_channels
     assert set(df["satellite"].unique()) == {"metop-c"}
+    np.testing.assert_array_equal(
+        df["scan_angle"].to_numpy().reshape(n_channels, 3, _NUM_FOVS),
+        np.repeat(scan[:, None, :], 3, axis=1),
+    )
 
     # Empty / malformed
     assert _parse_native_amsua(b"").empty

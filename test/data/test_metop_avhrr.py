@@ -350,6 +350,15 @@ def test_parse_native_avhrr_minimal():
     assert set(df["class"].unique()).issubset({"rad", "refl"})
     # Should have 2 scans * 103 tie points * n_channels rows (minus any NaN drops)
     assert len(df) > 0
+    for _, channel in df.groupby("sensor_index"):
+        scan = channel["scan_angle"].to_numpy().reshape(2, 103)
+        # These are native columns 4, 1024, 2044, not tie-point numbers 0, 51, 102.
+        np.testing.assert_allclose(
+            scan[:, [0, 51, 102]],
+            [[-55.15495, 0.02705, 55.20905]] * 2,
+            atol=4e-6,
+        )
+    np.testing.assert_array_equal(df["satellite_za"], 20.0)
     # Lat: 45.0 and -30.0 (in degrees)
     assert df["lat"].between(-90, 90).all()
 

@@ -35,6 +35,7 @@ from earth2studio.data.utils import (
     prep_data_inputs,
     radiance_to_bt,
 )
+from earth2studio.data.utils_scan import nominal_scan_angle
 from earth2studio.lexicon import MetOpIASILexicon
 from earth2studio.lexicon.base import E2STUDIO_SCHEMA
 from earth2studio.utils.imports import (
@@ -707,7 +708,11 @@ def _parse_native_iasi(
     all_satza = np.tile(sat_za, n_ch_total)
     all_sataza = np.tile(sat_azi, n_ch_total)
     all_quality = np.tile(quality, n_ch_total)
-    all_scan_angle = np.tile(sat_za, n_ch_total)  # scan angle ≈ sat zenith
+    # Native [EFOV, IFOV] order maps to BUFR's composite FOV numbers 1--120.
+    all_scan_angle = np.tile(
+        nominal_scan_angle("iasi", np.arange(1, n_obs_per_scan + 1)),
+        n_scans * n_ch_total,
+    ).astype(np.float32)
 
     all_obs = np.empty(total_rows, dtype=np.float32)
     all_sensor_idx = np.empty(total_rows, dtype=np.uint16)

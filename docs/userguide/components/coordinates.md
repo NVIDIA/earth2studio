@@ -125,13 +125,18 @@ The units of `observation` depend on `variable`.
 | `station_elev` | `float32` | Station elevation, metres. |
 | `quality` | `uint16` | Quality-control marker; 0 is best, 15 is missing. |
 | `satellite` | `string` | Satellite platform identifier. |
-| `scan_angle` | `float32` | Satellite scan angle, degrees. |
+| `scan_angle` | `float32` | Signed instrument look angle off nadir, degrees. |
 | `sensor_index` | `uint16` | Sensor channel index. |
 | `solza`, `solaza` | `float32` | Solar zenith and azimuth angles, degrees. |
 | `satellite_za`, `satellite_aza` | `float32` | Satellite zenith and azimuth angles, degrees. |
 | `wavenumber` | `float64` | Channel wavenumber, cm^-1. |
 | `track_id`, `storm_name`, `basin` | `string` | Track identifier, storm name, and basin code. |
 | `season` | `int32` | Tropical cyclone season year. |
+
+`scan_angle` describes the instrument's cross-track viewing direction at the
+satellite; negative angles point toward scan start. It can be derived from nominal
+footprint and detector geometry; unknown geometry is null. `satellite_za` is the
+viewing zenith angle at the observation location, so these fields are not interchangeable.
 
 Forecast frames can also declare `lead_time` as an Arrow duration and `valid_time`
 as a timestamp equal to `time + lead_time`. A DataFrame's row index does not replace
