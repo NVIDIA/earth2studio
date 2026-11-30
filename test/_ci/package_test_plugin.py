@@ -16,21 +16,13 @@
 
 """Select model-package tests before fixtures run, consistently across CI jobs."""
 
-import hashlib
 import json
-import math
 import os
 import secrets
 from pathlib import Path
 
 import pytest
-
-
-def percentage(value: str) -> float:
-    value = float(value)
-    if not math.isfinite(value) or not 0 <= value <= 100:
-        raise ValueError("package percentage must be finite and between 0 and 100")
-    return value
+from sampling import percentage, selected
 
 
 def enabled(name: str) -> bool:
@@ -52,9 +44,9 @@ def pytest_addoption(parser) -> None:
         help="test auto model package downloads and generate cache",
     )
     group.addoption(
-        "--package-percent",
+        "--model-package-percent",
         type=percentage,
-        default=os.getenv("EARTH2STUDIO_PACKAGE_PERCENT", "100"),
+        default=os.getenv("EARTH2STUDIO_MODEL_PACKAGE_PERCENT", "100"),
         help="percentage probability of selecting each package test (default: 100)",
     )
     group.addoption(
@@ -72,7 +64,7 @@ def pytest_configure(config) -> None:
         "markers", "package_download: model download test requiring explicit opt-in"
     )
     try:
-        config._package_percent = percentage(config.getoption("package_percent"))
+        config._package_percent = percentage(config.getoption("model_package_percent"))
     except ValueError as error:
         raise pytest.UsageError(str(error)) from error
     config._package_seed = config.getoption("package_seed") or secrets.token_hex(16)
@@ -96,16 +88,13 @@ def pytest_collection_modifyitems(config, items) -> None:
             item.add_marker(pytest.mark.skip(reason="need --package-download option"))
         if not item.get_closest_marker("package"):
             continue
-        # A hash-derived uniform variate is independent of collection order, process,
-        # sharding and Python's randomized hash seed. Do not touch the model RNGs.
-        digest = hashlib.sha256(
-            json.dumps([config._package_seed, item.nodeid]).encode()
-        ).digest()
-        selected = packages and int.from_bytes(digest, "big") < (
-            config._package_percent / 100 * 2**256
+        keep = selected(
+            item.nodeid,
+            config._package_seed,
+            config._package_percent if packages else 0,
         )
-        config._package_selection[item.nodeid] = selected
-        if not selected:
+        config._package_selection[item.nodeid] = keep
+        if not keep:
             reason = (
                 "package test not sampled"
                 if packages

@@ -212,7 +212,9 @@ a report. The CI pipeline runs this automatically after all test jobs complete.
 
 `.github/workflows/e2s-ci-coverage.yml` runs nightly at **02:00 PST (10:00 UTC)** and supports manual
 dispatch. All eight test environments collect coverage without testmon change selection.
-Live data-source tests are disabled with `--live=none`; slow offline tests still run.
+Live data-source tests use `--live=sampled`, with a **10% selection probability** per
+`@pytest.mark.live` test. Slow offline tests still run in full. Set `live_download_percent`
+to 0 to disable live data calls.
 The final job combines all coverage files, generates XML, and uploads it to Codecov
 using the repository's `CODECOV_TOKEN` secret after every test stage succeeds.
 
@@ -224,7 +226,8 @@ run normally. Explicit `package_download` tests remain disabled. Selected packag
 reuse the model cache but may download checkpoint weights on cache misses; disabling
 live data tests does not disable model-weight downloads.
 
-Manual dispatch accepts `package-percent` (0–100) and an optional `package-seed`.
+Manual dispatch accepts independent `model_package_percent` and `live_download_percent`
+inputs (0–100, both defaulting to 10) and an optional shared `package-seed`.
 By default the run ID is the seed, so new nightly runs sample different tests and retries
 repeat the same sample. Hashing the seed and full test node ID makes selection independent
 of collection order and job boundaries. No model or global random-number state is changed.
@@ -235,13 +238,28 @@ To reproduce a sample locally:
 
 ```bash
 uv run pytest test/models/px --slow --live=none --package \
-    --package-percent=10 --package-seed=123456789
+    --model-package-percent=10 --package-seed=123456789
+
+uv run python test/_ci/run_data_tests.py -- --slow --live=sampled \
+    --live-download-percent=10 --live-download-seed=123456789
 ```
 
-`EARTH2STUDIO_PACKAGE_PERCENT` and `EARTH2STUDIO_PACKAGE_SEED` provide the same settings
+`EARTH2STUDIO_MODEL_PACKAGE_PERCENT` and `EARTH2STUDIO_PACKAGE_SEED` provide the model settings
 across Tox environments. Outside the nightly workflow, `--package` retains its default
 of running all package tests; sampling alone does not enable them. Use 0% to skip every
 package test or 100% to select every package test. Dependency and live-test skips still apply.
+
+`EARTH2STUDIO_LIVE_DOWNLOAD_PERCENT` and `EARTH2STUDIO_LIVE_DOWNLOAD_SEED` provide the live
+settings across Tox environments and supervised children. Live sampling also happens before
+fixtures run and is stable across shards and restarts. Without an explicit seed, the data
+supervisor generates one shared by its children. Tests carrying both `package` and `live`
+markers must pass both filters.
+
+Live sampling applies **only** to `--live=sampled`. Merge/PR pipelines retain
+`--live=changed` and their existing Git-diff/merge-base selection: all live tests for changed
+sources remain eligible, regardless of `live_download_percent`. `--live=all` still enables
+all live tests and `--live=none` still disables them. Internally these modes map to 100%
+and 0% through the same sampler used for model packages. Existing timeout handling is retained.
 
 ## Contributing Tests
 

@@ -25,12 +25,16 @@ on:
     - cron: "0 10 * * *" # 02:00 PST (UTC-8)
   workflow_dispatch:
     inputs:
-      package-percent:
+      model_package_percent:
         description: Percentage probability of selecting each model-package test (0-100)
         type: number
         default: 10
+      live_download_percent:
+        description: Percentage probability of selecting each live data test (0-100; 0 disables live data)
+        type: number
+        default: 10
       package-seed:
-        description: Optional seed to reproduce a previous package-test sample
+        description: Optional shared seed to reproduce model-package and live-download samples
         type: string
         default: ""
 
@@ -44,34 +48,41 @@ defaults:
 
 jobs:
   selection:
-    name: Prepare package sampling
+    name: Prepare test sampling
     if: github.repository == 'NVIDIA/earth2studio'
     runs-on: ubuntu-latest
     outputs:
-      percent: ${{ steps.sample.outputs.percent }}
+      model_package_percent: ${{ steps.sample.outputs.model_package_percent }}
+      live_download_percent: ${{ steps.sample.outputs.live_download_percent }}
       seed: ${{ steps.sample.outputs.seed }}
     steps:
       - name: Choose pipeline-wide sampling parameters
         id: sample
         env:
-          PACKAGE_PERCENT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.package-percent) || '10' }}
+          MODEL_PACKAGE_PERCENT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.model_package_percent) || '10' }}
+          LIVE_DOWNLOAD_PERCENT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.live_download_percent) || '10' }}
           PACKAGE_SEED: ${{ inputs.package-seed || github.run_id }}
         run: |
           python3 - <<'PY'
           import json
           import math
           import os
-          percent = float(os.environ['PACKAGE_PERCENT'])
-          if not math.isfinite(percent) or not 0 <= percent <= 100:
-              raise SystemExit('package-percent must be between 0 and 100')
+          parameters = {}
+          for name in ('model_package_percent', 'live_download_percent'):
+              percent = float(os.environ[name.upper()])
+              if not math.isfinite(percent) or not 0 <= percent <= 100:
+                  raise SystemExit(f'{name} must be between 0 and 100')
+              parameters[name] = percent
           seed = os.environ['PACKAGE_SEED']
           if '\n' in seed or '\r' in seed:
               raise SystemExit('package-seed must be a single line')
+          parameters['seed'] = seed
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write(f'percent={percent:g}\nseed={seed}\n')
+              for name, value in parameters.items():
+                  output.write(f'{name}={value}\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-              summary.write('Package sampling parameters:\n\n')
-              summary.write('```json\n' + json.dumps({'percent': percent, 'seed': seed}) + '\n```\n')
+              summary.write('Test sampling parameters:\n\n')
+              summary.write('```json\n' + json.dumps(parameters) + '\n```\n')
           PY
 
   test:
@@ -98,8 +109,16 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     env:
-      EARTH2STUDIO_PACKAGE_PERCENT: ${{ needs.selection.outputs.percent }}
+      EARTH2STUDIO_MODEL_PACKAGE_PERCENT: ${{ needs.selection.outputs.model_package_percent }}
       EARTH2STUDIO_PACKAGE_SEED: ${{ needs.selection.outputs.seed }}
+      EARTH2STUDIO_LIVE_DOWNLOAD_PERCENT: ${{ needs.selection.outputs.live_download_percent }}
+      EARTH2STUDIO_LIVE_DOWNLOAD_SEED: ${{ needs.selection.outputs.seed }}
+      CDSAPI_KEY: ${{ secrets.CDSAPI_KEY }}
+      CDSAPI_URL: https://cds.climate.copernicus.eu/api
+      EARTHMOVER_API_KEY: ${{ secrets.EARTHMOVER_API_KEY }}
+      EARTHMOVER_ORGANIZATION: ${{ secrets.EARTHMOVER_ORGANIZATION }}
+      EUMETSAT_CONSUMER_KEY: ${{ secrets.EUMETSAT_CONSUMER_KEY }}
+      EUMETSAT_CONSUMER_SECRET: ${{ secrets.EUMETSAT_CONSUMER_SECRET }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
       FLASH_ATTN_CUDA_ARCHS: "90"
       MAX_JOBS: "8"
@@ -112,12 +131,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run offline coverage tests
+      - name: Run sampled coverage tests
         uses: $/.github/actions/run-ci-test
         with:
           tox-env: ${{ matrix.tox-env }}
           coverage: "true"
-          live: none
+          live: sampled
 
   coverage:
     name: Combine coverage and upload to Codecov

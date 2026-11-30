@@ -20,12 +20,14 @@ import faulthandler
 import json
 import math
 import os
+import secrets
 import signal
 import subprocess
 import time
 from pathlib import Path
 
 import pytest
+from sampling import percentage, selected
 
 
 def emit(event: str, **fields: object) -> None:
@@ -45,10 +47,21 @@ def positive_timeout(value: str) -> float:
 def pytest_addoption(parser) -> None:
     parser.addoption(
         "--live",
-        choices=("changed", "all", "none"),
+        choices=("changed", "all", "none", "sampled"),
         default=os.getenv("DATA_TEST_LIVE", "all"),
     )
     parser.addoption("--live-timeout", type=positive_timeout, default=None)
+    parser.addoption(
+        "--live-download-percent",
+        type=percentage,
+        default=os.getenv("EARTH2STUDIO_LIVE_DOWNLOAD_PERCENT", "100"),
+        help="percentage probability of each live test running in --live=sampled mode",
+    )
+    parser.addoption(
+        "--live-download-seed",
+        default=os.getenv("EARTH2STUDIO_LIVE_DOWNLOAD_SEED"),
+        help="shared live sampling seed for reproducible selection across jobs/restarts",
+    )
 
 
 def changed_files() -> list[str]:
@@ -100,6 +113,23 @@ def source_changed(file: str, changes: list[str]) -> bool:
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_configure(config) -> None:
+    try:
+        config._live_download_percent = percentage(
+            config.getoption("live_download_percent")
+        )
+    except ValueError as error:
+        raise pytest.UsageError(str(error)) from error
+    # Legacy modes are endpoints of the same sampler. Changed mode additionally
+    # filters by Git, preserving merge-pipeline behavior regardless of sampling input.
+    config._live_download_percent = {
+        "none": 0,
+        "all": 100,
+        "changed": 100,
+    }.get(config.getoption("live"), config._live_download_percent)
+    config._live_download_seed = config.getoption(
+        "live_download_seed"
+    ) or secrets.token_hex(16)
+    config._live_selection = {}
     config.addinivalue_line(
         "markers",
         "live(timeout=60): slow live data-source call; requires --slow",
@@ -115,7 +145,7 @@ def pytest_configure(config) -> None:
         changed_files() if supervised and config.getoption("live") == "changed" else []
     )
     # Disable selection before testmon can omit entire files. Keep collection/coverage.
-    if config.getoption("live") == "all" or (
+    if config.getoption("live") in {"all", "sampled"} or (
         config.getoption("live") == "changed"
         and any(source_changed(file, config._live_changes) for file in config.args)
     ):
@@ -137,6 +167,15 @@ def pytest_itemcollected(item) -> None:
         item.add_marker(pytest.mark.slow)
 
 
+def pytest_report_header(config) -> str | None:
+    if config.getoption("live") == "sampled":
+        return (
+            f"live download sampling: {config._live_download_percent:g}%, "
+            f"seed={config._live_download_seed}"
+        )
+    return None
+
+
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items) -> None:
     if (
@@ -156,10 +195,16 @@ def pytest_collection_modifyitems(config, items) -> None:
             str(timeout if timeout is not None else marker.kwargs.get("timeout", 60))
         )
         mode = config.getoption("live")
-        if mode == "none" or (
-            mode == "changed"
-            and not source_changed(str(item.path), config._live_changes)
-        ):
+        eligible = mode != "changed" or source_changed(
+            str(item.path), config._live_changes
+        )
+        keep = selected(
+            item.nodeid,
+            config._live_download_seed,
+            config._live_download_percent if eligible else 0,
+        )
+        config._live_selection[item.nodeid] = keep
+        if not keep:
             item.add_marker(pytest.mark.skip(reason="live source not selected"))
         # Supervised runs own the deadline; direct pytest uses pytest-timeout.
         timeout = 0 if "DATA_TEST_EVENTS" in os.environ else item._live_timeout
@@ -168,6 +213,22 @@ def pytest_collection_modifyitems(config, items) -> None:
 
 def pytest_collection_finish(session: pytest.Session) -> None:
     emit("collected", nodeids=[item.nodeid for item in session.items])
+    config = session.config
+    if directory := os.getenv("EARTH2STUDIO_LIVE_DOWNLOAD_REPORT_DIR"):
+        path = Path(directory)
+        path.mkdir(parents=True, exist_ok=True)
+        (path / f"live-selection-{os.getpid()}.json").write_text(
+            json.dumps(
+                {
+                    "mode": config.getoption("live"),
+                    "seed": config._live_download_seed,
+                    "percent": config._live_download_percent,
+                    "tests": config._live_selection,
+                },
+                indent=2,
+            )
+            + "\n"
+        )
 
 
 @pytest.hookimpl(tryfirst=True)

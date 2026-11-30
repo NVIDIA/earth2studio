@@ -19,7 +19,7 @@ description: Restore shared testmon state and run one tox-backed test job.
 
 inputs:
   coverage:
-    description: Run the full offline suite with sampled package tests, without testmon.
+    description: Collect coverage without testmon, with package sampling and the requested live mode.
     default: "false"
   live:
     description: Live data-test selection mode.

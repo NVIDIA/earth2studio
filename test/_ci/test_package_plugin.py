@@ -47,9 +47,15 @@ def test_unit():
 """
 
 
-def run_sample(tmp_path, *options, files=("test_models.py",), overrides=None):
+def run_sample(
+    tmp_path, *options, files=("test_models.py",), overrides=None, live=False
+):
     tmp_path.mkdir(parents=True, exist_ok=True)
-    (tmp_path / "test_models.py").write_text(SOURCE)
+    (tmp_path / "test_models.py").write_text(
+        SOURCE.replace("@pytest.mark.package\n", "@pytest.mark.live\n")
+        if live
+        else SOURCE
+    )
     env = {
         key: value
         for key, value in os.environ.items()
@@ -59,6 +65,7 @@ def run_sample(tmp_path, *options, files=("test_models.py",), overrides=None):
         PYTHONPATH=str(Path(__file__).parent),
         PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
         EARTH2STUDIO_PACKAGE_REPORT_DIR=str(tmp_path / "selection"),
+        EARTH2STUDIO_LIVE_DOWNLOAD_REPORT_DIR=str(tmp_path / "selection"),
     )
     env.update(overrides or {})
     result = subprocess.run(  # noqa: S603
@@ -68,6 +75,7 @@ def run_sample(tmp_path, *options, files=("test_models.py",), overrides=None):
             "pytest",
             "-p",
             "package_test_plugin",
+            *(["-p", "data_test_plugin"] if live else []),
             "--noconftest",
             "-c",
             "/dev/null",
@@ -82,14 +90,17 @@ def run_sample(tmp_path, *options, files=("test_models.py",), overrides=None):
         capture_output=True,
         timeout=30,
     )
-    reports = list((tmp_path / "selection").glob("*.json"))
+    prefix = "live" if live else "package"
+    reports = list((tmp_path / "selection").glob(f"{prefix}-selection-*.json"))
     report = json.loads(reports[0].read_text()) if reports else None
     return result, report
 
 
 @pytest.mark.parametrize("percent,expected", [("0", 0), ("100", 100)])
 def test_boundaries_skip_fixtures_and_downloads(tmp_path, percent, expected):
-    result, report = run_sample(tmp_path, "--package", f"--package-percent={percent}")
+    result, report = run_sample(
+        tmp_path, "--package", f"--model-package-percent={percent}"
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     assert sum(report["tests"].values()) == expected
     executed = tmp_path / "executed.txt"
@@ -101,7 +112,7 @@ def test_boundaries_skip_fixtures_and_downloads(tmp_path, percent, expected):
 
 
 def test_sampling_is_repeatable_across_shards_and_runs(tmp_path):
-    options = ("--package", "--package-percent=25", "--package-seed=nightly-123")
+    options = ("--package", "--model-package-percent=25", "--package-seed=nightly-123")
     result, report = run_sample(tmp_path / "whole", *options)
     assert result.returncode == 0, result.stdout + result.stderr
     selected = {node for node, keep in report["tests"].items() if keep}
@@ -133,10 +144,10 @@ def test_package_opt_in_and_download_opt_in_are_independent(tmp_path):
 def test_environment_options_and_cli_override(tmp_path):
     result, report = run_sample(
         tmp_path,
-        "--package-percent=0",
+        "--model-package-percent=0",
         overrides={
             "EARTH2STUDIO_TEST_PACKAGES": "true",
-            "EARTH2STUDIO_PACKAGE_PERCENT": "100",
+            "EARTH2STUDIO_MODEL_PACKAGE_PERCENT": "100",
             "EARTH2STUDIO_PACKAGE_SEED": "shared-seed",
         },
     )
@@ -151,7 +162,7 @@ def test_environment_enables_package_sample(tmp_path):
         overrides={
             "EARTH2STUDIO_TEST_PACKAGES": "true",
             "EARTH2STUDIO_DOWNLOAD_PACKAGES": "yes",
-            "EARTH2STUDIO_PACKAGE_PERCENT": "25",
+            "EARTH2STUDIO_MODEL_PACKAGE_PERCENT": "25",
             "EARTH2STUDIO_PACKAGE_SEED": "shared-seed",
         },
     )
@@ -182,6 +193,21 @@ def test_live_filter_overrides_package_selection(tmp_path):
 
 @pytest.mark.parametrize("value", ["-1", "101", "nan", "inf", "invalid"])
 def test_invalid_percentage_fails_before_execution(tmp_path, value):
-    result, _ = run_sample(tmp_path, "--package", f"--package-percent={value}")
+    result, _ = run_sample(tmp_path, "--package", f"--model-package-percent={value}")
     assert result.returncode == 4
     assert not (tmp_path / "unit-ran").exists()
+
+
+@pytest.mark.parametrize("percent,expected", [(0, 0), (100, 100)])
+def test_live_sampling_skips_download_fixtures(tmp_path, percent, expected):
+    result, report = run_sample(
+        tmp_path, "--live=sampled", f"--live-download-percent={percent}", live=True
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert sum(report["tests"].values()) == expected
+    executed = tmp_path / "executed.txt"
+    assert (
+        len(executed.read_text().splitlines()) if executed.exists() else 0
+    ) == expected
+    assert (tmp_path / "unit-ran").exists()
+    assert not (tmp_path / "downloaded").exists()

@@ -31,11 +31,12 @@ fi
 mkdir -p ".cache/test-results/${TOX_ENV}"
 if [[ "${CI_COVERAGE:-false}" == "true" ]]; then
     export EARTH2STUDIO_PACKAGE_REPORT_DIR="${PWD}/.cache/test-results/${TOX_ENV}/selection"
-    # Coverage needs the full offline suite, not testmon's changed-test subset.
-    # Package sampling happens during collection, before checkpoint fixtures run.
+    export EARTH2STUDIO_LIVE_DOWNLOAD_REPORT_DIR="$EARTH2STUDIO_PACKAGE_REPORT_DIR"
+    # Coverage needs the full unit suite, not testmon's changed-test subset.
+    # Package/live sampling happens during collection, before fixtures run.
     uv run python test/_ci/check_gpu.py
     uvx tox -c tox.ini run -e "$TOX_ENV" -- \
-        --cov --cov-append --cov-report= --slow --package --live=none \
+        --cov --cov-append --cov-report= --slow --package --live="${DATA_TEST_LIVE:-none}" \
         2>&1 | tee ".cache/test-results/${TOX_ENV}/output.log"
 else
     make pytest-ci 2>&1 | tee ".cache/test-results/${TOX_ENV}/output.log"
