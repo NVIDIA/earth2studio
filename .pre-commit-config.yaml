@@ -74,6 +74,8 @@ repos:
     rev: v0.50.1
     hooks:
     - id: markdownlint
+      # Avoid nodeenv selecting a prerelease Node.js version.
+      language_version: 24.22.3
       exclude: ^(\.claude/.*|skills/.*\.md)$
 
 -   repo: https://github.com/pre-commit/mirrors-mypy
