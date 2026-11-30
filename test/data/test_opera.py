@@ -175,7 +175,6 @@ def test_opera_call_mock(tmp_path, monkeypatch):
     assert "_lat" in data.coords
     assert "_lon" in data.coords
     np.testing.assert_allclose(data.sel(variable="refc").values[0], fake_grid)
-    # OPERA rainfall rates are converted from mm h-1 to kg m-2 s-1.
     np.testing.assert_allclose(
         data.sel(variable="tprate").values[0], fake_grid / 3600.0
     )
