@@ -17,6 +17,10 @@
 name: e2s-ci-coverage
 
 on:
+  # Temporary branch trigger for validation before merging.
+  push:
+    branches:
+      - ci-coverage-updates
   schedule:
     - cron: "0 10 * * *" # 02:00 PST (UTC-8)
   workflow_dispatch:
