@@ -26,6 +26,9 @@ from earth2studio.data import CDS, CDS_ERA5
 
 CDS_API_URL = "https://cds.climate.copernicus.eu/api"
 
+# Live-test deadlines total 225 s across all parameterized cases, leaving 75 s
+# of the 300 s file budget for collection, restarts, and the remaining tests.
+
 
 @pytest.fixture(autouse=True)
 def _set_cdsapi_url(monkeypatch):
@@ -65,7 +68,7 @@ def test_cds_fetch(time, variable):
     assert np.array_equal(data.coords["variable"].values, np.array(variable))
 
 
-@pytest.mark.live(timeout=120)
+@pytest.mark.live(timeout=30)
 @pytest.mark.parametrize(
     "time",
     [
@@ -89,7 +92,7 @@ def test_cds_tp06_fetch(time):
     assert np.array_equal(data.coords["variable"].values, np.array(["tp06"]))
 
 
-@pytest.mark.live(timeout=90)
+@pytest.mark.live(timeout=30)
 @pytest.mark.parametrize(
     "time",
     [
@@ -128,7 +131,7 @@ def test_cds_cache(time, variable, cache):
         pass
 
 
-@pytest.mark.live(timeout=30)
+@pytest.mark.live(timeout=5)
 @pytest.mark.parametrize(
     "time",
     [
