@@ -1,0 +1,168 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: e2s-ci-coverage
+
+on:
+  schedule:
+    - cron: "0 10 * * *" # 02:00 PST (UTC-8)
+  workflow_dispatch:
+    inputs:
+      package-percent:
+        description: Percentage probability of selecting each model-package test (0-100)
+        type: number
+        default: 10
+      package-seed:
+        description: Optional seed to reproduce a previous package-test sample
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  packages: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  selection:
+    name: Prepare package sampling
+    if: github.repository == 'NVIDIA/earth2studio'
+    runs-on: ubuntu-latest
+    outputs:
+      percent: ${{ steps.sample.outputs.percent }}
+      seed: ${{ steps.sample.outputs.seed }}
+    steps:
+      - name: Choose pipeline-wide sampling parameters
+        id: sample
+        env:
+          PACKAGE_PERCENT: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.package-percent) || '10' }}
+          PACKAGE_SEED: ${{ inputs.package-seed || github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import math
+          import os
+          percent = float(os.environ['PACKAGE_PERCENT'])
+          if not math.isfinite(percent) or not 0 <= percent <= 100:
+              raise SystemExit('package-percent must be between 0 and 100')
+          seed = os.environ['PACKAGE_SEED']
+          if '\n' in seed or '\r' in seed:
+              raise SystemExit('package-seed must be a single line')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'percent={percent:g}\nseed={seed}\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('Package sampling parameters:\n\n')
+              summary.write('```json\n' + json.dumps({'percent': percent, 'seed': seed}) + '\n```\n')
+          PY
+
+  test:
+    name: Coverage / ${{ matrix.tox-env }}
+    needs: selection
+    runs-on: linux-amd64-gpu-h100-latest-1
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        tox-env:
+          - test
+          - test-data
+          - test-perturb
+          - test-stats
+          - test-px-models
+          - test-dx-models
+          - test-da-models
+          - test-px-models-conflicts
+    container:
+      image: ghcr.io/nvidia/earth2studio-ci:0.7
+      options: --shm-size=20g
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    env:
+      EARTH2STUDIO_PACKAGE_PERCENT: ${{ needs.selection.outputs.percent }}
+      EARTH2STUDIO_PACKAGE_SEED: ${{ needs.selection.outputs.seed }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      FLASH_ATTN_CUDA_ARCHS: "90"
+      MAX_JOBS: "8"
+      NATTEN_CUDA_ARCH: "9.0"
+      NATTEN_N_WORKERS: "8"
+      NVCC_THREADS: "2"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Run offline coverage tests
+        uses: $/.github/actions/run-ci-test
+        with:
+          tox-env: ${{ matrix.tox-env }}
+          coverage: "true"
+          live: none
+
+  coverage:
+    name: Combine coverage and upload to Codecov
+    needs: test
+    runs-on: linux-amd64-cpu8
+    timeout-minutes: 20
+    container:
+      image: ghcr.io/nvidia/earth2studio-ci-lite:0.3
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up reporting environment
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          uv sync --python 3.13.13 --locked --only-dev --no-install-project
+
+      - name: Download coverage data from all test stages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+
+      - name: Combine coverage and generate XML
+        run: |
+          uv run --no-sync coverage combine
+          uv run --no-sync coverage report | tee coverage-report.txt
+          uv run --no-sync coverage xml
+
+      - name: Archive combined coverage
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-report
+          path: |
+            coverage-report.txt
+            e2studio.coverage.xml
+            .coverage
+          include-hidden-files: true
+          if-no-files-found: error
+
+      - name: Upload to Codecov
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: e2studio.coverage.xml
+          disable_search: true
+          fail_ci_if_error: true

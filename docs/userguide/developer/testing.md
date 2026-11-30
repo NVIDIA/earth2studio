@@ -138,8 +138,8 @@ DATA_TEST_FILE_TIMEOUT=3600 DATA_TEST_TIMEOUT=7200 \
     uvx tox -e test-data -- --slow --live=all --live-timeout=600 --package
 ```
 
-Arguments after `--` apply only to data-source tests and replace their Tox defaults;
-include `--testmon` and `--cov` as needed. Lexicon and Icechunk tests run with fixed defaults.
+Arguments after `--` apply to data-source, lexicon, and Icechunk tests and replace their
+Tox defaults; include `--testmon` and `--cov` as needed.
 
 ### Running Tests Directly with pytest
 
@@ -192,7 +192,7 @@ change-based live selection. Supervised runs retain finite process budgets.
 
 Coverage is calculated using the [coverage.py](https://coverage.readthedocs.io/en/7.5.3/)
 package configured in the [pyproject.toml](https://github.com/NVIDIA/earth2studio/blob/main/pyproject.toml).
-Presently the CI pipeline will fail if unit test coverage drops below 90%.
+The `make coverage` target reports the 90% goal without enforcing it.
 
 The CI pipeline runs tests using tox environments which automatically collect coverage data.
 After all test jobs complete, coverage is combined and reported:
@@ -207,6 +207,41 @@ make coverage
 
 The `make coverage` command combines coverage data from all test environments and generates
 a report. The CI pipeline runs this automatically after all test jobs complete.
+
+### Nightly sampled coverage
+
+`.github/workflows/e2s-ci-coverage.yml` runs nightly at **02:00 PST (10:00 UTC)** and supports manual
+dispatch. All eight test environments collect coverage without testmon change selection.
+Live data-source tests are disabled with `--live=none`; slow offline tests still run.
+The final job combines all coverage files, generates XML, and uploads it to Codecov
+using the repository's `CODECOV_TOKEN` secret after every test stage succeeds.
+
+Tests decorated with `@pytest.mark.package` are sampled during collection, before any
+fixtures or model loading. Every parametrized test has a **10% selection probability**
+by default in this workflow. This is a Bernoulli sample, so the realized percentage
+varies per pipeline; all model families use the same policy. Non-package unit tests
+run normally. Explicit `package_download` tests remain disabled. Selected package tests
+reuse the model cache but may download checkpoint weights on cache misses; disabling
+live data tests does not disable model-weight downloads.
+
+Manual dispatch accepts `package-percent` (0–100) and an optional `package-seed`.
+By default the run ID is the seed, so new nightly runs sample different tests and retries
+repeat the same sample. Hashing the seed and full test node ID makes selection independent
+of collection order and job boundaries. No model or global random-number state is changed.
+The seed is printed in pytest's header; collection-time selection manifests are included
+in each `test-results-*` artifact under `selection/`.
+
+To reproduce a sample locally:
+
+```bash
+uv run pytest test/models/px --slow --live=none --package \
+    --package-percent=10 --package-seed=123456789
+```
+
+`EARTH2STUDIO_PACKAGE_PERCENT` and `EARTH2STUDIO_PACKAGE_SEED` provide the same settings
+across Tox environments. Outside the nightly workflow, `--package` retains its default
+of running all package tests; sampling alone does not enable them. Use 0% to skip every
+package test or 100% to select every package test. Dependency and live-test skips still apply.
 
 ## Contributing Tests
 

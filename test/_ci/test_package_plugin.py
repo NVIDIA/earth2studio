@@ -1,0 +1,187 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Exercise sampling in real pytest processes without model/GPU dependencies."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+SOURCE = """
+import pytest
+from pathlib import Path
+
+@pytest.fixture
+def checkpoint(request):
+    with open('executed.txt', 'a') as stream:
+        stream.write(request.node.nodeid + '\\n')
+
+@pytest.mark.package
+@pytest.mark.parametrize('case', range(100))
+def test_model(case, checkpoint):
+    pass
+
+@pytest.mark.package_download
+def test_download():
+    Path('downloaded').touch()
+
+def test_unit():
+    Path('unit-ran').touch()
+"""
+
+
+def run_sample(tmp_path, *options, files=("test_models.py",), overrides=None):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "test_models.py").write_text(SOURCE)
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("EARTH2STUDIO_", "PYTEST_", "DATA_TEST_"))
+    }
+    env.update(
+        PYTHONPATH=str(Path(__file__).parent),
+        PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
+        EARTH2STUDIO_PACKAGE_REPORT_DIR=str(tmp_path / "selection"),
+    )
+    env.update(overrides or {})
+    result = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-p",
+            "package_test_plugin",
+            "--noconftest",
+            "-c",
+            "/dev/null",
+            "--rootdir=.",
+            "-q",
+            *options,
+            *files,
+        ],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    reports = list((tmp_path / "selection").glob("*.json"))
+    report = json.loads(reports[0].read_text()) if reports else None
+    return result, report
+
+
+@pytest.mark.parametrize("percent,expected", [("0", 0), ("100", 100)])
+def test_boundaries_skip_fixtures_and_downloads(tmp_path, percent, expected):
+    result, report = run_sample(tmp_path, "--package", f"--package-percent={percent}")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert sum(report["tests"].values()) == expected
+    executed = tmp_path / "executed.txt"
+    assert (
+        len(executed.read_text().splitlines()) if executed.exists() else 0
+    ) == expected
+    assert (tmp_path / "unit-ran").exists()
+    assert not (tmp_path / "downloaded").exists()
+
+
+def test_sampling_is_repeatable_across_shards_and_runs(tmp_path):
+    options = ("--package", "--package-percent=25", "--package-seed=nightly-123")
+    result, report = run_sample(tmp_path / "whole", *options)
+    assert result.returncode == 0, result.stdout + result.stderr
+    selected = {node for node, keep in report["tests"].items() if keep}
+    assert 0 < len(selected) < 100
+    assert set((tmp_path / "whole/executed.txt").read_text().splitlines()) == selected
+    for index, nodes in enumerate(
+        (list(report["tests"])[:50], list(report["tests"])[50:])
+    ):
+        result, shard = run_sample(
+            tmp_path / str(index), *options, files=tuple(reversed(nodes))
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert shard["tests"] == {node: report["tests"][node] for node in nodes}
+    result, changed = run_sample(
+        tmp_path / "changed", *options, "--package-seed=nightly-124"
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert changed["tests"] != report["tests"]
+
+
+def test_package_opt_in_and_download_opt_in_are_independent(tmp_path):
+    result, report = run_sample(tmp_path, "--package-download")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not any(report["tests"].values())
+    assert not (tmp_path / "executed.txt").exists()
+    assert (tmp_path / "downloaded").exists()
+
+
+def test_environment_options_and_cli_override(tmp_path):
+    result, report = run_sample(
+        tmp_path,
+        "--package-percent=0",
+        overrides={
+            "EARTH2STUDIO_TEST_PACKAGES": "true",
+            "EARTH2STUDIO_PACKAGE_PERCENT": "100",
+            "EARTH2STUDIO_PACKAGE_SEED": "shared-seed",
+        },
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert report["seed"] == "shared-seed"
+    assert not any(report["tests"].values())
+
+
+def test_environment_enables_package_sample(tmp_path):
+    result, report = run_sample(
+        tmp_path,
+        overrides={
+            "EARTH2STUDIO_TEST_PACKAGES": "true",
+            "EARTH2STUDIO_DOWNLOAD_PACKAGES": "yes",
+            "EARTH2STUDIO_PACKAGE_PERCENT": "25",
+            "EARTH2STUDIO_PACKAGE_SEED": "shared-seed",
+        },
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 0 < sum(report["tests"].values()) < 100
+    assert report["percent"] == 25
+    assert (tmp_path / "downloaded").exists()
+
+
+def test_live_filter_overrides_package_selection(tmp_path):
+    (tmp_path / "test_live.py").write_text(
+        "import pytest\n"
+        "@pytest.mark.live\n@pytest.mark.package\n"
+        "def test_live():\n    raise AssertionError('live call executed')\n"
+    )
+    result, report = run_sample(
+        tmp_path,
+        "-p",
+        "data_test_plugin",
+        "--package",
+        "--live=none",
+        files=("test_models.py", "test_live.py"),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert report["tests"]["test_live.py::test_live"] is True
+    assert "101 passed, 2 skipped" in result.stdout
+
+
+@pytest.mark.parametrize("value", ["-1", "101", "nan", "inf", "invalid"])
+def test_invalid_percentage_fails_before_execution(tmp_path, value):
+    result, _ = run_sample(tmp_path, "--package", f"--package-percent={value}")
+    assert result.returncode == 4
+    assert not (tmp_path / "unit-ran").exists()
