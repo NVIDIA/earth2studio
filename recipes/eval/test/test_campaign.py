@@ -190,11 +190,11 @@ def test_dlesym_campaign_uses_native_model_with_latlon_verification() -> None:
     from hydra.utils import get_class
     from src.data import resolve_source
     from src.output import regrid_spec
-    from test.conftest import CFG_DIR
 
     from earth2studio.data import ARCO_ERA5
     from earth2studio.grids import NearestRegridder, resolve_grid
     from earth2studio.models.px import DLESyM
+    from test.conftest import CFG_DIR
 
     with initialize_config_dir(config_dir=str(CFG_DIR), version_base=None):
         cfg = compose(
