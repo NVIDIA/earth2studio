@@ -400,6 +400,34 @@ def test_opendata_store_of_mirror(monkeypatch):
     assert ds._store("https://data.ecmwf.int") is store
     assert ds._store("https://data.ecmwf.int", patient=False) is not store
     assert ds._store("https://storage.googleapis.com") is not store
+    # The key of a file is its path below the mirror
+    url = "https://data.ecmwf.int/forecasts/20250101/file.grib2"
+    assert ds._split_url(url) == (
+        "https://data.ecmwf.int",
+        "forecasts/20250101/file.grib2",
+    )
+
+
+def test_opendata_store_of_azure_mirror(monkeypatch):
+    # The Azure container is read with access tokens of the Planetary Computer
+    monkeypatch.setattr(ecmwf_module.opendata, "Client", Mock())
+    provider, azure_store = Mock(), Mock()
+    monkeypatch.setattr(
+        ecmwf_module, "PlanetaryComputerAsyncCredentialProvider", provider
+    )
+    monkeypatch.setattr(ecmwf_module, "AzureStore", azure_store)
+    ds = IFS_FX(cache=False, verbose=False)
+    url = "https://ai4edataeuwest.blob.core.windows.net/ecmwf/20250101/file.grib2"
+    root, key = ds._split_url(url)
+    assert root == "https://ai4edataeuwest.blob.core.windows.net/ecmwf"
+    assert key == "20250101/file.grib2"
+    assert ds._store(root) is azure_store.return_value
+    provider.assert_called_once_with(
+        account_name="ai4edataeuwest", container_name="ecmwf"
+    )
+    kwargs = azure_store.call_args.kwargs
+    assert kwargs["credential_provider"] is provider.return_value
+    assert kwargs["retry_config"] is IFS_FX.RETRY_CONFIG
 
 
 @pytest.mark.timeout(60)

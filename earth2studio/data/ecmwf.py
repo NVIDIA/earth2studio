@@ -33,7 +33,7 @@ import numpy as np
 import pygrib
 import xarray as xr
 from loguru import logger
-from obstore.store import HTTPStore
+from obstore.store import AzureStore, HTTPStore
 from tqdm.asyncio import tqdm
 
 from earth2studio.data.utils import (
@@ -68,10 +68,14 @@ from earth2studio.utils.type import (
 try:
     import certifi
     import ecmwf.opendata as opendata
+    from obstore.auth.planetary_computer import (
+        PlanetaryComputerAsyncCredentialProvider,
+    )
 except ImportError:
     OptionalDependencyFailure("data")
     certifi = None
     opendata = None
+    PlanetaryComputerAsyncCredentialProvider = None
 
 logger.remove()
 logger.add(lambda msg: tqdm.write(msg, end=""), colorize=True)
@@ -157,6 +161,8 @@ class _ECMWFOpenDataSource(ABC):
         },
         "retry_timeout": timedelta(minutes=10),
     }
+    # Host of the Azure mirror, which needs access tokens
+    AZURE_HOST = ".blob.core.windows.net"
     # The first read of a mirror is tried again once, after about a second
     FIRST_READ_RETRY_CONFIG: dict[str, Any] = {
         "max_retries": 1,
@@ -724,8 +730,7 @@ class _ECMWFOpenDataSource(ABC):
                 request["stream"] = "wave"
             # The client resolves the mirror, stream and file naming of a request
             (url,) = self.client._get_urls(request, target=None, use_index=False).urls
-            parts = urlsplit(url)
-            root, key = f"{parts.scheme}://{parts.netloc}", parts.path.lstrip("/")
+            root, key = self._split_url(url)
             # The first read of a mirror gives up quickly, so that a mirror
             # that cannot be reached does not hold up the retrieves. The index
             # is read first anyway, this adds no request.
@@ -783,7 +788,8 @@ class _ECMWFOpenDataSource(ABC):
         Parameters
         ----------
         root : str
-            Scheme and host of the mirror, e.g. ``https://data.ecmwf.int``
+            Root of the mirror as returned by ``_split_url``, e.g.
+            ``https://data.ecmwf.int``
         patient : bool, optional
             Wait long between the tries of a failed request (``RETRY_CONFIG``),
             by default True. Otherwise give up within seconds
@@ -800,18 +806,50 @@ class _ECMWFOpenDataSource(ABC):
             # know the authority of the ECMWF portal
             with open(certifi.where()) as file:
                 root_certificates = file.read()
-            self._stores[(root, patient)] = HTTPStore.from_url(
-                root,
-                client_options={
+            options: dict[str, Any] = {
+                "client_options": {
                     "pool_max_idle_per_host": str(4 * self.MAX_CONCURRENT_FILES),
                     "root_certificate": root_certificates,
                     "connect_timeout": "10s",
                 },
-                retry_config=(
+                "retry_config": (
                     self.RETRY_CONFIG if patient else self.FIRST_READ_RETRY_CONFIG
                 ),
-            )
+            }
+            parts = urlsplit(root)
+            if parts.netloc.endswith(self.AZURE_HOST):
+                # The container on Azure is read with access tokens of the
+                # Planetary Computer, which obstore fetches and renews
+                credentials = PlanetaryComputerAsyncCredentialProvider(
+                    account_name=parts.netloc.split(".")[0],
+                    container_name=parts.path.strip("/"),
+                )
+                store = AzureStore(credential_provider=credentials, **options)
+            else:
+                store = HTTPStore.from_url(root, **options)
+            self._stores[(root, patient)] = store
         return self._stores[(root, patient)]
+
+    def _split_url(self, url: str) -> tuple[str, str]:
+        """Split the URL of a file into the root of its mirror and its key.
+
+        Parameters
+        ----------
+        url : str
+            URL of a file on a mirror
+
+        Returns
+        -------
+        tuple[str, str]
+            Root of the mirror (scheme and host, on Azure also the container)
+            and the key of the file below it
+        """
+        parts = urlsplit(url)
+        root, key = f"{parts.scheme}://{parts.netloc}", parts.path.lstrip("/")
+        if parts.netloc.endswith(self.AZURE_HOST):
+            container, _, key = key.partition("/")
+            root = f"{root}/{container}"
+        return root, key
 
     async def _download_ifs_grib_cached(
         self,
