@@ -122,6 +122,7 @@ marks them `slow`, so they require `--slow`. Live selection provides an addition
   Manual dispatch defaults to `all`, with an explicit live-mode selector.
   Locally, `DATA_TEST_BASE` defaults to `HEAD`, including uncommitted changes.
 - `--live=all`: select all live tests (default; still requires `--slow`).
+- `--live=sampled --live-download-percent=10`: sample 10% of live tests.
 
 Under supervision, live-call timeouts become XFAIL; the process is killed and remaining
 tests resume in a fresh process. Other errors fail normally. File summaries show
@@ -144,7 +145,9 @@ Tox defaults; include `--testmon` and `--cov` as needed.
 ### Running Tests Directly with pytest
 
 For local development, plain pytest skips slow and live tests. Add `--slow` to
-enable both, or combine it with `--live=none` to run only non-live slow tests:
+enable both, or combine it with `--live=none` to run only non-live slow tests.
+
+Use `--package --model-package-percent=10` to sample 10% of package tests before fixtures run.
 
 ```bash
 # Run the test suite (skips tests marked slow)
