@@ -117,6 +117,23 @@ def test_work_items_negative_member_id_rejected():
         work_items([T0], np.timedelta64(1, "h"), members=[0, -1])
 
 
+@pytest.mark.parametrize("members", [[0.5], [-0.5], [2.0], ["1"]])
+def test_work_items_rejects_noninteger_member_ids(members):
+    with pytest.raises(ValueError, match="member IDs must be integers"):
+        work_items([T0], np.timedelta64(1, "h"), members=members)
+
+
+def test_work_items_preserves_numpy_integer_member_ids():
+    items = work_items(
+        [T0],
+        np.timedelta64(1, "h"),
+        members=[np.int32(3), np.int64(9)],
+        member_batch=2,
+    )
+    assert items[0].member_ids == (3, 9)
+    assert all(type(member) is int for member in items[0].member_ids)
+
+
 def test_work_items_hashes_independent_of_precision():
     a = work_items([np.datetime64("2026-01-01", "D")], np.timedelta64(1, "h"))
     b = work_items(

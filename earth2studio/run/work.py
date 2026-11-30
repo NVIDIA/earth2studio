@@ -29,6 +29,7 @@ runners, output supervision, and pipelines can all depend on it.
 from __future__ import annotations
 
 import json
+import operator
 import os
 import struct
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -101,8 +102,9 @@ def work_items(
     ------
     ValueError
         If ``member_batch`` is below 1, ``final_lead_time`` is negative, ``members``
-        is empty, negative, or repeats a member ID, ``times`` repeats a
-        time, or the resulting items mix deterministic and ensemble members.
+        is empty, negative, contains a noninteger member ID, or repeats a member
+        ID, ``times`` repeats a time, or the resulting items mix deterministic and
+        ensemble members.
     """
     if member_batch < 1:
         raise ValueError(f"member_batch must be >= 1, got {member_batch}")
@@ -150,7 +152,10 @@ def _resolve_members(members: int | Sequence[int] | None) -> list[int] | None:
         if count < 1:
             raise ValueError(f"members must be >= 1 when an int, got {count}")
         return list(range(count))
-    ids = [int(member) for member in members]
+    try:
+        ids = [operator.index(member) for member in members]
+    except TypeError as error:
+        raise ValueError("member IDs must be integers") from error
     if not ids:
         raise ValueError("members must not be empty; use None for deterministic items")
     if any(member < 0 for member in ids):
