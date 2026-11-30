@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `Pipeline` lead-time reductions per stream, such as weekly means with `LeadWindow`.
+- `coalesce_byte_ranges` in `earth2studio.data.utils` for merging byte ranges
+  of an object into fewer requests.
 
 ### Changed
 
@@ -29,8 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `NCAR_ERA5` downloads the chunks of each requested time step in parallel
   ahead of the read and reads the file metadata in small blocks, instead of
   one 8 MiB block after the other. Cache files are unchanged.
-- Added `coalesce_byte_ranges` to `earth2studio.data.utils` for merging byte
-  ranges of an object into fewer requests.
 
 ### Deprecated
 

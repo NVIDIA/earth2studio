@@ -21,9 +21,10 @@ import shutil
 import uuid
 import warnings
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import product, starmap
 from time import sleep
 from typing import Any
 
@@ -89,6 +90,67 @@ CDS_PARAM_IDS: dict[str, int] = {
     "volumetric_soil_water_layer_1": 39,
     "volumetric_soil_water_layer_2": 40,
 }
+
+
+@dataclass(frozen=True)
+class _CacheFile:
+    """Cache file to fill: one CDS variable at one time on its levels"""
+
+    path: str
+    dataset: str
+    variable: str
+    levels: tuple[str, ...]
+    time: datetime
+
+
+@dataclass(frozen=True)
+class _Batch:
+    """CDS request that delivers the fields of several cache files"""
+
+    dataset: str
+    body: dict[str, Any]
+    # Cache file of each (GRIB parameter id, time) in the request
+    targets: dict[tuple[int, datetime], str]
+    # Number of levels requested for each variable
+    n_levels: int
+
+
+def _cross_product_blocks(
+    times: Iterable[datetime],
+) -> list[tuple[list[int], list[int], list[int], list[int]]]:
+    """Splits times into blocks that are a full cross product
+
+    The year, month, day and time lists of a CDS request form a cross product.
+    Times are merged along one axis at a time, where they agree on the other
+    three: hours of a day, then days of a month that share the same hours,
+    months of a year that share the same days and hours, and years that share
+    the same months, days and hours. Each time lies in exactly one block.
+
+    Parameters
+    ----------
+    times : Iterable[datetime]
+        Date times, on the full hour
+
+    Returns
+    -------
+    list[tuple[list[int], list[int], list[int], list[int]]]
+        Years, months, days and hours of each block
+    """
+    blocks: set[tuple[tuple[int, ...], ...]] = {
+        ((time.year,), (time.month,), (time.day,), (time.hour,)) for time in times
+    }
+    for axis in (3, 2, 1, 0):
+        merged: dict[tuple[tuple[int, ...], ...], set[int]] = defaultdict(set)
+        for block in blocks:
+            merged[block[:axis] + block[axis + 1 :]].update(block[axis])
+        blocks = {
+            other[:axis] + (tuple(sorted(values)),) + other[axis:]
+            for other, values in merged.items()
+        }
+    return [
+        (list(years), list(months), list(days), list(hours))
+        for years, months, days, hours in sorted(blocks)
+    ]
 
 
 @dataclass
@@ -390,23 +452,22 @@ class CDS_ERA5:
         variables : list[str]
             Variables to fetch
         """
-        # Cache files to fill: path -> (dataset, CDS variable, levels, time)
-        files: dict[str, tuple[str, str, tuple[str, ...], datetime]] = {}
+        missing: dict[str, _CacheFile] = {}
 
-        def add(dataset: str, name: str, levels: Sequence[str], t: datetime) -> None:
-            path = self._cache_path(t, dataset, name, levels)
+        def add(dataset: str, name: str, levels: Sequence[str], time: datetime) -> None:
+            path = self._cache_path(time, dataset, name, levels)
             if name in CDS_PARAM_IDS and not pathlib.Path(path).is_file():
-                files[path] = (dataset, name, tuple(levels), t)
+                missing[path] = _CacheFile(path, dataset, name, tuple(levels), time)
 
         for time in times:
             for request in self._build_requests(time, variables):
                 if request.variable != "total_precipitation_06":
                     add(request.dataset, request.variable, request.levels, time)
-                elif not pathlib.Path(
-                    self._cache_path(
-                        time, request.dataset, request.variable, request.levels
-                    )
-                ).is_file():
+                    continue
+                tp06_path = self._cache_path(
+                    time, request.dataset, request.variable, request.levels
+                )
+                if not pathlib.Path(tp06_path).is_file():
                     # tp06 is summed from the six hourly fields up to time
                     for hours in range(6):
                         add(
@@ -415,13 +476,13 @@ class CDS_ERA5:
                             [""],
                             time - timedelta(hours=hours),
                         )
-        if not files:
+        if not missing:
             return
 
         try:
-            batches = self._plan_batches(files)
+            batches = self._plan_batches(list(missing.values()))
             logger.debug(
-                f"Fetching {len(files)} CDS fields with {len(batches)} requests"
+                f"Fetching {len(missing)} CDS fields with {len(batches)} requests"
             )
             self._download_batches(batches)
         except Exception as error:
@@ -431,67 +492,45 @@ class CDS_ERA5:
                 "requesting the remaining variables one by one"
             )
 
-    def _plan_batches(
-        self, files: dict[str, tuple[str, str, tuple[str, ...], datetime]]
-    ) -> list[tuple[str, dict[str, Any], dict[tuple[int, datetime], str]]]:
+    def _plan_batches(self, files: Sequence[_CacheFile]) -> list[_Batch]:
         """Groups cache files to download into CDS requests
 
         The variable, level, year, month, day and time lists of a CDS request
         form a cross product. Variables are therefore grouped by dataset, level
-        set and time set, and the times of a group are split into blocks whose
-        years, months, days and hours form a full cross product: days of a month
-        that share the same hours, then months of a year that share the same
-        days and hours, then years that share the same months, days and hours.
-        A request asks for exactly the fields needed, never for more.
+        set and time set, and the times of a group are split into blocks that
+        are a full cross product (see ``_cross_product_blocks``). A request asks
+        for exactly the fields needed, never for more.
 
         Parameters
         ----------
-        files : dict[str, tuple[str, str, tuple[str, ...], datetime]]
-            Dataset, CDS variable, levels and time of each cache file to fill
+        files : Sequence[_CacheFile]
+            Cache files to fill
 
         Returns
         -------
-        list[tuple[str, dict[str, Any], dict[tuple[int, datetime], str]]]
-            Dataset, request body and the cache file of each (grib parameter id,
-            time) of every request
+        list[_Batch]
+            CDS requests that together deliver all cache files
         """
-        # Times and cache files of each variable, per dataset
-        variables: dict[tuple[str, str], dict[datetime, str]] = defaultdict(dict)
+        # Cache file of each time, per variable
+        paths: dict[tuple[str, str], dict[datetime, str]] = defaultdict(dict)
         levels: dict[tuple[str, str], tuple[str, ...]] = {}
-        for path, (dataset, name, level, time) in files.items():
-            variables[(dataset, name)][time] = path
-            levels[(dataset, name)] = level
+        for file in files:
+            paths[(file.dataset, file.variable)][file.time] = file.path
+            levels[(file.dataset, file.variable)] = tuple(sorted(file.levels))
 
         # Variables that share dataset, levels and times go into the same requests
-        groups: dict[tuple, list[str]] = defaultdict(list)
-        for (dataset, name), by_time in variables.items():
-            key = (dataset, tuple(sorted(levels[(dataset, name)])), frozenset(by_time))
-            groups[key].append(name)
+        groups: dict[tuple[str, tuple[str, ...], frozenset[datetime]], list[str]] = (
+            defaultdict(list)
+        )
+        for (dataset, name), by_time in paths.items():
+            groups[(dataset, levels[(dataset, name)], frozenset(by_time))].append(name)
 
         batches = []
-        for (dataset, level_set, time_set), names in groups.items():
-            # Days of one month with the same hours form one block of times
-            hours_of_day: dict[tuple[int, int, int], set[int]] = defaultdict(set)
-            for time in time_set:
-                hours_of_day[(time.year, time.month, time.day)].add(time.hour)
-            days_of_month: dict[tuple[int, int, tuple[int, ...]], list[int]] = (
-                defaultdict(list)
-            )
-            for (year, month, day), day_hours in sorted(hours_of_day.items()):
-                days_of_month[(year, month, tuple(sorted(day_hours)))].append(day)
-            # Months of one year with the same days and hours share a block
-            months_of_year: dict[tuple, list[int]] = defaultdict(list)
-            for (year, month, hours), days in sorted(days_of_month.items()):
-                months_of_year[(year, tuple(days), hours)].append(month)
-            # and so do years with the same months, days and hours
-            blocks: dict[tuple, list[int]] = defaultdict(list)
-            for (year, days, hours), months in sorted(months_of_year.items()):
-                blocks[(tuple(months), days, hours)].append(year)
-
-            fields_per_time = len(names) * len(level_set)
-            for (months, days, hours), years in blocks.items():
+        for (dataset, level_set, times), names in groups.items():
+            fields_per_hour = len(names) * len(level_set)
+            for years, months, days, hours in _cross_product_blocks(times):
                 for part in self._split_block(
-                    years, list(months), list(days), fields_per_time * len(hours)
+                    years, months, days, fields_per_hour * len(hours)
                 ):
                     body: dict[str, Any] = {
                         "variable": sorted(names),
@@ -506,15 +545,11 @@ class CDS_ERA5:
                     if dataset == "reanalysis-era5-pressure-levels":
                         body["pressure_level"] = list(level_set)
                     targets = {
-                        (CDS_PARAM_IDS[name], time): variables[(dataset, name)][time]
+                        (CDS_PARAM_IDS[name], time): paths[(dataset, name)][time]
                         for name in names
-                        for year in part[0]
-                        for month in part[1]
-                        for day in part[2]
-                        for hour in hours
-                        for time in [datetime(year, month, day, hour)]
+                        for time in starmap(datetime, product(*part, hours))
                     }
-                    batches.append((dataset, body, targets))
+                    batches.append(_Batch(dataset, body, targets, len(level_set)))
         return batches
 
     def _split_block(
@@ -556,88 +591,77 @@ class CDS_ERA5:
         step = max(1, limit // fields_per_day)
         return [(years, months, days[i : i + step]) for i in range(0, len(days), step)]
 
-    def _download_batches(
-        self,
-        batches: list[tuple[str, dict[str, Any], dict[tuple[int, datetime], str]]],
-    ) -> None:
+    def _download_batches(self, batches: Sequence[_Batch]) -> None:
         """Queues all batched CDS requests, then downloads and splits each result
 
         Parameters
         ----------
-        batches : list[tuple[str, dict[str, Any], dict[tuple[int, datetime], str]]]
-            Dataset, request body and cache files of each request, see
-            ``_plan_batches``
+        batches : Sequence[_Batch]
+            CDS requests to send, see ``_plan_batches``
+
+        Raises
+        ------
+        RuntimeError
+            If CDS reports a request as failed, after the results of the other
+            requests are stored
         """
         # Queue every request first, so they wait in the CDS queue together
-        pending = {
-            i: self.cds_client.retrieve(dataset, body)
-            for i, (dataset, body, _) in enumerate(batches)
-        }
+        pending = [
+            (batch, self.cds_client.retrieve(batch.dataset, batch.body))
+            for batch in batches
+        ]
         failures: list[str] = []
         while pending:
-            for i, result in list(pending.items()):
+            waiting = []
+            for batch, result in pending:
                 result.update()
                 reply = result.reply
                 logger.debug(
                     f"Request ID:{reply['request_id']}, state: {reply['state']}"
                 )
                 if reply["state"] == "completed":
-                    del pending[i]
-                    grib_file = os.path.join(
-                        self.cache, f"batch_{uuid.uuid4().hex}.grib.part"
-                    )
-                    try:
-                        result.download(grib_file)
-                        self._split_batch(
-                            grib_file,
-                            batches[i][2],
-                            len(batches[i][1].get("pressure_level", [""])),
-                        )
-                    finally:
-                        pathlib.Path(grib_file).unlink(missing_ok=True)
+                    self._store_batch(batch, result)
                 elif reply["state"] == "failed":
-                    del pending[i]
                     failures.append(str(reply["error"].get("message")))
+                else:
+                    waiting.append((batch, result))
+            pending = waiting
             if pending:
                 sleep(2.0)
         if failures:
             raise RuntimeError("; ".join(failures))
 
-    def _split_batch(
-        self,
-        grib_file: str,
-        targets: dict[tuple[int, datetime], str],
-        n_levels: int = 1,
-    ) -> None:
-        """Cuts the grib file of a batched request into per variable cache files
+    def _store_batch(self, batch: _Batch, result: Any) -> None:
+        """Downloads a completed request and cuts it into per variable cache files
 
         Each cache file receives the messages of one variable at one time (all
         requested levels), as a request for that variable alone would deliver.
-        A cache file is only written when the batch holds a message for every
+        A cache file is only written when the request holds a message for every
         level of it.
 
         Parameters
         ----------
-        grib_file : str
-            Grib file downloaded for a batched request
-        targets : dict[tuple[int, datetime], str]
-            Cache file of each (grib parameter id, time) in the request
-        n_levels : int, optional
-            Number of levels requested for each variable, by default 1
+        batch : _Batch
+            The request
+        result : Any
+            Completed result of the request, as returned by the CDS client
         """
-        messages: dict[str, list[bytes]] = defaultdict(list)
-        grbs = pygrib.open(grib_file)
+        grib_file = os.path.join(self.cache, f"batch_{uuid.uuid4().hex}.grib.part")
         try:
-            for message in grbs:
-                path = targets.get((int(message.paramId), message.validDate))
-                if path is None:
-                    continue
-                messages[path].append(message.tostring())
-                # Write a cache file once it is complete, to keep memory low
-                if len(messages[path]) == n_levels:
-                    atomic_write_bytes(path, b"".join(messages.pop(path)))
+            result.download(grib_file)
+            messages: dict[str, list[bytes]] = defaultdict(list)
+            with pygrib.open(grib_file) as grbs:
+                for message in grbs:
+                    key = (int(message.paramId), message.validDate)
+                    path = batch.targets.get(key)
+                    if path is None:
+                        continue
+                    messages[path].append(message.tostring())
+                    # Write a cache file once it is complete, to keep memory low
+                    if len(messages[path]) == batch.n_levels:
+                        atomic_write_bytes(path, b"".join(messages.pop(path)))
         finally:
-            grbs.close()
+            pathlib.Path(grib_file).unlink(missing_ok=True)
 
     def _download_cds_grib_cached(
         self,

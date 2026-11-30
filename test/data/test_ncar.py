@@ -480,10 +480,11 @@ def test_ncar_read_object_store_dataset_errors():
         _read_object_store_dataset(store, "e5.oper.an.sfc/nope.nc", "2T", [0], [0], {})
 
 
-def test_ncar_block_reader_parallel_blocks():
+def test_ncar_block_reader_parallel_blocks(monkeypatch):
     import obstore as obs
     from obstore.store import MemoryStore
 
+    from earth2studio.data import ncar
     from earth2studio.data.ncar import _ObstoreBlockCachedIO
 
     data = bytes(np.random.default_rng(0).integers(0, 256, 1000, dtype=np.uint8))
@@ -498,38 +499,50 @@ def test_ncar_block_reader_parallel_blocks():
         max_parallel=3,
         small_block_size=16,
     )
-    fetched = []
-    fetch = reader._fetch_block
-    reader._fetch_block = lambda index: fetched.append(index) or fetch(index)
+    # Byte ranges requested from the store
+    requests = []
+    get_range = obs.get_range
+
+    def counting_get_range(store, key, start, end):
+        requests.append((start, end))
+        return get_range(store, key, start=start, end=end)
+
+    monkeypatch.setattr(ncar.obs, "get_range", counting_get_range)
+
+    def blocks(size):
+        return sorted(start // size for start, end in requests if end - start == size)
 
     # A read over several blocks fetches each block once
     reader.seek(100)
     assert reader.read(200) == data[100:300]
-    assert sorted(fetched) == [1, 2, 3, 4] and reader.tell() == 300
+    assert blocks(64) == [1, 2, 3, 4] and reader.tell() == 300
     # Cached blocks are not fetched again, a single missing block is
     reader.seek(250)
     assert reader.read(100) == data[250:350]
-    assert sorted(fetched) == [1, 2, 3, 4, 5]
+    assert blocks(64) == [1, 2, 3, 4, 5]
     # A read larger than the block cache still returns every byte
     reader.seek(0)
     assert reader.read() == data
     reader.seek(990)
-    assert reader.read(100) == data[990:]
-    # Small reads outside of the cached blocks do not fetch full blocks
-    fetched.clear()
+    assert reader.read(100) == data[990:] and reader.read(10) == b""
+    # Small reads outside of the cached blocks do not fetch full blocks, and
+    # their small blocks are fetched once
+    requests.clear()
     reader.seek(500)
     assert reader.read(10) == data[500:510]
     reader.seek(505)
     assert reader.read(16) == data[505:521]
-    assert fetched == [] and sorted(reader._small_blocks) == [31, 32]
+    reader.seek(500)
+    assert reader.read(10) == data[500:510]
+    assert blocks(64) == [] and blocks(16) == [31, 32]
     # Prefetched byte ranges are served without further requests
     reader.prefetch([(645, 10), (130, 70), (0, 0)])
-    assert sorted(fetched) == [2, 3, 10]
+    assert blocks(64) == [2, 3, 10]
     reader.seek(130)
     assert reader.read(70) == data[130:200]
     reader.seek(645)
     assert reader.read(10) == data[645:655]
-    assert len(fetched) == 3 and sorted(reader._small_blocks) == [31, 32]
+    assert len(requests) == 5
     reader.close()
     assert reader._pool is None
 
@@ -555,7 +568,11 @@ def test_ncar_prefetch_time_chunks(tmp_path):
     assert list(ranges) == [2, 3, 0] and len(ranges[2]) == 4
     assert ranges[2] == ranges[3] and ranges[2] != ranges[0]
     reader.prefetch(ranges[2])
-    assert len(reader._blocks) > 0
+    assert any(
+        index in reader._data
+        for offset, length in ranges[2]
+        for index in reader._data.indices(offset, length)
+    )
     with xr.open_dataset(reader, engine="h5netcdf", cache=False) as ds:
         assert np.array_equal(ds["VAR_2T"].isel(time=[2]).values, values[[2]])
     # Unknown variables are skipped, the read itself reports them

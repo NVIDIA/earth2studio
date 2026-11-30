@@ -183,9 +183,15 @@ class _FakeCDSClient:
     so the output tells which message a variable was read from.
     """
 
-    def __init__(self, grib_message, refuse_batches=False):
+    def __init__(
+        self, grib_message, refuse_batches=False, queued_updates=0, extra_message=False
+    ):
         self.grib_message = grib_message
         self.refuse_batches = refuse_batches
+        # Number of status requests answered with "queued" before jobs complete
+        self.queued_updates = queued_updates
+        # Deliver a field nobody asked for at the end of every GRIB file
+        self.extra_message = extra_message
         self.jobs = []
 
     def retrieve(self, dataset, body):
@@ -198,10 +204,14 @@ class _FakeCDSClient:
             return value if isinstance(value, list) else [value]
 
         class Result:
-            reply = {"request_id": len(client.jobs), "state": "completed"}
+            final = {"request_id": len(client.jobs), "state": "completed"}
 
             def update(self):
-                pass
+                if client.queued_updates:
+                    client.queued_updates -= 1
+                    self.reply = {**self.final, "state": "queued"}
+                else:
+                    self.reply = self.final
 
             def download(self, target):
                 with open(target, "wb") as file:
@@ -228,9 +238,18 @@ class _FakeCDSClient:
                                             dataTime=hour * 100,
                                         )
                                     )
+                    if client.extra_message:
+                        file.write(
+                            client.grib_message(
+                                0,
+                                edition=1,
+                                paramId=CDS_PARAM_IDS["land_sea_mask"],
+                                dataDate=dates[0][0] + dates[0][1],
+                            )
+                        )
 
         if self.refuse_batches and isinstance(body["variable"], list):
-            Result.reply = {
+            Result.final = {
                 "request_id": len(self.jobs),
                 "state": "failed",
                 "error": {"message": "request too large", "reason": "cost"},
@@ -337,6 +356,29 @@ def test_cds_batched_request_times(monkeypatch, tmp_path, grib_message):
     jobs.clear()
     ds([datetime.datetime(year, 7, 1) for year in (2018, 2019, 2020)], "t2m")
     assert sorted(body["year"] for _, body in jobs) == [[2018], [2019], [2020]]
+    # then by month
+    jobs.clear()
+    ds([datetime.datetime(2017, m, day) for m in (1, 2) for day in (1, 2)], "t2m")
+    assert sorted((body["month"], body["day"]) for _, body in jobs) == [
+        ([1], [1, 2]),
+        ([2], [1, 2]),
+    ]
+
+
+@pytest.mark.timeout(60)
+def test_cds_batched_requests_wait_in_queue(monkeypatch, tmp_path, grib_message):
+    # All requests are queued before the first one is waited for, and polled
+    # until each has completed. Fields nobody asked for are ignored.
+    ds, jobs = _batch_source(
+        monkeypatch, tmp_path, grib_message, queued_updates=3, extra_message=True
+    )
+    waits = []
+    monkeypatch.setattr("earth2studio.data.cds.sleep", waits.append)
+    time = datetime.datetime(2022, 3, 1)
+    da = ds(time, ["t2m", "z500"])
+    assert len(jobs) == 2 and waits == [2.0, 2.0]
+    assert np.all(da.sel(variable="t2m").values == _field("2m_temperature", 0, time))
+    assert np.all(da.sel(variable="z500").values == _field("geopotential", 500, time))
 
 
 @pytest.mark.timeout(60)
@@ -375,6 +417,52 @@ def test_cds_param_ids_cover_lexicon():
     from earth2studio.data.cds import CDS_PARAM_IDS
     from earth2studio.lexicon import CDS_ERA5Lexicon
 
-    names = {value.split("::")[1] for value in CDS_ERA5Lexicon.VOCAB.values()}
+    batched = ("reanalysis-era5-single-levels", "reanalysis-era5-pressure-levels")
+    names = {
+        name
+        for dataset, name, _ in (
+            value.split("::") for value in CDS_ERA5Lexicon.VOCAB.values()
+        )
+        if dataset in batched
+    }
     # tp06 is derived from total_precipitation rather than requested
     assert names - set(CDS_PARAM_IDS) == {"total_precipitation_06"}
+
+
+def test_cds_cross_product_blocks():
+    from itertools import product
+
+    from earth2studio.data.cds import _cross_product_blocks
+
+    def times_of(blocks):
+        return [
+            datetime.datetime(*parts) for block in blocks for parts in product(*block)
+        ]
+
+    # Same hours on several days, months and years merge into one block
+    full = [
+        datetime.datetime(year, month, day, hour)
+        for year in (2020, 2021)
+        for month in (1, 2)
+        for day in (1, 15)
+        for hour in (0, 12)
+    ]
+    assert _cross_product_blocks(full) == [([2020, 2021], [1, 2], [1, 15], [0, 12])]
+    # Times that do not form a cross product stay apart
+    ragged = [
+        datetime.datetime(2020, 1, 1, 0),
+        datetime.datetime(2020, 1, 1, 6),
+        datetime.datetime(2020, 1, 2, 0),
+        datetime.datetime(2020, 2, 1, 0),
+        datetime.datetime(2021, 1, 31, 18),
+    ]
+    blocks = _cross_product_blocks(ragged + ragged[:1])
+    assert blocks == [
+        ([2020], [1], [1], [0, 6]),
+        ([2020], [1], [2], [0]),
+        ([2020], [2], [1], [0]),
+        ([2021], [1], [31], [18]),
+    ]
+    # Every time lies in exactly one block, and no block asks for more
+    assert sorted(times_of(blocks)) == sorted(ragged)
+    assert _cross_product_blocks([]) == []
