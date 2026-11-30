@@ -23,6 +23,18 @@ from .base import LexiconType
 
 # Model levels of ERA5 (L137), 1 is the top of the atmosphere, 137 the lowest level
 MDL_LEVELS = np.arange(1, 138)
+# ECMWF parameter ids of the variables served on model levels
+MDL_PARAM_IDS = {
+    "u": 131,  # u component of wind
+    "v": 132,  # v component of wind
+    "w": 135,  # vertical velocity
+    "t": 130,  # temperature
+    "q": 133,  # specific humidity
+    "clwc": 246,  # specific cloud liquid water content
+    "ciwc": 247,  # specific cloud ice water content
+    "crwc": 75,  # specific rain water content
+    "cswc": 76,  # specific snow water content
+}
 
 
 class CDS_ERA5Lexicon(metaclass=LexiconType):
@@ -167,66 +179,10 @@ class CDS_ERA5Lexicon(metaclass=LexiconType):
     }
     # Model levels are served by a separate dataset (MARS archive), fields are
     # requested by their ECMWF parameter id (https://codes.ecmwf.int/grib/param-db/)
-    # u component of wind
     VOCAB.update(
         {
-            f"u{level}k": f"reanalysis-era5-complete::131::{level}"
-            for level in MDL_LEVELS
-        }
-    )
-    # v component of wind
-    VOCAB.update(
-        {
-            f"v{level}k": f"reanalysis-era5-complete::132::{level}"
-            for level in MDL_LEVELS
-        }
-    )
-    # vertical velocity
-    VOCAB.update(
-        {
-            f"w{level}k": f"reanalysis-era5-complete::135::{level}"
-            for level in MDL_LEVELS
-        }
-    )
-    # temperature
-    VOCAB.update(
-        {
-            f"t{level}k": f"reanalysis-era5-complete::130::{level}"
-            for level in MDL_LEVELS
-        }
-    )
-    # specific humidity
-    VOCAB.update(
-        {
-            f"q{level}k": f"reanalysis-era5-complete::133::{level}"
-            for level in MDL_LEVELS
-        }
-    )
-    # specific cloud liquid water content
-    VOCAB.update(
-        {
-            f"clwc{level}k": f"reanalysis-era5-complete::246::{level}"
-            for level in MDL_LEVELS
-        }
-    )
-    # specific cloud ice water content
-    VOCAB.update(
-        {
-            f"ciwc{level}k": f"reanalysis-era5-complete::247::{level}"
-            for level in MDL_LEVELS
-        }
-    )
-    # specific rain water content
-    VOCAB.update(
-        {
-            f"crwc{level}k": f"reanalysis-era5-complete::75::{level}"
-            for level in MDL_LEVELS
-        }
-    )
-    # specific snow water content
-    VOCAB.update(
-        {
-            f"cswc{level}k": f"reanalysis-era5-complete::76::{level}"
+            f"{name}{level}k": f"reanalysis-era5-complete::{param}::{level}"
+            for name, param in MDL_PARAM_IDS.items()
             for level in MDL_LEVELS
         }
     )

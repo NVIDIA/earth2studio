@@ -96,11 +96,14 @@ class CDS_ERA5:
     from the ``reanalysis-era5-complete`` dataset, interpolated by CDS to the 0.25
     degree grid. This dataset is served from the MARS tape archive, requests can
     queue considerably longer than for the single and pressure level datasets,
-    and the preliminary data of the most recent months is not included. The
-    interpolation of the spectral fields (wind, temperature, vertical velocity)
-    differs from the one behind the 0.25 degree model level store of
-    :py:class:`earth2studio.data.ARCO_ERA5`, the two sources agree closely but not
-    exactly.
+    and the preliminary data of the most recent months is not included.
+
+    Humidity and the cloud and precipitation water contents agree with the 0.25
+    degree model level store of :py:class:`earth2studio.data.ARCO_ERA5` to rounding
+    precision. Temperature and wind are archived as spherical harmonics and are
+    brought to the grid differently by the two sources: on the lowest levels
+    temperature differs by up to a few kelvin at single grid points on steep
+    terrain, and the wind components differ in the grid rows next to the poles.
 
     - https://confluence.ecmwf.int/display/CKB/How+to+download+ERA5
 
@@ -111,6 +114,11 @@ class CDS_ERA5:
 
     MAX_BYTE_SIZE = 20000000
     MODEL_LEVEL_DATASET = "reanalysis-era5-complete"
+    # Vertical coordinate in the GRIB files of the datasets with several levels
+    LEVEL_COORDS = {
+        "reanalysis-era5-pressure-levels": "isobaricInhPa",
+        MODEL_LEVEL_DATASET: "hybrid",
+    }
 
     CDS_LAT = np.linspace(90, -90, 721)
     CDS_LON = np.linspace(0, 359.75, 1440)
@@ -259,17 +267,13 @@ class CDS_ERA5:
             grib = xr.open_dataarray(
                 return_dict[i], engine="cfgrib", backend_kwargs={"indexpath": ""}
             )
-            level_coord = (
-                "hybrid"
-                if request.dataset == self.MODEL_LEVEL_DATASET
-                else "isobaricInhPa"
-            )
             for level, index, modifier in zip(
                 request.levels, request.indices, request.modifiers
             ):
                 if len(grib.values.shape) == 2:
                     da[0, index] = modifier(grib.values)
                 else:
+                    level_coord = self.LEVEL_COORDS[request.dataset]
                     da[0, index] = modifier(
                         grib.sel({level_coord: float(level)}).values
                     )
@@ -331,6 +335,57 @@ class CDS_ERA5:
                 )
         return list(requests.values())
 
+    def _request_body(
+        self, time: datetime, dataset_name: str, variable: str, level: list[str]
+    ) -> dict[str, Any]:
+        """Assembles the CDS request for one variable at one time
+
+        Parameters
+        ----------
+        time : datetime
+            Date time to fetch
+        dataset_name : str
+            CDS dataset of the variable
+        variable : str
+            CDS variable name, or the ECMWF parameter id for model levels
+        level : list[str]
+            Pressure or model levels to fetch, ignored for single level variables
+
+        Returns
+        -------
+        dict[str, Any]
+            Request body
+        """
+        if dataset_name == self.MODEL_LEVEL_DATASET:
+            # MARS request, the native spectral / reduced Gaussian fields are
+            # interpolated to the 0.25 degree grid
+            return {
+                "class": "ea",
+                "expver": "1",
+                "stream": "oper",
+                "type": "an",
+                "levtype": "ml",
+                "param": variable,
+                "levelist": "/".join(level),
+                "date": time.strftime("%Y-%m-%d"),
+                "time": time.strftime("%H:00:00"),
+                "grid": "0.25/0.25",
+            }
+        rbody: dict[str, Any] = {
+            "variable": variable,
+            "product_type": "reanalysis",
+            # "date": "2017-12-01/2017-12-02", (could do time range)
+            "year": time.year,
+            "month": time.month,
+            "day": time.day,
+            "time": time.strftime("%H:00"),
+            "format": "grib",
+            "download_format": "unarchived",
+        }
+        if dataset_name == "reanalysis-era5-pressure-levels":
+            rbody["pressure_level"] = level
+        return rbody
+
     def _download_cds_grib_cached(
         self,
         time: datetime,
@@ -356,35 +411,7 @@ class CDS_ERA5:
                 self._download_cds_tp06_grib_cached(time, cache_path)
                 return cache_path
             else:
-                # Assemble request
-                rbody = {
-                    "variable": variable,
-                    "product_type": "reanalysis",
-                    # "date": "2017-12-01/2017-12-02", (could do time range)
-                    "year": time.year,
-                    "month": time.month,
-                    "day": time.day,
-                    "time": time.strftime("%H:00"),
-                    "format": "grib",
-                    "download_format": "unarchived",
-                }
-                if dataset_name == "reanalysis-era5-pressure-levels":
-                    rbody["pressure_level"] = level
-                elif dataset_name == self.MODEL_LEVEL_DATASET:
-                    # MARS request, the native spectral / reduced Gaussian
-                    # fields are interpolated to the 0.25 degree grid
-                    rbody = {
-                        "class": "ea",
-                        "expver": "1",
-                        "stream": "oper",
-                        "type": "an",
-                        "levtype": "ml",
-                        "param": variable,
-                        "levelist": "/".join(level),
-                        "date": time.strftime("%Y-%m-%d"),
-                        "time": time.strftime("%H:00:00"),
-                        "grid": "0.25/0.25",
-                    }
+                rbody = self._request_body(time, dataset_name, variable, level)
                 r = self.cds_client.retrieve(dataset_name, rbody)
                 # Queue request
                 while True:
