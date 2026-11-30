@@ -133,28 +133,63 @@ def test_oisst_call_mock(tmp_path, monkeypatch, capsys, verbose):
         OISST(verbose=False)(datetime(2024, 1, 2), "sst")
 
 
-@pytest.mark.parametrize(
-    "device,backend", [("cpu", "numpy"), ("cuda:0", "cupy"), ("cuda", "cupy")]
-)
-def test_oisst_requests_backend_matching_device(tmp_path, monkeypatch, device, backend):
+def _mock_fetch(tmp_path, monkeypatch):
     monkeypatch.setenv("EARTH2STUDIO_CACHE", str(tmp_path))
     product = tmp_path / "product.nc"
     _write_product(product, 0.0)
-    requests = []
 
     async def fetch(store, key, cache, **kwargs):
         return str(product)
 
+    monkeypatch.setattr("earth2studio.data.oisst.obstore_fetch_to_cache", fetch)
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param(
+            "cuda:0",
+            marks=pytest.mark.skipif(
+                not torch.cuda.is_available(), reason="cuda missing"
+            ),
+        ),
+    ],
+)
+def test_oisst_device_mock(tmp_path, monkeypatch, device):
+    _mock_fetch(tmp_path, monkeypatch)
+    result = OISST(cache=False, verbose=False, device=device)(
+        datetime(2024, 1, 1), "sst"
+    )
+    tensor, _ = result.e2s.to_torch()
+    assert tensor.device == torch.device(device)
+    assert result.e2s.is_cupy == (device != "cpu")
+    assert isinstance(infer_grid(result), LatLonGrid)
+    assert result.attrs[E2S_CRS] == "EPSG:4326"
+    assert list(result.coords["variable"].values) == ["sst"]
+    assert result.sst_date.values[0] == np.datetime64("2024-01-01", "ns")
+    np.testing.assert_array_equal(result.lat.values, OISST.LAT)
+    np.testing.assert_array_equal(result.lon.values, OISST.LON)
+    np.testing.assert_allclose(
+        result.e2s.as_numpy().values[0, 0, :, 0],
+        np.arange(720, dtype=np.float32)[::-1] / 10 + np.float32(273.15),
+    )
+
+
+@pytest.mark.parametrize("device", ["cuda", "cuda:0"])
+def test_oisst_cuda_requests_cupy_backend(tmp_path, monkeypatch, device):
+    # Runs without a GPU: only checks the backend asked for, the conversion
+    # itself is covered by test_oisst_device_mock on CUDA machines
+    _mock_fetch(tmp_path, monkeypatch)
+    requests = []
+
     def to_backend(self, backend, *, device=None):
-        # The NumPy input is on the CPU, so "auto" would resolve to NumPy
-        # whatever the destination is
         requests.append((backend, device))
         return self._array
 
-    monkeypatch.setattr("earth2studio.data.oisst.obstore_fetch_to_cache", fetch)
     monkeypatch.setattr(Earth2StudioAccessor, "to_backend", to_backend)
     OISST(cache=False, verbose=False, device=device)(datetime(2024, 1, 1), "sst")
-    assert requests == [(backend, torch.device(device))]
+    assert requests == [("cupy", torch.device(device))]
 
 
 def test_oisst_overlapping_fetches_share_the_temporary_cache(tmp_path, monkeypatch):
