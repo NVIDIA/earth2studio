@@ -66,9 +66,11 @@ from earth2studio.utils.type import (
 )
 
 try:
+    import certifi
     import ecmwf.opendata as opendata
 except ImportError:
     OptionalDependencyFailure("data")
+    certifi = None
     opendata = None
 
 logger.remove()
@@ -155,6 +157,16 @@ class _ECMWFOpenDataSource(ABC):
         },
         "retry_timeout": timedelta(minutes=10),
     }
+    # The first read of a mirror is tried again once, after about a second
+    FIRST_READ_RETRY_CONFIG: dict[str, Any] = {
+        "max_retries": 1,
+        "backoff": {
+            "init_backoff": timedelta(seconds=1),
+            "max_backoff": timedelta(seconds=2),
+            "base": 2,
+        },
+        "retry_timeout": timedelta(seconds=30),
+    }
 
     def __init__(
         self,
@@ -174,8 +186,10 @@ class _ECMWFOpenDataSource(ABC):
             )
 
         self.client = opendata.Client(source=source, model=model, **client_kwargs)
-        # Object store of each mirror host, for the multi-range reads
-        self._stores: dict[str, AsyncReadableStore] = {}
+        # Object stores of each mirror, for the multi-range reads, and the
+        # mirrors a read has succeeded on
+        self._stores: dict[tuple[str, bool], AsyncReadableStore] = {}
+        self._reachable: set[str] = set()
         self._fc_type = fc_type
         self._members = members
 
@@ -710,8 +724,14 @@ class _ECMWFOpenDataSource(ABC):
                 request["stream"] = "wave"
             # The client resolves the mirror, stream and file naming of a request
             (url,) = self.client._get_urls(request, target=None, use_index=False).urls
-            store, key = self._store(url)
+            parts = urlsplit(url)
+            root, key = f"{parts.scheme}://{parts.netloc}", parts.path.lstrip("/")
+            # The first read of a mirror gives up quickly, so that a mirror
+            # that cannot be reached does not hold up the retrieves. The index
+            # is read first anyway, this adds no request.
+            store = self._store(root, patient=root in self._reachable)
             index = await obstore_read_range(store, os.path.splitext(key)[0] + ".index")
+            self._reachable.add(root)
 
             # Byte ranges (start, end) that make up each cache file
             numbers = {str(number) for number in members}
@@ -742,7 +762,7 @@ class _ECMWFOpenDataSource(ABC):
 
             # obstore merges neighbouring ranges and reads them in parallel
             spans = sorted({span for spans in complete.values() for span in spans})
-            buffers = await store.get_ranges_async(
+            buffers = await self._store(root).get_ranges_async(
                 key,
                 starts=[start for start, _ in spans],
                 ends=[end for _, end in spans],
@@ -757,30 +777,41 @@ class _ECMWFOpenDataSource(ABC):
             return error
         return None
 
-    def _store(self, url: str) -> tuple[AsyncReadableStore, str]:
-        """Object store of the mirror a GRIB file lies on, and the file's key.
+    def _store(self, root: str, patient: bool = True) -> AsyncReadableStore:
+        """Object store of a mirror.
 
         Parameters
         ----------
-        url : str
-            URL of the GRIB file
+        root : str
+            Scheme and host of the mirror, e.g. ``https://data.ecmwf.int``
+        patient : bool, optional
+            Wait long between the tries of a failed request (``RETRY_CONFIG``),
+            by default True. Otherwise give up within seconds
+            (``FIRST_READ_RETRY_CONFIG``).
 
         Returns
         -------
-        tuple[AsyncReadableStore, str]
-            Store of the host of the URL (one per host) and the key of the file
+        AsyncReadableStore
+            Store of the mirror, one per mirror and kind
         """
-        parts = urlsplit(url)
-        root = f"{parts.scheme}://{parts.netloc}"
-        if root not in self._stores:
-            self._stores[root] = HTTPStore.from_url(
+        if (root, patient) not in self._stores:
+            # Trust the certificate authorities the open data client trusts
+            # (certifi) on top of the ones of the system: older systems do not
+            # know the authority of the ECMWF portal
+            with open(certifi.where()) as file:
+                root_certificates = file.read()
+            self._stores[(root, patient)] = HTTPStore.from_url(
                 root,
                 client_options={
-                    "pool_max_idle_per_host": str(4 * self.MAX_CONCURRENT_FILES)
+                    "pool_max_idle_per_host": str(4 * self.MAX_CONCURRENT_FILES),
+                    "root_certificate": root_certificates,
+                    "connect_timeout": "10s",
                 },
-                retry_config=self.RETRY_CONFIG,
+                retry_config=(
+                    self.RETRY_CONFIG if patient else self.FIRST_READ_RETRY_CONFIG
+                ),
             )
-        return self._stores[root], parts.path.lstrip("/")
+        return self._stores[(root, patient)]
 
     async def _download_ifs_grib_cached(
         self,

@@ -393,13 +393,31 @@ def test_opendata_client_file_urls():
 
 
 def test_opendata_store_of_mirror(monkeypatch):
-    # One object store per mirror host, the rest of the URL is the key
+    # One patient and one quick object store per mirror
     monkeypatch.setattr(ecmwf_module.opendata, "Client", Mock())
     ds = IFS_FX(cache=False, verbose=False)
-    store, key = ds._store("https://data.ecmwf.int/forecasts/20250101/file.grib2")
-    assert key == "forecasts/20250101/file.grib2"
-    assert ds._store("https://data.ecmwf.int/other.index") == (store, "other.index")
-    assert ds._store("https://storage.googleapis.com/a/b")[0] is not store
+    store = ds._store("https://data.ecmwf.int")
+    assert ds._store("https://data.ecmwf.int") is store
+    assert ds._store("https://data.ecmwf.int", patient=False) is not store
+    assert ds._store("https://storage.googleapis.com") is not store
+
+
+@pytest.mark.timeout(60)
+def test_ifs_first_read_of_mirror_gives_up_quickly(monkeypatch, tmp_path, grib_message):
+    # Only the first read of a mirror uses the store that gives up quickly
+    ds, client = _batch_source(monkeypatch, tmp_path, grib_message)
+    quick = _FakeOpenDataClient(grib_message)
+    ecmwf_module.HTTPStore.from_url.side_effect = lambda root, **kwargs: (
+        client if kwargs["retry_config"] is IFS_FX.RETRY_CONFIG else quick
+    )
+    lead_time = [timedelta(hours=0), timedelta(hours=6)]
+    ds(datetime(2025, 1, 1), lead_time[:1], ["t2m"])
+    assert quick.reads == [("2025010100-0h-oper-fc.index", None)]
+    assert client.reads == [("2025010100-0h-oper-fc.grib2", 1)]
+    ds(datetime(2025, 1, 1), lead_time[1:], ["t2m"])
+    assert len(quick.reads) == 1 and len(client.reads) == 3
+    kwargs = ecmwf_module.HTTPStore.from_url.call_args.kwargs
+    assert "BEGIN CERTIFICATE" in kwargs["client_options"]["root_certificate"]
 
 
 def now6h():
