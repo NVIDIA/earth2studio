@@ -250,5 +250,6 @@ def test_cds_model_levels(variable, tmp_path, monkeypatch):
         "grid": "0.25/0.25",
     }
     # Served from the cache on the second call
+    request_count = len(requests)
     ds(time, variable)
-    assert len(ds.cds_client.requests) == len(requests)
+    assert len(ds.cds_client.requests) == request_count
