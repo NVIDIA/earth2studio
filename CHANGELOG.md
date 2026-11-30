@@ -57,6 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Dependencies
 
+- Added `certifi` to the `data` extra, used by the ECMWF open data sources. It
+  was installed before as a dependency of `requests`.
+
 ## [1.0.0] - 2026-11-18
 
 Breaking API changes; see [MIGRATION.md](MIGRATION.md) for upgrade instructions.

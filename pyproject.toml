@@ -61,6 +61,7 @@ Changelog = "https://github.com/NVIDIA/earth2studio/blob/main/CHANGELOG.md"
 data = [
     "arraylake>=1.0.0; python_version>='3.12'",
     "cdsapi>=0.7.5",
+    "certifi",
     "cfgrib>=0.9.10.3",
     "earth2bufr>=0.1.1",
     "eccodes>=2.39.2",
