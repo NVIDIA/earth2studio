@@ -95,10 +95,17 @@ def _duration(value: Duration, *, name: str) -> np.timedelta64:
 
 
 def _nanoseconds(value: np.timedelta64) -> int:
+    value = _duration(value, name="duration")
+    message = "Duration must be exactly representable in nanoseconds"
     try:
-        return int(value.astype("timedelta64[ns]").astype(np.int64))
-    except TypeError as error:
-        raise ValueError("Calendar-relative durations are not supported") from error
+        converted = value.astype("timedelta64[ns]")
+        # Some NumPy versions wrap on overflow instead of raising. A round
+        # trip also catches values truncated at sub-nanosecond precision.
+        if np.isnat(converted) or converted.astype(value.dtype) != value:
+            raise ValueError(message)
+    except (OverflowError, TypeError) as error:
+        raise ValueError(message) from error
+    return int(converted.astype(np.int64))
 
 
 def format_duration(value: np.timedelta64, *, signed: bool = False) -> str:
@@ -116,6 +123,12 @@ def format_duration(value: np.timedelta64, *, signed: bool = False) -> str:
     -------
     str
         Compact duration such as ``"48h"``, ``"-42h"`` or ``"+6h"``.
+
+    Raises
+    ------
+    ValueError
+        If the duration is missing, calendar-relative, or not exactly
+        representable in nanoseconds.
     """
     nanoseconds = _nanoseconds(value)
     sign = "-" if nanoseconds < 0 else "+" if signed and nanoseconds > 0 else ""

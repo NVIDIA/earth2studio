@@ -21,6 +21,53 @@ import xarray as xr
 import earth2studio.utils.time_statistics as e2s
 
 
+@pytest.mark.parametrize(
+    "duration",
+    [
+        np.timedelta64(200000, "D"),
+        np.timedelta64(-200000, "D"),
+        np.timedelta64(1001, "ps"),
+        np.timedelta64(-1001, "ps"),
+    ],
+)
+def test_format_duration_rejects_lossy_nanosecond_conversion(duration):
+    with pytest.raises(ValueError, match="exactly representable in nanoseconds"):
+        e2s.format_duration(duration)
+
+
+@pytest.mark.parametrize(
+    "duration, message",
+    [
+        (np.timedelta64("NaT", "ns"), "NaT"),
+        (np.timedelta64(1, "M"), "Calendar"),
+        (np.timedelta64(1, "Y"), "Calendar"),
+    ],
+)
+def test_format_duration_rejects_invalid_duration(duration, message):
+    with pytest.raises(ValueError, match=message):
+        e2s.format_duration(duration)
+
+
+@pytest.mark.parametrize(
+    "duration, expected",
+    [
+        (np.timedelta64(1000, "ps"), "+1ns"),
+        (np.timedelta64(-1000, "ps"), "-1ns"),
+        (np.timedelta64(100000, "D"), "+2400000h"),
+        (np.timedelta64(0, "ns"), "0h"),
+    ],
+)
+def test_format_duration_preserves_exact_values(duration, expected):
+    assert e2s.format_duration(duration, signed=True) == expected
+
+
+def test_time_statistic_rejects_fractional_nanosecond_cadence():
+    with pytest.raises(ValueError, match="exactly representable in nanoseconds"):
+        e2s.source_lead_times(
+            "mean:4ns", np.timedelta64(4, "ns"), np.timedelta64(1500, "ps")
+        )
+
+
 def test_time_statistic_declarations():
     assert e2s.time_statistic_metadata("mean:24h") == {
         "modifier": "mean:24h",
