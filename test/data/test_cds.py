@@ -352,10 +352,10 @@ def test_cds_batched_request_times(monkeypatch, tmp_path, grib_message):
         ([5], [3]),
         ([6], [1]),
     ]
-    # and by year and month before that
+    # and by year and month before that, as many of them per job as fit
     jobs.clear()
     ds([datetime.datetime(year, 7, 1) for year in (2018, 2019, 2020)], "t2m")
-    assert sorted(body["year"] for _, body in jobs) == [[2018], [2019], [2020]]
+    assert sorted(body["year"] for _, body in jobs) == [[2018, 2019], [2020]]
     # then by month
     jobs.clear()
     ds([datetime.datetime(2017, m, day) for m in (1, 2) for day in (1, 2)], "t2m")
@@ -363,6 +363,11 @@ def test_cds_batched_request_times(monkeypatch, tmp_path, grib_message):
         ([1], [1, 2]),
         ([2], [1, 2]),
     ]
+    # A single day above the limit is split by hour, a single hour is kept whole
+    jobs.clear()
+    ds([datetime.datetime(2016, 1, 1, hour) for hour in (0, 6, 12)], ["t2m", "u10m"])
+    assert sorted(body["time"] for _, body in jobs) == [["00:00"], ["06:00"], ["12:00"]]
+    assert all(len(body["variable"]) == 2 for _, body in jobs)
 
 
 @pytest.mark.timeout(60)

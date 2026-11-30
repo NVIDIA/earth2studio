@@ -15,6 +15,7 @@
 # limitations under the License.
 
 import hashlib
+import math
 import os
 import pathlib
 import shutil
@@ -26,7 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import product, starmap
 from time import sleep
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pygrib
@@ -115,9 +116,11 @@ class _Batch:
     n_levels: int
 
 
-def _cross_product_blocks(
-    times: Iterable[datetime],
-) -> list[tuple[list[int], list[int], list[int], list[int]]]:
+# Years, months, days and hours whose cross product is a set of times
+_TimeBlock = tuple[list[int], list[int], list[int], list[int]]
+
+
+def _cross_product_blocks(times: Iterable[datetime]) -> list[_TimeBlock]:
     """Splits times into blocks that are a full cross product
 
     The year, month, day and time lists of a CDS request form a cross product.
@@ -133,7 +136,7 @@ def _cross_product_blocks(
 
     Returns
     -------
-    list[tuple[list[int], list[int], list[int], list[int]]]
+    list[_TimeBlock]
         Years, months, days and hours of each block
     """
     blocks: set[tuple[tuple[int, ...], ...]] = {
@@ -208,7 +211,7 @@ class CDS_ERA5:
 
     MAX_BYTE_SIZE = 20000000
     # Largest number of fields (variable x level x time) asked for in one CDS
-    # request, about 2 MB each. Larger requests are split by day.
+    # request, about 2 MB each. Larger requests are split, down to single hours.
     MAX_FIELDS_PER_REQUEST = 1000
     CDS_LAT = np.linspace(90, -90, 721)
     CDS_LON = np.linspace(0, 359.75, 1440)
@@ -528,16 +531,16 @@ class CDS_ERA5:
         batches = []
         for (dataset, level_set, times), names in groups.items():
             fields_per_hour = len(names) * len(level_set)
-            for years, months, days, hours in _cross_product_blocks(times):
-                for part in self._split_block(
-                    years, months, days, fields_per_hour * len(hours)
+            for block in _cross_product_blocks(times):
+                for years, months, days, hours in self._split_block(
+                    block, fields_per_hour
                 ):
                     body: dict[str, Any] = {
                         "variable": sorted(names),
                         "product_type": "reanalysis",
-                        "year": part[0],
-                        "month": part[1],
-                        "day": part[2],
+                        "year": years,
+                        "month": months,
+                        "day": days,
                         "time": [f"{hour:02d}:00" for hour in hours],
                         "format": "grib",
                         "download_format": "unarchived",
@@ -547,49 +550,52 @@ class CDS_ERA5:
                     targets = {
                         (CDS_PARAM_IDS[name], time): paths[(dataset, name)][time]
                         for name in names
-                        for time in starmap(datetime, product(*part, hours))
+                        for time in starmap(
+                            datetime, product(years, months, days, hours)
+                        )
                     }
                     batches.append(_Batch(dataset, body, targets, len(level_set)))
         return batches
 
-    def _split_block(
-        self, years: list[int], months: list[int], days: list[int], fields_per_day: int
-    ) -> list[tuple[list[int], list[int], list[int]]]:
+    def _split_block(self, block: _TimeBlock, fields_per_hour: int) -> list[_TimeBlock]:
         """Splits a block of times into requests within ``MAX_FIELDS_PER_REQUEST``
+
+        The block is cut along its years, then its months, days and hours, into
+        pieces of as many values as fit. A single hour is never split, even if
+        its fields alone exceed the limit.
 
         Parameters
         ----------
-        years : list[int]
-            Years of the block
-        months : list[int]
-            Months of the block
-        days : list[int]
-            Days of the block
-        fields_per_day : int
-            Number of fields the request holds per day
+        block : _TimeBlock
+            Years, months, days and hours of the block
+        fields_per_hour : int
+            Number of fields (variables times levels) the request holds per hour
 
         Returns
         -------
-        list[tuple[list[int], list[int], list[int]]]
-            Years, months and days of each request
+        list[_TimeBlock]
+            Years, months, days and hours of each request
         """
         limit = self.MAX_FIELDS_PER_REQUEST
-        if fields_per_day * len(days) * len(months) * len(years) <= limit:
-            return [(years, months, days)]
-        if len(years) > 1:
-            return [
-                part
-                for year in years
-                for part in self._split_block([year], months, days, fields_per_day)
-            ]
-        if len(months) > 1:
-            return [
-                part
-                for month in months
-                for part in self._split_block(years, [month], days, fields_per_day)
-            ]
-        step = max(1, limit // fields_per_day)
-        return [(years, months, days[i : i + step]) for i in range(0, len(days), step)]
+        size = fields_per_hour * math.prod(len(values) for values in block)
+        if size <= limit:
+            return [block]
+        for axis, values in enumerate(block):
+            if len(values) > 1:
+                # As many values of this axis per request as fit, at least one
+                step = max(1, limit * len(values) // size)
+                return [
+                    part
+                    for i in range(0, len(values), step)
+                    for part in self._split_block(
+                        cast(
+                            _TimeBlock,
+                            (*block[:axis], values[i : i + step], *block[axis + 1 :]),
+                        ),
+                        fields_per_hour,
+                    )
+                ]
+        return [block]
 
     def _download_batches(self, batches: Sequence[_Batch]) -> None:
         """Queues all batched CDS requests, then downloads and splits each result

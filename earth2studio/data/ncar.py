@@ -736,7 +736,10 @@ class _ObstoreBlockCachedIO:
 
 
 def _time_chunk_ranges(
-    reader: _ObstoreBlockCachedIO, data_variable: str, time_idx: list[int]
+    reader: _ObstoreBlockCachedIO,
+    data_variable: str,
+    time_idx: list[int],
+    level_idx: list[int],
 ) -> dict[int, list[tuple[int, int]]]:
     """Locate the chunks of the requested time steps of an analysis file.
 
@@ -752,11 +755,15 @@ def _time_chunk_ranges(
         Data variable name of the array in the NetCDF file
     time_idx : list[int]
         Time indexes, the time is the first dimension of the array
+    level_idx : list[int]
+        Level indexes, the level is the second dimension of pressure level
+        arrays (time, level, latitude, longitude). Ignored for other arrays.
 
     Returns
     -------
     dict[int, list[tuple[int, int]]]
-        Byte ranges (offset, length) of the chunks of each time index
+        Byte ranges (offset, length) of the chunks of each time index that
+        hold a requested level
     """
     try:
         with h5py.File(reader, "r") as file:
@@ -772,7 +779,12 @@ def _time_chunk_ranges(
                 return index // chunks[0] * chunks[0]
 
             # Chunk positions along the other dimensions, the same for every time
-            others = [range(0, n, c) for n, c in zip(shape[1:], chunks[1:])]
+            others: list[Iterable[int]] = [
+                range(0, n, c) for n, c in zip(shape[1:], chunks[1:])
+            ]
+            if len(shape) == 4:
+                # Only the chunks that hold a requested pressure level
+                others[0] = sorted({i // chunks[1] * chunks[1] for i in level_idx})
             ranges: dict[int, list[tuple[int, int]]] = {}
             for start in {chunk_start(i) for i in time_idx}:
                 infos = (
@@ -835,7 +847,7 @@ def _read_object_store_dataset(
     reader = _ObstoreBlockCachedIO(store, nc_key, size)
     ranges = {}
     if "e5.oper.an." in nc_key:
-        ranges = _time_chunk_ranges(reader, data_variable, time_idx)
+        ranges = _time_chunk_ranges(reader, data_variable, time_idx, level_idx)
     with xr.open_dataset(reader, engine="h5netcdf", cache=False) as ds:
         # Sometimes data field have VAR_ prepended
         if f"VAR_{data_variable}" in ds:
