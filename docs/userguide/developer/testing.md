@@ -26,6 +26,7 @@ were **xfail** (expected failure).
 Earth2Studio organizes tests into separate tox environments based on functionality:
 
 - **`test`** - Core tests that need no extra dependencies (IO, utilities, auto-models, batch)
+- **`test-ci`** - CPU-only CI helper tests; installs only pytest and its required plugins
 - **`test-data`** - Data source and lexicon tests (requires `data` and `cbottle` extras)
 - **`test-perturb`** - Perturbation method tests (requires `perturbation` extra)
 - **`test-stats`** - Statistical method tests (requires `statistics` and `utils` extras)
@@ -100,12 +101,15 @@ uvx tox -c tox.ini run -e test-data -- -v
 
 ### Test results
 
+Run CI helper tests with `uvx --with tox-uv tox -e test-ci`. PR and main/RC CI run this
+environment only when files under `test/_ci/` change; nightly coverage does not run it.
+
 Tox writes JUnit reports to `.cache/test-results/<tox-env>/`. CI includes full console
 logs and uploads `test-results-<tox-env>` artifacts even on failure, retained for **3 days**.
 
 ### Bounded data-source tests
 
-`test-data` runs supervisor checks, lexicon and Icechunk tests, then isolated data-test processes
+`test-data` runs lexicon and Icechunk tests, then isolated data-test processes
 with **8 workers**, **300s per file**, and **1,200s total**, plus termination grace.
 Override these with `DATA_TEST_WORKERS`, `DATA_TEST_FILE_TIMEOUT`, and `DATA_TEST_TIMEOUT`.
 File budgets include startup, shutdown, and restarts; exceeding a budget fails the run.

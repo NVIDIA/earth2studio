@@ -32,6 +32,9 @@ inputs:
     default: main
 
 outputs:
+  ci:
+    description: Whether CI helper files changed.
+    value: ${{ steps.filter.outputs.ci }}
   data:
     description: Whether data source tests should run.
     value: ${{ steps.filter.outputs.data }}
@@ -60,16 +63,6 @@ runs:
       run: |
         set -euo pipefail
 
-        if [[ "${INPUTS_RUN_ALL}" == "true" ]]; then
-          echo "data=true" >> "$GITHUB_OUTPUT"
-          echo "perturb=true" >> "$GITHUB_OUTPUT"
-          echo "stats=true" >> "$GITHUB_OUTPUT"
-          echo "px_models=true" >> "$GITHUB_OUTPUT"
-          echo "dx_models=true" >> "$GITHUB_OUTPUT"
-          echo "da_models=true" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-
         case "${INPUTS_MODE}" in
           main)
             base="${INPUTS_BEFORE_SHA}"
@@ -89,6 +82,22 @@ runs:
         esac
 
         cat changed-files.txt
+        if grep -qE '^test/_ci/' changed-files.txt; then
+          echo "ci=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "ci=false" >> "$GITHUB_OUTPUT"
+        fi
+
+        if [[ "${INPUTS_RUN_ALL}" == "true" ]]; then
+          echo "data=true" >> "$GITHUB_OUTPUT"
+          echo "perturb=true" >> "$GITHUB_OUTPUT"
+          echo "stats=true" >> "$GITHUB_OUTPUT"
+          echo "px_models=true" >> "$GITHUB_OUTPUT"
+          echo "dx_models=true" >> "$GITHUB_OUTPUT"
+          echo "da_models=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
         if grep -qE "^(earth2studio/data/|earth2studio/lexicon/|test/data/|test/lexicon/)" changed-files.txt; then
           echo "data=true" >> "$GITHUB_OUTPUT"
         else

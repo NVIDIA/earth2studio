@@ -61,6 +61,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       base_branch: ${{ steps.base.outputs.branch }}
+      ci: ${{ steps.filter.outputs.ci }}
       data: ${{ steps.filter.outputs.data }}
       perturb: ${{ steps.filter.outputs.perturb }}
       stats: ${{ steps.filter.outputs.stats }}
@@ -107,6 +108,34 @@ jobs:
         with:
           mode: pr
           base-branch: ${{ steps.base.outputs.branch }}
+
+  test-ci:
+    name: Test CI helpers
+    needs: changes
+    if: needs.changes.outputs.ci == 'true'
+    runs-on: linux-amd64-cpu8
+    timeout-minutes: 10
+    container:
+      image: *e2s_ci_lite_image
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Run CI helper tests
+        run: uvx --with tox-uv tox -e test-ci
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: test-results-test-ci
+          path: .cache/test-results/test-ci
+          retention-days: 3
 
   format:
     name: Format
@@ -513,6 +542,7 @@ jobs:
       - format
       - lint
       - docs
+      - test-ci
       - test
       - test-px-models
       - test-dx-models
@@ -533,6 +563,7 @@ jobs:
             const needs = JSON.parse(process.env.CI_NEEDS);
             const mandatory = ['changes', 'format', 'lint', 'docs', 'test', 'coverage'];
             const optional = {
+              'test-ci': 'ci',
               'test-data': 'data',
               'test-perturb': 'perturb',
               'test-stats': 'stats',
