@@ -195,7 +195,9 @@ class OISST:
                 "sst_date": ("time", np.asarray(dates, dtype="datetime64[ns]")),
             },
         )
-        return with_grid_metadata(result).e2s.to_backend("auto", device=self.device)
+        # The NumPy stack lives on the CPU, so "auto" would always pick NumPy
+        backend = "numpy" if self.device.type == "cpu" else "cupy"
+        return with_grid_metadata(result).e2s.to_backend(backend, device=self.device)
 
     async def _fetch_date(self, requested: datetime) -> tuple[np.ndarray, datetime]:
         for offset in range(self.lag_days, self.lag_days + self.lookback_days):
