@@ -574,23 +574,16 @@ def test_scorer_receives_frames_with_time() -> None:
         (_TRACKS, {"output": {"tracks": KVBackend()}}, "must be a FrameBackend"),
         (FrameSchema(value=_TRACKS["value"]), {}, "no 'lead_time' column"),
         (FrameSchema(time=_TRACKS["lead_time"], **_TRACKS), {}, "Pipeline adds"),
+        (FrameSchema(missing=_TRACKS["value"], **_TRACKS), {}, "lacks columns"),
     ],
-    ids=["setting", "backend", "lead-time", "reserved"],
+    ids=["setting", "backend", "lead-time", "reserved", "missing-column"],
 )
-def test_frame_stream_misconfiguration_is_rejected(
+def test_frame_stream_misconfiguration_raises(
     schema: FrameSchema, kwargs: dict, match: str
 ) -> None:
     kwargs = {"scorer": _Scorer(), **kwargs}
     with pytest.raises(ValueError, match=match):
         Pipeline(_Tracks(schema), device="cpu", **kwargs).run(work_items([T0], H12))
-
-
-def test_frame_lacking_a_schema_column_fails() -> None:
-    schema = FrameSchema(missing=np.empty(0, dtype=np.float32), **_TRACKS)
-    with pytest.raises(ValueError, match="lacks columns"):
-        Pipeline(_Tracks(schema), scorer=_Scorer(), device="cpu").run(
-            work_items([T0], H12)
-        )
 
 
 # -- integration check 6: resume across a world-size change ------------------

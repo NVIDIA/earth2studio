@@ -63,6 +63,11 @@ class ParquetBackend:
         schema : FrameSchema
             Columns to store, including ``time`` and, for ensembles,
             ``ensemble``.
+
+        Raises
+        ------
+        ValueError
+            If ``schema`` has no ``time`` column.
         """
         if "time" not in schema:
             raise ValueError("ParquetBackend needs a 'time' column to key files")
@@ -97,7 +102,10 @@ class ParquetBackend:
     def flush(self) -> None:
         """Write every buffered key to its file, replacing earlier contents."""
         for key, frames in self._buffer.items():
-            name = _file_name(key)
+            name = pd.Timestamp(key[0]).strftime("%Y%m%dT%H%M%S")  # type: ignore[arg-type]
+            if len(key) > 1:
+                name += f"_ens{key[1]}"
+            name += ".parquet"
             # Hidden while partial, so readers of the directory skip it.
             tmp = self.root / f".{name}.tmp"
             pd.concat(frames, ignore_index=True).to_parquet(tmp, index=False)
@@ -109,11 +117,3 @@ class ParquetBackend:
         if not self._closed:
             self.flush()
         self._closed = True
-
-
-def _file_name(key: tuple[Hashable, ...]) -> str:
-    """File name for a ``(time,)`` or ``(time, ensemble)`` key."""
-    name = pd.Timestamp(key[0]).strftime("%Y%m%dT%H%M%S")  # type: ignore[arg-type]
-    if len(key) > 1:
-        name += f"_ens{key[1]}"
-    return f"{name}.parquet"

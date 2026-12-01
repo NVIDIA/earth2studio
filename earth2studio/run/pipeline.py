@@ -419,7 +419,7 @@ class Pipeline:
             x = x.expand_dims(ensemble=[_sole_member(item, stream)], axis=0)
         outputs.write(stream, x)
 
-    def _emit_frame(self, item: WorkItem, stream: str, x: Any) -> None:
+    def _emit_frame(self, item: WorkItem, stream: str, x: pd.DataFrame) -> None:
         """Keep a frame's schema columns and add ``time``, then score and write."""
         outputs = self._outputs
         assert outputs is not None  # noqa: S101 - set by run()
@@ -522,9 +522,8 @@ class Pipeline:
         self._frames = {}
         for stream, signature in signatures.items():
             if not isinstance(signature, xr.DataArray):
-                schemas[stream] = self._frames[stream] = self._frame_schema(
-                    stream, signature
-                )
+                self._check_frame_stream(stream, signature)
+                schemas[stream] = self._frames[stream] = signature
                 continue
             variables = self.output_variables.get(stream)
             if variables is not None:
@@ -553,7 +552,7 @@ class Pipeline:
             schemas[stream] = signature
         return schemas
 
-    def _frame_schema(self, stream: str, schema: FrameSchema) -> FrameSchema:
+    def _check_frame_stream(self, stream: str, schema: FrameSchema) -> None:
         """Check a tabular stream's schema and that only ``output`` names it."""
         for setting, keys in (
             ("output_variables", self.output_variables),
@@ -572,7 +571,6 @@ class Pipeline:
             raise ValueError(
                 f"Stream {stream!r} schema declares {reserved}; Pipeline adds them"
             )
-        return schema
 
     # -- progress ------------------------------------------------------------
 
