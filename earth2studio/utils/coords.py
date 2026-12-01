@@ -546,12 +546,20 @@ def handshake_time(
         Require a one-dimensional dimension coordinate, by default True.
         False permits scalar or auxiliary validity-time coordinates.
     step : np.timedelta64, optional
-        Require labels aligned to this interval (datetimes relative to the epoch).
+        Require labels aligned to this positive finite interval (datetimes
+        relative to the epoch).
     minimum : np.timedelta64 or np.datetime64, optional
         Inclusive minimum permitted label.
     maximum : np.timedelta64 or np.datetime64, optional
         Exclusive maximum permitted label.
     """
+    if step is not None and (
+        not isinstance(step, np.timedelta64)
+        or np.isnat(step)
+        or step.astype(np.int64) <= 0
+    ):
+        raise ValueError("step must be a positive finite timedelta")
+
     coordinates: Any = input_coords
     if isinstance(input_coords, xr.DataArray):
         coordinates = input_coords.coords

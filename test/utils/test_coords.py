@@ -281,6 +281,39 @@ def test_handshake_relative_history_and_runtime():
         handshake_time(scalar)
 
 
+@pytest.mark.parametrize(
+    "step",
+    [np.timedelta64(-6, "h"), np.timedelta64(0, "h"), np.timedelta64("NaT", "h")],
+)
+@pytest.mark.parametrize("dim", ["time", "lead_time"])
+def test_handshake_time_rejects_invalid_alignment_step(step, dim):
+    labels = (
+        np.array(["2020-01-01", "2020-01-02"], dtype="datetime64[D]")
+        if dim == "time"
+        else np.array([-6, 0, 6], dtype="timedelta64[h]")
+    )
+    with pytest.raises(ValueError, match="positive finite"):
+        handshake_time({dim: labels}, dim, step=step)
+
+
+def test_handshake_time_checks_alignment_step_for_dynamic_axis():
+    array = xr.DataArray(
+        np.empty(0),
+        dims=("time",),
+        attrs={"earth2studio_dynamic_dims": ("time",)},
+    )
+    handshake_time(array, allow_dynamic=True, step=np.timedelta64(6, "h"))
+    with pytest.raises(ValueError, match="positive finite"):
+        handshake_time(array, allow_dynamic=True, step=np.timedelta64(-6, "h"))
+
+
+def test_handshake_time_preserves_valid_alignment_checks():
+    coords = {"lead_time": np.array([-6, 0, 6], dtype="timedelta64[h]")}
+    handshake_time(coords, "lead_time", step=np.timedelta64(6, "h"))
+    with pytest.raises(ValueError, match="align"):
+        handshake_time(coords, "lead_time", step=np.timedelta64(5, "h"))
+
+
 @pytest.mark.parametrize("grid_id", [None, "custom-latlon"])
 def test_handshake_named_latlon_grid_identity(grid_id):
     declaration = coord_array(("lat", "lon"), grid="latlon-1.5deg")
