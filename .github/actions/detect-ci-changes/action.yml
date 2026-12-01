@@ -63,6 +63,17 @@ runs:
       run: |
         set -euo pipefail
 
+        if [[ "${INPUTS_RUN_ALL}" == "true" ]]; then
+          echo "ci=true" >> "$GITHUB_OUTPUT"
+          echo "data=true" >> "$GITHUB_OUTPUT"
+          echo "perturb=true" >> "$GITHUB_OUTPUT"
+          echo "stats=true" >> "$GITHUB_OUTPUT"
+          echo "px_models=true" >> "$GITHUB_OUTPUT"
+          echo "dx_models=true" >> "$GITHUB_OUTPUT"
+          echo "da_models=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
         case "${INPUTS_MODE}" in
           main)
             base="${INPUTS_BEFORE_SHA}"
@@ -86,16 +97,6 @@ runs:
           echo "ci=true" >> "$GITHUB_OUTPUT"
         else
           echo "ci=false" >> "$GITHUB_OUTPUT"
-        fi
-
-        if [[ "${INPUTS_RUN_ALL}" == "true" ]]; then
-          echo "data=true" >> "$GITHUB_OUTPUT"
-          echo "perturb=true" >> "$GITHUB_OUTPUT"
-          echo "stats=true" >> "$GITHUB_OUTPUT"
-          echo "px_models=true" >> "$GITHUB_OUTPUT"
-          echo "dx_models=true" >> "$GITHUB_OUTPUT"
-          echo "da_models=true" >> "$GITHUB_OUTPUT"
-          exit 0
         fi
 
         if grep -qE "^(earth2studio/data/|earth2studio/lexicon/|test/data/|test/lexicon/)" changed-files.txt; then

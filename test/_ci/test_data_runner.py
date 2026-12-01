@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 
 import pytest
+from summarize_results import render, results
 
 RUNNER = Path(__file__).with_name("run_data_tests.py")
 
@@ -355,6 +356,13 @@ def test_later():
     assert "real assertion" in result.stdout
     assert "real error" in result.stdout
     assert "live download stuck" in result.stdout
+    cases = results(tmp_path / "results")
+    assert len(cases) == 3
+    assert cases["test_live.py::test_timeout"]["status"] == "XFAIL"
+    report = render(tmp_path / "results")
+    assert "Live call exceeded" in report
+    assert "real assertion" in report
+    assert "3 test cases attempted" in report
     with pytest.raises(ProcessLookupError):
         os.kill(int((tmp_path / "old_pid").read_text()), 0)
 

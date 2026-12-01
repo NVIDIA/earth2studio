@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pytest
 from sampling import percentage
+from summarize_results import render, results
 
 SOURCE = """
 import pytest
@@ -67,6 +68,7 @@ def run_sample(
         PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
         EARTH2STUDIO_PACKAGE_REPORT_DIR=str(tmp_path / "selection"),
         EARTH2STUDIO_LIVE_DOWNLOAD_REPORT_DIR=str(tmp_path / "selection"),
+        EARTH2STUDIO_TEST_REPORT_DIR=str(tmp_path / "results"),
     )
     env.update(overrides or {})
     result = subprocess.run(  # noqa: S603
@@ -76,7 +78,8 @@ def run_sample(
             "pytest",
             "-p",
             "package_test_plugin",
-            *(["-p", "data_test_plugin"] if live else []),
+            "-p",
+            "data_test_plugin",
             "--noconftest",
             "-c",
             "/dev/null",
@@ -108,6 +111,7 @@ def test_zero_percent_skips_fixtures_and_downloads(tmp_path, live):
     assert result.returncode == 0, result.stdout + result.stderr
     assert not any(report["tests"].values())
     assert not (tmp_path / "executed.txt").exists()
+    assert "No checks ran" in render(tmp_path)
     assert (tmp_path / "unit-ran").exists()
     assert not (tmp_path / "downloaded").exists()
 
@@ -155,6 +159,10 @@ def test_package_opt_in_and_download_opt_in_are_independent(tmp_path):
     assert report["seed"] == "shared-seed"
     assert len((tmp_path / "enabled/executed.txt").read_text().splitlines()) == 100
     assert (tmp_path / "enabled/downloaded").exists()
+    assert {case["status"] for case in results(tmp_path / "enabled").values()} == {
+        "PASSED"
+    }
+    assert "100 test cases attempted" in render(tmp_path / "enabled")
 
 
 def test_live_filter_overrides_package_selection(tmp_path):
@@ -242,3 +250,15 @@ def test_unmarked_timeout(download):
     assert "2 failed, 2 xfailed, 1 error" in result.stdout, (
         result.stdout + result.stderr
     )
+    cases = results(tmp_path)
+    assert len(cases) == 4
+    assert sorted(case["status"] for case in cases.values()) == [
+        "FAILED",
+        "FAILED",
+        "XFAIL",
+        "XFAIL",
+    ]
+    summary = render(tmp_path)
+    assert "package network timeout" in summary
+    assert "test_timeouts.py::test_assertion" in summary
+    assert "4 test cases attempted" in summary

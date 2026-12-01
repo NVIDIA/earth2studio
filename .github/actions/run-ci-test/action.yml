@@ -121,6 +121,13 @@ runs:
         EARTH2STUDIO_MODEL_CACHE: ${{ runner.temp }}/earth2studio-models
       run: bash test/_ci/run_ci_tests.sh
 
+    - name: Summarize checkpoint and live tests
+      if: always()
+      shell: bash
+      env:
+        TOX_ENV: ${{ inputs.tox-env }}
+      run: python3 test/_ci/summarize_results.py ".cache/test-results/${TOX_ENV}"
+
     - name: Upload coverage data
       if: always()
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -101,8 +101,7 @@ uvx tox -c tox.ini run -e test-data -- -v
 
 ### Test results
 
-Run CI helper tests with `uvx --with tox-uv tox -e test-ci`. PR and main/RC CI run this
-environment only when files under `test/_ci/` change; nightly coverage does not run it.
+Run CI helper tests with `uvx --with tox-uv tox -e test-ci`.
 
 Tox writes JUnit reports to `.cache/test-results/<tox-env>/`. CI includes full console
 logs and uploads `test-results-<tox-env>` artifacts even on failure, retained for **3 days**.

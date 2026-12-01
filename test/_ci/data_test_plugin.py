@@ -29,11 +29,20 @@ from pathlib import Path
 import pytest
 from sampling import percentage, selected, write_selection
 
+_tracked_tests = {}
+
 
 def emit(event: str, **fields: object) -> None:
-    if "DATA_TEST_EVENTS" not in os.environ:
-        return
-    with open(os.environ["DATA_TEST_EVENTS"], "a") as stream:
+    destination = os.getenv("DATA_TEST_EVENTS")
+    if not destination:
+        directory = os.getenv("EARTH2STUDIO_TEST_REPORT_DIR")
+        if not directory or (
+            "nodeid" in fields and fields["nodeid"] not in _tracked_tests
+        ):
+            return
+        Path(directory).mkdir(parents=True, exist_ok=True)
+        destination = str(Path(directory) / f"results-{os.getpid()}.jsonl")
+    with open(destination, "a") as stream:
         stream.write(json.dumps({"event": event, **fields}) + "\n")
 
 
@@ -210,7 +219,16 @@ def pytest_collection_modifyitems(config, items) -> None:
 
 
 def pytest_collection_finish(session: pytest.Session) -> None:
-    emit("collected", nodeids=[item.nodeid for item in session.items])
+    _tracked_tests.clear()
+    for item in session.items:
+        kinds = [name for name in ("package", "live") if item.get_closest_marker(name)]
+        if kinds:
+            _tracked_tests[item.nodeid] = kinds
+    emit(
+        "collected",
+        nodeids=[item.nodeid for item in session.items],
+        marked=_tracked_tests,
+    )
     config = session.config
     write_selection(
         os.getenv("EARTH2STUDIO_LIVE_DOWNLOAD_REPORT_DIR"),
@@ -254,6 +272,10 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
         outcome=outcome,
         duration=report.duration,
         detail=report.longreprtext,
+        reason=str(
+            getattr(report, "wasxfail", "")
+            or getattr(getattr(report.longrepr, "reprcrash", None), "message", "")
+        ),
     )
 
 

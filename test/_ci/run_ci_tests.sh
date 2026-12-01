@@ -41,6 +41,7 @@ if [[ "$TOX_ENV" == "test-data" && "${DATA_TEST_LIVE:-none}" == "changed" ]]; th
 fi
 
 mkdir -p ".cache/test-results/${TOX_ENV}"
+export EARTH2STUDIO_TEST_REPORT_DIR="${PWD}/.cache/test-results/${TOX_ENV}/results"
 if [[ "${CI_COVERAGE:-false}" == "true" ]]; then
     export EARTH2STUDIO_PACKAGE_REPORT_DIR="${PWD}/.cache/test-results/${TOX_ENV}/selection"
     export EARTH2STUDIO_LIVE_DOWNLOAD_REPORT_DIR="$EARTH2STUDIO_PACKAGE_REPORT_DIR"
