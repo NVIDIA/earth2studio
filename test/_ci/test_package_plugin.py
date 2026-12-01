@@ -211,3 +211,62 @@ def test_live_sampling_skips_download_fixtures(tmp_path, percent, expected):
     ) == expected
     assert (tmp_path / "unit-ran").exists()
     assert not (tmp_path / "downloaded").exists()
+
+
+def test_package_network_timeouts(tmp_path):
+    (tmp_path / "test_timeouts.py").write_text("""
+import http.client
+import socket
+import threading
+import time
+import pytest
+
+@pytest.fixture
+def download(request):
+    with socket.socket() as server:
+        server.bind(('127.0.0.1', 0))
+        server.listen()
+        def stall():
+            with server.accept()[0] as connection:
+                connection.recv(4096)
+                time.sleep(2)
+        threading.Thread(target=stall, daemon=True).start()
+        client = http.client.HTTPConnection(
+            *server.getsockname(), timeout=request.param
+        )
+        try:
+            client.request('GET', '/')
+            client.getresponse()
+        finally:
+            client.close()
+
+@pytest.mark.package
+@pytest.mark.timeout(0.5, method='signal')
+@pytest.mark.parametrize('download', [0.1, 10], indirect=True)
+def test_download_timeout(download):
+    pass
+
+@pytest.mark.package
+@pytest.mark.timeout(0.1, method='signal')
+def test_compute_timeout():
+    time.sleep(2)
+
+@pytest.mark.package
+def test_assertion():
+    assert False
+
+@pytest.mark.parametrize('download', [0.1], indirect=True)
+def test_unmarked_timeout(download):
+    pass
+""")
+    result, _ = run_sample(
+        tmp_path,
+        "--package",
+        "-p",
+        "pytest_timeout",
+        files=("test_timeouts.py",),
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "2 failed, 2 xfailed, 1 error" in result.stdout, (
+        result.stdout + result.stderr
+    )

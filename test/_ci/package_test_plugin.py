@@ -121,3 +121,46 @@ def pytest_collection_finish(session) -> None:
             )
             + "\n"
         )
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    report = outcome.get_result()
+    if (
+        not report.failed
+        or call.excinfo is None
+        or not item.get_closest_marker("package")
+        or call.when not in ("setup", "call")
+    ):
+        return
+    error = call.excinfo.value
+    network_modules = (
+        "requests.",
+        "httpx.",
+        "httpcore.",
+        "aiohttp.",
+        "urllib3.",
+        "urllib.request",
+        "http.client",
+        "huggingface_hub.file_download",
+        "huggingface_hub.hf_file_system",
+        "botocore.",
+    )
+    network_timeout = any(
+        "Timeout" in cls.__name__ and cls.__module__.startswith(network_modules)
+        for cls in type(error).__mro__
+    )
+    deadline = isinstance(error, TimeoutError) or (
+        isinstance(error, pytest.fail.Exception)
+        and str(error).startswith("Timeout (")
+        and "from pytest-timeout" in str(error)
+    )
+    network_stack = any(
+        entry.frame.f_globals.get("__name__", "").startswith(network_modules)
+        or entry.frame.f_globals.get("__name__") in ("socket", "ssl")
+        for entry in call.excinfo.traceback
+    )
+    if network_timeout or (deadline and network_stack):
+        report.outcome = "skipped"
+        report.wasxfail = "package network timeout"

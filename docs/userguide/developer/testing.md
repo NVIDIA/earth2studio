@@ -148,6 +148,7 @@ For local development, plain pytest skips slow and live tests. Add `--slow` to
 enable both, or combine it with `--live=none` to run only non-live slow tests.
 
 Use `--package --model-package-percent=10` to sample 10% of package tests before fixtures run.
+Package network timeouts are XFAIL; other errors still fail.
 
 ```bash
 # Run the test suite (skips tests marked slow)
