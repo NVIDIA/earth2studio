@@ -198,16 +198,20 @@ def run(cfg: DictConfig, device: torch.device | str = "cpu") -> None:
         f"Running {len(items)} work items on {world_size} rank(s); streams "
         f"{sorted(variables)} -> {store_path(cfg) if output else 'no raw store'}"
     )
-    Pipeline(
-        runner,
-        output=output,
-        scorer=scorer,
-        output_variables=variables,
-        regridder=regridders,
-        progress=progress,
-        device=device,
-        sync=sync,
-    ).run(items)
+    try:
+        Pipeline(
+            runner,
+            output=output,
+            scorer=scorer,
+            output_variables=variables,
+            regridder=regridders,
+            progress=progress,
+            device=device,
+            sync=sync,
+        ).run(items)
+    finally:
+        if online_run is not None:
+            online_run.close()
     if online_run is not None:
         online_run.finalize()
 

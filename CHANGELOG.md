@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Eval recipe online scoring splits the verification read across the ranks of
+  an ensemble group (`scoring.online.verification_shard`, default `family`) and
+  reads the next lead on a background thread (`verification_prefetch`, default
+  1); the group gathers exactly the field a whole read returns.
+
 ### Deprecated
 
 ### Removed

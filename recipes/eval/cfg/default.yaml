@@ -280,6 +280,21 @@ scoring:
         # other knob.  float32 halves the moment reduction's wire volume.
         moment_comm_dtype: float64
         verification_cache_size: 4     # valid times held per rank
+        # Each rank of an ensemble group reads a share of the scored variables
+        # and the group all-gathers the field (bit-identical to every rank
+        # reading every variable).  family keeps a variable's levels (u50 ..
+        # u1000) on one rank, for sources that chunk levels together (ARCO
+        # ERA5); variable splits by count; off reads everything everywhere.
+        # verification_prefetch is the read-ahead depth: that many future
+        # leads are read on background threads while the model steps (0 =
+        # on demand).  Depth 1 calls the source from one thread at a time;
+        # deeper read-ahead (for slow remote sources, e.g. ARCO ERA5) calls it
+        # from several threads at once, which sources that delete a temporary
+        # directory after each call with cache=False (GFS) and the ECMWF
+        # open-data client do not support.  A failed read on one rank fails
+        # every rank of the group.
+        verification_shard: family      # off | variable | family
+        verification_prefetch: 1
         validate_coords: true          # cross-check lead steps within a group
         nccl_timeout_s: 1800           # a dead rank hangs its whole group
         # DataSource supplying climatology on the verification grid; required

@@ -30,7 +30,10 @@ import os
 import socket
 import subprocess
 import sys
+import threading
+import time
 from collections import OrderedDict
+from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
@@ -63,7 +66,9 @@ from src.online import (  # noqa: E402
     order_items,
     parse_online_settings,
     plan_groups,
+    split_read_units,
     stats_array_groups,
+    variable_family,
     verification_source_names,
 )
 from src.output import build_regridders, progress_path, stream_variables  # noqa: E402
@@ -155,6 +160,71 @@ class FixedSource:
 
     async def fetch(self, time, variable) -> xr.DataArray:
         return self(time, variable)
+
+
+class IndexSource:
+    """Source whose field for a variable is ``10 * its index in names`` plus lat/lon.
+
+    Parameters
+    ----------
+    names : list[str]
+        Every variable it serves; the index makes each field distinct.
+    units : list[list[str]] | None, optional
+        Returned by ``read_units`` when given, by default None
+    fail : np.datetime64 | None, optional
+        A valid time whose read raises, by default None
+    delay : float, optional
+        Seconds each call sleeps, by default 0
+    """
+
+    def __init__(self, names, units=None, fail=None, delay=0.0) -> None:
+        self.names = list(names)
+        self.fail = None if fail is None else np.datetime64(fail, "ns")
+        self.delay = delay
+        self.calls: list[list[str]] = []
+        self.active = 0
+        self.most_active = 0
+        self._lock = threading.Lock()
+        if units is not None:
+            self.read_units = lambda variables: units
+
+    def __call__(self, time_, variable) -> xr.DataArray:
+        times = np.atleast_1d(np.asarray(time_, dtype="datetime64[ns]"))
+        variables = [str(v) for v in np.atleast_1d(np.asarray(variable))]
+        with self._lock:
+            self.calls.append(variables)
+            self.active += 1
+            self.most_active = max(self.most_active, self.active)
+        try:
+            time.sleep(self.delay)
+            if self.fail is not None and (times == self.fail).any():
+                raise OSError(f"cannot read {self.fail}")
+            lat = SMALL_LAT[:, None] / 100.0
+            lon = SMALL_LON[None, :] / 1000.0
+            data = np.stack(
+                [
+                    np.stack(
+                        [10.0 * self.names.index(v) + lat + lon for v in variables]
+                    )
+                    for _ in times
+                ]
+            ).astype(np.float32)
+        finally:
+            with self._lock:
+                self.active -= 1
+        return xr.DataArray(
+            data,
+            dims=("time", "variable", "lat", "lon"),
+            coords={
+                "time": times,
+                "variable": variables,
+                "lat": SMALL_LAT,
+                "lon": SMALL_LON,
+            },
+        )
+
+    async def fetch(self, time_, variable) -> xr.DataArray:
+        return self(time_, variable)
 
 
 def _single_comm(ensemble_size: int) -> GroupComm:
@@ -857,6 +927,172 @@ class TestVerification:
         )  # unknown coverage
 
 
+class TestReadSplit:
+    NAMES = [
+        "msl",
+        "q50",
+        "q500",
+        "t2m",
+        "t50",
+        "t500",
+        "u10m",
+        "u100m",
+        "u500",
+        "z500",
+    ]
+
+    def test_families(self) -> None:
+        assert [
+            variable_family(n) for n in ("q50", "z1000", "t2m", "u100m", "msl")
+        ] == [
+            "q",
+            "z",
+            "t2m",
+            "u100m",
+            "msl",
+        ]
+
+    @pytest.mark.parametrize("mode", ["variable", "family"])
+    @pytest.mark.parametrize("n_ranks", [1, 2, 3, 4])
+    def test_shares_cover_every_variable_once(self, mode, n_ranks) -> None:
+        shares = split_read_units(self.NAMES, n_ranks, mode)
+        assert len(shares) == n_ranks
+        assert sorted(i for share in shares for i in share) == list(
+            range(len(self.NAMES))
+        )
+
+    def test_family_keeps_levels_together(self) -> None:
+        shares = split_read_units(self.NAMES, 3, "family")
+        owner = {self.NAMES[i]: r for r, share in enumerate(shares) for i in share}
+        for family in ("q", "t", "u", "z"):
+            members = [n for n in self.NAMES if variable_family(n) == family]
+            assert len({owner[n] for n in members}) == 1
+
+    def test_read_units_hint_and_off(self) -> None:
+        shares = split_read_units(self.NAMES, 3, "family", [self.NAMES])
+        assert shares[0] == list(range(len(self.NAMES))) and shares[1:] == [[], []]
+        assert split_read_units(self.NAMES, 2, "off")[1] == []
+
+    def test_prefetch_matches_inline_read(self) -> None:
+        source = FixedSource()
+        inline = FieldCache(source, VARIABLES, GRID, SPATIAL, torch.device("cpu"))
+        ahead = FieldCache(
+            source, VARIABLES, GRID, SPATIAL, torch.device("cpu"), prefetch=True
+        )
+        ahead.prefetch(T0)
+        assert torch.equal(ahead.get(T0), inline.get(T0))
+        assert len(source.calls) == 2  # one read each, the prefetched one reused
+
+    def test_deeper_read_ahead_is_bounded_ordered_and_identical(self) -> None:
+        times = [T0 + np.timedelta64(6 * k, "h") for k in range(6)]
+        inline = FieldCache(
+            FixedSource(), VARIABLES, GRID, SPATIAL, torch.device("cpu")
+        )
+        source = FixedSource()
+        ahead = FieldCache(
+            source,
+            VARIABLES,
+            GRID,
+            SPATIAL,
+            torch.device("cpu"),
+            max_size=1,
+            prefetch=3,
+        )
+        assert ahead.prefetch_depth == 3
+        for t in times:
+            ahead.prefetch(t)
+        # Only three reads in flight; the fourth and later are not started.
+        assert sorted(ahead._pending) == [
+            int(np.datetime64(t, "ns").astype("int64")) for t in times[:3]
+        ]
+        for k, t in enumerate(times):
+            assert torch.equal(ahead.get(t), inline.get(t))
+            for later in times[k + 1 : k + 4]:
+                ahead.prefetch(later)
+            assert len(ahead._pending) <= 3 and len(ahead._cache) == 1
+        assert len(source.calls) == len(times)  # each time read exactly once
+        # Reads for times the scorer has passed are dropped.
+        ahead.prefetch(times[-1] + np.timedelta64(6, "h"))
+        ahead.get(times[-1] + np.timedelta64(12, "h"))
+        assert not ahead._pending
+
+    @pytest.mark.parametrize(
+        ("value", "depth"), [(True, 1), (False, 0), (None, 0), (0, 0), (3, 3)]
+    )
+    def test_prefetch_depth_setting(self, value, depth) -> None:
+        from src.online import _prefetch_depth
+
+        assert _prefetch_depth(value) == depth
+
+
+class TestReadAhead:
+    NAMES = ["u50", "u500", "t2m", "z500", "z50", "z1000", "msl"]
+    TIMES = [T0 + np.timedelta64(6 * k, "h") for k in range(4)]
+
+    def _cache(self, source, **kwargs) -> FieldCache:
+        return FieldCache(
+            source, self.NAMES, GRID, SPATIAL, torch.device("cpu"), **kwargs
+        )
+
+    @pytest.mark.parametrize(
+        "units",
+        [
+            [["u50", "u500"], ["t2m"]],  # missing names
+            [NAMES, ["t2m"]],  # t2m twice
+            [NAMES + ["sst"]],  # unknown name
+        ],
+    )
+    def test_read_units_must_partition_the_variables(self, units) -> None:
+        with pytest.raises(ValueError, match="read_units"):
+            self._cache(IndexSource(self.NAMES, units=units))
+
+    def test_deeper_read_ahead_reads_concurrently(self) -> None:
+        source = IndexSource(self.NAMES, delay=0.2)
+        cache = self._cache(source, prefetch=3)
+        reference = self._cache(IndexSource(self.NAMES))
+        for t in self.TIMES[:3]:
+            cache.prefetch(t)
+        for t in self.TIMES[:3]:
+            assert torch.equal(cache.get(t), reference.get(t))
+        assert source.most_active > 1
+        cache.close()
+
+    def test_skipped_time_waits_for_the_read_under_way(self) -> None:
+        # Depth 1 never calls the source twice at once, also when the time
+        # read ahead is skipped and the next one is read inline.
+        source = IndexSource(self.NAMES, delay=0.2)
+        cache = self._cache(source, prefetch=1)
+        reference = self._cache(IndexSource(self.NAMES))
+        cache.prefetch(self.TIMES[0])
+        assert torch.equal(cache.get(self.TIMES[1]), reference.get(self.TIMES[1]))
+        assert source.most_active == 1
+        cache.close()
+
+    def test_failed_read_ahead_raises_on_get(self) -> None:
+        cache = self._cache(IndexSource(self.NAMES, fail=self.TIMES[1]), prefetch=1)
+        cache.prefetch(self.TIMES[1])
+        with pytest.raises(OSError, match="cannot read"):
+            cache.get(self.TIMES[1])
+        assert cache.get(self.TIMES[2]).shape[0] == len(self.NAMES)
+
+    def test_discard_and_close_release_reads(self) -> None:
+        source = IndexSource(self.NAMES, delay=0.2)
+        cache = self._cache(source, prefetch=1)
+        cache.prefetch(self.TIMES[0])
+        cache.discard_pending()  # under way: released, not cancelled
+        cache.prefetch(self.TIMES[1])  # queued behind the dropped read
+        queued = cache._pending[int(np.datetime64(self.TIMES[1], "ns").astype("int64"))]
+        cache.discard_pending()
+        assert not cache._pending and queued.cancelled()
+        cache.prefetch(self.TIMES[2])
+        cache.close()
+        assert cache._pool is None and not cache._pending
+        cache.prefetch(self.TIMES[3])  # a no-op once closed
+        assert not cache._pending
+        assert cache.get(self.TIMES[3]).shape[0] == len(self.NAMES)
+        cache.close()  # idempotent
+
+
 class TestStoreSchema:
     def test_deterministic_schema_has_no_member_axes(self, tmp_path) -> None:
         _, settings = _settings(tmp_path)
@@ -1251,8 +1487,8 @@ def test_two_rank_mask_agrees_across_the_group() -> None:
     assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
 
 
-def _run_two_ranks(*args: str, env_extra: dict | None = None) -> None:
-    """Run this file on two gloo ranks with ``args`` and assert it succeeds."""
+def _run_two_ranks(*args: str, env_extra: dict | None = None, nproc: int = 2) -> None:
+    """Run this file on ``nproc`` gloo ranks with ``args`` and assert it succeeds."""
     env = {**os.environ, "OMP_NUM_THREADS": "1", "CUDA_VISIBLE_DEVICES": ""}
     env.update(env_extra or {})
     env["PYTHONPATH"] = os.pathsep.join(
@@ -1270,7 +1506,7 @@ def _run_two_ranks(*args: str, env_extra: dict | None = None) -> None:
             "-m",
             "torch.distributed.run",
             "--nnodes=1",
-            "--nproc_per_node=2",
+            f"--nproc_per_node={nproc}",
             "--master_addr=127.0.0.1",
             f"--master_port={_free_port()}",
             __file__,
@@ -1290,6 +1526,114 @@ def _run_two_ranks(*args: str, env_extra: dict | None = None) -> None:
 def test_two_rank_share_computes_on_the_root_only() -> None:
     """The root computes once, both ranks get its field, and a failure raises."""
     _run_two_ranks("--share-check")
+
+
+@pytest.mark.skipif(
+    os.environ.get("E2S_EVAL_SKIP_MULTIRANK") == "1", reason="multi-rank test disabled"
+)
+def test_four_rank_verification_reads_match_an_inline_read() -> None:
+    """Split reads on two groups (one rooted at rank 2) and on one group of four."""
+    _run_two_ranks("--read-check", nproc=4)
+
+
+def _torchrun_read_check() -> int:
+    """Every split path of :class:`FieldCache` against a whole read on one rank."""
+    import torch.distributed as dist
+
+    dist.init_process_group("gloo", timeout=timedelta(seconds=120))
+    cpu = torch.device("cpu")
+    try:
+        rank = dist.get_rank()
+        pairs = [dist.new_group([0, 1]), dist.new_group([2, 3])]
+        whole = dist.new_group([0, 1, 2, 3])
+        block, member = divmod(rank, 2)
+        group = EnsembleGroup(
+            block=block,
+            group_rank=member,
+            group_size=2,
+            members_per_rank=1,
+            ranks=(2 * block, 2 * block + 1),
+        )
+        comm = GroupComm(group, pairs[block], device="cpu")
+        names = TestReadAhead.NAMES
+        times = TestReadAhead.TIMES[:3]
+
+        def check(cache_names, comm_, split, prefetch=1, **source_kwargs):
+            source = IndexSource(names, **source_kwargs)
+            cache = FieldCache(
+                source,
+                cache_names,
+                GRID,
+                SPATIAL,
+                cpu,
+                comm=comm_,
+                prefetch=prefetch,
+                split=split,
+            )
+            reference = FieldCache(IndexSource(names), cache_names, GRID, SPATIAL, cpu)
+            for t in times:
+                cache.prefetch(t)
+                field = cache.get(t)
+                assert torch.equal(field, reference.get(t)), (rank, split, t)
+            cache.close()
+            return sorted({v for call in source.calls for v in call})
+
+        # family: uneven shares, padding, rows reordered (u | z on the roots).
+        read = check(names, comm, "family")
+        assert len(read) < len(names), (rank, read)
+        check(names, comm, "variable", prefetch=0)
+        # One read unit: the group root reads everything and broadcasts.
+        read = check(names, comm, "family", units=[names])
+        assert read == (sorted(names) if member == 0 else []), (rank, read)
+        # A read failing on one rank fails both ranks of its group, no hang.
+        cache = FieldCache(
+            IndexSource(names, fail=times[1] if member == 1 else None),
+            names,
+            GRID,
+            SPATIAL,
+            cpu,
+            comm=comm,
+            prefetch=1,
+        )
+        cache.prefetch(times[0])
+        cache.get(times[0])
+        cache.prefetch(times[1])
+        try:
+            cache.get(times[1])
+        except (OSError, RuntimeError) as error:
+            expected = "cannot read" if member == 1 else "another rank"
+            assert expected in str(error), (rank, error)
+        else:
+            raise AssertionError(f"rank {rank}: the failed read did not raise")
+        cache.close()
+        # read_units that depend on the rank are refused on every rank.
+        units = [names] if member == 0 else [[n] for n in names]
+        try:
+            FieldCache(
+                IndexSource(names, units=units), names, GRID, SPATIAL, cpu, comm=comm
+            )
+        except ValueError as error:
+            assert "split the read differently" in str(error), (rank, error)
+        else:
+            raise AssertionError(f"rank {rank}: differing shares were accepted")
+        # One group of four with three read units: rank 3 reads nothing.
+        four = GroupComm(
+            EnsembleGroup(
+                block=0,
+                group_rank=rank,
+                group_size=4,
+                members_per_rank=1,
+                ranks=(0, 1, 2, 3),
+            ),
+            whole,
+            device="cpu",
+        )
+        read = check(["z500", "z50", "t2m", "msl"], four, "family")
+        assert (read == []) == (rank == 3), (rank, read)
+    finally:
+        dist.barrier()
+        dist.destroy_process_group()
+    return 0
 
 
 def _da_online_cfg(tmp_path: Path, members_per_rank: int) -> DictConfig:
@@ -1457,6 +1801,8 @@ def _torchrun_main() -> int:
         return _torchrun_mask_check()
     if sys.argv[1] == "--share-check":
         return _torchrun_share_check()
+    if sys.argv[1] == "--read-check":
+        return _torchrun_read_check()
     if "latlon-small" not in list_grids():
         register_grid("latlon-small", GRID)
     if sys.argv[1] == "--da-share":
