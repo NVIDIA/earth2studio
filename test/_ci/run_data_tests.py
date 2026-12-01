@@ -29,6 +29,7 @@ import argparse
 import json
 import math
 import os
+import secrets
 import shlex
 import signal
 import subprocess
@@ -239,6 +240,8 @@ def main() -> int:
         "EARTH2STUDIO_MODEL_CACHE",
         os.getenv("EARTH2STUDIO_CACHE", str(Path.home() / ".cache/earth2studio")),
     )
+    # One seed per supervisor invocation, shared by every child and restart.
+    live_seed = os.getenv("EARTH2STUDIO_LIVE_DOWNLOAD_SEED") or secrets.token_hex(16)
     (output / "selection.json").write_text(
         json.dumps(
             dict(
@@ -289,6 +292,7 @@ def main() -> int:
                     DATA_TEST_EVENTS=str(directory / "events.jsonl"),
                     DATA_TEST_STACKS=str(directory / "stacks.log"),
                     DATA_TEST_FILE=file,
+                    EARTH2STUDIO_LIVE_DOWNLOAD_SEED=live_seed,
                     PYTHONUNBUFFERED="1",
                     EARTH2STUDIO_CACHE=caches[file].name,
                     EARTH2STUDIO_DATA_CACHE=caches[file].name,

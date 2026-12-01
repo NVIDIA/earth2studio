@@ -531,6 +531,7 @@ testmon_ignore_system_packages = true
 # ==== Coverage.py configuration (ran using pytest-cov) ====
 # See: https://coverage.readthedocs.io/en/latest/config.html
 [tool.coverage.run]
+relative_files = true
 branch = false
 concurrency = ["multiprocessing", "thread"]
 source = ["earth2studio"]
