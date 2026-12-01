@@ -652,6 +652,15 @@ can switch on the command line:
 python main.py model=fcn3
 ```
 
+For `campaign=dlesym_2021_seasonal`, use an environment with the checkout's
+`dlesym` extra (including its pinned PhysicsNeMo build) in addition to the
+evaluation dependencies. The base recipe lock does not select that extra.
+The campaign uses the native model's recommended input source and a separate
+ARCO ERA5 verification source. Predictions and verification are aligned on
+the former wrapper's 0.25-degree grid using the recipe's nearest-neighbor
+regridding, rather than the removed wrapper's interpolation. The native
+runner also emits the initial state at lead zero.
+
 ### Data source selection
 
 The data source is a Hydra group as well.  `cfg/data_source/arco_era5.yaml`,

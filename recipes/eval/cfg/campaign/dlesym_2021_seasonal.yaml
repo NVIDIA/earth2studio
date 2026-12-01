@@ -13,19 +13,31 @@ start_times:
     - "2021-12-15 00:00:00"
 
 # 8 iterator steps × 96h = 32 days of forecast per IC.
-# The output zarr lead_time axis has 8*16 = 128 entries, 6h to 768h.  The
-# store holds no initial condition: the model takes u10m, v10m, z300 and
-# z700 as inputs but does not output them, so the runner starts at the
-# first forecast step.
+# The 128 forecast leads span 6h to 768h. The native model also exposes
+# its input state at lead zero.
 nsteps: 8
+
+# Use the model's DLESyMInputSource, which derives the required inputs,
+# fills SST over land and regrids to the checkpoint's native HEALPix grid.
+# A bare ARCO_ERA5 source does not provide those prepared inputs. The
+# recommended source uses its own default cache settings.
+data_source: null
 
 # score.py reads this block too, so set it in the campaign rather than only
 # on the predownload.py command line.
 predownload:
     verification:
         enabled: true
+        source:
+            _target_: earth2studio.data.ARCO_ERA5
+            cache: false
+            verbose: false
 
 output:
+    # Retain the former lat/lon wrapper's 721 x 1440 verification grid.
+    regrid:
+        grid: latlon-0.25deg
+        method: nearest
     variables:
         # Atmosphere — valid at every 6h tick
         - t2m
