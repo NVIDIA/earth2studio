@@ -499,10 +499,15 @@ class ProgressStore:
                 f"Progress manifest '{manifest_path}' is not valid JSON; delete "
                 "the progress store or run with overwrite=True."
             ) from err
+        if not isinstance(stored, dict):
+            raise ValueError(
+                f"Progress manifest '{manifest_path}' must contain a JSON object; "
+                "delete the progress store or run with overwrite=True."
+            )
         differing = sorted(
             key
             for key in set(stored) | set(payload)
-            if stored.get(key) != payload.get(key)
+            if key not in stored or key not in payload or stored[key] != payload[key]
         )
         if differing:
             raise ValueError(

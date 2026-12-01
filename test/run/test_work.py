@@ -281,6 +281,48 @@ def test_progress_store_manifest_mismatch(progress_dir: Path):
         _start(store2, {"version": 1, "seed": 7})
 
 
+@pytest.mark.parametrize(
+    "stored_manifest, requested_manifest",
+    [
+        ({"version": 1}, {"version": 1, "seed": None}),
+        ({"version": 1, "seed": None}, {"version": 1}),
+    ],
+)
+def test_progress_store_manifest_missing_key_differs_from_null(
+    progress_dir, stored_manifest, requested_manifest
+):
+    store = ProgressStore(progress_dir)
+    _start(store, stored_manifest)
+    store.mark_done(_items_deterministic()[0])
+    store.close()
+
+    resumed = ProgressStore(progress_dir)
+    with pytest.raises(ValueError, match="differing keys: seed"):
+        _start(resumed, requested_manifest)
+
+
+@pytest.mark.parametrize("stored_manifest", [None, [], ["version"], 1, "version"])
+def test_progress_store_manifest_requires_json_object(progress_dir, stored_manifest):
+    progress_dir.mkdir()
+    (progress_dir / MANIFEST_NAME).write_text(json.dumps(stored_manifest))
+
+    with pytest.raises(ValueError, match="JSON object"):
+        _start(ProgressStore(progress_dir), {"version": 1})
+
+
+def test_progress_store_manifest_accepts_matching_null(progress_dir):
+    manifest = {"version": 1, "seed": None}
+    store = ProgressStore(progress_dir)
+    _start(store, manifest)
+    item = _items_deterministic()[0]
+    store.mark_done(item)
+    store.close()
+
+    resumed = ProgressStore(progress_dir)
+    _start(resumed, manifest)
+    assert resumed.is_done(item)
+
+
 def test_progress_store_resume_with_changed_grouping(progress_dir: Path):
     store = ProgressStore(progress_dir)
     _start(store, {"version": 1})
