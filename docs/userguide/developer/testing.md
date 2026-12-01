@@ -216,39 +216,15 @@ make coverage
 The `make coverage` command combines coverage data from all test environments and generates
 a report. The CI pipeline runs this automatically after all test jobs complete.
 
-### Nightly sampled coverage
+### Percentage sampling
 
-`.github/workflows/e2s-ci-coverage.yml` runs at **10:00 UTC (02:00 PST)** daily and supports
-manual dispatch. It runs all eight test environments without testmon selection, then
-combines coverage and uploads to Codecov using `CODECOV_TOKEN` after all stages succeed.
+- Package tests: `--package --model-package-percent=10` gives each package test a 10% chance of running.
+- Live tests: `--slow --live=sampled --live-download-percent=10` gives each live test
+  a 10% chance of running.
 
-Dispatch inputs `model_package_percent` and `live_download_percent` each default to 10
-(range 0–100). Each parametrized `package` or `live` test is sampled before fixtures run;
-the actual fraction varies per run. Other tests, including slow offline tests, run in full.
-Set `live_download_percent=0` for offline data tests. Selected model packages may still
-download weights on cache misses; explicit `package_download` tests remain disabled.
-
-The optional `package-seed` defaults to the run ID. Selection hashes the seed and test ID,
-so retries, shards, and supervised restarts agree without changing model RNG state.
-Seeds appear in pytest headers and selection manifests in `test-results-*` artifacts.
-
-To reproduce a sample locally:
-
-```bash
-uv run pytest test/models/px --slow --live=none --package \
-    --model-package-percent=10 --package-seed=123456789
-
-uv run python test/_ci/run_data_tests.py -- --slow --live=sampled \
-    --live-download-percent=10 --live-download-seed=123456789
-```
-
-Environment equivalents are `EARTH2STUDIO_PACKAGE_PERCENT`, `EARTH2STUDIO_PACKAGE_SEED`,
-`EARTH2STUDIO_LIVE_DOWNLOAD_PERCENT`, and `EARTH2STUDIO_LIVE_DOWNLOAD_SEED`.
-Outside nightly CI, `--package` still defaults to 100%; sampling does not enable it.
-Tests with both markers must pass both filters, and dependency skips still apply.
-
-Live percentages apply only to `--live=sampled`. Merge/PR pipelines retain Git-based
-`--live=changed` selection; `--live=all` and `--live=none` select 100% and 0% respectively.
+Percentages range from 0 (skip all) to 100 (select all) and apply before fixtures run;
+the actual fraction varies per run. Environment equivalents are `EARTH2STUDIO_PACKAGE_PERCENT`
+and `EARTH2STUDIO_LIVE_DOWNLOAD_PERCENT`. Live percentages apply only to `--live=sampled`.
 
 ## Contributing Tests
 
