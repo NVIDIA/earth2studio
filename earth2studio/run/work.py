@@ -35,7 +35,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import IO, Any, TypeVar
+from typing import IO, Any, TypeVar, cast
 
 import numpy as np
 import torch
@@ -662,10 +662,11 @@ def rank_info() -> tuple[int, int]:
 
 
 def rank0_first(fn: Callable[[], T]) -> T:
-    """Run ``fn`` on rank 0, barrier, then run it on the other ranks.
+    """Run ``fn`` on rank 0, then run it on the other ranks.
 
     Lets rank 0 create filesystem objects, such as stores and caches, before
-    the other ranks touch them.
+    the other ranks touch them. If a rank raises an exception, all ranks
+    raise before returning.
 
     Parameters
     ----------
@@ -679,15 +680,25 @@ def rank0_first(fn: Callable[[], T]) -> T:
     """
     if not _distributed():
         return fn()
-    if dist.get_rank() == 0:
-        result = fn()
-        barrier()  # rank 0 is done; release the others
-        barrier()  # wait for the others to finish
-        return result
-    barrier()  # wait for rank 0
-    result = fn()
-    barrier()
-    return result
+    rank = dist.get_rank()
+    result: T | None = None
+    error: Exception | None = None
+    if rank == 0:
+        try:
+            result = fn()
+        except Exception as exc:
+            error = exc
+    # Synchronize initialization before any other rank invokes the function.
+    raise_if_any_failed(error)
+
+    if rank != 0:
+        try:
+            result = fn()
+        except Exception as exc:
+            error = exc
+    # Wait for all other ranks, propagating failures rather than hanging.
+    raise_if_any_failed(error)
+    return cast(T, result)
 
 
 def broadcast(obj: T | None) -> T:
