@@ -3583,6 +3583,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#earth2studio.run.Pipeline.run_items" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;run_items
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3611,7 +3622,7 @@
 <h1 id="pipeline"><code>Pipeline</code><a class="headerlink" href="#pipeline" title="Permanent link">&para;</a></h1>
 <p><strong>Import path:</strong> <code>earth2studio.run.Pipeline</code></p>
 <p><a href="" id="earth2studio.run.Pipeline"></a></p>
-<p><a class="e2s-source-link" href="https://github.com/NVIDIA/earth2studio/blob/main/earth2studio/run/pipeline.py#L96-L557" title="earth2studio/run/pipeline.py:96">View source on GitHub</a></p>
+<p><a class="e2s-source-link" href="https://github.com/NVIDIA/earth2studio/blob/main/earth2studio/run/pipeline.py#L96-L597" title="earth2studio/run/pipeline.py:96">View source on GitHub</a></p>
 <h2 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">&para;</a></h2>
 
 
@@ -3956,6 +3967,73 @@ stream's grid; or if the progress manifest does not match this run.</p>
         </li>
     </ul>
 
+
+    </div>
+
+</div>
+
+
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="earth2studio.run.Pipeline.run_items" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">run_items</span>
+
+
+<a href="#earth2studio.run.Pipeline.run_items" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">run_items</span><span class="p">(</span><span class="n">items</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="collections.abc.Iterable" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Iterable">Iterable</a></span><span class="p">[</span><span class="n"><span title="earth2studio.run.work.WorkItem">WorkItem</span></span><span class="p">])</span> <span class="o">-&gt;</span> <span class="kc">None</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Run this rank's items in order, marking each done once it finished.</p>
+<p>Called by <code>run</code> on every rank, also on ranks without items, with
+the rank's share of the items not yet done. Subclasses may override it,
+e.g. to run items that become known only during the run, by passing
+another iterable to <code>super().run_items</code>. Not called with a <code>sync</code>
+hook, whose lockstep rounds need every rank's items up front.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+            <b><code>items</code></b>
+              (<code><a class="autorefs autorefs-external" title="collections.abc.Iterable" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Iterable">Iterable</a>[<span title="earth2studio.run.work.WorkItem">WorkItem</span>]</code>)
+          –
+          <div class="doc-md-description">
+            <p>Items to run, each one of the items passed to <code>run</code></p>
+          </div>
+        </li>
+    </ul>
+
+
+<details class="note" open>
+  <summary>Notes</summary>
+  <p>The pipeline otherwise assumes that every item runs once, on one rank,
+from a list fixed up front. An override that gives this up is
+responsible for the following:</p>
+<ul>
+<li><strong>Repeated items.</strong> An item run again overwrites the same positions
+  of the stores, calls the scorer and reduction hooks again, and is
+  marked done after every run, so a plain
+  <a class="autorefs autorefs-internal" href="../ProgressStore/#earth2studio.run.ProgressStore"><code>ProgressStore</code></a> records it as done even if
+  a further run is to follow. The override, its runner and its progress
+  store have to make repeats safe.</li>
+<li><strong>One run of an item at a time.</strong> An item must not run on two ranks
+  at once, and a repeat may start only after the earlier run was
+  written, i.e. after this method has moved on to the next item.
+  Backends that write in background threads, such as Zarr, would
+  otherwise mix the writes of both runs.</li>
+<li><strong>Blocking and collectives.</strong> Ranks may run different numbers of
+  items, so an override must not call collectives. If it waits for
+  other ranks, it has to release them when a rank fails, or the run
+  hangs before the failure is raised on every rank.</li>
+</ul>
+</details>
 
     </div>
 
