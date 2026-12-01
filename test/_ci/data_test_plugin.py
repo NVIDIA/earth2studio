@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 
 import pytest
-from sampling import percentage, selected
+from sampling import percentage, selected, write_selection
 
 
 def emit(event: str, **fields: object) -> None:
@@ -119,8 +119,6 @@ def pytest_configure(config) -> None:
         )
     except ValueError as error:
         raise pytest.UsageError(str(error)) from error
-    # Legacy modes are endpoints of the same sampler. Changed mode additionally
-    # filters by Git, preserving merge-pipeline behavior regardless of sampling input.
     config._live_download_percent = {
         "none": 0,
         "all": 100,
@@ -214,21 +212,14 @@ def pytest_collection_modifyitems(config, items) -> None:
 def pytest_collection_finish(session: pytest.Session) -> None:
     emit("collected", nodeids=[item.nodeid for item in session.items])
     config = session.config
-    if directory := os.getenv("EARTH2STUDIO_LIVE_DOWNLOAD_REPORT_DIR"):
-        path = Path(directory)
-        path.mkdir(parents=True, exist_ok=True)
-        (path / f"live-selection-{os.getpid()}.json").write_text(
-            json.dumps(
-                {
-                    "mode": config.getoption("live"),
-                    "seed": config._live_download_seed,
-                    "percent": config._live_download_percent,
-                    "tests": config._live_selection,
-                },
-                indent=2,
-            )
-            + "\n"
-        )
+    write_selection(
+        os.getenv("EARTH2STUDIO_LIVE_DOWNLOAD_REPORT_DIR"),
+        "live",
+        mode=config.getoption("live"),
+        seed=config._live_download_seed,
+        percent=config._live_download_percent,
+        tests=config._live_selection,
+    )
 
 
 @pytest.hookimpl(tryfirst=True)

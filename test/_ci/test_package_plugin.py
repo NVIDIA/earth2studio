@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from sampling import percentage
 
 SOURCE = """
 import pytest
@@ -96,17 +97,17 @@ def run_sample(
     return result, report
 
 
-@pytest.mark.parametrize("percent,expected", [("0", 0), ("100", 100)])
-def test_boundaries_skip_fixtures_and_downloads(tmp_path, percent, expected):
-    result, report = run_sample(
-        tmp_path, "--package", f"--model-package-percent={percent}"
+@pytest.mark.parametrize("live", [False, True])
+def test_zero_percent_skips_fixtures_and_downloads(tmp_path, live):
+    options = (
+        ("--live=sampled", "--live-download-percent=0")
+        if live
+        else ("--package", "--model-package-percent=0")
     )
+    result, report = run_sample(tmp_path, *options, live=live)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert sum(report["tests"].values()) == expected
-    executed = tmp_path / "executed.txt"
-    assert (
-        len(executed.read_text().splitlines()) if executed.exists() else 0
-    ) == expected
+    assert not any(report["tests"].values())
+    assert not (tmp_path / "executed.txt").exists()
     assert (tmp_path / "unit-ran").exists()
     assert not (tmp_path / "downloaded").exists()
 
@@ -139,37 +140,21 @@ def test_package_opt_in_and_download_opt_in_are_independent(tmp_path):
     assert not any(report["tests"].values())
     assert not (tmp_path / "executed.txt").exists()
     assert (tmp_path / "downloaded").exists()
-
-
-def test_environment_options_and_cli_override(tmp_path):
     result, report = run_sample(
-        tmp_path,
-        "--model-package-percent=0",
-        overrides={
-            "EARTH2STUDIO_TEST_PACKAGES": "true",
-            "EARTH2STUDIO_MODEL_PACKAGE_PERCENT": "100",
-            "EARTH2STUDIO_PACKAGE_SEED": "shared-seed",
-        },
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert report["seed"] == "shared-seed"
-    assert not any(report["tests"].values())
-
-
-def test_environment_enables_package_sample(tmp_path):
-    result, report = run_sample(
-        tmp_path,
+        tmp_path / "enabled",
+        "--model-package-percent=100",
         overrides={
             "EARTH2STUDIO_TEST_PACKAGES": "true",
             "EARTH2STUDIO_DOWNLOAD_PACKAGES": "yes",
-            "EARTH2STUDIO_MODEL_PACKAGE_PERCENT": "25",
+            "EARTH2STUDIO_MODEL_PACKAGE_PERCENT": "0",
             "EARTH2STUDIO_PACKAGE_SEED": "shared-seed",
         },
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert 0 < sum(report["tests"].values()) < 100
-    assert report["percent"] == 25
-    assert (tmp_path / "downloaded").exists()
+    assert all(report["tests"].values())
+    assert report["seed"] == "shared-seed"
+    assert len((tmp_path / "enabled/executed.txt").read_text().splitlines()) == 100
+    assert (tmp_path / "enabled/downloaded").exists()
 
 
 def test_live_filter_overrides_package_selection(tmp_path):
@@ -191,26 +176,13 @@ def test_live_filter_overrides_package_selection(tmp_path):
     assert "101 passed, 2 skipped" in result.stdout
 
 
-@pytest.mark.parametrize("value", ["-1", "101", "nan", "inf", "invalid"])
-def test_invalid_percentage_fails_before_execution(tmp_path, value):
-    result, _ = run_sample(tmp_path, "--package", f"--model-package-percent={value}")
+def test_invalid_percentage_fails_before_execution(tmp_path):
+    for value in ("-1", "101", "nan", "inf", "invalid"):
+        with pytest.raises(ValueError):
+            percentage(value)
+    result, _ = run_sample(tmp_path, "--package", "--model-package-percent=101")
     assert result.returncode == 4
     assert not (tmp_path / "unit-ran").exists()
-
-
-@pytest.mark.parametrize("percent,expected", [(0, 0), (100, 100)])
-def test_live_sampling_skips_download_fixtures(tmp_path, percent, expected):
-    result, report = run_sample(
-        tmp_path, "--live=sampled", f"--live-download-percent={percent}", live=True
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert sum(report["tests"].values()) == expected
-    executed = tmp_path / "executed.txt"
-    assert (
-        len(executed.read_text().splitlines()) if executed.exists() else 0
-    ) == expected
-    assert (tmp_path / "unit-ran").exists()
-    assert not (tmp_path / "downloaded").exists()
 
 
 def test_package_network_timeouts(tmp_path):

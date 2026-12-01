@@ -7,6 +7,8 @@
 import hashlib
 import json
 import math
+import os
+from pathlib import Path
 
 
 def percentage(value: str) -> float:
@@ -21,3 +23,12 @@ def selected(nodeid: str, seed: str, percent: float) -> bool:
     # Leave model/global RNG state untouched. The endpoints select none/all.
     digest = hashlib.sha256(json.dumps([seed, nodeid]).encode()).digest()
     return int.from_bytes(digest, "big") < percent / 100 * 2**256
+
+
+def write_selection(directory: str | None, kind: str, **fields: object) -> None:
+    if directory:
+        path = Path(directory)
+        path.mkdir(parents=True, exist_ok=True)
+        (path / f"{kind}-selection-{os.getpid()}.json").write_text(
+            json.dumps(fields, indent=2) + "\n"
+        )

@@ -16,13 +16,11 @@
 
 """Select model-package tests before fixtures run, consistently across CI jobs."""
 
-import json
 import os
 import secrets
-from pathlib import Path
 
 import pytest
-from sampling import percentage, selected
+from sampling import percentage, selected, write_selection
 
 
 def enabled(name: str) -> bool:
@@ -105,22 +103,13 @@ def pytest_collection_modifyitems(config, items) -> None:
 
 def pytest_collection_finish(session) -> None:
     config = session.config
-    if directory := os.getenv("EARTH2STUDIO_PACKAGE_REPORT_DIR"):
-        path = Path(directory)
-        path.mkdir(parents=True, exist_ok=True)
-        # Each pytest invocation (including supervised data children) owns a file.
-        report = path / f"package-selection-{os.getpid()}.json"
-        report.write_text(
-            json.dumps(
-                {
-                    "seed": config._package_seed,
-                    "percent": config._package_percent,
-                    "tests": config._package_selection,
-                },
-                indent=2,
-            )
-            + "\n"
-        )
+    write_selection(
+        os.getenv("EARTH2STUDIO_PACKAGE_REPORT_DIR"),
+        "package",
+        seed=config._package_seed,
+        percent=config._package_percent,
+        tests=config._package_selection,
+    )
 
 
 @pytest.hookimpl(hookwrapper=True)
