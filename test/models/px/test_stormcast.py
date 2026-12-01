@@ -467,7 +467,7 @@ def test_stormcast_package(cond_dims, device, model):
     x = fetch_data(r, time, np.asarray(variable), np.asarray(lead_time), device=device)
     x = x.assign_coords(p.grid.coords())
     x.attrs = dict(p.grid.attrs, earth2studio_crs=p.grid.crs)
-    out = p(x)
+    out = p(x, _conditioning(p, x))
     out_coords = out
     coords = x
 

@@ -144,7 +144,7 @@ jobs:
     runs-on: linux-amd64-cpu8
     timeout-minutes: 20
     container:
-      image: ghcr.io/nvidia/earth2studio-ci-lite:0.3
+      image: ghcr.io/nvidia/earth2studio-ci-lite:0.4
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
