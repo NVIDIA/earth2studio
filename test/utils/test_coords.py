@@ -689,6 +689,38 @@ def test_split_coords():
         split_coords(x, coords, "invalid_dim")
 
 
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_split_coords_empty_axis(axis):
+    dims = ["batch", "variable", "time"]
+    dims[1], dims[axis] = dims[axis], dims[1]
+    sizes = {"batch": 2, "variable": 0, "time": 3}
+    coords = OrderedDict((dim, np.arange(sizes[dim])) for dim in dims)
+    x = torch.empty(tuple(sizes[dim] for dim in dims))
+
+    parts, reduced, labels = split_coords(x, coords, "variable")
+
+    assert parts == []
+    assert labels.size == 0
+    assert list(reduced) == [dim for dim in dims if dim != "variable"]
+    assert "variable" in coords
+
+
+@pytest.mark.parametrize("size", [1, 3])
+def test_split_coords_preserves_values_and_axis_order(size):
+    coords = OrderedDict(
+        batch=np.arange(2), variable=np.arange(size), time=np.arange(4)
+    )
+    x = torch.arange(8 * size).reshape(2, size, 4)
+
+    parts, reduced, labels = split_coords(x, coords, "variable")
+
+    assert len(parts) == size
+    np.testing.assert_array_equal(labels, np.arange(size))
+    assert list(reduced) == ["batch", "time"]
+    for index, part in enumerate(parts):
+        torch.testing.assert_close(part, x[:, index, :])
+
+
 def test_convert_multidim_to_singledim_additional():
     """Test additional convert_multidim_to_singledim scenarios"""
     # Test incomplete multidimensional coordinates
