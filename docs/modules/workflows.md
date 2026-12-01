@@ -5,42 +5,6 @@
 Built in workflows and execution tools designed to be a catalyst to help accelerate
 user defined inference use cases.
 
-## Pipeline
-
-`Pipeline` drives a runner over
-many work items, handling distribution across ranks, resume, scoring, and IO. See the
-[execution guide](../userguide/components/execution.md) for usage.
-
-<!-- e2s-autosummary
-currentmodule: earth2studio.run
-template: class
-output: generated/workflows
--->
-
-{% autosummary %}
-earth2studio.run.Pipeline
-earth2studio.run.Scorer
-{% endautosummary %}
-
-## Runners
-
-A runner executes one work item. `PrognosticRunner` rolls out a prognostic model and
-`DiagnosticRunner` applies diagnostics to source data. Custom runners only need to
-satisfy the `Runner` protocol.
-
-<!-- e2s-autosummary
-currentmodule: earth2studio.run
-template: class
-output: generated/workflows
--->
-
-{% autosummary %}
-earth2studio.run.Runner
-earth2studio.run.PrognosticRunner
-earth2studio.run.DiagnosticRunner
-earth2studio.run.DataRequest
-{% endautosummary %}
-
 ## Work Items
 
 <!-- e2s-autosummary
@@ -62,6 +26,42 @@ output: generated/workflows
 
 {% autosummary %}
 earth2studio.run.work_items
+{% endautosummary %}
+
+## Runners
+
+A runner executes one work item. `PrognosticRunner` rolls out a prognostic model and
+`DiagnosticRunner` applies diagnostics to source data. Custom runners only need to
+satisfy the `Runner` protocol.
+
+<!-- e2s-autosummary
+currentmodule: earth2studio.run
+template: class
+output: generated/workflows
+-->
+
+{% autosummary %}
+earth2studio.run.Runner
+earth2studio.run.PrognosticRunner
+earth2studio.run.DiagnosticRunner
+earth2studio.run.DataRequest
+{% endautosummary %}
+
+## Pipeline
+
+`Pipeline` drives a runner over
+many work items, handling distribution across ranks, resume, scoring, and IO. See the
+[execution guide](../userguide/components/execution.md) for usage.
+
+<!-- e2s-autosummary
+currentmodule: earth2studio.run
+template: class
+output: generated/workflows
+-->
+
+{% autosummary %}
+earth2studio.run.Pipeline
+earth2studio.run.Scorer
 {% endautosummary %}
 
 ## Lead Time Reductions
