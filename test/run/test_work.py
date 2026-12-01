@@ -19,10 +19,14 @@
 from __future__ import annotations
 
 import json
+import sys
+from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
 import pytest
+import torch.distributed as dist
+import torch.multiprocessing as mp
 
 from earth2studio.run.work import (
     COMPACT_LOG_NAME,
@@ -405,3 +409,66 @@ def test_rank_helpers_single_process():
 def test_raise_if_any_failed_re_raises_local_error():
     with pytest.raises(ValueError, match="boom"):
         raise_if_any_failed(ValueError("boom"))
+
+
+def _rank0_first_worker(rank, root, failing_rank):
+    root = Path(root)
+    dist.init_process_group(
+        "gloo",
+        init_method=(root / "rendezvous").as_uri(),
+        rank=rank,
+        world_size=2,
+        timeout=timedelta(seconds=8),
+    )
+    called = False
+
+    def initialize():
+        nonlocal called
+        called = True
+        if rank != 0:
+            assert (root / "rank0-ready").exists()
+        if rank == failing_rank:
+            raise ValueError("injected initialization failure")
+        if rank == 0:
+            (root / "rank0-ready").touch()
+        return rank
+
+    try:
+        record = {}
+        try:
+            record["result"] = rank0_first(initialize)
+        except Exception as error:
+            record["error"] = type(error).__name__
+            record["message"] = str(error)
+        record["called"] = called
+        (root / f"rank-{rank}.json").write_text(json.dumps(record))
+    finally:
+        dist.destroy_process_group()
+
+
+@pytest.mark.skipif(
+    not dist.is_available() or not dist.is_gloo_available(),
+    reason="Requires CPU distributed support",
+)
+@pytest.mark.parametrize("failing_rank", [None, 0, 1])
+def test_rank0_first_propagates_initialization_errors(
+    tmp_path, monkeypatch, failing_rank
+):
+    if sys.platform == "darwin":
+        monkeypatch.setenv("GLOO_SOCKET_IFNAME", "lo0")
+    mp.spawn(_rank0_first_worker, args=(tmp_path, failing_rank), nprocs=2)
+    records = [
+        json.loads((tmp_path / f"rank-{rank}.json").read_text()) for rank in range(2)
+    ]
+    if failing_rank is None:
+        assert records == [
+            {"result": 0, "called": True},
+            {"result": 1, "called": True},
+        ]
+    else:
+        assert records[failing_rank]["error"] == "ValueError"
+        assert records[failing_rank]["message"] == "injected initialization failure"
+        other = records[1 - failing_rank]
+        assert other["error"] == "RuntimeError"
+        assert "Another rank failed" in other["message"]
+        assert other["called"] is (failing_rank == 1)
