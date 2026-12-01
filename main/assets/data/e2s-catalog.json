@@ -4687,7 +4687,7 @@
     "group": "Diagnostic",
     "kind": "model",
     "signature": "DerivedSurfacePressure(p_levels: list[int] | np.ndarray | torch.Tensor, surface_geopotential: torch.Tensor, surface_geopotential_coords: CoordSystem, temperature_correction: bool = True, corr_adjustment: tuple[float, float] = (3.4257e-05, 1.5224))",
-    "summary": "Interpolates the surface pressure in hPa from pressure level geopotential, surface geopotential and optionally temperature. The calculation is based on linear interpolation of the logarithm of pressure, as well as an optional second-order correction based on temperature and an empirical adjustment.",
+    "summary": "Interpolates the surface pressure (in Pa) from geopotential on pressure levels (given in hPa), surface geopotential and optionally temperature. The calculation is based on linear interpolation of the logarithm of pressure, as well as an optional second-order correction based on temperature and an empirical adjustment.",
     "title": "DerivedSurfacePressure",
     "tone": "model",
     "url": "../../../modules/generated/models/dx/DerivedSurfacePressure"
