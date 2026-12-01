@@ -1372,6 +1372,7 @@ def cat_coords(
     ValueError
         If tensors and coords have different lengths
         If input tensors have different dimension names
+        If tensor ranks or one-dimensional coordinate sizes do not match
         If non-concatenation dimensions don't match across inputs
     KeyError
         If concatenation dimension is not found in all coordinate systems
@@ -1384,19 +1385,31 @@ def cat_coords(
     if len(tensors) == 0:
         raise ValueError("at least one tensor and coord must be provided")
 
+    for coord in coords:
+        handshake_dim(coord, dim)
+
+    for i, (tensor, coord) in enumerate(zip(tensors, coords)):
+        if tensor.ndim != len(coord):
+            raise ValueError(
+                f"Tensor {i} rank {tensor.ndim} does not match "
+                f"{len(coord)} coordinate dimensions"
+            )
+        for axis, (name, values) in enumerate(coord.items()):
+            if values.ndim == 1 and values.size != tensor.shape[axis]:
+                raise ValueError(
+                    f"Coordinate size for {name} in tensor {i} is "
+                    f"{values.size}, expected {tensor.shape[axis]}"
+                )
+
     if len(tensors) == 1:
         return tensors[0], deepcopy(coords[0])
 
     # Use first coord as reference
     ref_coord = coords[0]
 
-    # make sure cat dim is present in all tensors
-    handshake_dim(ref_coord, dim)
-
     # make sure all tensors have the same dimension names
     ref_keys = list(ref_coord.keys())
     for i, coord in enumerate(coords[1:], start=1):
-        handshake_dim(coord, dim)
         if not list(coord.keys()) == ref_keys:
             raise ValueError(
                 f"all input tensors must have the same dimension names. "
