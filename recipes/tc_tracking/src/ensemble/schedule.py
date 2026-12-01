@@ -320,6 +320,12 @@ class RetryPipeline(Pipeline):
     share, then retries until none are left. If a batch fails with an error,
     the retries are stopped, so that no rank waits for the failed one.
 
+    Running a batch more than once is what
+    :meth:`~earth2studio.run.Pipeline.run_items` warns about. Here, the runner
+    and :class:`~src.ensemble.progress.BatchProgress` make a repeat safe, a retry
+    is queued only after its previous attempt is written, and the queue is
+    used without collectives.
+
     Parameters
     ----------
     scheduler : RetryScheduler
@@ -342,18 +348,16 @@ class RetryPipeline(Pipeline):
             raise ValueError("retries on any rank cannot be combined with a sync hook")
         self.scheduler = scheduler
 
-    def run_items(self, items: Iterable[WorkItem], rank: int) -> None:
+    def run_items(self, items: Iterable[WorkItem]) -> None:
         """Run this rank's batches, then retries of any rank's batches.
 
         Parameters
         ----------
         items : Iterable[WorkItem]
             This rank's share of the batches
-        rank : int
-            This process's rank
         """
         try:
-            super().run_items(self.scheduler.schedule(items), rank)
+            super().run_items(self.scheduler.schedule(items))
         except BaseException:
             self.scheduler.abort()
             raise

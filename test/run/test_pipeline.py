@@ -368,9 +368,9 @@ def test_failed_item_is_not_marked_and_resume_reruns_it(tmp_path: Path) -> None:
 class _Rerunning(Pipeline):
     """Run every item, then its first item once more, as found during the run."""
 
-    def run_items(self, items: Iterable[WorkItem], rank: int) -> None:
+    def run_items(self, items: Iterable[WorkItem]) -> None:
         mine = list(items)
-        super().run_items(iter(mine + mine[:1]), rank)
+        super().run_items(iter(mine + mine[:1]))
 
 
 def test_run_items_can_add_items_found_during_the_run(

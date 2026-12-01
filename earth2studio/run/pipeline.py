@@ -291,7 +291,7 @@ class Pipeline:
         error: Exception | None = None
         try:
             if self.sync is None:
-                self.run_items(mine, rank)
+                self.run_items(mine)
             else:
                 # Ranks with fewer items idle through the last round.
                 rounds = -(-len(remaining) // world_size)
@@ -307,7 +307,7 @@ class Pipeline:
             close_error = _close_progress(self.progress) or close_error
         raise_if_any_failed(error or close_error)
 
-    def run_items(self, items: Iterable[WorkItem], rank: int) -> None:
+    def run_items(self, items: Iterable[WorkItem]) -> None:
         """Run this rank's items in order, marking each done once it finished.
 
         Called by :meth:`run` on every rank, also on ranks without items, with
@@ -320,9 +320,30 @@ class Pipeline:
         ----------
         items : Iterable[WorkItem]
             Items to run, each one of the items passed to :meth:`run`
-        rank : int
-            This process's rank
+
+        Notes
+        -----
+        The pipeline otherwise assumes that every item runs once, on one rank,
+        from a list fixed up front. An override that gives this up is
+        responsible for the following:
+
+        - **Repeated items.** An item run again overwrites the same positions
+          of the stores, calls the scorer and reduction hooks again, and is
+          marked done after every run, so a plain
+          :class:`~earth2studio.run.ProgressStore` records it as done even if
+          a further run is to follow. The override, its runner and its progress
+          store have to make repeats safe.
+        - **One run of an item at a time.** An item must not run on two ranks
+          at once, and a repeat may start only after the earlier run was
+          written, i.e. after this method has moved on to the next item.
+          Backends that write in background threads, such as Zarr, would
+          otherwise mix the writes of both runs.
+        - **Blocking and collectives.** Ranks may run different numbers of
+          items, so an override must not call collectives. If it waits for
+          other ranks, it has to release them when a rank fails, or the run
+          hangs before the failure is raised on every rank.
         """
+        rank, _ = rank_info()
         total = len(items) if isinstance(items, Sized) else None
         for index, item in enumerate(items):
             self._run_item(item)
