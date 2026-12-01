@@ -858,6 +858,7 @@ group members alike: `members_per_rank` equal to `member_batch`, or both 1.
 | `scoring.online.ensemble_group_size` | Ranks per group `G`; `null` → `G = ensemble_size / K` |
 | `scoring.online.members_per_rank` | Members per rank `K`; `> 1` batches `K` members per item (every runner but `assimilation`) |
 | `scoring.online.stats_store` | The durable artifact (default `stats.zarr`) |
+| `scoring.online.stats_write_workers` | Threads writing each initial condition's statistics on the root (default 16; `1` writes serially) |
 | `scoring.online.climatology` | A `DataSource` on the verification grid; required for ACC |
 <!-- markdownlint-enable MD013 -->
 

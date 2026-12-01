@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Eval recipe online scoring writes each initial condition's statistics on a
+  thread pool with a cached store layout (`scoring.online.stats_write_workers`,
+  default 16): the root's write per reference drops from 5-6 s to under 2 s
+  on Lustre, and the stored statistics are unchanged.
+
 ### Deprecated
 
 ### Removed
