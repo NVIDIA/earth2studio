@@ -402,6 +402,63 @@ def test_members_go_to_ensemble_components_and_repeat_the_rest():
     assert members.ensembles[-1] is None
 
 
+@pytest.mark.parametrize("forecast", [False, True])
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("matching", [False, True])
+def test_composite_duplicate_member_labels(forecast, asynchronous, matching):
+    class OrderedMembers(_MemberSource):
+        def _members(self, field, member):
+            labels = np.asarray(member)
+            if not matching:
+                labels = labels[::-1]
+            values = xr.DataArray(
+                np.arange(len(labels), dtype=float) + 100.0, dims="ensemble"
+            )
+            return (field + values).assign_coords(ensemble=labels)
+
+    class OrderedForecastMembers(OrderedMembers):
+        def __call__(self, time, lead_time, variable, member=None):
+            return self._members(self._field(time, variable, lead_time), member)
+
+    if forecast:
+        source = CompositeForecastSource(
+            {
+                "ens": OrderedForecastMembers({"t2m": 1.0}),
+                "static": _ForecastSource({"lsm": 5.0}),
+            },
+            {"ens": ["t2m"], "static": ["lsm"]},
+        )
+        args = (TIME, np.array([0, 6], dtype="timedelta64[h]"), ["lsm", "t2m"])
+    else:
+        source = CompositeSource(
+            {"ens": OrderedMembers({"t2m": 1.0}), "static": _Source({"lsm": 5.0})},
+            {"ens": ["t2m"], "static": ["lsm"]},
+        )
+        args = (TIME, ["lsm", "t2m"])
+
+    def get_field():
+        if asynchronous:
+            return asyncio.run(source.fetch(*args, member=[2, 2, 1]))
+        return source(*args, member=[2, 2, 1])
+
+    if not matching:
+        with pytest.raises(
+            ValueError, match="returned ensemble labels that do not match"
+        ):
+            get_field()
+        return
+
+    field = get_field()
+    assert field.dims[0] == "ensemble"
+    np.testing.assert_array_equal(field.ensemble, [2, 2, 1])
+    np.testing.assert_array_equal(field["variable"], ["lsm", "t2m"])
+    np.testing.assert_allclose(field.sel(variable="lsm"), 5.0)
+    values = field.sel(variable="t2m").isel(time=0, lat=0, lon=0)
+    if forecast:
+        values = values.isel(lead_time=0)
+    np.testing.assert_array_equal(values, [101.0, 102.0, 103.0])
+
+
 def test_forecast_composite_selects_members_for_every_component_kind():
     analysis = _MemberSource({"sst": 3.0})
     forecast = _MemberForecastSource({"t2m": 1.0})
