@@ -44,7 +44,7 @@ def pytest_addoption(parser) -> None:
     group.addoption(
         "--model-package-percent",
         type=percentage,
-        default=os.getenv("EARTH2STUDIO_MODEL_PACKAGE_PERCENT", "100"),
+        default=os.getenv("EARTH2STUDIO_PACKAGE_PERCENT", "100"),
         help="percentage probability of selecting each package test (default: 100)",
     )
     group.addoption(

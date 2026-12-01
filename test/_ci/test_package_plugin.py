@@ -146,7 +146,7 @@ def test_package_opt_in_and_download_opt_in_are_independent(tmp_path):
         overrides={
             "EARTH2STUDIO_TEST_PACKAGES": "true",
             "EARTH2STUDIO_DOWNLOAD_PACKAGES": "yes",
-            "EARTH2STUDIO_MODEL_PACKAGE_PERCENT": "0",
+            "EARTH2STUDIO_PACKAGE_PERCENT": "0",
             "EARTH2STUDIO_PACKAGE_SEED": "shared-seed",
         },
     )

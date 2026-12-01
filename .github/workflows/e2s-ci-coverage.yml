@@ -105,7 +105,7 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     env:
-      EARTH2STUDIO_MODEL_PACKAGE_PERCENT: ${{ needs.selection.outputs.model_package_percent }}
+      EARTH2STUDIO_PACKAGE_PERCENT: ${{ needs.selection.outputs.model_package_percent }}
       EARTH2STUDIO_PACKAGE_SEED: ${{ needs.selection.outputs.seed }}
       EARTH2STUDIO_LIVE_DOWNLOAD_PERCENT: ${{ needs.selection.outputs.live_download_percent }}
       EARTH2STUDIO_LIVE_DOWNLOAD_SEED: ${{ needs.selection.outputs.seed }}

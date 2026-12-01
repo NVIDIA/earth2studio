@@ -238,7 +238,7 @@ uv run python test/_ci/run_data_tests.py -- --slow --live=sampled \
     --live-download-percent=10 --live-download-seed=123456789
 ```
 
-Environment equivalents are `EARTH2STUDIO_MODEL_PACKAGE_PERCENT`, `EARTH2STUDIO_PACKAGE_SEED`,
+Environment equivalents are `EARTH2STUDIO_PACKAGE_PERCENT`, `EARTH2STUDIO_PACKAGE_SEED`,
 `EARTH2STUDIO_LIVE_DOWNLOAD_PERCENT`, and `EARTH2STUDIO_LIVE_DOWNLOAD_SEED`.
 Outside nightly CI, `--package` still defaults to 100%; sampling does not enable it.
 Tests with both markers must pass both filters, and dependency skips still apply.
