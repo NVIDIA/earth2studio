@@ -32,6 +32,7 @@ from earth2studio.data.utils import (
     _is_ensemble_source,
     _is_forecast_source,
     _offset_times,
+    _select_labels,
     prep_member_inputs,
 )
 from earth2studio.utils.coords import E2S_STATISTICS
@@ -126,7 +127,9 @@ class _Composite:
             return list(parts.values())
         return [
             (
-                part.sel(ensemble=member).transpose("ensemble", ...)
+                _select_labels(part, "ensemble", member, self._sources[name]).transpose(
+                    "ensemble", ...
+                )
                 if name in self._ensemble
                 else part.expand_dims(ensemble=member)
             )
