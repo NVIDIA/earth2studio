@@ -15,9 +15,10 @@
 # limitations under the License.
 
 from .async_zarr import AsyncZarrBackend
-from .base import IOBackend
+from .base import FrameBackend, IOBackend
 from .icechunk import IceChunkBackend
 from .kv import KVBackend
 from .netcdf4 import NetCDF4Backend
+from .parquet import ParquetBackend
 from .xarray import XarrayBackend
 from .zarr import ZarrBackend

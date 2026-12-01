@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `Pipeline` lead-time reductions per stream, such as weekly means with `LeadWindow`.
+- DataFrame output streams: runners may declare a `FrameSchema` stream and yield
+  `pd.DataFrame` outputs, which `Pipeline` scores and writes through the new
+  `FrameBackend` protocol. `ParquetBackend` stores one Parquet file per time and
+  member.
 
 ### Changed
 

@@ -209,6 +209,36 @@ extent. Spatial replacements raise, as in `coord_array_like`.
 - Grid metadata, auxiliary coordinates, dtype, name and user attributes carry over;
 the result is allocation-free and has no dynamic dimensions.
 
+### DataFrame Backends
+
+Tabular streams (see
+[E2S-11_EXECUTION_CONTRACT_SPEC.md](E2S-11_EXECUTION_CONTRACT_SPEC.md#dataframe-streams))
+write through a second protocol with the same lifecycle:
+
+```python
+@runtime_checkable
+class FrameBackend(Protocol):
+    def add_frame(self, schema: FrameSchema) -> None: ...
+    def write(self, x: pd.DataFrame) -> None: ...
+    def flush(self) -> None: ...
+    def close(self) -> None: ...
+```
+
+- `add_frame` creates storage for frames holding the schema's columns, which
+include `time` and, for ensembles, `ensemble`.
+- `write` stores the rows of `x`, keyed by its `time` and `ensemble` columns.
+Rows for one key may arrive over several writes. Writing a key again after a
+flush replaces it, so a rerun item overwrites its earlier rows.
+- `flush` and `close` behave as for `IOBackend` (`I9`, `I11`).
+
+`ParquetBackend(root)` buffers rows until `flush`, then writes one file per key,
+`{root}/{time}.parquet` or `{root}/{time}_ens{member}.parquet` with `time` as
+`YYYYmmddTHHMMSS`, through a hidden temporary file and an atomic rename. Each
+item writes only its own files, so no collective or append is needed, and
+`write_blocks` is 1 along `time` and `ensemble`. Keys without rows, such as an
+item whose frames were all empty, write no file. `pd.read_parquet(root)` reads
+the whole stream back.
+
 ### Migration
 
 The legacy tensor protocol is replaced, not deprecated alongside. Development will
