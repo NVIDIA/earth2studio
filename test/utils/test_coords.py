@@ -1062,6 +1062,43 @@ def test_cat_coords_single():
         assert np.all(result_coords[dim] == cox[dim])
 
 
+def test_cat_coords_rejects_swapped_label_counts():
+    first = torch.tensor([10, 20])
+    second = torch.tensor([30])
+    first_coords = OrderedDict(variable=np.array(["a"]))
+    second_coords = OrderedDict(variable=np.array(["b", "c"]))
+
+    # Even though the combined length is correct, the individual labels
+    # would be attached to the wrong data.
+    with pytest.raises(ValueError, match="Coordinate size.*variable"):
+        cat_coords((first, second), (first_coords, second_coords))
+
+
+def test_cat_coords_rejects_single_input_missing_dimension():
+    coords = OrderedDict(variable=np.array(["a"]))
+    with pytest.raises(KeyError, match="nonexistent"):
+        cat_coords((torch.tensor([10]),), (coords,), dim="nonexistent")
+
+
+def test_cat_coords_rejects_single_input_mismatched_labels():
+    coords = OrderedDict(variable=np.array(["a", "b"]))
+    with pytest.raises(ValueError, match="Coordinate size.*variable"):
+        cat_coords((torch.tensor([10]),), (coords,))
+
+
+def test_cat_coords_rejects_wrong_nonconcatenated_axis_size():
+    coords = OrderedDict(time=np.array([0, 1]), variable=np.array(["a"]))
+    values = torch.zeros((1, 1))
+    with pytest.raises(ValueError, match="Coordinate size.*time"):
+        cat_coords((values, values), (coords, coords))
+
+
+def test_cat_coords_rejects_rank_mismatch():
+    coords = OrderedDict(variable=np.array(["a"]))
+    with pytest.raises(ValueError, match="rank"):
+        cat_coords((torch.zeros((1, 1)),), (coords,))
+
+
 def test_cat_coords_errors():
     """Test error cases for cat_coords"""
     # Test length mismatch
