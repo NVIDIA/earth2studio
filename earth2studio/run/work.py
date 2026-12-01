@@ -610,12 +610,22 @@ def _units_in(lines: Iterable[str], path: Path) -> set[_Unit]:
     for line in lines:
         try:
             record = json.loads(line)
-            time = int(
-                np.datetime64(record["time"]).astype("datetime64[s]").astype("int64")
-            )
-            final_lead_time = int(record["final_lead_time"])
-            members = [int(member) for member in record["members"]]
-        except (ValueError, TypeError, KeyError):
+            if not isinstance(record["time"], str):
+                raise ValueError("time must be a datetime string")
+            timestamp = np.datetime64(record["time"])
+            seconds = timestamp.astype("datetime64[s]")
+            if np.isnat(timestamp) or seconds.astype(timestamp.dtype) != timestamp:
+                raise ValueError("time must be representable in whole seconds")
+            time = int(seconds.astype("int64"))
+            final_lead_time = record["final_lead_time"]
+            members = record["members"]
+            if type(final_lead_time) is not int or final_lead_time < 0:
+                raise ValueError("final_lead_time must be a nonnegative integer")
+            if not isinstance(members, list) or any(
+                type(member) is not int or member < 0 for member in members
+            ):
+                raise ValueError("members must be a list of nonnegative integers")
+        except (ValueError, TypeError, KeyError, OverflowError):
             logger.warning(f"Ignoring unreadable progress record in '{path}': {line!r}")
             continue
         if not members:
