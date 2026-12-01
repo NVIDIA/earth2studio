@@ -32,6 +32,7 @@ import subprocess
 import sys
 from collections import OrderedDict
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -51,9 +52,13 @@ from src.online import (  # noqa: E402
     MultiRefScorer,
     OnlineRun,
     OnlineScorer,
+    PairwiseExchange,
+    _abs_diff_weighted_sum,
+    _sorted_pair_sum,
     build_group_comm,
     build_statistics,
     check_verification_coverage,
+    crps_kernel_for,
     finalize_online_stats,
     finalize_stats,
     group_for_rank,
@@ -284,6 +289,7 @@ class TestSettings:
         assert settings.stats_store == "stats.zarr"
         assert settings.scores_store is None
         assert settings.pairwise_comm_dtype is torch.bfloat16
+        assert settings.crps_kernel == "auto"
         assert settings.moment_comm_dtype is torch.float64
         assert settings.crps and not settings.mae and not settings.lsd
         assert settings.defer_pairwise_one_step
@@ -301,6 +307,7 @@ class TestSettings:
         [
             ("scoring.online.members_per_rank=0", "members_per_rank"),
             ("scoring.online.pairwise_comm_dtype=int8", "pairwise_comm_dtype"),
+            ("scoring.online.crps_kernel=fast", "crps_kernel"),
             ("scoring.online.moment_comm_dtype=bfloat16", "moment_comm_dtype"),
             ("scoring.online.variable_chunk=-1", "variable_chunk"),
             ("scoring.online.pairwise_member_tile=0", "pairwise_member_tile"),
@@ -453,9 +460,13 @@ class TestAccumulation:
 
     OFFSETS = [1.0, 3.0]
 
-    def test_ensemble_scores_match_closed_forms(self, tmp_path) -> None:
+    @pytest.mark.parametrize("kernel", ["sorted", "pairwise"])
+    def test_ensemble_scores_match_closed_forms(self, tmp_path, kernel) -> None:
         cfg, settings = _settings(
-            tmp_path, pairwise_comm_dtype="float64", members_per_rank=2
+            tmp_path,
+            pairwise_comm_dtype="float64",
+            members_per_rank=2,
+            crps_kernel=kernel,
         )
         source = FixedSource(rate_per_hour=0.5)
         scorer, _ = _make_scorer(tmp_path, cfg, settings, 2, source)
@@ -541,12 +552,14 @@ class TestAccumulation:
                 ds_one[name].values, ds_two[name].values, rtol=1e-9
             )
 
+    @pytest.mark.parametrize("kernel", ["sorted", "pairwise"])
     @pytest.mark.parametrize("defer", [True, False])
     def test_pairwise_deferral_and_chunking_are_transparent(
-        self, tmp_path, defer
+        self, tmp_path, defer, kernel
     ) -> None:
         cfg, settings = _settings(
             tmp_path,
+            crps_kernel=kernel,
             pairwise_comm_dtype="float64",
             members_per_rank=3,
             defer_pairwise_one_step=str(defer).lower(),
@@ -567,8 +580,14 @@ class TestAccumulation:
             ds["crps_t1__z500"].values, sum(offsets) * N_POINTS, rtol=1e-6
         )
 
-    def test_bfloat16_exchange_stays_close(self, tmp_path) -> None:
-        cfg, settings = _settings(tmp_path, members_per_rank=2)
+    @pytest.mark.parametrize("kernel", ["sorted", "pairwise"])
+    def test_bfloat16_exchange_stays_close(self, tmp_path, kernel) -> None:
+        cfg, settings = _settings(
+            tmp_path,
+            members_per_rank=2,
+            crps_kernel=kernel,
+            pairwise_comm_dtype="bfloat16",
+        )
         source = FixedSource()
         scorer, path = _make_scorer(tmp_path, cfg, settings, 2, source)
         _score_offsets(scorer, source, [0.1, 0.35])
@@ -577,6 +596,9 @@ class TestAccumulation:
         np.testing.assert_allclose(
             ds["crps_t2__t2m"].values, 0.25 * N_POINTS, rtol=2e-2
         )
+        # The members cross the wire in bfloat16: 0.1 and 0.35 are not
+        # representable, so the sum is close but not exact.
+        assert not np.allclose(ds["crps_t2__t2m"].values, 0.25 * N_POINTS, rtol=1e-6)
 
     def test_pairwise_variables_narrow_crps(self, tmp_path) -> None:
         cfg, settings = _settings(
@@ -600,13 +622,15 @@ class TestAccumulation:
         with pytest.raises(ValueError, match="pairwise_variables"):
             build_statistics(2, False, settings, VARIABLES)
 
-    def test_regions_add_a_labelled_axis(self, tmp_path) -> None:
+    @pytest.mark.parametrize("kernel", ["sorted", "pairwise"])
+    def test_regions_add_a_labelled_axis(self, tmp_path, kernel) -> None:
         cfg = compose_cfg(
             tmp_path,
             [
                 "scoring.mode=online",
                 "scoring.lat_weights=false",
                 "scoring.online.members_per_rank=2",
+                f"scoring.online.crps_kernel={kernel}",
                 "scoring.online.pairwise_comm_dtype=float64",
                 "scoring.regions={global: null, north: {lat: [0, 90]}}",
             ],
@@ -855,6 +879,118 @@ class TestVerification:
         check_verification_coverage(
             FixedSource(), [T0, T1], LEADS, VARIABLES
         )  # unknown coverage
+
+
+def _exchange_pairs(
+    kernel: str,
+    wire: torch.dtype,
+    d_local: torch.Tensor,
+    comm: GroupComm,
+    weights: torch.Tensor,
+    w_flat: torch.Tensor | None = None,
+    defer: bool = False,
+    member_tile: int = 8,
+) -> torch.Tensor:
+    """One :class:`PairwiseExchange` step over ``d_local`` (one variable per chunk)."""
+    settings = SimpleNamespace(
+        crps_kernel=kernel,
+        pairwise_comm_dtype=wire,
+        defer_pairwise_one_step=defer,
+        variable_chunk=1,
+        pairwise_member_tile=member_tile,
+    )
+    exchange = PairwiseExchange(settings)
+    ctx = SimpleNamespace(
+        d_local=d_local,
+        valid=torch.ones_like(d_local, dtype=torch.bool),
+        comm=comm,
+        lead_index=0,
+        weights=weights,
+        n_spatial=2,
+        w_flat=w_flat,
+        n_regions=0 if w_flat is None else w_flat.shape[-1],
+        ensemble_size=d_local.shape[0] * comm.group.group_size,
+    )
+    positions = list(range(d_local.shape[1]))
+    done = exchange.step(ctx, positions, positions)
+    if done is None:
+        done = exchange.drain(ctx)
+    return done[2]
+
+
+def _all_pairs(members: torch.Tensor, weights, w_flat=None) -> torch.Tensor:
+    m = members.double()
+    return 0.5 * _abs_diff_weighted_sum(m, m, weights, 2, w_flat=w_flat)
+
+
+class TestSortedPairSum:
+    def _members(self, m: int = 7, seed: int = 0) -> torch.Tensor:
+        gen = torch.Generator().manual_seed(seed)
+        return torch.randn(m, 3, 5, 6, generator=gen)
+
+    @pytest.mark.parametrize("member_tile", [1, 8])
+    def test_matches_all_pairs(self, member_tile) -> None:
+        members = self._members()
+        weights = torch.rand(5, 1, generator=torch.Generator().manual_seed(1)).double()
+        # Two blocks, as two ranks would gather them; member_tile 1 forces
+        # several gridpoint tiles.
+        out = _sorted_pair_sum(
+            [members[:3], members[3:]], weights, 2, member_tile=member_tile
+        )
+        torch.testing.assert_close(out, _all_pairs(members, weights), rtol=1e-6, atol=0)
+
+    def test_point_shares_sum_to_the_whole(self) -> None:
+        members = self._members(m=16)
+        weights = torch.ones(5, 6, dtype=torch.float64)
+        whole = _sorted_pair_sum([members], weights, 2)
+        shares = sum(
+            _sorted_pair_sum([members], weights, 2, points=(lo, hi))
+            for lo, hi in ((0, 7), (7, 7), (7, 30))
+        )
+        torch.testing.assert_close(shares, whole, rtol=1e-12, atol=0)
+
+    def test_regional_weights(self) -> None:
+        members = self._members()
+        w_flat = torch.rand(30, 2, generator=torch.Generator().manual_seed(2))
+        w_flat = w_flat.double()
+        out = _sorted_pair_sum([members], torch.ones(1), 2, w_flat=w_flat)
+        expected = _all_pairs(members, torch.ones(1), w_flat=w_flat)
+        assert out.shape == (3, 2)
+        torch.testing.assert_close(out, expected, rtol=1e-6, atol=0)
+
+    def test_bfloat16_wire_matches_all_pairs_on_the_same_values(self) -> None:
+        wire = self._members(m=12).to(torch.bfloat16)
+        weights = torch.ones(5, 6, dtype=torch.float64)
+        out = _sorted_pair_sum([wire], weights, 2)
+        torch.testing.assert_close(out, _all_pairs(wire, weights), rtol=1e-6, atol=0)
+
+    def test_nan_propagates_and_single_member_is_zero(self) -> None:
+        members = self._members()
+        members[2, 1, 0, 0] = float("nan")
+        out = _sorted_pair_sum([members], torch.ones(5, 6, dtype=torch.float64), 2)
+        assert torch.isnan(out[1]) and torch.isfinite(out[[0, 2]]).all()
+        one = _sorted_pair_sum([members[:1]], torch.ones(5, 6, dtype=torch.float64), 2)
+        assert torch.count_nonzero(one) == 0
+
+    def test_identical_members_give_exactly_zero(self) -> None:
+        members = torch.full((5, 2, 3, 4), 287.123456, dtype=torch.float32)
+        out = _sorted_pair_sum([members], torch.ones(3, 4, dtype=torch.float64), 2)
+        assert torch.count_nonzero(out) == 0
+
+    def test_auto_kernel_follows_ensemble_size(self) -> None:
+        assert crps_kernel_for("auto", 4) == "pairwise"
+        assert crps_kernel_for("auto", 64) == "sorted"
+        assert crps_kernel_for("pairwise", 64) == "pairwise"
+        assert crps_kernel_for("sorted", 2) == "sorted"
+
+    @pytest.mark.parametrize("kernel", ["sorted", "pairwise"])
+    @pytest.mark.parametrize("wire", [torch.float32, torch.bfloat16])
+    def test_exchange_on_one_rank(self, kernel, wire) -> None:
+        members = self._members(m=6)
+        weights = torch.rand(5, 1, generator=torch.Generator().manual_seed(1)).double()
+        out = _exchange_pairs(kernel, wire, members, _single_comm(6), weights)
+        expected = _all_pairs(members.to(wire), weights)
+        torch.testing.assert_close(out, expected, rtol=1e-6, atol=0)
 
 
 class TestStoreSchema:
@@ -1292,6 +1428,48 @@ def test_two_rank_share_computes_on_the_root_only() -> None:
     _run_two_ranks("--share-check")
 
 
+@pytest.mark.skipif(
+    os.environ.get("E2S_EVAL_SKIP_MULTIRANK") == "1", reason="multi-rank test disabled"
+)
+def test_two_rank_crps_exchange_matches_all_pairs() -> None:
+    """Distinct members, one variable per chunk: every rank's share reaches the root."""
+    _run_two_ranks("--crps-check")
+
+
+def _torchrun_crps_check() -> int:
+    """Both kernels and wire dtypes on two ranks against single-process all-pairs."""
+    import torch.distributed as dist
+
+    dist.init_process_group("gloo")
+    try:
+        rank = dist.get_rank()
+        group = EnsembleGroup(
+            block=0, group_rank=rank, group_size=2, members_per_rank=3, ranks=(0, 1)
+        )
+        comm = GroupComm(group, dist.group.WORLD, device="cpu")
+        gen = torch.Generator().manual_seed(0)
+        members = torch.randn(6, 3, 5, 7, generator=gen)  # 35 points: uneven split
+        weights = torch.rand(5, 1, generator=gen).double()
+        w_flat = torch.rand(35, 2, generator=gen).double()
+        local = members[3 * rank : 3 * rank + 3]
+        for kernel in ("sorted", "pairwise"):
+            for wire in (torch.float32, torch.bfloat16):
+                for regional in (None, w_flat):
+                    for defer in (False, True):
+                        out = _exchange_pairs(
+                            kernel, wire, local, comm, weights, regional, defer, 1
+                        )
+                        if rank != 0:
+                            continue
+                        expected = _all_pairs(members.to(wire), weights, regional)
+                        assert bool((expected > 0).all()), expected
+                        torch.testing.assert_close(out, expected, rtol=1e-6, atol=0)
+    finally:
+        dist.barrier()
+        dist.destroy_process_group()
+    return 0
+
+
 def _da_online_cfg(tmp_path: Path, members_per_rank: int) -> DictConfig:
     """``_online_cfg`` initialized from the fake DA model's analyses."""
     cfg = _online_cfg(tmp_path, members_per_rank)
@@ -1457,6 +1635,8 @@ def _torchrun_main() -> int:
         return _torchrun_mask_check()
     if sys.argv[1] == "--share-check":
         return _torchrun_share_check()
+    if sys.argv[1] == "--crps-check":
+        return _torchrun_crps_check()
     if "latlon-small" not in list_grids():
         register_grid("latlon-small", GRID)
     if sys.argv[1] == "--da-share":

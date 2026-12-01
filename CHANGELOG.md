@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Eval recipe online fair CRPS can form its pairwise term from the members
+  sorted at each gridpoint, with the gridpoints shared across the ensemble group
+  (`scoring.online.crps_kernel`; the default `auto` sorts from 8 members up);
+  the exchange and its `pairwise_comm_dtype` are unchanged.
+
 ### Deprecated
 
 ### Removed

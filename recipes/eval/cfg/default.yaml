@@ -351,7 +351,15 @@ scoring:
         # Optional Mean Absolute Error and Log Spectral Distance per member.
         mae: false
         lsd: false
-        pairwise_comm_dtype: bfloat16  # arithmetic upcasts to fp64 on arrival
+        # How the pairwise term sum_{i<j} |x_i - x_j| is formed from the
+        # exchanged members (the exchange itself is the same):
+        #   sorted   — sum_k (2k-M-1) x_(k) over the members sorted at each
+        #              gridpoint; each group rank evaluates a share of the
+        #              gridpoints.  O(M log M) per point.
+        #   pairwise — every pair on every rank, O(M^2) per point.
+        #   auto     — sorted from 8 members up, pairwise below.
+        crps_kernel: auto
+        pairwise_comm_dtype: bfloat16  # wire dtype; arithmetic is fp32/fp64
         defer_pairwise_one_step: true  # overlap the exchange with the next step
         variable_chunk: 4              # variables per exchange + compute step
         pairwise_variables: null       # null -> every scored variable
@@ -359,7 +367,8 @@ scoring:
         # memory term, and the one with no other knob.  Binds when a model
         # is large enough to force members_per_rank=1 (one sample per GPU):
         # the temporary is sized pairwise_member_tile x variable_chunk x
-        # field x 8 bytes.  Lower alongside variable_chunk=1 for a
+        # field x 8 bytes.  The sorted kernel tiles its gridpoints to stay
+        # within the same size.  Lower alongside variable_chunk=1 for a
         # memory-constrained run (e.g. 2 brings a 4-variable, M=16, ~1.9M
         # point CONUS-scale run from ~1.5GB to well under 250MB, at some
         # throughput cost).

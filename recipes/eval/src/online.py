@@ -128,6 +128,12 @@ _LAYOUT_DIMS: dict[str, tuple[str, ...]] = {
 # Default members per float64 abs-diff tile; see OnlineSettings.
 _PAIRWISE_MEMBER_TILE = 8
 
+CRPS_KERNELS = ("auto", "sorted", "pairwise")
+"""Ways to form the fair-CRPS pairwise term; see :func:`crps_kernel_for`."""
+
+# Smallest ensemble the ``auto`` kernel sorts; below it all-pairs is as fast.
+_SORTED_MIN_MEMBERS = 8
+
 
 def _layout_dims(layout: str, n_regions: int) -> tuple[str, ...]:
     """Store dims for ``layout``; a ``region`` axis follows ``time`` with regions."""
@@ -179,8 +185,17 @@ class OnlineSettings:
         Compute the per-member log spectral distance.
     lsd_wavenumber_cutoff : int | None
         Optional radial-mode cutoff forwarded to the earth2studio metric.
+    crps_kernel : str
+        How the pairwise CRPS term is formed from the exchanged members
+        (:func:`crps_kernel_for`): ``"sorted"`` from the members sorted at
+        each gridpoint, ``sum_k (2k - M - 1) x_(k)``, each rank of the group
+        evaluating a share of the gridpoints; ``"pairwise"`` from
+        ``|x_i - x_j|`` over every pair, on every rank; ``"auto"`` sorts from
+        :data:`_SORTED_MIN_MEMBERS` members up.
     pairwise_comm_dtype : torch.dtype
-        Wire dtype for the member exchange; arithmetic upcasts to float64.
+        Wire dtype for the member exchange, for either kernel.  ``pairwise``
+        upcasts to float64 on arrival, ``sorted`` sorts in float32 (float64
+        for a float64 wire); the spatial sum is float64 for both.
     defer_pairwise_one_step : bool
         Complete the exchange for one update during the next update, so the
         transfer overlaps the model forward.
@@ -208,6 +223,7 @@ class OnlineSettings:
     mae: bool
     lsd: bool
     lsd_wavenumber_cutoff: int | None
+    crps_kernel: str
     pairwise_comm_dtype: torch.dtype
     defer_pairwise_one_step: bool
     variable_chunk: int
@@ -276,6 +292,12 @@ def parse_online_settings(cfg: DictConfig) -> OnlineSettings:
             "exchange is always an all-gather bounded by variable_chunk."
         )
 
+    crps_kernel = str(block.get("crps_kernel", "auto")).lower()
+    if crps_kernel not in CRPS_KERNELS:
+        raise ValueError(
+            f"scoring.online.crps_kernel must be one of {', '.join(CRPS_KERNELS)}, "
+            f"got {block.get('crps_kernel')!r}."
+        )
     variable_chunk = _int_or(block.get("variable_chunk", 4), 0)
     if variable_chunk < 0:
         raise ValueError(
@@ -339,6 +361,7 @@ def parse_online_settings(cfg: DictConfig) -> OnlineSettings:
         mae=bool(block.get("mae", False)),
         lsd=lsd,
         lsd_wavenumber_cutoff=lsd_cutoff,
+        crps_kernel=crps_kernel,
         pairwise_comm_dtype=pairwise_dtype,
         defer_pairwise_one_step=bool(block.get("defer_pairwise_one_step", True)),
         variable_chunk=variable_chunk,
@@ -1721,6 +1744,114 @@ def _abs_diff_weighted_sum(
     return out
 
 
+def crps_kernel_for(kernel: str, ensemble_size: int) -> str:
+    """The kernel ``crps_kernel`` resolves to for an ensemble of ``ensemble_size``.
+
+    Parameters
+    ----------
+    kernel : str
+        ``scoring.online.crps_kernel``, one of :data:`CRPS_KERNELS`.
+    ensemble_size : int
+        Members ``M``.
+
+    Returns
+    -------
+    str
+        ``"sorted"`` or ``"pairwise"``.
+    """
+    if kernel == "auto":
+        return "sorted" if ensemble_size >= _SORTED_MIN_MEMBERS else "pairwise"
+    return kernel
+
+
+def _sorted_pair_sum(
+    blocks: Sequence[torch.Tensor],
+    weights: torch.Tensor,
+    n_spatial: int,
+    w_flat: torch.Tensor | None = None,
+    points: tuple[int, int] | None = None,
+    member_tile: int = _PAIRWISE_MEMBER_TILE,
+) -> torch.Tensor:
+    """``sum_{i<j} sum_s w_s |f_i(s) - f_j(s)|`` from the members sorted per point.
+
+    For values sorted ascending, ``sum_{i<j} |x_i - x_j| = sum_k (2k - M - 1)
+    x_(k)``, so one sort and one weighted sum over the members replace the
+    ``M (M - 1) / 2`` pairs.  Members are upcast from the wire dtype to
+    float32 (float64 for a float64 wire) for the sort; the sum over members
+    and the spatial sum are float64.
+
+    The gridpoints are processed in tiles sized so that the working set
+    (members, sorted values and sort indices) stays within the float64
+    ``member_tile`` temporary of :func:`_abs_diff_weighted_sum`.
+
+    This is the identity behind ``physicsnemo.metrics.general.crps.kcrps``,
+    which returns only the combined score per point; the scorer keeps this
+    term as its own sum, and recovering it from ``kcrps`` by subtraction would
+    lose precision where the spread is small and break the exact zero for
+    identical members.
+
+    Parameters
+    ----------
+    blocks : Sequence[torch.Tensor]
+        The ensemble, in blocks of ``[K, variable, <spatial...>]`` members
+        (e.g. one per rank of the group).
+    weights : torch.Tensor
+        Spatial weights broadcastable over the spatial dims.
+    n_spatial : int
+        Number of trailing spatial dimensions.
+    w_flat : torch.Tensor | None, optional
+        Regional weights ``[n_points, region]``, by default None
+    points : tuple[int, int] | None, optional
+        Half-open range of flattened gridpoints to cover, by default all
+    member_tile : int, optional
+        Working-set bound, as for :func:`_abs_diff_weighted_sum`, by default
+        :data:`_PAIRWISE_MEMBER_TILE`
+
+    Returns
+    -------
+    torch.Tensor
+        Float64 ``[variable]`` tensor (``[variable, region]`` regional).
+    """
+    spatial = blocks[0].shape[blocks[0].ndim - n_spatial :]
+    flat = [b.reshape(b.shape[0], b.shape[1], -1) for b in blocks]
+    m = sum(b.shape[0] for b in flat)
+    n_var, n_points = flat[0].shape[1], flat[0].shape[2]
+    device = flat[0].device
+    lo, hi = points if points is not None else (0, n_points)
+    out_shape: tuple[int, ...] = (n_var,)
+    if w_flat is not None:
+        out_shape = (n_var, w_flat.shape[-1])
+    else:
+        w_points = torch.broadcast_to(weights, spatial).reshape(-1)
+    out = torch.zeros(out_shape, dtype=torch.float64, device=device)
+    if hi <= lo or m < 2:
+        return out
+    dtype = torch.float64 if flat[0].dtype == torch.float64 else torch.float32
+    # Per element: the members, their sorted values and int64 sort indices.
+    per_element = 2 * torch.finfo(dtype).bits // 8 + 8
+    tile = max(1, member_tile * n_points * 8 // (per_element * m))
+    coef = torch.arange(1, m + 1, device=device, dtype=dtype)
+    coef = 2 * coef - m - 1
+    for p0 in range(lo, hi, tile):
+        p1 = min(p0 + tile, hi)
+        x = torch.empty((n_var, p1 - p0, m), dtype=dtype, device=device)
+        k0 = 0
+        for b in flat:
+            x[:, :, k0 : k0 + b.shape[0]].copy_(b[:, :, p0:p1].permute(1, 2, 0))
+            k0 += b.shape[0]
+        x = torch.sort(x, dim=-1).values
+        # The coefficients sum to zero, so offsetting by the smallest member
+        # leaves the sum unchanged and makes identical members exactly zero.
+        x.sub_(x[..., :1].clone()).mul_(coef)
+        per_point = x.sum(dim=-1, dtype=torch.float64)
+        del x
+        if w_flat is not None:
+            out += per_point @ w_flat[p0:p1]
+        else:
+            out += (per_point * w_points[p0:p1]).sum(dim=-1)
+    return out
+
+
 @dataclass
 class _PendingExchange:
     """An in-flight (or ready) member exchange for one step."""
@@ -1743,14 +1874,16 @@ class PairwiseExchange:
         sum_{i<j} d(i,j) = (1/2) sum_g sum_{i in B_g} sum_{j in ALL} d(i,j)
 
     so every rank computes the same expression against every member and the
-    group reduction halves the total.  With ``defer_pairwise_one_step`` the
-    all-gather issued by one update completes during the next, overlapping
-    the model forward.
+    group reduction halves the total (``crps_kernel: pairwise``).  The
+    ``sorted`` kernel instead has each rank evaluate every member over its
+    share of the gridpoints (:func:`_sorted_pair_sum`), and the reduction
+    sums the shares.  With ``defer_pairwise_one_step`` the all-gather issued
+    by one update completes during the next, overlapping the model forward.
 
     Parameters
     ----------
     settings : OnlineSettings
-        Supplies the wire dtype, deferral and chunk size.
+        Supplies the kernel, wire dtype, deferral, chunk and tile sizes.
     """
 
     def __init__(self, settings: OnlineSettings) -> None:
@@ -1837,24 +1970,41 @@ class PairwiseExchange:
         n = len(pending.buf_index)
         out_shape: tuple[int, ...] = (n,) if ctx.w_flat is None else (n, ctx.n_regions)
         total = torch.zeros(out_shape, dtype=torch.float64, device=ctx.d_local.device)
+        kernel = crps_kernel_for(self._settings.crps_kernel, ctx.ensemble_size)
+        group = ctx.comm.group
         offset = 0
         for local, buffers, handle in zip(
             pending.local_chunks, pending.gathered, pending.work
         ):
             if handle is not None:
                 handle.wait()
-            members = torch.cat(buffers, dim=0)
             width = local.shape[1]
-            total[offset : offset + width] = _abs_diff_weighted_sum(
-                local,
-                members,
-                ctx.weights,
-                ctx.n_spatial,
-                member_tile=self._settings.pairwise_member_tile,
-                w_flat=ctx.w_flat,
-            )
+            if kernel == "sorted":
+                # Each rank of the group evaluates an equal share of the
+                # gridpoints; the reduce below sums the disjoint shares.
+                n_points = local[0, 0].numel()
+                share = (
+                    group.group_rank * n_points // group.group_size,
+                    (group.group_rank + 1) * n_points // group.group_size,
+                )
+                total[offset : offset + width] = _sorted_pair_sum(
+                    buffers,
+                    ctx.weights,
+                    ctx.n_spatial,
+                    w_flat=ctx.w_flat,
+                    points=share,
+                    member_tile=self._settings.pairwise_member_tile,
+                )
+            else:
+                total[offset : offset + width] = 0.5 * _abs_diff_weighted_sum(
+                    local,
+                    torch.cat(buffers, dim=0),
+                    ctx.weights,
+                    ctx.n_spatial,
+                    member_tile=self._settings.pairwise_member_tile,
+                    w_flat=ctx.w_flat,
+                )
             offset += width
-        total *= 0.5
         ctx.comm.reduce(total)
         return pending.lead_index, pending.buf_index, total
 
@@ -3261,6 +3411,13 @@ class OnlineRun:
             "stats_store": settings.stats_store,
             "nan_policy": nan_policy,
         }
+        if any(isinstance(stat, FairCRPS) for stat in statistics):
+            # The kernel and wire dtype change the CRPS sums in the last bits;
+            # a resume must not mix them in one store.
+            manifest_tags["crps_pairwise"] = {
+                "kernel": crps_kernel_for(settings.crps_kernel, ensemble_size),
+                "wire_dtype": str(settings.pairwise_comm_dtype).replace("torch.", ""),
+            }
         # Items this run's progress store records as done, after order_items
         # dropped the partly recorded initial times: prepare_store refuses a
         # resume whose statistics store has gone missing while records remain.
