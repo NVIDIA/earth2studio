@@ -1169,6 +1169,46 @@
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
+         <loc>https://nvidia.github.io/earth2studio/main/modules/generated/workflows/DataRequest/</loc>
+         <lastmod>2026-12-01</lastmod>
+    </url>
+    <url>
+         <loc>https://nvidia.github.io/earth2studio/main/modules/generated/workflows/DiagnosticRunner/</loc>
+         <lastmod>2026-12-01</lastmod>
+    </url>
+    <url>
+         <loc>https://nvidia.github.io/earth2studio/main/modules/generated/workflows/LeadReduction/</loc>
+         <lastmod>2026-12-01</lastmod>
+    </url>
+    <url>
+         <loc>https://nvidia.github.io/earth2studio/main/modules/generated/workflows/LeadWindow/</loc>
+         <lastmod>2026-12-01</lastmod>
+    </url>
+    <url>
+         <loc>https://nvidia.github.io/earth2studio/main/modules/generated/workflows/Pipeline/</loc>
+         <lastmod>2026-12-01</lastmod>
+    </url>
+    <url>
+         <loc>https://nvidia.github.io/earth2studio/main/modules/generated/workflows/PrognosticRunner/</loc>
+         <lastmod>2026-12-01</lastmod>
+    </url>
+    <url>
+         <loc>https://nvidia.github.io/earth2studio/main/modules/generated/workflows/ProgressStore/</loc>
+         <lastmod>2026-12-01</lastmod>
+    </url>
+    <url>
+         <loc>https://nvidia.github.io/earth2studio/main/modules/generated/workflows/Runner/</loc>
+         <lastmod>2026-12-01</lastmod>
+    </url>
+    <url>
+         <loc>https://nvidia.github.io/earth2studio/main/modules/generated/workflows/Scorer/</loc>
+         <lastmod>2026-12-01</lastmod>
+    </url>
+    <url>
+         <loc>https://nvidia.github.io/earth2studio/main/modules/generated/workflows/WorkItem/</loc>
+         <lastmod>2026-12-01</lastmod>
+    </url>
+    <url>
          <loc>https://nvidia.github.io/earth2studio/main/modules/generated/workflows/deterministic/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
@@ -1182,6 +1222,10 @@
     </url>
     <url>
          <loc>https://nvidia.github.io/earth2studio/main/modules/generated/workflows/map_field/</loc>
+         <lastmod>2026-12-01</lastmod>
+    </url>
+    <url>
+         <loc>https://nvidia.github.io/earth2studio/main/modules/generated/workflows/work_items/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>

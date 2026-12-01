@@ -517,7 +517,7 @@
       "classifiers": [],
       "signature": "",
       "source": "modules/workflows.md",
-      "summary": "Built in workflows designed to be a catalyst to help accelerate user defined inference use cases.",
+      "summary": "Built in workflows and execution tools designed to be a catalyst to help accelerate user defined inference use cases.",
       "symbol": "",
       "title": "Workflows",
       "url": "modules/workflows/"
@@ -4001,6 +4001,96 @@
     },
     {
       "classifiers": [],
+      "signature": "DataRequest()",
+      "source": "modules/generated/workflows/DataRequest.md",
+      "summary": "Arguments for one [`fetch_data`][earth2studio.data.fetch_data] call; never fetches.",
+      "symbol": "earth2studio.run.DataRequest",
+      "title": "DataRequest",
+      "url": "modules/generated/workflows/DataRequest/"
+    },
+    {
+      "classifiers": [],
+      "signature": "DiagnosticRunner(diagnostics: Mapping[str, DiagnosticModel], source: DataSource | ForecastSource | None = None, step: np.timedelta64 | None = None, seed: int = 0, source_member: Callable[[int], Hashable] | None = None)",
+      "source": "modules/generated/workflows/DiagnosticRunner.md",
+      "summary": "Apply diagnostics directly to source data, without a prognostic model.",
+      "symbol": "earth2studio.run.DiagnosticRunner",
+      "title": "DiagnosticRunner",
+      "url": "modules/generated/workflows/DiagnosticRunner/"
+    },
+    {
+      "classifiers": [],
+      "signature": "LeadReduction()",
+      "source": "modules/generated/workflows/LeadReduction.md",
+      "summary": "Reduce one stream over lead time, item by item.",
+      "symbol": "earth2studio.run.LeadReduction",
+      "title": "LeadReduction",
+      "url": "modules/generated/workflows/LeadReduction/"
+    },
+    {
+      "classifiers": [],
+      "signature": "LeadWindow(window: Duration, method: Literal['mean', 'sum', 'min', 'max'] = 'mean', ends: Sequence[Duration] | None = None)",
+      "source": "modules/generated/workflows/LeadWindow.md",
+      "summary": "Reduce a stream over fixed windows of lead time, one output per window.",
+      "symbol": "earth2studio.run.LeadWindow",
+      "title": "LeadWindow",
+      "url": "modules/generated/workflows/LeadWindow/"
+    },
+    {
+      "classifiers": [],
+      "signature": "Pipeline(runner: Runner, output: Mapping[str, IOBackend] | None = None, scorer: Scorer | None = None, output_variables: Mapping[str, Sequence[str]] | None = None, reduction: Mapping[str, LeadReduction] | None = None, regridder: Mapping[str, Regridder] | None = None, progress: ProgressStore | None = None, device: torch.device | str = 'auto', sync: Callable[[WorkItem | None], None] | None = None)",
+      "source": "modules/generated/workflows/Pipeline.md",
+      "summary": "Run work items through a runner on every rank, writing one store per stream.",
+      "symbol": "earth2studio.run.Pipeline",
+      "title": "Pipeline",
+      "url": "modules/generated/workflows/Pipeline/"
+    },
+    {
+      "classifiers": [],
+      "signature": "PrognosticRunner(prognostic: PrognosticModel, source: DataSource | ForecastSource | None = None, forcing: tuple[DataSource | ForecastSource, ...] | None = None, diagnostics: Mapping[str, DiagnosticModel] | None = None, seed: int = 0, source_member: Callable[[int], Hashable] | None = None, perturbation: Perturbation | None = None)",
+      "source": "modules/generated/workflows/PrognosticRunner.md",
+      "summary": "Roll one prognostic model forward, optionally applying diagnostics.",
+      "symbol": "earth2studio.run.PrognosticRunner",
+      "title": "PrognosticRunner",
+      "url": "modules/generated/workflows/PrognosticRunner/"
+    },
+    {
+      "classifiers": [],
+      "signature": "ProgressStore(path: str | os.PathLike, tags: Mapping[str, Any] | None = None, overwrite: bool = False)",
+      "source": "modules/generated/workflows/ProgressStore.md",
+      "summary": "Record finished work items so a run can resume.",
+      "symbol": "earth2studio.run.ProgressStore",
+      "title": "ProgressStore",
+      "url": "modules/generated/workflows/ProgressStore/"
+    },
+    {
+      "classifiers": [],
+      "signature": "Runner()",
+      "source": "modules/generated/workflows/Runner.md",
+      "summary": "Execute one work item at a time, yielding outputs keyed by stream.",
+      "symbol": "earth2studio.run.Runner",
+      "title": "Runner",
+      "url": "modules/generated/workflows/Runner/"
+    },
+    {
+      "classifiers": [],
+      "signature": "Scorer()",
+      "source": "modules/generated/workflows/Scorer.md",
+      "summary": "Online scoring hook, called with every field before it is written.",
+      "symbol": "earth2studio.run.Scorer",
+      "title": "Scorer",
+      "url": "modules/generated/workflows/Scorer/"
+    },
+    {
+      "classifiers": [],
+      "signature": "WorkItem()",
+      "source": "modules/generated/workflows/WorkItem.md",
+      "summary": "One reference time, final lead time, and optional ensemble member group.",
+      "symbol": "earth2studio.run.WorkItem",
+      "title": "WorkItem",
+      "url": "modules/generated/workflows/WorkItem/"
+    },
+    {
+      "classifiers": [],
       "signature": "deterministic(...)",
       "source": "modules/generated/workflows/deterministic.md",
       "summary": "API reference page.",
@@ -4034,6 +4124,15 @@
       "symbol": "earth2studio.run.map_field",
       "title": "map_field",
       "url": "modules/generated/workflows/map_field/"
+    },
+    {
+      "classifiers": [],
+      "signature": "work_items(times: Sequence[np.datetime64], final_lead_time: np.timedelta64, members: int | Sequence[int] | None = None, member_batch: int = 1) -> list[WorkItem]",
+      "source": "modules/generated/workflows/work_items.md",
+      "summary": "Build a time-major list of work items.",
+      "symbol": "earth2studio.run.work_items",
+      "title": "work_items",
+      "url": "modules/generated/workflows/work_items/"
     },
     {
       "classifiers": [],

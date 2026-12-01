@@ -2234,6 +2234,24 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workflows
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -2250,6 +2268,80 @@
   
 
       </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#work-items" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Work Items
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#runners" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Runners
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pipeline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pipeline
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#lead-time-reductions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lead Time Reductions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#legacy-workflows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Legacy Workflows
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -3564,6 +3656,69 @@
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#work-items" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Work Items
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#runners" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Runners
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pipeline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pipeline
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#lead-time-reductions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lead Time Reductions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#legacy-workflows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Legacy Workflows
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -3584,8 +3739,59 @@
 
 <h1 id="workflows">Workflows<a class="headerlink" href="#workflows" title="Permanent link">&para;</a></h1>
 <p><code>earth2studio.run</code></p>
-<p>Built in workflows designed to be a catalyst to help accelerate user defined inference
-use cases.</p>
+<p>Built in workflows and execution tools designed to be a catalyst to help accelerate
+user defined inference use cases.</p>
+<h2 id="work-items">Work Items<a class="headerlink" href="#work-items" title="Permanent link">&para;</a></h2>
+<!-- e2s-autosummary
+currentmodule: earth2studio.run
+template: class
+output: generated/workflows
+-->
+
+<table class="mkdocs-badges-autosummary"><tbody><tr data-page-src="modules/generated/workflows/WorkItem.md" data-page-url="modules/generated/workflows/WorkItem/" data-render-badges="true" data-badge-ids=""><td><a href="../generated/workflows/WorkItem/"><code>WorkItem</code></a></td><td>One reference time, final lead time, and optional ensemble member group.</td></tr><tr data-page-src="modules/generated/workflows/ProgressStore.md" data-page-url="modules/generated/workflows/ProgressStore/" data-render-badges="true" data-badge-ids=""><td><a href="../generated/workflows/ProgressStore/"><code>ProgressStore</code></a></td><td>Record finished work items so a run can resume.</td></tr></tbody></table>
+
+<!-- e2s-autosummary
+currentmodule: earth2studio.run
+template: function
+output: generated/workflows
+-->
+
+<table class="mkdocs-badges-autosummary"><tbody><tr data-page-src="modules/generated/workflows/work_items.md" data-page-url="modules/generated/workflows/work_items/" data-render-badges="true" data-badge-ids=""><td><a href="../generated/workflows/work_items/"><code>work_items</code></a></td><td>Build a time-major list of work items.</td></tr></tbody></table>
+
+<h2 id="runners">Runners<a class="headerlink" href="#runners" title="Permanent link">&para;</a></h2>
+<p>A runner executes one work item. <code>PrognosticRunner</code> rolls out a prognostic model and
+<code>DiagnosticRunner</code> applies diagnostics to source data. Custom runners only need to
+satisfy the <code>Runner</code> protocol.</p>
+<!-- e2s-autosummary
+currentmodule: earth2studio.run
+template: class
+output: generated/workflows
+-->
+
+<table class="mkdocs-badges-autosummary"><tbody><tr data-page-src="modules/generated/workflows/Runner.md" data-page-url="modules/generated/workflows/Runner/" data-render-badges="true" data-badge-ids=""><td><a href="../generated/workflows/Runner/"><code>Runner</code></a></td><td>Execute one work item at a time, yielding outputs keyed by stream.</td></tr><tr data-page-src="modules/generated/workflows/PrognosticRunner.md" data-page-url="modules/generated/workflows/PrognosticRunner/" data-render-badges="true" data-badge-ids=""><td><a href="../generated/workflows/PrognosticRunner/"><code>PrognosticRunner</code></a></td><td>Roll one prognostic model forward, optionally applying diagnostics.</td></tr><tr data-page-src="modules/generated/workflows/DiagnosticRunner.md" data-page-url="modules/generated/workflows/DiagnosticRunner/" data-render-badges="true" data-badge-ids=""><td><a href="../generated/workflows/DiagnosticRunner/"><code>DiagnosticRunner</code></a></td><td>Apply diagnostics directly to source data, without a prognostic model.</td></tr><tr data-page-src="modules/generated/workflows/DataRequest.md" data-page-url="modules/generated/workflows/DataRequest/" data-render-badges="true" data-badge-ids=""><td><a href="../generated/workflows/DataRequest/"><code>DataRequest</code></a></td><td>Arguments for one `fetch_data` call; never fetches.</td></tr></tbody></table>
+
+<h2 id="pipeline">Pipeline<a class="headerlink" href="#pipeline" title="Permanent link">&para;</a></h2>
+<p><code>Pipeline</code> drives a runner over
+many work items, handling distribution across ranks, resume, scoring, and IO. See the
+<a href="../../userguide/components/execution/">execution guide</a> for usage.</p>
+<!-- e2s-autosummary
+currentmodule: earth2studio.run
+template: class
+output: generated/workflows
+-->
+
+<table class="mkdocs-badges-autosummary"><tbody><tr data-page-src="modules/generated/workflows/Pipeline.md" data-page-url="modules/generated/workflows/Pipeline/" data-render-badges="true" data-badge-ids=""><td><a href="../generated/workflows/Pipeline/"><code>Pipeline</code></a></td><td>Run work items through a runner on every rank, writing one store per stream.</td></tr><tr data-page-src="modules/generated/workflows/Scorer.md" data-page-url="modules/generated/workflows/Scorer/" data-render-badges="true" data-badge-ids=""><td><a href="../generated/workflows/Scorer/"><code>Scorer</code></a></td><td>Online scoring hook, called with every field before it is written.</td></tr></tbody></table>
+
+<h2 id="lead-time-reductions">Lead Time Reductions<a class="headerlink" href="#lead-time-reductions" title="Permanent link">&para;</a></h2>
+<!-- e2s-autosummary
+currentmodule: earth2studio.run
+template: class
+output: generated/workflows
+-->
+
+<table class="mkdocs-badges-autosummary"><tbody><tr data-page-src="modules/generated/workflows/LeadReduction.md" data-page-url="modules/generated/workflows/LeadReduction/" data-render-badges="true" data-badge-ids=""><td><a href="../generated/workflows/LeadReduction/"><code>LeadReduction</code></a></td><td>Reduce one stream over lead time, item by item.</td></tr><tr data-page-src="modules/generated/workflows/LeadWindow.md" data-page-url="modules/generated/workflows/LeadWindow/" data-render-badges="true" data-badge-ids=""><td><a href="../generated/workflows/LeadWindow/"><code>LeadWindow</code></a></td><td>Reduce a stream over fixed windows of lead time, one output per window.</td></tr></tbody></table>
+
+<h2 id="legacy-workflows">Legacy Workflows<a class="headerlink" href="#legacy-workflows" title="Permanent link">&para;</a></h2>
 <div class="admonition warning">
 <p class="admonition-title">Warning</p>
 <p><code>deterministic</code>, <code>diagnostic</code>, and <code>ensemble</code> are legacy workflows limited to
