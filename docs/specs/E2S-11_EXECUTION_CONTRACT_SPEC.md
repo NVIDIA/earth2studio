@@ -131,7 +131,9 @@ other fixed labels equal the schema's.
 #### DataFrame streams
 
 Tabular products, such as cyclone tracks or observation-space diagnostics, are
-streams whose outputs are `pd.DataFrame`s (cuDF frames are converted to pandas).
+streams whose outputs are pandas or cuDF DataFrames. `Pipeline` passes cuDF
+frames through unchanged, as it does device-backed fields; backends copy them to
+host memory.
 
 - **Schema.** `output_coords` gives a `FrameSchema`: column names mapped to
   arrays of their dtypes, as model slots declare tabular inputs. It must hold a

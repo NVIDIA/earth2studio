@@ -33,7 +33,7 @@ def _schema() -> FrameSchema:
     return FrameSchema(
         ensemble=np.empty(0, dtype=np.int64),
         time=np.empty(0, dtype="datetime64[ns]"),
-        lead_time=np.empty(0, dtype="timedelta64[ns]"),
+        lead_time=np.empty(0, dtype="timedelta64[h]"),
         value=np.empty(0, dtype=np.float32),
         label=np.empty(0, dtype=str),
     )
@@ -107,3 +107,12 @@ def test_missing_columns_and_closed_writes_raise(tmp_path: Path) -> None:
     backend.close()
     with pytest.raises(RuntimeError, match="closed"):
         backend.write(_frame(T0, [0], 1.0))
+
+
+def test_cudf_frames_are_stored(tmp_path: Path) -> None:
+    cudf = pytest.importorskip("cudf")
+    backend = ParquetBackend(tmp_path)
+    backend.add_frame(_schema())
+    backend.write(cudf.from_pandas(_frame(T0, [0, 1], 2.0)))
+    backend.close()
+    assert pd.read_parquet(tmp_path)["value"].tolist() == [2.0, 2.0]

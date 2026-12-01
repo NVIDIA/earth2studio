@@ -14,6 +14,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from __future__ import annotations
+
 import os
 from collections.abc import Hashable
 from pathlib import Path
@@ -24,6 +26,11 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from earth2studio.utils.type import FrameSchema
+
+try:
+    import cudf
+except ImportError:
+    cudf = None  # type: ignore[assignment]
 
 
 class ParquetBackend:
@@ -79,19 +86,22 @@ class ParquetBackend:
         fields = []
         for name, values in schema.items():
             dtype = np.asarray(values).dtype
+            if dtype.kind in "mM":  # Arrow takes s, ms, us and ns units only
+                dtype = np.dtype(f"{dtype.str[:3]}[ns]")
             arrow = pa.string() if dtype.kind in "OU" else pa.from_numpy_dtype(dtype)
             fields.append((name, arrow))
         self.schema = pa.schema(fields)
         self.root.mkdir(parents=True, exist_ok=True)
 
-    def write(self, x: pd.DataFrame) -> None:
+    def write(self, x: pd.DataFrame | cudf.DataFrame) -> None:
         """Buffer the rows of ``x`` until the next :meth:`flush`.
 
         Parameters
         ----------
-        x : pd.DataFrame
-            Frame holding every schema column, cast to its stored dtype on
-            :meth:`flush`; other columns are dropped. Empty frames write nothing.
+        x : pd.DataFrame | cudf.DataFrame
+            pandas or cuDF frame holding every schema column, cast to its stored
+            dtype on :meth:`flush`; other columns are dropped. cuDF rows are
+            copied to host memory. Empty frames write nothing.
 
         Raises
         ------
@@ -107,8 +117,11 @@ class ParquetBackend:
         if missing:
             raise ValueError(f"Frame lacks columns {missing}")
         keys = [name for name in ("time", "ensemble") if name in columns]
-        for key, rows in x[columns].groupby(keys, sort=False):
-            self._buffer.setdefault(key, []).append(rows)
+        rows = x[columns]
+        if cudf is not None and isinstance(rows, cudf.DataFrame):
+            rows = rows.to_pandas()
+        for key, group in rows.groupby(keys, sort=False):
+            self._buffer.setdefault(key, []).append(group)
 
     def flush(self) -> None:
         """Write every buffered key to its file, replacing earlier contents."""

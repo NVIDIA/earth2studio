@@ -219,14 +219,15 @@ write through a second protocol with the same lifecycle:
 @runtime_checkable
 class FrameBackend(Protocol):
     def add_frame(self, schema: FrameSchema) -> None: ...
-    def write(self, x: pd.DataFrame) -> None: ...
+    def write(self, x: pd.DataFrame | cudf.DataFrame) -> None: ...
     def flush(self) -> None: ...
     def close(self) -> None: ...
 ```
 
 - `add_frame` creates storage for frames holding the schema's columns, which
 include `time` and, for ensembles, `ensemble`.
-- `write` stores the rows of `x`, keyed by its `time` and `ensemble` columns.
+- `write` stores the rows of `x`, a pandas or cuDF frame, keyed by its `time`
+and `ensemble` columns.
 Rows for one key may arrive over several writes. Writing a key again after a
 flush replaces it, so a rerun item overwrites its earlier rows.
 - `flush` and `close` behave as for `IOBackend` (`I9`, `I11`).
@@ -234,8 +235,9 @@ flush replaces it, so a rerun item overwrites its earlier rows.
 `ParquetBackend(root)` buffers rows until `flush`, then writes one file per key,
 `{root}/{time}.parquet` or `{root}/{time}_ens{member}.parquet` with `time` as
 `YYYYmmddTHHMMSS`, through a hidden temporary file and an atomic rename. Every
-file uses the schema's dtypes, with string and object columns as Arrow strings,
-so files agree even where a column is all null. Each
+file uses the schema's dtypes, with string and object columns as Arrow strings
+and times and durations in nanoseconds, so files agree even where a column is all
+null. Each
 item writes only its own files, so no collective or append is needed, and
 `write_blocks` is 1 along `time` and `ensemble`. Keys without rows, such as an
 item whose frames were all empty, write no file. `pd.read_parquet(root)` reads

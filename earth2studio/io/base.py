@@ -14,12 +14,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from typing import Protocol, runtime_checkable
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import pandas as pd
 import xarray as xr
 
 from earth2studio.utils.type import FrameSchema
+
+if TYPE_CHECKING:
+    import cudf
 
 
 # --8<-- [start:io-backend-interface]
@@ -78,7 +83,7 @@ class FrameBackend(Protocol):
         """
         pass
 
-    def write(self, x: pd.DataFrame) -> None:
+    def write(self, x: pd.DataFrame | cudf.DataFrame) -> None:
         """Write the rows of a frame, keyed by its ``time`` and ``ensemble`` columns.
 
         Rows for one key may arrive over several writes; they are visible to
@@ -86,8 +91,9 @@ class FrameBackend(Protocol):
 
         Parameters
         ----------
-        x : pd.DataFrame
-            Frame holding the schema's columns. It is never modified.
+        x : pd.DataFrame | cudf.DataFrame
+            pandas or cuDF frame holding the schema's columns. It is never
+            modified.
         """
         pass
 

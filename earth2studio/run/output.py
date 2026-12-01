@@ -24,6 +24,7 @@ rank-local and runs no collectives; ``Pipeline`` orders the ranks around it.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -35,6 +36,9 @@ from earth2studio.io.base import FrameBackend, IOBackend
 from earth2studio.io.utils import output_template
 from earth2studio.run.work import WorkItem, _validate_items
 from earth2studio.utils.type import CoordinateSystem, FrameSchema
+
+if TYPE_CHECKING:
+    import cudf
 
 # Dimensions work is distributed over: an item writes one `time` and its
 # `member_ids` along `ensemble`. Every other dimension is written whole by a
@@ -180,14 +184,16 @@ class OutputManager:
                 "rank's items, and shared storage may be corrupted."
             )
 
-    def write(self, stream: str, x: xr.DataArray | pd.DataFrame) -> None:
+    def write(
+        self, stream: str, x: xr.DataArray | pd.DataFrame | cudf.DataFrame
+    ) -> None:
         """Write one output, skipping streams without a backend.
 
         Parameters
         ----------
         stream : str
             Stream the output belongs to.
-        x : xr.DataArray | pd.DataFrame
+        x : xr.DataArray | pd.DataFrame | cudf.DataFrame
             Field to write, located in the store by its coordinate labels, or
             frame to write, keyed by its ``time`` and ``ensemble`` columns.
         """

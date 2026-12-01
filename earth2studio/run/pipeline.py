@@ -30,7 +30,7 @@ import json
 import os
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
 import numpy as np
 import pandas as pd
@@ -61,6 +61,9 @@ from earth2studio.run.work import (
 from earth2studio.utils.coords import E2S_DYNAMIC_DIMS, coord_array
 from earth2studio.utils.type import CoordinateSystem, FrameSchema
 
+if TYPE_CHECKING:
+    import cudf
+
 T = TypeVar("T")
 
 MANIFEST_VERSION = 2
@@ -86,7 +89,10 @@ class Scorer(Protocol):
         ...
 
     def update(
-        self, item: WorkItem, stream: str, x: xr.DataArray | pd.DataFrame
+        self,
+        item: WorkItem,
+        stream: str,
+        x: xr.DataArray | pd.DataFrame | cudf.DataFrame,
     ) -> None:
         """Score one output as written, before ``ensemble`` is added.
 
@@ -419,12 +425,12 @@ class Pipeline:
             x = x.expand_dims(ensemble=[_sole_member(item, stream)], axis=0)
         outputs.write(stream, x)
 
-    def _emit_frame(self, item: WorkItem, stream: str, x: pd.DataFrame) -> None:
+    def _emit_frame(
+        self, item: WorkItem, stream: str, x: pd.DataFrame | cudf.DataFrame
+    ) -> None:
         """Keep a frame's schema columns and add ``time``, then score and write."""
         outputs = self._outputs
         assert outputs is not None  # noqa: S101 - set by run()
-        if not isinstance(x, pd.DataFrame):
-            x = x.to_pandas()  # cuDF
         columns = list(self._frames[stream])
         missing = [name for name in columns if name not in x.columns]
         if missing:

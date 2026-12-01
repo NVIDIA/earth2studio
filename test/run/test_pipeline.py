@@ -505,9 +505,10 @@ _TRACKS = FrameSchema(
 class _Tracks(_Recording):
     """Also yield a ``tracks`` frame per step: one row per member, holding the max."""
 
-    def __init__(self, schema: FrameSchema = _TRACKS) -> None:
+    def __init__(self, schema: FrameSchema = _TRACKS, to_cudf: bool = False) -> None:
         super().__init__(_runner())
         self.schema = schema
+        self.to_cudf = to_cudf
 
     def output_coords(
         self, final_lead_time: np.timedelta64
@@ -529,15 +530,20 @@ class _Tracks(_Recording):
             )
             if len(item.member_ids) > 1:
                 frame["ensemble"] = item.member_ids
+            if self.to_cudf:
+                frame = pytest.importorskip("cudf").from_pandas(frame)
             yield {**step, "tracks": frame}
 
 
+@pytest.mark.parametrize("to_cudf", [False, True], ids=["pandas", "cudf"])
 @pytest.mark.parametrize("member_batch", [1, 2])
 def test_frame_streams_write_one_file_per_time_and_member(
-    tmp_path: Path, member_batch: int
+    tmp_path: Path, member_batch: int, to_cudf: bool
 ) -> None:
+    if to_cudf:
+        pytest.importorskip("cudf")
     Pipeline(
-        _Tracks(),
+        _Tracks(to_cudf=to_cudf),
         output={"tracks": ParquetBackend(tmp_path / "tracks")},
         progress=ProgressStore(tmp_path / "progress"),
         device="cpu",

@@ -27,7 +27,7 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Iterator, Mapping
 from dataclasses import dataclass, field
 from itertools import chain
-from typing import Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import numpy as np
 import pandas as pd
@@ -54,6 +54,9 @@ from earth2studio.run._fields import (
 from earth2studio.run.work import WorkItem, member_seed
 from earth2studio.utils.coords import E2S_DYNAMIC_DIMS, coord_array
 from earth2studio.utils.type import CoordinateSystem, FrameSchema
+
+if TYPE_CHECKING:
+    import cudf
 
 
 @dataclass(frozen=True)
@@ -95,7 +98,7 @@ class Runner(Protocol):
       condition holding only a model's inputs does; stores keep NaN for the
       rest.
     - A tabular stream, such as cyclone tracks, declares a ``FrameSchema`` and
-      yields ``pd.DataFrame`` outputs holding its columns.
+      yields pandas or cuDF DataFrame outputs holding its columns.
     """
 
     supports_member_batching: bool
@@ -125,7 +128,7 @@ class Runner(Protocol):
 
     def run_item(
         self, item: WorkItem
-    ) -> Iterator[Mapping[str, xr.DataArray | pd.DataFrame]]:
+    ) -> Iterator[Mapping[str, xr.DataArray | pd.DataFrame | cudf.DataFrame]]:
         """Yield, per step, one output for each stream that published at it."""
         ...
 
