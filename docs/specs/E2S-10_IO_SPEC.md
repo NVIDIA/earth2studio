@@ -233,7 +233,9 @@ flush replaces it, so a rerun item overwrites its earlier rows.
 
 `ParquetBackend(root)` buffers rows until `flush`, then writes one file per key,
 `{root}/{time}.parquet` or `{root}/{time}_ens{member}.parquet` with `time` as
-`YYYYmmddTHHMMSS`, through a hidden temporary file and an atomic rename. Each
+`YYYYmmddTHHMMSS`, through a hidden temporary file and an atomic rename. Every
+file uses the schema's dtypes, with string and object columns as Arrow strings,
+so files agree even where a column is all null. Each
 item writes only its own files, so no collective or append is needed, and
 `write_blocks` is 1 along `time` and `ensemble`. Keys without rows, such as an
 item whose frames were all empty, write no file. `pd.read_parquet(root)` reads

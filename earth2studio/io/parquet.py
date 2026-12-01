@@ -18,7 +18,10 @@ import os
 from collections.abc import Hashable
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 from earth2studio.utils.type import FrameSchema
 
@@ -31,7 +34,9 @@ class ParquetBackend:
     frames with an ``ensemble`` column, with times formatted as
     ``YYYYmmddTHHMMSS``. Each file is written whole and replaced atomically, so
     rewriting a key, as a rerun of an interrupted work item does, replaces it.
-    Ranks writing different keys never share a file. Read the store back with
+    Every file is stored with the schema's dtypes, string and object columns
+    as Arrow strings, so files agree even where a column is all null. Ranks
+    writing different keys never share a file. Read the store back with
     ``pd.read_parquet(root)``.
 
     Parameters
@@ -51,12 +56,12 @@ class ParquetBackend:
 
     def __init__(self, root: str | os.PathLike) -> None:
         self.root = Path(root)
-        self.columns: list[str] = []
+        self.schema = pa.schema([])
         self._buffer: dict[tuple[Hashable, ...], list[pd.DataFrame]] = {}
         self._closed = False
 
     def add_frame(self, schema: FrameSchema) -> None:
-        """Create the store directory and record the schema's column order.
+        """Create the store directory and record the schema's columns and dtypes.
 
         Parameters
         ----------
@@ -71,7 +76,12 @@ class ParquetBackend:
         """
         if "time" not in schema:
             raise ValueError("ParquetBackend needs a 'time' column to key files")
-        self.columns = list(schema)
+        fields = []
+        for name, values in schema.items():
+            dtype = np.asarray(values).dtype
+            arrow = pa.string() if dtype.kind in "OU" else pa.from_numpy_dtype(dtype)
+            fields.append((name, arrow))
+        self.schema = pa.schema(fields)
         self.root.mkdir(parents=True, exist_ok=True)
 
     def write(self, x: pd.DataFrame) -> None:
@@ -80,8 +90,8 @@ class ParquetBackend:
         Parameters
         ----------
         x : pd.DataFrame
-            Frame holding every schema column; other columns are dropped. Empty
-            frames write nothing.
+            Frame holding every schema column, cast to its stored dtype on
+            :meth:`flush`; other columns are dropped. Empty frames write nothing.
 
         Raises
         ------
@@ -92,11 +102,12 @@ class ParquetBackend:
         """
         if self._closed:
             raise RuntimeError("ParquetBackend is closed")
-        missing = [name for name in self.columns if name not in x.columns]
+        columns = self.schema.names
+        missing = [name for name in columns if name not in x.columns]
         if missing:
             raise ValueError(f"Frame lacks columns {missing}")
-        keys = [name for name in ("time", "ensemble") if name in self.columns]
-        for key, rows in x[self.columns].groupby(keys, sort=False):
+        keys = [name for name in ("time", "ensemble") if name in columns]
+        for key, rows in x[columns].groupby(keys, sort=False):
             self._buffer.setdefault(key, []).append(rows)
 
     def flush(self) -> None:
@@ -108,7 +119,9 @@ class ParquetBackend:
             name += ".parquet"
             # Hidden while partial, so readers of the directory skip it.
             tmp = self.root / f".{name}.tmp"
-            pd.concat(frames, ignore_index=True).to_parquet(tmp, index=False)
+            rows = pd.concat(frames, ignore_index=True)
+            table = pa.Table.from_pandas(rows, self.schema, preserve_index=False)
+            pq.write_table(table, tmp)
             os.replace(tmp, self.root / name)
         self._buffer.clear()
 
