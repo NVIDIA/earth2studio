@@ -341,6 +341,44 @@ def test_progress_store_torn_last_line_ignored(progress_dir: Path):
     assert not store2.is_done(items[2])
 
 
+@pytest.mark.parametrize(
+    "invalid_fields, member_ids",
+    [
+        ({"final_lead_time": 21600.5}, ()),
+        ({"final_lead_time": "21600"}, ()),
+        ({"final_lead_time": float("inf")}, ()),
+        ({"members": [1.5]}, (1,)),
+        ({"members": [True]}, (1,)),
+        ({"members": ["1"]}, (1,)),
+        ({"members": ""}, ()),
+        ({"members": {}}, ()),
+        ({"time": "2026-01-01T00:00:00.5"}, ()),
+    ],
+)
+def test_progress_store_ignores_invalid_records(
+    progress_dir, invalid_fields, member_ids
+):
+    store = ProgressStore(progress_dir)
+    _start(store, {"version": 1})
+    valid_item = _items_deterministic()[1]
+    store.mark_done(valid_item)
+    store.close()
+    bad_record = {
+        "time": str(T0.astype("datetime64[s]")),
+        "final_lead_time": 21600,
+        "members": list(member_ids),
+        **invalid_fields,
+    }
+    log = next(progress_dir.glob("done-*.log"))
+    with log.open("a") as handle:
+        handle.write(json.dumps(bad_record) + "\n")
+
+    resumed = ProgressStore(progress_dir)
+    _start(resumed, {"version": 1})
+    assert resumed.is_done(valid_item)
+    assert not resumed.is_done(WorkItem(T0, np.timedelta64(6, "h"), member_ids))
+
+
 def test_progress_store_compaction_bounds_file_count(progress_dir: Path):
     items = _items_deterministic()
     for attempt in range(3):
