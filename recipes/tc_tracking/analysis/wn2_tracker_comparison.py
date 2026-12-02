@@ -30,15 +30,13 @@
 #
 # ## Settings
 #
-# Pick the storm and where its tracks come from, then run all cells. The
-# defaults need no forecasts of your own and no GPU.
+# Pick the storm and where its runs are, then run all cells. The runs are
+# described under *Data prerequisites* below.
 
 # %%
 # the storm: "melissa" or "ragasa"
 storm_name = "melissa"
-# True: the tracks that come with the recipe; False: your own runs in runs_dir
-use_sample_tracks = True
-# your runs: the directory main.py wrote outputs_<storm>_<model> to
+# the directory main.py wrote outputs_<storm>_<model> to
 runs_dir = ".."
 
 # %% [markdown]
@@ -91,10 +89,9 @@ runs_dir = ".."
 #
 # ### Data prerequisites
 #
-# None with `use_sample_tracks = True` above: the tracks of the forecasts shown
-# here come with the recipe, in `aux_data/sample_tracks`, and IBTrACS is
-# downloaded from NOAA on first use (about 300 MB). To produce the tracks
-# yourself, see section 6.1 of the recipe's README:
+# The forecast tracks of section 6.1 of the recipe's README, in `runs_dir`.
+# IBTrACS is downloaded from NOAA on first use (about 300 MB). Section 6.4 of
+# the README shows the results of these runs, for both storms.
 #
 # 1. The WN2 forecast of the storm, with both trackers (an 80 GB GPU per
 #    process): `python main.py --config-name=melissa_wn2.yaml`. It writes
@@ -146,10 +143,6 @@ from plotting.storm_ensembles import (  # noqa: E402
 from src.data.ibtracs import load_ibtracs_storm  # noqa: E402
 
 storm = STORMS[storm_name]
-# main.py writes <runs_dir>/outputs_<storm>_<model>; the sample tracks have no prefix
-run_prefix = "outputs_"
-if use_sample_tracks:
-    runs_dir, run_prefix = "../aux_data/sample_tracks", ""
 ibtracs_csv = "../aux_data/ibtracs.ALL.list.v04r01.csv"
 
 # %% [markdown]
@@ -183,10 +176,10 @@ best_track[columns].dropna(subset=["wind_speed"]).head()
 # runs, their colours and where their files are.
 
 # %%
-ensembles = load_runs(runs_dir, storm, best_track, run_prefix)
+ensembles = load_runs(runs_dir, storm, best_track)
 
 reference_csv = os.path.join(
-    runs_dir, f"{run_prefix}reference_tracks_ifs", storm.reference_file
+    runs_dir, "outputs_reference_tracks_ifs", storm.reference_file
 )
 analysis_track = (
     load_analysis_track(reference_csv) if os.path.isfile(reference_csv) else None
@@ -303,42 +296,19 @@ plot_storm_size(ensembles, best_track, storm)
 plt.show()
 
 # %% [markdown]
-# ### Findings with the Sample Tracks
+# ### Findings
 #
-# The sample tracks are 10-day forecasts of 32 members, one WN2 network. For
-# both storms:
-#
-# - **Tracks:** all runs find the storm in every member. After four days, the
-#   mean track error is about 140 to 170 km for Melissa, similar for all
-#   models, and 70 to 90 km for Ragasa, except for FCN3 (about 190 km); after
-#   a week, several hundred kilometres.
-# - **Peak intensity:** WN2's tracker comes close to the best track, 83 m/s and
-#   905 hPa for Melissa against 85 m/s and 892 hPa, 73 m/s against 74 m/s for
-#   Ragasa. TE on the three models' fields reaches 28 to 35 m/s and 957 to
-#   976 hPa on average.
-# - **Grid or forecast:** TE on the IFS analysis finds 46 m/s for Melissa and
-#   59 m/s for Ragasa, well above TE on any forecast. So the grid is not the
-#   only limit: the forecasts lose intensity against the analysis they start
-#   from.
-# - **Decay:** Melissa made landfall in Jamaica on 28 Oct and crossed Cuba on
-#   29 Oct; the observed wind fell from 80 to about 41 m/s within a day. WN2's
-#   tracker weakens the storm far more slowly, keeping it near 60 m/s until
-#   30 Oct. For Ragasa, it stays about 5 m/s below the best track from the peak
-#   on.
-# - **Wind-pressure relationship:** WN2's points follow the observed
-#   relationship; TE's points on all three models lie below it.
-# - **Rapid intensification:** every WN2 member intensifies rapidly at some
-#   point, for both storms; according to TE, a single member does, of WN2 for
-#   Ragasa.
+# Section 6.4 of the recipe's README shows these plots for the runs of
+# section 6.1, for both storms, and what they show.
 #
 # ### What to Keep in Mind
 #
 # - **The trackers answer different questions.** TE reports what the forecast
 #   fields contain; the WN2 tracker reports what the network expects a
 #   forecaster to analyse. Neither is the other's error.
-# - **Two storms are two storms.** The findings above come from two cases,
-#   32 members each and one WN2 network; they illustrate the method, they are
-#   not a verification.
+# - **Two storms are two storms.** The findings in the README come from two
+#   cases, 32 members each and one WN2 network; they illustrate the method,
+#   they are not a verification.
 # - **Wind definitions differ.** Best track and WN2 tracker use 1-minute
 #   sustained wind, TE an instantaneous grid-cell wind. Compare TE with the
 #   analysis track to judge the forecast, and with the best track to judge the

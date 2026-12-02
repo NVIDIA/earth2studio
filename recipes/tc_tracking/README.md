@@ -59,7 +59,8 @@ both trackers with observed best tracks, see
    - [6.1 Running the Cases](#61-running-the-cases)
    - [6.2 Track Files](#62-track-files)
    - [6.3 The Comparison Notebook](#63-the-comparison-notebook)
-   - [6.4 Models and Data](#64-models-and-data)
+   - [6.4 Results for Melissa and Ragasa](#64-results-for-melissa-and-ragasa)
+   - [6.5 Models and Data](#65-models-and-data)
 
 ## 1. Setting up the Environment
 
@@ -1146,21 +1147,18 @@ forecasts:
 
 The notebook
 [wn2_tracker_comparison.py](./analysis/wn2_tracker_comparison.py)
-shows the comparison, see [6.3](#63-the-comparison-notebook).
-The models and data are credited in [6.4](#64-models-and-data).
+shows the comparison, see [6.3](#63-the-comparison-notebook);
+the results for both storms are in
+[6.4](#64-results-for-melissa-and-ragasa). The models and
+data are credited in [6.5](#65-models-and-data).
 
 ### 6.1 Running the Cases
 
 > [!Note]
-> This step is optional. Running the forecasts needs large
-> GPUs: 80 GB for WeatherNext 2, over 60 GB for FCN3 and
-> about 38 GB for AIFS-ENS v1 (see 2.1).
-> For convenience, the tracks of all forecasts below come
-> with the recipe in
-> [aux_data/sample_tracks](./aux_data/sample_tracks), and
-> the notebook uses them by default. IBTrACS is downloaded
-> automatically when the notebook first runs. To only look
-> at the results, skip to [6.3](#63-the-comparison-notebook).
+> Running the forecasts needs large GPUs: 80 GB for
+> WeatherNext 2, over 60 GB for FCN3 and about 38 GB for
+> AIFS-ENS v1 (see 2.1). To only look at the results, see
+> [6.4](#64-results-for-melissa-and-ragasa).
 
 ```bash
 # WN2 with both trackers (80 GB GPU); also ragasa_wn2.yaml
@@ -1239,25 +1237,19 @@ minimum pressure, the wind-pressure relationship, rapid
 intensification and storm size against the IBTrACS best
 track, and explains how to read them.
 
-**Data.** The notebook needs no forecasts of your own and no
-GPU:
+**Data.** The notebook reads the runs of section 6.1:
 
-- `use_sample_tracks = True` (default) reads the tracks of
-  the forecasts in section 6.1, which come with the recipe in
-  [aux_data/sample_tracks](./aux_data/sample_tracks): one
-  directory per storm and model, plus TempestExtremes' track
-  in the IFS analysis (`reference_tracks_ifs`).
-- `use_sample_tracks = False` reads your own runs from
-  `runs_dir`, the directory `main.py` wrote
+- The tracks from `runs_dir`, the directory `main.py` wrote
   `outputs_<storm>_<model>` to (the recipe root by default).
-  Runs that do not exist are left out.
+  Runs that do not exist are left out, so the WN2 run alone
+  is enough.
 - IBTrACS is downloaded from NCEI on first use (about
   300 MB) to `aux_data/`; it is not part of the recipe.
 
 The settings cell at the top of the notebook holds all
-choices: `storm_name` (`"melissa"` or `"ragasa"`),
-`use_sample_tracks` and `runs_dir`. To analyse another storm,
-add it to `STORMS` in `plotting/storm_ensembles.py`.
+choices: `storm_name` (`"melissa"` or `"ragasa"`) and
+`runs_dir`. To analyse another storm, add it to `STORMS` in
+`plotting/storm_ensembles.py`.
 The helpers are in `analysis/plotting/`: `storm_ensembles.py`
 loads and summarises the tracks, `comparison_plots.py` draws
 the figures.
@@ -1270,7 +1262,100 @@ jupytext --to notebook wn2_tracker_comparison.py
 jupyter lab
 ```
 
-### 6.4 Models and Data
+### 6.4 Results for Melissa and Ragasa
+
+The runs of section 6.1, made with the recipe code of commit
+`d0a184d2` on one node with eight NVIDIA H100 GPUs: 32
+members for each model and storm, 40 steps of 6 h (10 days),
+one WN2 network (`checkpoint_member: 1`), and TempestExtremes
+on the IFS analysis. The figures come from the comparison
+notebook. WN2 runs are not bitwise reproducible on GPU, so a
+rerun gives slightly different numbers.
+
+**Tracks.** All runs find the storm in every member. After
+four days, the mean track error is about 140 to 170 km for
+Melissa, similar for all models, and 70 to 90 km for Ragasa,
+except for FCN3 (about 190 km). After a week it is several
+hundred kilometres.
+
+<!-- markdownlint-disable MD013 MD033 -->
+<div align="center">
+<img src="https://huggingface.co/datasets/nvidia/earth2studio-assets/resolve/main/recipes/tc_tracking/wn2_melissa_tracks.png" width="80%" alt="Ensemble tracks of Melissa, one panel per run, with the IBTrACS best track">
+</div>
+<!-- markdownlint-enable MD013 MD033 -->
+
+**Intensity.** The WN2 tracker follows the best track
+closely while the storm intensifies. TempestExtremes on any
+of the three models' fields reaches only 28 to 35 m/s on
+average. TempestExtremes on the IFS analysis (dashed) finds
+46 m/s for Melissa and 59 m/s for Ragasa, well above
+TempestExtremes on any forecast: the 0.25° grid is not the
+only limit, the forecasts also lose intensity against the
+analysis they start from. After Melissa's landfall in
+Jamaica on 28 October and its passage over Cuba, the
+observed wind fell from 80 to about 41 m/s within a day; the
+WN2 tracker weakens the storm far more slowly. For Ragasa it
+stays about 5 m/s below the best track from the peak on.
+
+<!-- markdownlint-disable MD013 MD033 -->
+<div align="center">
+<img src="https://huggingface.co/datasets/nvidia/earth2studio-assets/resolve/main/recipes/tc_tracking/wn2_melissa_wind.png" width="90%" alt="Maximum wind of Melissa over time for each run, ensemble members and mean, with the IBTrACS best track">
+<img src="https://huggingface.co/datasets/nvidia/earth2studio-assets/resolve/main/recipes/tc_tracking/wn2_ragasa_wind.png" width="90%" alt="Maximum wind of Ragasa over time for each run, ensemble members and mean, with the IBTrACS best track">
+</div>
+<!-- markdownlint-enable MD013 MD033 -->
+
+**Peak intensity.** The strongest wind and lowest pressure
+each member reaches: mean over the members, with the 10th to
+90th percentile in brackets, against the best track over the
+same period. Rapid intensification is a rise of the maximum
+wind by at least 15.4 m/s within 24 h. Every WN2 member
+intensifies rapidly; according to TempestExtremes, a single
+member does, of WN2 for Ragasa.
+
+<!-- markdownlint-disable MD013 -->
+
+Melissa:
+
+| | Peak wind [m/s] | Minimum pressure [hPa] | Rapid intensification |
+| --- | --- | --- | --- |
+| IBTrACS best track | 85 | 892 | yes |
+| WN2 built-in tracker | 83 (75 to 87) | 905 (894 to 920) | 32 of 32 members |
+| TE on WN2 | 35 (31 to 38) | 958 (951 to 964) | 0 of 32 members |
+| TE on FCN3 | 33 (26 to 39) | 971 (954 to 991) | 0 of 32 members |
+| TE on AIFS-ENS | 28 (27 to 30) | 976 (965 to 986) | 0 of 32 members |
+
+Ragasa (best track still provisional):
+
+| | Peak wind [m/s] | Minimum pressure [hPa] | Rapid intensification |
+| --- | --- | --- | --- |
+| IBTrACS best track | 74 | 910 | yes |
+| WN2 built-in tracker | 73 (68 to 77) | 916 (909 to 926) | 32 of 32 members |
+| TE on WN2 | 33 (32 to 35) | 957 (954 to 960) | 1 of 32 members |
+| TE on FCN3 | 34 (31 to 37) | 957 (949 to 962) | 0 of 32 members |
+| TE on AIFS-ENS | 31 (30 to 33) | 961 (957 to 964) | 0 of 32 members |
+
+<!-- markdownlint-enable MD013 -->
+
+**Wind-pressure relationship.** The WN2 tracker's points
+follow the observed relationship between wind and pressure.
+TempestExtremes' points lie below it for all three models:
+too little wind for their pressure, the signature of fields
+too smooth for the eyewall.
+
+<!-- markdownlint-disable MD013 MD033 -->
+<div align="center">
+<img src="https://huggingface.co/datasets/nvidia/earth2studio-assets/resolve/main/recipes/tc_tracking/wn2_melissa_wind_pressure.png" width="80%" alt="Maximum wind against minimum pressure of every track point of Melissa, for each run and the IBTrACS best track">
+</div>
+<!-- markdownlint-enable MD013 MD033 -->
+
+These are two storms, one WN2 network and 32 members: they
+illustrate the comparison, they are not a verification. The
+two trackers also measure different things. TempestExtremes
+reports what the forecast fields contain, the WN2 tracker
+what the network expects a forecaster to analyse. The
+notebook lists further caveats.
+
+### 6.5 Models and Data
 
 <!-- markdownlint-disable MD013 -->
 

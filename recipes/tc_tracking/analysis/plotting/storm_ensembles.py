@@ -179,7 +179,7 @@ def load_ensemble(track_dir: str, run: Run, best_track: pd.DataFrame) -> Ensembl
 
 
 def load_runs(
-    runs_dir: str, storm: Storm, best_track: pd.DataFrame, prefix: str = "outputs_"
+    runs_dir: str, storm: Storm, best_track: pd.DataFrame
 ) -> dict[str, Ensemble]:
     """Load the storm's ensemble of every run of :data:`RUNS` that exists.
 
@@ -187,14 +187,11 @@ def load_runs(
     ----------
     runs_dir : str
         Directory holding the runs' output directories,
-        ``<prefix><storm>_<model>``
+        ``outputs_<storm>_<model>``
     storm : Storm
         The storm
     best_track : pd.DataFrame
         Best track of the storm
-    prefix : str, optional
-        Prefix of the run directories, by default ``"outputs_"`` as written by
-        ``main.py``; the sample tracks have none
 
     Returns
     -------
@@ -210,7 +207,7 @@ def load_runs(
     track_dirs = []
     for key, run in RUNS.items():
         track_dir = os.path.join(
-            runs_dir, prefix + run.track_dir.format(storm=storm.name)
+            runs_dir, "outputs_" + run.track_dir.format(storm=storm.name)
         )
         track_dirs.append(track_dir)
         if os.path.isdir(track_dir):
