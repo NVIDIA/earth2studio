@@ -111,7 +111,7 @@ def test_zero_percent_skips_fixtures_and_downloads(tmp_path, live):
     assert result.returncode == 0, result.stdout + result.stderr
     assert not any(report["tests"].values())
     assert not (tmp_path / "executed.txt").exists()
-    assert "No checks ran" in render(tmp_path)
+    assert "100 skipped" in render(tmp_path)
     assert (tmp_path / "unit-ran").exists()
     assert not (tmp_path / "downloaded").exists()
 
@@ -162,7 +162,7 @@ def test_package_opt_in_and_download_opt_in_are_independent(tmp_path):
     assert {case["status"] for case in results(tmp_path / "enabled").values()} == {
         "PASSED"
     }
-    assert "100 test cases attempted" in render(tmp_path / "enabled")
+    assert "100 passed" in render(tmp_path / "enabled")
 
 
 def test_live_filter_overrides_package_selection(tmp_path):
@@ -260,5 +260,5 @@ def test_unmarked_timeout(download):
     ]
     summary = render(tmp_path)
     assert "package network timeout" in summary
-    assert "test_timeouts.py::test_assertion" in summary
-    assert "4 test cases attempted" in summary
+    assert "timeouts / assertion" in summary
+    assert "2 failed / 2 xfail" in summary
