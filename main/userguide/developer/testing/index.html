@@ -1762,6 +1762,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Coverage">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#percentage-sampling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Percentage sampling
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3828,6 +3845,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Coverage">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#percentage-sampling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Percentage sampling
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3884,6 +3918,7 @@ were <strong>xfail</strong> (expected failure).</p>
 <p>Earth2Studio organizes tests into separate tox environments based on functionality:</p>
 <ul>
 <li><strong><code>test</code></strong> - Core tests that need no extra dependencies (IO, utilities, auto-models, batch)</li>
+<li><strong><code>test-ci</code></strong> - CPU-only CI helper tests; installs only pytest and its required plugins</li>
 <li><strong><code>test-data</code></strong> - Data source and lexicon tests (requires <code>data</code> and <code>cbottle</code> extras)</li>
 <li><strong><code>test-perturb</code></strong> - Perturbation method tests (requires <code>perturbation</code> extra)</li>
 <li><strong><code>test-stats</code></strong> - Statistical method tests (requires <code>statistics</code> and <code>utils</code> extras)</li>
@@ -3942,10 +3977,11 @@ required dependency groups (from <code>pyproject.toml</code>) or individual pack
 <a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>uvx<span class="w"> </span>tox<span class="w"> </span>-c<span class="w"> </span>tox.ini<span class="w"> </span>run<span class="w"> </span>-e<span class="w"> </span>test-data<span class="w"> </span>--<span class="w"> </span>-v
 </code></pre></div>
 <h3 id="test-results">Test results<a class="headerlink" href="#test-results" title="Permanent link">&para;</a></h3>
+<p>Run CI helper tests with <code>uvx --with tox-uv tox -e test-ci</code>.</p>
 <p>Tox writes JUnit reports to <code>.cache/test-results/&lt;tox-env&gt;/</code>. CI includes full console
 logs and uploads <code>test-results-&lt;tox-env&gt;</code> artifacts even on failure, retained for <strong>3 days</strong>.</p>
 <h3 id="bounded-data-source-tests">Bounded data-source tests<a class="headerlink" href="#bounded-data-source-tests" title="Permanent link">&para;</a></h3>
-<p><code>test-data</code> runs supervisor checks, lexicon and Icechunk tests, then isolated data-test processes
+<p><code>test-data</code> runs lexicon and Icechunk tests, then isolated data-test processes
 with <strong>8 workers</strong>, <strong>300s per file</strong>, and <strong>1,200s total</strong>, plus termination grace.
 Override these with <code>DATA_TEST_WORKERS</code>, <code>DATA_TEST_FILE_TIMEOUT</code>, and <code>DATA_TEST_TIMEOUT</code>.
 File budgets include startup, shutdown, and restarts; exceeding a budget fails the run.
@@ -3961,6 +3997,7 @@ marks them <code>slow</code>, so they require <code>--slow</code>. Live selectio
   Manual dispatch defaults to <code>all</code>, with an explicit live-mode selector.
   Locally, <code>DATA_TEST_BASE</code> defaults to <code>HEAD</code>, including uncommitted changes.</li>
 <li><code>--live=all</code>: select all live tests (default; still requires <code>--slow</code>).</li>
+<li><code>--live=sampled --live-download-percent=10</code>: sample 10% of live tests.</li>
 </ul>
 <p>Under supervision, live-call timeouts become XFAIL; the process is killed and remaining
 tests resume in a fresh process. Other errors fail normally. File summaries show
@@ -3974,11 +4011,13 @@ Use <code>--live-timeout</code> to override marker deadlines.</p>
 <a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="nv">DATA_TEST_FILE_TIMEOUT</span><span class="o">=</span><span class="m">3600</span><span class="w"> </span><span class="nv">DATA_TEST_TIMEOUT</span><span class="o">=</span><span class="m">7200</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">    </span>uvx<span class="w"> </span>tox<span class="w"> </span>-e<span class="w"> </span>test-data<span class="w"> </span>--<span class="w"> </span>--slow<span class="w"> </span>--live<span class="o">=</span>all<span class="w"> </span>--live-timeout<span class="o">=</span><span class="m">600</span><span class="w"> </span>--package
 </code></pre></div>
-<p>Arguments after <code>--</code> apply only to data-source tests and replace their Tox defaults;
-include <code>--testmon</code> and <code>--cov</code> as needed. Lexicon and Icechunk tests run with fixed defaults.</p>
+<p>Arguments after <code>--</code> apply to data-source, lexicon, and Icechunk tests and replace their
+Tox defaults; include <code>--testmon</code> and <code>--cov</code> as needed.</p>
 <h3 id="running-tests-directly-with-pytest">Running Tests Directly with pytest<a class="headerlink" href="#running-tests-directly-with-pytest" title="Permanent link">&para;</a></h3>
 <p>For local development, plain pytest skips slow and live tests. Add <code>--slow</code> to
-enable both, or combine it with <code>--live=none</code> to run only non-live slow tests:</p>
+enable both, or combine it with <code>--live=none</code> to run only non-live slow tests.</p>
+<p>Use <code>--package --model-package-percent=10</code> to sample 10% of package tests before fixtures run.
+Package network timeouts are XFAIL; other errors still fail.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="c1"># Run the test suite (skips tests marked slow)</span>
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>test/
 <a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
@@ -4020,7 +4059,7 @@ change-based live selection. Supervised runs retain finite process budgets.</p>
 <h2 id="coverage">Coverage<a class="headerlink" href="#coverage" title="Permanent link">&para;</a></h2>
 <p>Coverage is calculated using the <a href="https://coverage.readthedocs.io/en/7.5.3/">coverage.py</a>
 package configured in the <a href="https://github.com/NVIDIA/earth2studio/blob/main/pyproject.toml">pyproject.toml</a>.
-Presently the CI pipeline will fail if unit test coverage drops below 90%.</p>
+The <code>make coverage</code> target reports the 90% goal without enforcing it.</p>
 <p>The CI pipeline runs tests using tox environments which automatically collect coverage data.
 After all test jobs complete, coverage is combined and reported:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># Run tests (coverage is collected automatically by tox)</span>
@@ -4031,6 +4070,15 @@ After all test jobs complete, coverage is combined and reported:</p>
 </code></pre></div>
 <p>The <code>make coverage</code> command combines coverage data from all test environments and generates
 a report. The CI pipeline runs this automatically after all test jobs complete.</p>
+<h3 id="percentage-sampling">Percentage sampling<a class="headerlink" href="#percentage-sampling" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Package tests: <code>--package --model-package-percent=10</code> gives each package test a 10% chance of running.</li>
+<li>Live tests: <code>--slow --live=sampled --live-download-percent=10</code> gives each live test
+  a 10% chance of running.</li>
+</ul>
+<p>Percentages range from 0 (skip all) to 100 (select all) and apply before fixtures run;
+the actual fraction varies per run. Environment equivalents are <code>EARTH2STUDIO_PACKAGE_PERCENT</code>
+and <code>EARTH2STUDIO_LIVE_DOWNLOAD_PERCENT</code>. Live percentages apply only to <code>--live=sampled</code>.</p>
 <h2 id="contributing-tests">Contributing Tests<a class="headerlink" href="#contributing-tests" title="Permanent link">&para;</a></h2>
 <p>We expect all contributors to also provide unit tests for their feature.
 Tests are always evolving based on new errors discovered and features added.
