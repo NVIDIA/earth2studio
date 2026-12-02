@@ -1320,13 +1320,6 @@ too smooth for the eyewall.
 </div>
 <!-- markdownlint-enable MD013 MD033 -->
 
-These are two storms, one WN2 network and 32 members: they
-illustrate the comparison, they are not a verification. The
-two trackers also measure different things. TempestExtremes
-reports what the forecast fields contain, the WN2 tracker
-what the network expects a forecaster to analyse. The
-notebook lists further caveats.
-
 ### 6.5 Models and Data
 
 <!-- markdownlint-disable MD013 -->
