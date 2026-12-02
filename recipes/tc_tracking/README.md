@@ -1119,7 +1119,6 @@ the grid.
 
 | | TempestExtremes | WN2 built-in tracker |
 | --- | --- | --- |
-| Reads | forecast fields | cyclone fields predicted by the network |
 | Wind | largest grid-point wind near the centre | 1-minute sustained wind |
 | Pressure | grid-point minimum | central pressure |
 | Storm size | not reported | radii of maximum, 17.5, 25.7 and 32.9 m/s wind |

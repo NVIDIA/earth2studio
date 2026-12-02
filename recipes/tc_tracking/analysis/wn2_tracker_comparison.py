@@ -44,7 +44,6 @@ runs_dir = ".."
 #
 # | | TempestExtremes (TE) | WN2 built-in tracker |
 # | --- | --- | --- |
-# | Reads | the forecast fields: sea-level pressure, 10 m wind, geopotential | cyclone fields the network predicts next to the weather |
 # | Finds storms by | pressure minima with a closed contour and a warm core | the predicted probability that a cyclone is present |
 # | Pressure | grid-point minimum of the 0.25° field | central pressure as in the best track |
 # | Wind | largest grid-point wind within 5° of the centre | 1-minute sustained wind as in the best track |
