@@ -1239,7 +1239,7 @@ track, and explains how to read them.
   Runs that do not exist are left out, so the WN2 run alone
   is enough.
 - IBTrACS is downloaded from NCEI on first use (about
-  300 MB) to `aux_data/`; it is not part of the recipe.
+  300 MB) to `aux_data/`.
 
 The settings cell at the top of the notebook holds all
 choices: `storm_name` (`"melissa"` or `"ragasa"`) and
