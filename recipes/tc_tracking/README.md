@@ -1286,17 +1286,24 @@ hundred kilometres.
 <!-- markdownlint-enable MD013 MD033 -->
 
 **Intensity.** The WN2 tracker follows the best track
-closely while the storm intensifies. TempestExtremes on any
-of the three models' fields reaches only 28 to 35 m/s on
-average. TempestExtremes on the IFS analysis (dashed) finds
-46 m/s for Melissa and 59 m/s for Ragasa, well above
-TempestExtremes on any forecast: the 0.25° grid is not the
-only limit, the forecasts also lose intensity against the
-analysis they start from. After Melissa's landfall in
-Jamaica on 28 October and its passage over Cuba, the
-observed wind fell from 80 to about 41 m/s within a day; the
-WN2 tracker weakens the storm far more slowly. For Ragasa it
-stays about 5 m/s below the best track from the peak on.
+closely while the storm intensifies: its members peak at
+83 m/s for Melissa and 73 m/s for Ragasa on average, against
+an observed 85 and 74 m/s. TempestExtremes on any of the
+three models' fields reaches only 28 to 35 m/s on average.
+TempestExtremes on the IFS analysis (dashed) finds 46 m/s for
+Melissa and 59 m/s for Ragasa, well above TempestExtremes on
+any forecast: the 0.25° grid is not the only limit, the
+forecasts also lose intensity against the analysis they
+start from. After Melissa's landfall in Jamaica on
+28 October and its passage over Cuba, the observed wind fell
+from 80 to about 41 m/s within a day; the WN2 tracker
+weakens the storm far more slowly. For Ragasa it stays about
+5 m/s below the best track from the peak on.
+
+**Rapid intensification.** Both storms intensified rapidly,
+by at least 15.4 m/s in 24 h. So does every WN2 member;
+with TempestExtremes, a single member across all runs of
+both storms does.
 
 <!-- markdownlint-disable MD013 MD033 -->
 <div align="center">
@@ -1304,38 +1311,6 @@ stays about 5 m/s below the best track from the peak on.
 <img src="https://huggingface.co/datasets/nvidia/earth2studio-assets/resolve/main/recipes/tc_tracking/wn2_ragasa_wind.png" width="90%" alt="Maximum wind of Ragasa over time for each run, ensemble members and mean, with the IBTrACS best track">
 </div>
 <!-- markdownlint-enable MD013 MD033 -->
-
-**Peak intensity.** The strongest wind and lowest pressure
-each member reaches: mean over the members, with the 10th to
-90th percentile in brackets, against the best track over the
-same period. Rapid intensification is a rise of the maximum
-wind by at least 15.4 m/s within 24 h. Every WN2 member
-intensifies rapidly; according to TempestExtremes, a single
-member does, of WN2 for Ragasa.
-
-<!-- markdownlint-disable MD013 -->
-
-Melissa:
-
-| | Peak wind [m/s] | Minimum pressure [hPa] | Rapid intensification |
-| --- | --- | --- | --- |
-| IBTrACS best track | 85 | 892 | yes |
-| WN2 built-in tracker | 83 (75 to 87) | 905 (894 to 920) | 32 of 32 members |
-| TE on WN2 | 35 (31 to 38) | 958 (951 to 964) | 0 of 32 members |
-| TE on FCN3 | 33 (26 to 39) | 971 (954 to 991) | 0 of 32 members |
-| TE on AIFS-ENS | 28 (27 to 30) | 976 (965 to 986) | 0 of 32 members |
-
-Ragasa (best track still provisional):
-
-| | Peak wind [m/s] | Minimum pressure [hPa] | Rapid intensification |
-| --- | --- | --- | --- |
-| IBTrACS best track | 74 | 910 | yes |
-| WN2 built-in tracker | 73 (68 to 77) | 916 (909 to 926) | 32 of 32 members |
-| TE on WN2 | 33 (32 to 35) | 957 (954 to 960) | 1 of 32 members |
-| TE on FCN3 | 34 (31 to 37) | 957 (949 to 962) | 0 of 32 members |
-| TE on AIFS-ENS | 31 (30 to 33) | 961 (957 to 964) | 0 of 32 members |
-
-<!-- markdownlint-enable MD013 -->
 
 **Wind-pressure relationship.** The WN2 tracker's points
 follow the observed relationship between wind and pressure.

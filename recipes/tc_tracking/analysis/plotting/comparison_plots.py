@@ -81,11 +81,13 @@ def plot_tracks(
     storm: Storm,
     margin_deg: float = 4.0,
     panel_size: float = 4.5,
+    aspect: float = 0.75,
 ) -> Figure:
     """Spaghetti plots: the tracks of all members on maps, one panel per run.
 
     Every panel shows the best track and covers the same area, so the runs can
-    be compared side by side without their tracks hiding each other.
+    be compared side by side without their tracks hiding each other. The area
+    is widened to a fixed shape, so maps of different storms look alike.
 
     Parameters
     ----------
@@ -99,6 +101,8 @@ def plot_tracks(
         Margin around the tracks in degrees, by default 4
     panel_size : float, optional
         Width of a panel in inches, by default 4.5
+    aspect : float, optional
+        Latitude span of the maps over their longitude span, by default 0.75
 
     Returns
     -------
@@ -107,19 +111,28 @@ def plot_tracks(
     """
     observed = best_track[best_track["time"].between(*forecast_period(ensembles))]
     points = pd.concat([observed, *(e.tracks for e in ensembles.values())])
+    lon_min, lon_max = points["lon"].min(), points["lon"].max()
+    lat_min, lat_max = points["lat"].min(), points["lat"].max()
+    # half spans, widened in one direction to the requested shape
+    lon_half = (lon_max - lon_min) / 2 + margin_deg
+    lat_half = (lat_max - lat_min) / 2 + margin_deg
+    lon_half, lat_half = max(lon_half, lat_half / aspect), max(
+        lat_half, lon_half * aspect
+    )
+    lon_mid, lat_mid = (lon_min + lon_max) / 2, (lat_min + lat_max) / 2
+    lat_mid = min(max(lat_mid, lat_half - 90), 90 - lat_half)  # stay on the globe
     extent = [
-        points["lon"].min() - margin_deg,
-        points["lon"].max() + margin_deg,
-        points["lat"].min() - margin_deg,
-        points["lat"].max() + margin_deg,
+        lon_mid - lon_half,
+        lon_mid + lon_half,
+        lat_mid - lat_half,
+        lat_mid + lat_half,
     ]
 
     n_cols = min(len(ensembles), 2)
     n_rows = -(-len(ensembles) // n_cols)
     projection = ccrs.PlateCarree(central_longitude=float(points["lon"].mean()))
-    # panels as high as the map region needs, plus room for titles and header
-    aspect = (extent[3] - extent[2]) / (extent[1] - extent[0])
-    panel_height = 0.85 * panel_size * min(max(aspect, 0.4), 1.2) + 0.6
+    # map, plus room for the panel title and axis labels
+    panel_height = 0.85 * panel_size * aspect + 0.6
     fig, axes = plt.subplots(
         n_rows,
         n_cols,
