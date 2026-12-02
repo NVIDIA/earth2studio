@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 from sampling import percentage
-from summarize_results import render, results
+from summarize_results import render, render_console, results
 
 SOURCE = """
 import pytest
@@ -99,6 +99,19 @@ def test_summary_prioritizes_failures(tmp_path):
     assert "test_a.py" in summary
     assert "test_pending.py" in summary
     assert "Live data sources" not in summary
+
+    console = render_console(tmp_path)
+    assert "FAIL        z / failed" in console
+    assert "bad <value> | detail" in console
+    assert console.index("z / failed") < console.index("b / passed")
+    assert "1 skipped" in console
+    assert "1 not run" in console
+    assert "a / skipped" not in console
+    assert "pending / pending" not in console
+    assert "test_z.py" not in console
+    assert "<details>" not in console
+    assert "**" not in console
+    assert "&#124;" not in console
 
 
 def run_sample(

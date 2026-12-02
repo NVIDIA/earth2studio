@@ -72,6 +72,61 @@ def cell(value: str) -> str:
     return html.escape(value).replace("|", "&#124;").replace("\n", " ")
 
 
+def render_console(root: Path) -> str:
+    cases = results(root)
+    lines = [f"Checkpoint and live-test results: {root.name}", ""]
+    statuses = (
+        "FAILED",
+        "INTERRUPTED",
+        "XFAIL",
+        "XPASS",
+        "PASSED",
+        "SKIPPED",
+        "NOT RUN",
+    )
+    labels = {"FAILED": "FAIL", "PASSED": "PASS"}
+    for kind, title in (
+        ("package", "Model checkpoints"),
+        ("live", "Live data sources"),
+    ):
+        selected = {node: case for node, case in cases.items() if kind in case["kinds"]}
+        if not selected:
+            continue
+        counts = Counter(case["status"] for case in selected.values())
+        lines.extend(
+            [
+                title
+                + ": "
+                + " / ".join(
+                    f"{counts[status]} {status.lower()}"
+                    for status in statuses
+                    if counts[status]
+                ),
+                "",
+            ]
+        )
+        for node, case in sorted(
+            selected.items(),
+            key=lambda item: (statuses.index(item[1]["status"]), item[0]),
+        ):
+            status = case["status"]
+            if status in {"SKIPPED", "NOT RUN"}:
+                continue
+            module, *parts = node.split("::")
+            name = Path(module).stem.removeprefix("test_")
+            test = " / ".join(parts).removeprefix(f"test_{name}_").removeprefix("test_")
+            lines.append(f"  {labels.get(status, status):<11} {name} / {test}")
+            if status != "PASSED" and case["reason"]:
+                lines.append(f"              {case['reason']}")
+        if counts["XFAIL"]:
+            lines.append("  XFAIL is not a successful check.")
+        lines.append("")
+    if not cases:
+        lines.extend(["No checkpoint or live-test results were recorded.", ""])
+    lines.append(f"Full test IDs and logs: test-results-{root.name} artifact.")
+    return "\n".join(lines) + "\n"
+
+
 def render(root: Path) -> str:
     cases = results(root)
     lines = [f"## Checkpoint and live-test results — {cell(root.name)}", ""]
@@ -186,7 +241,7 @@ if __name__ == "__main__":
     summary = render(root)
     root.mkdir(parents=True, exist_ok=True)
     (root / "summary.md").write_text(summary)
-    print(summary)
+    print(render_console(root), end="")
     if destination := os.getenv("GITHUB_STEP_SUMMARY"):
         with open(destination, "a") as stream:
             stream.write(summary)
