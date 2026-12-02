@@ -345,11 +345,15 @@ class DerivedHDW(_DerivedDiagnostic):
 
     Note
     ----
-    The original index takes both maxima over the surface and the 500 m layer above
-    it. This diagnostic uses a fixed set of levels instead. The default pressure levels
-    cover roughly the lowest 500 m over low terrain. Over high terrain some of them
-    lie below the ground, so choose levels that fit the region. For additional
-    information on the HDW, please refer to:
+    This diagnostic approximates the original index in two ways. First, the original
+    index takes both maxima over the surface and the 500 m layer above it, while this
+    diagnostic uses a fixed set of levels. The default pressure levels cover roughly
+    the lowest 500 m over low terrain. Over high terrain some of them lie below the
+    ground, so choose levels that fit the region. Second, the original index computes
+    VPD after adiabatically adjusting the air at each level to surface pressure, while
+    this diagnostic computes VPD from each level's native temperature and relative
+    humidity without that adjustment. For additional information on the HDW, please
+    refer to:
 
     - Srock et al. "The Hot-Dry-Windy Index: A New Fire Weather Index" Atmosphere 9(7)
       279 (2018)
