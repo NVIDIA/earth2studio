@@ -101,6 +101,32 @@ placement and regridding.
 analysis sources supplying different variables on a shared grid;
 `CompositeForecastSource` also supports forecast sources.
 
+### Emulate Forecast Latency
+
+`InitOffsetSource` serves each forecast request from another cycle, `offset` from
+the requested one. A negative offset reads an earlier cycle, as in operations where
+a cycle is published hours after its initialization time. With an offset of -6 h, a
+request for `time=06Z`, `lead_time=1h` reads cycle `00Z` at lead `7h` and is
+labelled `06Z`, `1h`: the valid time is unchanged. For example, to start
+StormCast-CONUS at 06 UTC with the 00 UTC GFS cycle as conditioning:
+
+```python
+import numpy as np
+
+from earth2studio.data import GFS_FX, HRRR, InitOffsetSource, RegriddedSource
+from earth2studio.grids import BilinearRegridder
+from earth2studio.run import Pipeline
+
+conditioning = InitOffsetSource(
+    RegriddedSource(GFS_FX(), BilinearRegridder("latlon-0.25deg", model.grid)),
+    offset=np.timedelta64(-6, "h"),
+)
+pipeline = Pipeline.from_model(model, HRRR(), forcing=(conditioning,), output=...)
+```
+
+To start a coupled *model* from an earlier analysis instead, see
+[Coupled Models](execution.md#coupled-models).
+
 ### Temporal Statistics
 
 For a source supporting the requested statistic:

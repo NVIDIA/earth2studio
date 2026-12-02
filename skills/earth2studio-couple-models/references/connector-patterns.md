@@ -12,6 +12,7 @@ no connector feeds, and unconnected slots, are fetched from sources.
 | Latest field published earlier (lag; breaks feedback loops) | plain label | `Connector("a", "b", time="hold")` |
 | Reduction of a faster producer over the consumer's step | qualified label `"tp:sum:24h"`, `"t2m:mean:24h"` | `Connector("a", "b")` (`exact` only) |
 | Earlier frames on purpose (history) | slot `lead_time` values before the step's lead | `Connector("a", "b")` |
+| Producer started from an earlier analysis (operational latency) | plain label | `Connector("a", "b")` and `init_offsets={"a": -6 * H}` |
 
 - Qualified labels reduce frames in `(T - window, T]`. The window must be a
   multiple of the producer's frame spacing. Frames at or before the item time
@@ -28,6 +29,22 @@ Same cadence, run in sequence (StormScope GOES feeding MRMS conditioning):
 ```python
 runner = CoupledRunner({"goes": goes, "mrms": mrms}, [Connector("goes", "mrms")])
 ```
+
+Regional model driven by the latest available global run, initialized 6 h
+before it (the global model's first 6 h are not published; its forecast sources
+read the earlier cycle):
+
+```python
+runner = CoupledRunner(
+    {"global": global_model, "regional": regional_model},
+    [Connector("global", "regional", regridder=to_regional)],
+    init_offsets={"global": -6 * H},
+)
+```
+
+For a forecast *source* in place of the global model, such as GFS_FX, wrap it
+in `InitOffsetSource(source, -6 * H)` instead. A positive offset starts a
+component after the item time.
 
 Slow ocean and fast atmosphere, with feedback:
 

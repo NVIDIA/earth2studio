@@ -165,13 +165,18 @@ class _Scheduler:
                         self.triggered[connector.src].append(dst)
 
     def ticks(self, final: int) -> list[int]:
-        """Lead times at which some stateful component's chunk is due."""
+        """Lead times after the item time at which some stateful chunk is due.
+
+        Chunks due at or before the item time, from components initialized
+        earlier, run during initialization.
+        """
         ticks: set[int] = set()
         for node in self.nodes.values():
             if node.stateful:
                 k = 0
                 while node.due(k) <= final:
-                    ticks.add(node.due(k))
+                    if node.due(k) > 0:
+                        ticks.add(node.due(k))
                     k += 1
         return sorted(ticks)
 
@@ -272,10 +277,10 @@ class _Run:
             for i, slot in enumerate(node.inputs):
                 if i not in node.ic_slots:
                     continue
-                for j, lead in enumerate(slot.leads):
+                for j, lead in enumerate(node.initial_leads(slot)):
                     frame = None if arrays is None else arrays[i].isel(lead_time=[j])
                     buffer.add(int(lead), frozenset(slot.labels), 0, frame)
-            leads = np.array([node.ic_lead], dtype=np.int64)
+            leads = np.array([node.ic_lead + node.offset], dtype=np.int64)
             event = _Event(0, 0, node, "initial condition", 0, leads, node.ic_slots)
             if arrays is not None:
                 event.frames = tuple(

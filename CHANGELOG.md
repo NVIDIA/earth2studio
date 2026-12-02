@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   items that become known during the run.
 - `DerivedHDW` diagnostic for the Hot-Dry-Windy Index, a fire weather index from
   near-surface wind speed and vapor pressure deficit.
+- `InitOffsetSource` serves forecast requests from another cycle at the same valid
+  times, for example a 06 UTC StormCast-CONUS run conditioned on the 00 UTC GFS cycle.
+- `CoupledRunner(init_offsets=...)` starts a component before or after the item time,
+  for example a global model started 6 h before the regional model it drives.
 - TC tracking recipe: unstable batches are retried by whichever rank is free, as soon
   as the unstable attempt is written, instead of on the same rank.
 - TC tracking recipe: WeatherNext 2 Cyclones with its built-in cyclone tracker,
