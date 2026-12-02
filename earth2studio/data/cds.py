@@ -15,22 +15,28 @@
 # limitations under the License.
 
 import hashlib
+import math
 import os
 import pathlib
 import shutil
+import uuid
 import warnings
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import product, starmap
 from time import sleep
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
+import pygrib
 import xarray as xr
 from loguru import logger
 from tqdm import tqdm
 
 from earth2studio.data.utils import (
+    atomic_write_bytes,
     datasource_cache_root,
     prep_data_inputs,
 )
@@ -50,6 +56,104 @@ except ImportError:
 
 logger.remove()
 logger.add(lambda msg: tqdm.write(msg, end=""), colorize=True)
+
+# GRIB parameter ids of the CDS variables. A batched download holds many
+# variables in one grib file, the parameter id tells which message belongs to
+# which variable. Variables missing here are requested one by one.
+# https://codes.ecmwf.int/grib/param-db/
+CDS_PARAM_IDS: dict[str, int] = {
+    "100m_u_component_of_wind": 228246,
+    "100m_v_component_of_wind": 228247,
+    "10m_u_component_of_wind": 165,
+    "10m_v_component_of_wind": 166,
+    "10m_wind_gust_since_previous_post_processing": 49,
+    "2m_dewpoint_temperature": 168,
+    "2m_temperature": 167,
+    "geopotential": 129,
+    "land_sea_mask": 172,
+    "mean_sea_level_pressure": 151,
+    "relative_humidity": 157,
+    "sea_surface_temperature": 34,
+    "skin_temperature": 235,
+    "slope_of_sub_gridscale_orography": 163,
+    "soil_temperature_level_1": 139,
+    "soil_temperature_level_2": 170,
+    "specific_humidity": 133,
+    "standard_deviation_of_orography": 160,
+    "surface_pressure": 134,
+    "temperature": 130,
+    "total_column_water": 136,
+    "total_column_water_vapour": 137,
+    "total_precipitation": 228,
+    "u_component_of_wind": 131,
+    "v_component_of_wind": 132,
+    "vertical_velocity": 135,
+    "volumetric_soil_water_layer_1": 39,
+    "volumetric_soil_water_layer_2": 40,
+}
+
+
+@dataclass(frozen=True)
+class _CacheFile:
+    """Cache file to fill: one CDS variable at one time on its levels"""
+
+    path: str
+    dataset: str
+    variable: str
+    levels: tuple[str, ...]
+    time: datetime
+
+
+@dataclass(frozen=True)
+class _Batch:
+    """CDS request that delivers the fields of several cache files"""
+
+    dataset: str
+    body: dict[str, Any]
+    # Cache file of each (GRIB parameter id, time) in the request
+    targets: dict[tuple[int, datetime], str]
+    # Number of levels requested for each variable
+    n_levels: int
+
+
+# Years, months, days and hours whose cross product is a set of times
+_TimeBlock = tuple[list[int], list[int], list[int], list[int]]
+
+
+def _cross_product_blocks(times: Iterable[datetime]) -> list[_TimeBlock]:
+    """Splits times into blocks that are a full cross product
+
+    The year, month, day and time lists of a CDS request form a cross product.
+    Times are merged along one axis at a time, where they agree on the other
+    three: hours of a day, then days of a month that share the same hours,
+    months of a year that share the same days and hours, and years that share
+    the same months, days and hours. Each time lies in exactly one block.
+
+    Parameters
+    ----------
+    times : Iterable[datetime]
+        Date times, on the full hour
+
+    Returns
+    -------
+    list[_TimeBlock]
+        Years, months, days and hours of each block
+    """
+    blocks: set[tuple[tuple[int, ...], ...]] = {
+        ((time.year,), (time.month,), (time.day,), (time.hour,)) for time in times
+    }
+    for axis in (3, 2, 1, 0):
+        merged: dict[tuple[tuple[int, ...], ...], set[int]] = defaultdict(set)
+        for block in blocks:
+            merged[block[:axis] + block[axis + 1 :]].update(block[axis])
+        blocks = {
+            other[:axis] + (tuple(sorted(values)),) + other[axis:]
+            for other, values in merged.items()
+        }
+    return [
+        (list(years), list(months), list(days), list(hours))
+        for years, months, days, hours in sorted(blocks)
+    ]
 
 
 @dataclass
@@ -85,6 +189,16 @@ class CDS_ERA5:
 
     Note
     ----
+    A CDS request waits in a queue, so a call sends as few requests as it can
+    without asking for fields it does not need: per dataset (single levels,
+    pressure levels) one request for all variables, levels and times whose years,
+    months, days and hours form a full cross product (for example the same hours
+    on several days, or the same day and hour of several months or years), queued
+    together. Pass all times of interest in one call rather than calling once per
+    time.
+
+    Note
+    ----
     Additional information on the data repository, registration, and authentication can
     be referenced here:
 
@@ -96,7 +210,9 @@ class CDS_ERA5:
     """
 
     MAX_BYTE_SIZE = 20000000
-
+    # Largest number of fields (variable x level x time) asked for in one CDS
+    # request, about 2 MB each. Larger requests are split, down to single hours.
+    MAX_FIELDS_PER_REQUEST = 1000
     CDS_LAT = np.linspace(90, -90, 721)
     CDS_LON = np.linspace(0, 359.75, 1440)
 
@@ -157,7 +273,10 @@ class CDS_ERA5:
         # Make sure input time is valid
         self._validate_time(time)
 
-        # Fetch index file for requested time
+        # Download everything that is not cached yet with as few CDS requests
+        # as possible, the per time fetch below then reads from the cache
+        self._prefetch(time, variable)
+
         data_arrays = []
         for t0 in time:
             data_array = self.fetch_cds_dataarray(t0, variable)
@@ -309,6 +428,247 @@ class CDS_ERA5:
                 )
         return list(requests.values())
 
+    def _cache_path(
+        self, time: datetime, dataset_name: str, variable: str, level: Sequence[str]
+    ) -> str:
+        """Cache file of one variable at one time, holding the given levels"""
+        sha = hashlib.sha256(
+            f"{dataset_name}_{variable}_{'_'.join(level)}_{time}".encode()
+        )
+        return os.path.join(self.cache, sha.hexdigest())
+
+    def _prefetch(self, times: list[datetime], variables: list[str]) -> None:
+        """Downloads the fields that are not cached yet with few CDS requests
+
+        A CDS request waits in a queue, so the number of requests sets the
+        download time. Variables of the same dataset that need the same levels
+        and times are therefore asked for in one request, over all times, and
+        the requests are queued together. The grib file of each request is cut
+        into the same per variable and time cache files a single request would
+        produce, which the per time fetch then reads. Fields a batched request
+        does not deliver are requested one by one afterwards.
+
+        Parameters
+        ----------
+        times : list[datetime]
+            Date times to fetch
+        variables : list[str]
+            Variables to fetch
+        """
+        missing: dict[str, _CacheFile] = {}
+
+        def add(dataset: str, name: str, levels: Sequence[str], time: datetime) -> None:
+            path = self._cache_path(time, dataset, name, levels)
+            if name in CDS_PARAM_IDS and not pathlib.Path(path).is_file():
+                missing[path] = _CacheFile(path, dataset, name, tuple(levels), time)
+
+        for time in times:
+            for request in self._build_requests(time, variables):
+                if request.variable != "total_precipitation_06":
+                    add(request.dataset, request.variable, request.levels, time)
+                    continue
+                tp06_path = self._cache_path(
+                    time, request.dataset, request.variable, request.levels
+                )
+                if not pathlib.Path(tp06_path).is_file():
+                    # tp06 is summed from the six hourly fields up to time
+                    for hours in range(6):
+                        add(
+                            "reanalysis-era5-single-levels",
+                            "total_precipitation",
+                            [""],
+                            time - timedelta(hours=hours),
+                        )
+        if not missing:
+            return
+
+        try:
+            batches = self._plan_batches(list(missing.values()))
+            logger.debug(
+                f"Fetching {len(missing)} CDS fields with {len(batches)} requests"
+            )
+            self._download_batches(batches)
+        except Exception as error:
+            # Batching is an optimization, the per variable requests still work
+            logger.warning(
+                f"Batched CDS download failed ({type(error).__name__}: {error}), "
+                "requesting the remaining variables one by one"
+            )
+
+    def _plan_batches(self, files: Sequence[_CacheFile]) -> list[_Batch]:
+        """Groups cache files to download into CDS requests
+
+        The variable, level, year, month, day and time lists of a CDS request
+        form a cross product. Variables are therefore grouped by dataset, level
+        set and time set, and the times of a group are split into blocks that
+        are a full cross product (see ``_cross_product_blocks``). A request asks
+        for exactly the fields needed, never for more.
+
+        Parameters
+        ----------
+        files : Sequence[_CacheFile]
+            Cache files to fill
+
+        Returns
+        -------
+        list[_Batch]
+            CDS requests that together deliver all cache files
+        """
+        # Cache file of each time, per variable
+        paths: dict[tuple[str, str], dict[datetime, str]] = defaultdict(dict)
+        levels: dict[tuple[str, str], tuple[str, ...]] = {}
+        for file in files:
+            paths[(file.dataset, file.variable)][file.time] = file.path
+            levels[(file.dataset, file.variable)] = tuple(sorted(file.levels))
+
+        # Variables that share dataset, levels and times go into the same requests
+        groups: dict[tuple[str, tuple[str, ...], frozenset[datetime]], list[str]] = (
+            defaultdict(list)
+        )
+        for (dataset, name), by_time in paths.items():
+            groups[(dataset, levels[(dataset, name)], frozenset(by_time))].append(name)
+
+        batches = []
+        for (dataset, level_set, times), names in groups.items():
+            fields_per_hour = len(names) * len(level_set)
+            for block in _cross_product_blocks(times):
+                for years, months, days, hours in self._split_block(
+                    block, fields_per_hour
+                ):
+                    body: dict[str, Any] = {
+                        "variable": sorted(names),
+                        "product_type": "reanalysis",
+                        "year": years,
+                        "month": months,
+                        "day": days,
+                        "time": [f"{hour:02d}:00" for hour in hours],
+                        "format": "grib",
+                        "download_format": "unarchived",
+                    }
+                    if dataset == "reanalysis-era5-pressure-levels":
+                        body["pressure_level"] = list(level_set)
+                    targets = {
+                        (CDS_PARAM_IDS[name], time): paths[(dataset, name)][time]
+                        for name in names
+                        for time in starmap(
+                            datetime, product(years, months, days, hours)
+                        )
+                    }
+                    batches.append(_Batch(dataset, body, targets, len(level_set)))
+        return batches
+
+    def _split_block(self, block: _TimeBlock, fields_per_hour: int) -> list[_TimeBlock]:
+        """Splits a block of times into requests within ``MAX_FIELDS_PER_REQUEST``
+
+        The block is cut along its years, then its months, days and hours, into
+        pieces of as many values as fit. A single hour is never split, even if
+        its fields alone exceed the limit.
+
+        Parameters
+        ----------
+        block : _TimeBlock
+            Years, months, days and hours of the block
+        fields_per_hour : int
+            Number of fields (variables times levels) the request holds per hour
+
+        Returns
+        -------
+        list[_TimeBlock]
+            Years, months, days and hours of each request
+        """
+        limit = self.MAX_FIELDS_PER_REQUEST
+        size = fields_per_hour * math.prod(len(values) for values in block)
+        if size <= limit:
+            return [block]
+        for axis, values in enumerate(block):
+            if len(values) > 1:
+                # As many values of this axis per request as fit, at least one
+                step = max(1, limit * len(values) // size)
+                return [
+                    part
+                    for i in range(0, len(values), step)
+                    for part in self._split_block(
+                        cast(
+                            _TimeBlock,
+                            (*block[:axis], values[i : i + step], *block[axis + 1 :]),
+                        ),
+                        fields_per_hour,
+                    )
+                ]
+        return [block]
+
+    def _download_batches(self, batches: Sequence[_Batch]) -> None:
+        """Queues all batched CDS requests, then downloads and splits each result
+
+        Parameters
+        ----------
+        batches : Sequence[_Batch]
+            CDS requests to send, see ``_plan_batches``
+
+        Raises
+        ------
+        RuntimeError
+            If CDS reports a request as failed, after the results of the other
+            requests are stored
+        """
+        # Queue every request first, so they wait in the CDS queue together
+        pending = [
+            (batch, self.cds_client.retrieve(batch.dataset, batch.body))
+            for batch in batches
+        ]
+        failures: list[str] = []
+        while pending:
+            waiting = []
+            for batch, result in pending:
+                result.update()
+                reply = result.reply
+                logger.debug(
+                    f"Request ID:{reply['request_id']}, state: {reply['state']}"
+                )
+                if reply["state"] == "completed":
+                    self._store_batch(batch, result)
+                elif reply["state"] == "failed":
+                    failures.append(str(reply["error"].get("message")))
+                else:
+                    waiting.append((batch, result))
+            pending = waiting
+            if pending:
+                sleep(2.0)
+        if failures:
+            raise RuntimeError("; ".join(failures))
+
+    def _store_batch(self, batch: _Batch, result: Any) -> None:
+        """Downloads a completed request and cuts it into per variable cache files
+
+        Each cache file receives the messages of one variable at one time (all
+        requested levels), as a request for that variable alone would deliver.
+        A cache file is only written when the request holds a message for every
+        level of it.
+
+        Parameters
+        ----------
+        batch : _Batch
+            The request
+        result : Any
+            Completed result of the request, as returned by the CDS client
+        """
+        grib_file = os.path.join(self.cache, f"batch_{uuid.uuid4().hex}.grib.part")
+        try:
+            result.download(grib_file)
+            messages: dict[str, list[bytes]] = defaultdict(list)
+            with pygrib.open(grib_file) as grbs:
+                for message in grbs:
+                    key = (int(message.paramId), message.validDate)
+                    path = batch.targets.get(key)
+                    if path is None:
+                        continue
+                    messages[path].append(message.tostring())
+                    # Write a cache file once it is complete, to keep memory low
+                    if len(messages[path]) == batch.n_levels:
+                        atomic_write_bytes(path, b"".join(messages.pop(path)))
+        finally:
+            pathlib.Path(grib_file).unlink(missing_ok=True)
+
     def _download_cds_grib_cached(
         self,
         time: datetime,
@@ -320,12 +680,7 @@ class CDS_ERA5:
         if isinstance(level, str):
             level = [level]
 
-        sha = hashlib.sha256(
-            f"{dataset_name}_{variable}_{'_'.join(level)}_{time}".encode()
-        )
-        filename = sha.hexdigest()
-
-        cache_path = os.path.join(self.cache, filename)
+        cache_path = self._cache_path(time, dataset_name, variable, level)
 
         if not pathlib.Path(cache_path).is_file():
             if variable == "total_precipitation_06":

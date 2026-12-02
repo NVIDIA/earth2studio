@@ -654,9 +654,10 @@ def test_fetch_data_out_of_ns_range():
     x = fetch_data(RecordingSource(), time, variable, lead_time)
     coords = x.coords
 
-    assert len(received) == len(lead_time)
+    # The valid times of both lead times arrive in one request
+    assert len(received) == 1
     assert received[0][0] == time[0]
-    assert received[1][0] == time[0] + np.timedelta64(6, "h")
+    assert received[0][1] == time[0] + np.timedelta64(6, "h")
     assert np.all(coords["time"] == time)
     assert not np.isnan(x.data).any()
 

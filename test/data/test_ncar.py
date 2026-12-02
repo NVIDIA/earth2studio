@@ -478,3 +478,128 @@ def test_ncar_read_object_store_dataset_errors():
     # Missing object
     with pytest.raises(FileNotFoundError):
         _read_object_store_dataset(store, "e5.oper.an.sfc/nope.nc", "2T", [0], [0], {})
+
+
+def test_ncar_block_reader_parallel_blocks(monkeypatch):
+    import obstore as obs
+    from obstore.store import MemoryStore
+
+    from earth2studio.data import ncar
+    from earth2studio.data.ncar import _ObstoreBlockCachedIO
+
+    data = bytes(np.random.default_rng(0).integers(0, 256, 1000, dtype=np.uint8))
+    store = MemoryStore()
+    obs.put(store, "file.nc", data)
+    reader = _ObstoreBlockCachedIO(
+        store,
+        "file.nc",
+        len(data),
+        block_size=64,
+        max_blocks=4,
+        max_parallel=3,
+        small_block_size=16,
+    )
+    # Byte ranges requested from the store
+    requests = []
+    get_range = obs.get_range
+
+    def counting_get_range(store, key, start, end):
+        requests.append((start, end))
+        return get_range(store, key, start=start, end=end)
+
+    monkeypatch.setattr(ncar.obs, "get_range", counting_get_range)
+
+    def blocks(size):
+        return sorted(start // size for start, end in requests if end - start == size)
+
+    # A read over several blocks fetches each block once
+    reader.seek(100)
+    assert reader.read(200) == data[100:300]
+    assert blocks(64) == [1, 2, 3, 4] and reader.tell() == 300
+    # Cached blocks are not fetched again, a single missing block is
+    reader.seek(250)
+    assert reader.read(100) == data[250:350]
+    assert blocks(64) == [1, 2, 3, 4, 5]
+    # A read larger than the block cache still returns every byte
+    reader.seek(0)
+    assert reader.read() == data
+    reader.seek(990)
+    assert reader.read(100) == data[990:] and reader.read(10) == b""
+    # Small reads outside of the cached blocks do not fetch full blocks, and
+    # their small blocks are fetched once
+    requests.clear()
+    reader.seek(500)
+    assert reader.read(10) == data[500:510]
+    reader.seek(505)
+    assert reader.read(16) == data[505:521]
+    reader.seek(500)
+    assert reader.read(10) == data[500:510]
+    assert blocks(64) == [] and blocks(16) == [31, 32]
+    # Prefetched byte ranges are served without further requests
+    reader.prefetch([(645, 10), (130, 70), (0, 0)])
+    assert blocks(64) == [2, 3, 10]
+    reader.seek(130)
+    assert reader.read(70) == data[130:200]
+    reader.seek(645)
+    assert reader.read(10) == data[645:655]
+    assert len(requests) == 5
+    reader.close()
+    assert reader._pool is None
+
+
+def test_ncar_prefetch_time_chunks(tmp_path):
+    from earth2studio.data.ncar import _ObstoreBlockCachedIO, _time_chunk_ranges
+
+    values = np.random.default_rng(1).random((4, 8, 16)).astype(np.float32)
+    path = tmp_path / "file.nc"
+    xr.Dataset({"VAR_2T": (("time", "latitude", "longitude"), values)}).to_netcdf(
+        path,
+        engine="h5netcdf",
+        encoding={"VAR_2T": {"chunksizes": (2, 4, 8), "zlib": True}},
+    )
+    data = path.read_bytes()
+    store = MemoryStore()
+    obs.put(store, "file.nc", data)
+    reader = _ObstoreBlockCachedIO(
+        store, "file.nc", len(data), block_size=128, max_blocks=64, small_block_size=32
+    )
+    # The four chunks of the third time step are fetched ahead of the read
+    ranges = _time_chunk_ranges(reader, "2T", [2, 3, 0], [])
+    assert list(ranges) == [2, 3, 0] and len(ranges[2]) == 4
+    assert ranges[2] == ranges[3] and ranges[2] != ranges[0]
+    reader.prefetch(ranges[2])
+    assert any(
+        index in reader._data
+        for offset, length in ranges[2]
+        for index in reader._data.indices(offset, length)
+    )
+    with xr.open_dataset(reader, engine="h5netcdf", cache=False) as ds:
+        assert np.array_equal(ds["VAR_2T"].isel(time=[2]).values, values[[2]])
+    # Unknown variables are skipped, the read itself reports them
+    assert _time_chunk_ranges(reader, "nope", [0], []) == {}
+
+
+def test_ncar_prefetch_requested_levels(tmp_path):
+    from earth2studio.data.ncar import _ObstoreBlockCachedIO, _time_chunk_ranges
+
+    # Pressure level array with one level per chunk, two chunks per level
+    values = np.random.default_rng(2).random((2, 6, 8, 16)).astype(np.float32)
+    path = tmp_path / "file.nc"
+    dims = ("time", "level", "latitude", "longitude")
+    xr.Dataset({"T": (dims, values)}).to_netcdf(
+        path, engine="h5netcdf", encoding={"T": {"chunksizes": (1, 1, 8, 8)}}
+    )
+    data = path.read_bytes()
+    store = MemoryStore()
+    obs.put(store, "file.nc", data)
+    reader = _ObstoreBlockCachedIO(
+        store, "file.nc", len(data), block_size=128, max_blocks=64, small_block_size=32
+    )
+    # Only the chunks of the requested levels are located, not all six levels
+    one = _time_chunk_ranges(reader, "T", [1], [3])[1]
+    two = _time_chunk_ranges(reader, "T", [1], [5, 0])[1]
+    assert len(one) == 2 and len(two) == 4 and not set(one) & set(two)
+    # and they hold exactly the values of that level
+    (offset, length), _ = sorted(one)
+    chunk = np.frombuffer(data[offset : offset + length], dtype=np.float32)
+    np.testing.assert_array_equal(chunk.reshape(8, 8), values[1, 3, :, :8])

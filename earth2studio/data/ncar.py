@@ -21,12 +21,16 @@ import os
 import shutil
 import uuid
 from collections import OrderedDict
+from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import product
 from pathlib import Path
 from typing import Any
 
+import h5py
 import numpy as np
 import obstore as obs
 import pandas as pd
@@ -517,15 +521,114 @@ class NCAR_ERA5:
         return cache_location
 
 
+class _BlockLRU:
+    """Least recently used cache of the fixed-size blocks of one object.
+
+    Parameters
+    ----------
+    store : ObjectStore
+        Object store to read from
+    key : str
+        Object key
+    size : int
+        Size of the object in bytes
+    block_size : int
+        Size of a block in bytes
+    max_blocks : int
+        Number of blocks kept
+    """
+
+    def __init__(
+        self, store: ObjectStore, key: str, size: int, block_size: int, max_blocks: int
+    ):
+        self._store = store
+        self._key = key
+        self._size = size
+        self.block_size = block_size
+        self.max_blocks = max_blocks
+        self._blocks: OrderedDict[int, bytes] = OrderedDict()
+
+    def __contains__(self, index: int) -> bool:
+        return index in self._blocks
+
+    def indices(self, offset: int, length: int) -> range:
+        """Blocks that hold the byte range, which must not be empty."""
+        end = min(offset + length, self._size)
+        return range(offset // self.block_size, (end - 1) // self.block_size + 1)
+
+    def fetch(self, index: int) -> bytes:
+        """Download a block without caching it, safe to call from threads."""
+        start = index * self.block_size
+        end = min(start + self.block_size, self._size)
+        return bytes(obs.get_range(self._store, self._key, start=start, end=end))
+
+    def put(self, index: int, block: bytes) -> None:
+        """Cache a block, dropping the least recently used one when full."""
+        self._blocks[index] = block
+        if len(self._blocks) > self.max_blocks:
+            self._blocks.popitem(last=False)
+
+    def get(self, index: int) -> bytes:
+        """Return a block, downloading it if it is not cached."""
+        block = self._blocks.get(index)
+        if block is None:
+            block = self.fetch(index)
+            self.put(index, block)
+        else:
+            self._blocks.move_to_end(index)
+        return block
+
+    def read(self, offset: int, length: int) -> bytes:
+        """Read a byte range that lies within the object from the blocks."""
+        out = bytearray()
+        while length > 0:
+            index, start = divmod(offset, self.block_size)
+            chunk = self.get(index)[start : start + length]
+            out += chunk
+            offset += len(chunk)
+            length -= len(chunk)
+        return bytes(out)
+
+    def clear(self) -> None:
+        """Drop all cached blocks."""
+        self._blocks.clear()
+
+
 class _ObstoreBlockCachedIO:
     """Block-cached file-like adapter over an obstore object for h5py.
 
     h5py issues many small scattered reads (metadata b-tree walks plus data
     chunks) against the multi-GB NetCDF objects; issuing one ranged GET per
     read makes the decode latency-bound. This shim serves reads from
-    fixed-size blocks fetched via ``obs.get_range`` and kept in a small LRU —
+    fixed-size blocks fetched via ``obs.get_range`` and kept in a small LRU,
     the same access pattern fsspec's block cache provided before the obstore
     migration. Returns plain ``bytes`` as h5py's file-object driver requires.
+
+    Two block sizes are used. Data chunks span several large blocks (one hour
+    of a pressure level file is about 50 MB), which are downloaded in parallel.
+    The file metadata is scattered over the file in small pieces, a large
+    block for each of these reads would download far more than is needed, so
+    small reads are served from small blocks.
+
+    Parameters
+    ----------
+    store : ObjectStore
+        Object store to read from
+    key : str
+        Object key of the NetCDF file
+    size : int
+        Size of the object in bytes
+    block_size : int, optional
+        Size of the blocks holding data chunks, by default 8 MiB
+    max_blocks : int, optional
+        Number of data blocks kept, by default 16
+    max_parallel : int, optional
+        Number of data blocks downloaded at the same time, by default 8
+    small_block_size : int, optional
+        Size of the blocks holding file metadata and the largest read served
+        from them, by default 256 KiB
+    max_small_blocks : int, optional
+        Number of metadata blocks kept, by default 64
     """
 
     def __init__(
@@ -535,40 +638,74 @@ class _ObstoreBlockCachedIO:
         size: int,
         block_size: int = 8 * 1024 * 1024,
         max_blocks: int = 16,
+        max_parallel: int = 8,
+        small_block_size: int = 256 * 1024,
+        max_small_blocks: int = 64,
     ):
-        self._store = store
-        self._key = key
         self._size = size
-        self._block_size = block_size
-        self._max_blocks = max_blocks
-        self._blocks: OrderedDict[int, bytes] = OrderedDict()
+        self._data = _BlockLRU(store, key, size, block_size, max_blocks)
+        self._metadata = _BlockLRU(store, key, size, small_block_size, max_small_blocks)
+        self._max_parallel = max_parallel
+        self._pool: ThreadPoolExecutor | None = None
         self._pos = 0
 
-    def _block(self, index: int) -> bytes:
-        block = self._blocks.get(index)
-        if block is None:
-            start = index * self._block_size
-            end = min(start + self._block_size, self._size)
-            block = bytes(obs.get_range(self._store, self._key, start=start, end=end))
-            self._blocks[index] = block
-            if len(self._blocks) > self._max_blocks:
-                self._blocks.popitem(last=False)
-        else:
-            self._blocks.move_to_end(index)
-        return block
+    def _load_blocks(self, indices: Iterable[int], limit: int | None = None) -> None:
+        """Download the data blocks that are not cached yet in parallel.
+
+        Parameters
+        ----------
+        indices : Iterable[int]
+            Data blocks needed
+        limit : int | None, optional
+            Largest number of blocks to download, by default None (as many as
+            the cache holds). The remaining ones are downloaded when read.
+        """
+        limit = self._data.max_blocks if limit is None else limit
+        missing = [i for i in dict.fromkeys(indices) if i not in self._data][:limit]
+        if len(missing) < 2:
+            return
+        if self._pool is None:
+            self._pool = ThreadPoolExecutor(self._max_parallel)
+        for index, block in zip(missing, self._pool.map(self._data.fetch, missing)):
+            self._data.put(index, block)
+
+    def prefetch(self, ranges: Iterable[tuple[int, int]]) -> None:
+        """Download the data blocks of byte ranges ahead of the reads.
+
+        h5py reads one chunk after the other and holds a process wide lock
+        while it does, so the reads of all open files run one at a time. Blocks
+        fetched here are downloaded in parallel and outside of that lock. A
+        quarter of the cache is left to blocks read in between.
+
+        Parameters
+        ----------
+        ranges : Iterable[tuple[int, int]]
+            Byte ranges as (offset, length) pairs
+        """
+        indices = [
+            index
+            for offset, length in sorted(ranges)
+            if length > 0
+            for index in self._data.indices(offset, length)
+        ]
+        max_blocks = self._data.max_blocks
+        self._load_blocks(indices, limit=max_blocks - max_blocks // 4)
 
     def read(self, size: int = -1) -> bytes:
         if size is None or size < 0:
             size = self._size - self._pos
         size = max(0, min(size, self._size - self._pos))
-        out = bytearray()
-        while size > 0:
-            index, offset = divmod(self._pos, self._block_size)
-            chunk = self._block(index)[offset : offset + size]
-            out += chunk
-            self._pos += len(chunk)
-            size -= len(chunk)
-        return bytes(out)
+        if size == 0:
+            return b""
+        blocks = self._data.indices(self._pos, size)
+        cached = blocks[0] in self._data and blocks[-1] in self._data
+        if size <= self._metadata.block_size and not cached:
+            out = self._metadata.read(self._pos, size)
+        else:
+            self._load_blocks(blocks)
+            out = self._data.read(self._pos, size)
+        self._pos += len(out)
+        return out
 
     def seek(self, offset: int, whence: int = 0) -> int:
         if whence == 0:
@@ -585,13 +722,85 @@ class _ObstoreBlockCachedIO:
         return self._pos
 
     def close(self) -> None:
-        self._blocks.clear()
+        self._data.clear()
+        self._metadata.clear()
+        if self._pool is not None:
+            self._pool.shutdown(wait=False)
+            self._pool = None
 
     def readable(self) -> bool:
         return True
 
     def seekable(self) -> bool:
         return True
+
+
+def _time_chunk_ranges(
+    reader: _ObstoreBlockCachedIO,
+    data_variable: str,
+    time_idx: list[int],
+    level_idx: list[int],
+) -> dict[int, list[tuple[int, int]]]:
+    """Locate the chunks of the requested time steps of an analysis file.
+
+    Purely an optimization for the following read (see
+    :py:meth:`_ObstoreBlockCachedIO.prefetch`): on any failure nothing is
+    returned and the read downloads the data chunk by chunk.
+
+    Parameters
+    ----------
+    reader : _ObstoreBlockCachedIO
+        Block cached reader of the NetCDF file
+    data_variable : str
+        Data variable name of the array in the NetCDF file
+    time_idx : list[int]
+        Time indexes, the time is the first dimension of the array
+    level_idx : list[int]
+        Level indexes, the level is the second dimension of pressure level
+        arrays (time, level, latitude, longitude). Ignored for other arrays.
+
+    Returns
+    -------
+    dict[int, list[tuple[int, int]]]
+        Byte ranges (offset, length) of the chunks of each time index that
+        hold a requested level
+    """
+    try:
+        with h5py.File(reader, "r") as file:
+            if f"VAR_{data_variable}" in file:
+                data_variable = f"VAR_{data_variable}"
+            dataset = file[data_variable]
+            chunks, shape = dataset.chunks, dataset.shape
+            if chunks is None:
+                return {}
+
+            def chunk_start(index: int) -> int:
+                """First time index of the chunk holding a time index"""
+                return index // chunks[0] * chunks[0]
+
+            # Chunk positions along the other dimensions, the same for every time
+            others: list[Iterable[int]] = [
+                range(0, n, c) for n, c in zip(shape[1:], chunks[1:])
+            ]
+            if len(shape) == 4:
+                # Only the chunks that hold a requested pressure level
+                others[0] = sorted({i // chunks[1] * chunks[1] for i in level_idx})
+            ranges: dict[int, list[tuple[int, int]]] = {}
+            for start in {chunk_start(i) for i in time_idx}:
+                infos = (
+                    dataset.id.get_chunk_info_by_coord(coord)
+                    for coord in product([start], *others)
+                )
+                # Chunks that were never written have no position in the file
+                ranges[start] = [
+                    (info.byte_offset, info.size)
+                    for info in infos
+                    if info.byte_offset is not None
+                ]
+            return {i: ranges[chunk_start(i)] for i in time_idx}
+    except Exception as e:
+        logger.debug(f"NCAR ERA5 chunk prefetch skipped for {data_variable}: {e}")
+        return {}
 
 
 def _read_object_store_dataset(
@@ -635,9 +844,11 @@ def _read_object_store_dataset(
         size = int(obs.head(store, nc_key)["size"])
     except (FileNotFoundError, obs.exceptions.NotFoundError):
         raise FileNotFoundError(f"Object {nc_key} not found in store")
-    with xr.open_dataset(
-        _ObstoreBlockCachedIO(store, nc_key, size), engine="h5netcdf", cache=False
-    ) as ds:
+    reader = _ObstoreBlockCachedIO(store, nc_key, size)
+    ranges = {}
+    if "e5.oper.an." in nc_key:
+        ranges = _time_chunk_ranges(reader, data_variable, time_idx, level_idx)
+    with xr.open_dataset(reader, engine="h5netcdf", cache=False) as ds:
         # Sometimes data field have VAR_ prepended
         if f"VAR_{data_variable}" in ds:
             data_variable = f"VAR_{data_variable}"
@@ -648,13 +859,22 @@ def _read_object_store_dataset(
                 + f"Available variables: {list(ds.keys())}."
             )
 
+        def load_steps(array: xr.DataArray) -> xr.DataArray:
+            # One time step after the other: the chunks of a step are fetched
+            # in parallel ahead of its read, which is the actual download
+            parts = []
+            for i in time_idx:
+                reader.prefetch(ranges.get(i, []))
+                parts.append(array.isel(time=[i]).load())
+            return parts[0] if len(parts) == 1 else xr.concat(parts, dim="time")
+
         # Pressure level variable
         if "level" in ds.dims:
-            da = ds.isel(time=list(time_idx), level=list(level_idx))[data_variable]
+            da = load_steps(ds[data_variable].isel(level=list(level_idx)))
         # Other product indexing
         else:
             if "e5.oper.an.sfc" in nc_key:
-                da = ds.isel(time=list(time_idx))[data_variable]
+                da = load_steps(ds[data_variable])
             elif "e5.oper.fc.sfc.accumu" in nc_key:
                 # This is annoying here because we are dealing with mapping
                 # two dimensions to a single time coord

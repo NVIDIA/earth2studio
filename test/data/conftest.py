@@ -82,6 +82,37 @@ def mock_statistic_grib(monkeypatch, tmp_path):
 
 
 @pytest.fixture
+def grib_message():
+    """Build constant GRIB messages on the 0.25 degree global grid with eccodes."""
+    eccodes = pytest.importorskip("eccodes")
+    grid = {
+        "Ni": 1440,
+        "Nj": 721,
+        "latitudeOfFirstGridPointInDegrees": 90.0,
+        "longitudeOfFirstGridPointInDegrees": 0.0,
+        "latitudeOfLastGridPointInDegrees": -90.0,
+        "longitudeOfLastGridPointInDegrees": 359.75,
+        "iDirectionIncrementInDegrees": 0.25,
+        "jDirectionIncrementInDegrees": 0.25,
+    }
+
+    def build(value, edition=2, level=None, **keys):
+        kind = "sfc" if level is None else "pl"
+        handle = eccodes.codes_grib_new_from_samples(f"regular_ll_{kind}_grib{edition}")
+        try:
+            for key, key_value in {**grid, **keys}.items():
+                eccodes.codes_set(handle, key, key_value)
+            if level is not None:
+                eccodes.codes_set(handle, "level", int(level))
+            eccodes.codes_set_values(handle, np.full(1440 * 721, float(value)))
+            return eccodes.codes_get_message(handle)
+        finally:
+            eccodes.codes_release(handle)
+
+    return build
+
+
+@pytest.fixture
 def mock_statistic_zarr(monkeypatch, tmp_path):
     """Small surface Zarr fields, shared by ERA5 statistics tests."""
     monkeypatch.setenv("EARTH2STUDIO_CACHE", str(tmp_path))

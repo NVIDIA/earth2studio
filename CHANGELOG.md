@@ -19,6 +19,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `CDS_ERA5` asks for all variables, pressure levels and times of a call in few
+  queued CDS requests per dataset instead of one per variable and time, and
+  queues the requests together. Times are grouped so that no request asks for
+  fields that are not needed. Cache files are unchanged.
+- `IFS`, `IFS_FX`, `IFS_ENS`, `IFS_ENS_FX`, `AIFS_FX` and `AIFS_ENS_FX` read the
+  index of each GRIB file once and fetch the fields of a call with one
+  multi-range read per file, instead of one sequential retrieve (index plus
+  byte range) per variable. Cache files are unchanged.
+- `fetch_data` requests the valid times of all lead times from an analysis
+  source in one call when no valid time repeats, so the source can batch its
+  downloads across lead times.
+- `NCAR_ERA5` downloads the chunks of each requested time step in parallel
+  ahead of the read and reads the file metadata in small blocks, instead of
+  one 8 MiB block after the other. Cache files are unchanged.
+
 ### Deprecated
 
 ### Removed
@@ -50,6 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 ### Dependencies
+
+- Added `certifi` to the `data` extra, used by the ECMWF open data sources. It
+  was installed before as a dependency of `requests`.
 
 ## [1.0.0] - 2026-11-18
 

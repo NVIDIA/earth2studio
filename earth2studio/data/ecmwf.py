@@ -16,25 +16,33 @@
 
 import functools
 import hashlib
+import json
 import os
 import pathlib
 import shutil
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
+from urllib.parse import urlsplit
 
 import numpy as np
 import pygrib
 import xarray as xr
 from loguru import logger
+from obstore.store import AzureStore, HTTPStore
 from tqdm.asyncio import tqdm
 
 from earth2studio.data.utils import (
+    AsyncReadableStore,
     _sync_async,
+    atomic_write_bytes,
     datasource_cache_root,
+    gather_with_concurrency,
+    obstore_read_range,
     prep_data_inputs,
     prep_forecast_inputs,
     prep_member_inputs,
@@ -58,13 +66,27 @@ from earth2studio.utils.type import (
 )
 
 try:
+    import certifi
     import ecmwf.opendata as opendata
+    from obstore.auth.planetary_computer import (
+        PlanetaryComputerAsyncCredentialProvider,
+    )
 except ImportError:
     OptionalDependencyFailure("data")
+    certifi = None
     opendata = None
+    PlanetaryComputerAsyncCredentialProvider = None
 
 logger.remove()
 logger.add(lambda msg: tqdm.write(msg, end=""), colorize=True)
+
+
+class _GribFile(NamedTuple):
+    """GRIB file of the open data: all fields of one time and step of a stream"""
+
+    time: datetime
+    step: int
+    wave: bool
 
 
 @dataclass
@@ -125,6 +147,32 @@ class _ECMWFOpenDataSource(ABC):
     LON = np.linspace(0, 359.75, 1440)
     LEXICON: type[ECMWFOpenDataLexicon]
     ACCUMULATION_HOURS: dict[str, int] = {}
+    # GRIB files read at the same time when fetching fields with multi-range
+    # reads. The mirrors throttle by request rate, so this is kept low
+    MAX_CONCURRENT_FILES = 4
+    # A throttled or failed request is tried again after about 10 s, then twice
+    # as long each time up to 120 s between tries
+    RETRY_CONFIG: dict[str, Any] = {
+        "max_retries": 6,
+        "backoff": {
+            "init_backoff": timedelta(seconds=10),
+            "max_backoff": timedelta(seconds=120),
+            "base": 2,
+        },
+        "retry_timeout": timedelta(minutes=10),
+    }
+    # Host of the Azure mirror, which needs access tokens
+    AZURE_HOST = ".blob.core.windows.net"
+    # The first read of a mirror is tried again once, after about a second
+    FIRST_READ_RETRY_CONFIG: dict[str, Any] = {
+        "max_retries": 1,
+        "backoff": {
+            "init_backoff": timedelta(seconds=1),
+            "max_backoff": timedelta(seconds=2),
+            "base": 2,
+        },
+        "retry_timeout": timedelta(seconds=30),
+    }
 
     def __init__(
         self,
@@ -144,6 +192,10 @@ class _ECMWFOpenDataSource(ABC):
             )
 
         self.client = opendata.Client(source=source, model=model, **client_kwargs)
+        # Object stores of each mirror, for the multi-range reads, and the
+        # mirrors a read has succeeded on
+        self._stores: dict[tuple[str, bool], AsyncReadableStore] = {}
+        self._reachable: set[str] = set()
         self._fc_type = fc_type
         self._members = members
 
@@ -319,6 +371,9 @@ class _ECMWFOpenDataSource(ABC):
             )
 
         async_tasks = await self._create_tasks(time, lead_time, variable)
+        # Download everything that is not cached yet with as few retrieves as
+        # possible, the per variable tasks below then read from the cache
+        await self._prefetch(async_tasks, fc_type, members)
         func_map = map(
             functools.partial(
                 self._download_wrapper,
@@ -542,7 +597,7 @@ class _ECMWFOpenDataSource(ABC):
 
         xr_array[task.data_array_indices] = task.modifier(values)
 
-    async def _download_ifs_grib_cached(
+    def _cache_path(
         self,
         time: datetime,
         lead_time: timedelta,
@@ -552,7 +607,7 @@ class _ECMWFOpenDataSource(ABC):
         fc_type: str,
         members: list[int],
     ) -> str:
-        """Download GRIB2 file to (temporary) cache."""
+        """Cache file of one variable at one time and lead time."""
         if isinstance(level, str):
             level = [level]
 
@@ -568,7 +623,251 @@ class _ECMWFOpenDataSource(ABC):
         filename = hashlib.sha256(
             "_".join(str(x) for x in hash_parts).encode()
         ).hexdigest()
-        cache_path = os.path.join(self.cache, filename)
+        return os.path.join(self.cache, filename)
+
+    async def _prefetch(
+        self,
+        tasks: Sequence[ECMWFOpenDataAsyncTask],
+        fc_type: str,
+        members: list[int],
+    ) -> None:
+        """Download the fields of all tasks that are not cached yet with few requests.
+
+        A retrieve of the open data client downloads the index of the GRIB file
+        it reads from and then one byte range per field, and the retrieves of
+        this source run one after the other. Here the index of every GRIB file
+        is read once and all fields needed from the file are fetched with one
+        multi-range read. Each field is written to the same cache file a
+        retrieve of that field alone would produce, which the tasks then read.
+        Fields that cannot be fetched this way are retrieved one by one
+        afterwards.
+
+        Parameters
+        ----------
+        tasks : Sequence[ECMWFOpenDataAsyncTask]
+            Download tasks, each one variable at one time and lead time
+        fc_type : str
+            Forecast type of the request, one of "fc", "cf" or "pf"
+        members : list[int]
+            Ensemble members of the request, used for perturbed forecasts
+        """
+        # Cache file of each (parameter, level) to fetch, per GRIB file
+        files: dict[_GribFile, dict[tuple[str, str], str]] = defaultdict(dict)
+        for task in tasks:
+            for lead_time in (task.lead_time, task.previous_lead_time):
+                if lead_time is None or isinstance(task.level, list):
+                    continue
+                path = self._cache_path(
+                    task.time,
+                    lead_time,
+                    task.variable,
+                    task.levtype,
+                    task.level,
+                    fc_type,
+                    members,
+                )
+                if not pathlib.Path(path).is_file():
+                    grib_file = _GribFile(
+                        task.time,
+                        int(lead_time.total_seconds() // 3600),
+                        task.levtype == "wave",
+                    )
+                    level = task.level if task.levtype in ("pl", "sl") else ""
+                    files[grib_file][(task.variable, level)] = path
+        if not files:
+            return
+
+        results = await gather_with_concurrency(
+            [
+                self._fetch_fields(grib_file, targets, fc_type, members)
+                for grib_file, targets in files.items()
+            ],
+            max_workers=self.MAX_CONCURRENT_FILES,
+        )
+        errors = [result for result in results if result is not None]
+        if errors:
+            # Batching is an optimization, the per variable retrieves still work
+            logger.warning(
+                f"Batched {self._model} download failed for {len(errors)} of "
+                f"{len(files)} GRIB files ({type(errors[0]).__name__}: {errors[0]}), "
+                "retrieving the remaining variables one by one"
+            )
+
+    async def _fetch_fields(
+        self,
+        grib_file: _GribFile,
+        targets: dict[tuple[str, str], str],
+        fc_type: str,
+        members: list[int],
+    ) -> Exception | None:
+        """Fetch fields of one GRIB file into the cache with a multi-range read.
+
+        Parameters
+        ----------
+        grib_file : _GribFile
+            GRIB file to read from
+        targets : dict[tuple[str, str], str]
+            Cache file of each (parameter, level) to fetch, the level is empty
+            for fields without levels
+        fc_type : str
+            Forecast type of the request
+        members : list[int]
+            Ensemble members of the request, used for perturbed forecasts
+
+        Returns
+        -------
+        Exception | None
+            The error if the file could not be read, so that one failing file
+            does not stop the others
+        """
+        try:
+            request: dict[str, Any] = {
+                "date": grib_file.time,
+                "type": fc_type,
+                "step": grib_file.step,
+            }
+            if grib_file.wave:
+                request["stream"] = "wave"
+            # The client resolves the mirror, stream and file naming of a request
+            (url,) = self.client._get_urls(request, target=None, use_index=False).urls
+            root, key = self._split_url(url)
+            # The first read of a mirror gives up quickly, so that a mirror
+            # that cannot be reached does not hold up the retrieves. The index
+            # is read first anyway, this adds no request.
+            store = self._store(root, patient=root in self._reachable)
+            index = await obstore_read_range(store, os.path.splitext(key)[0] + ".index")
+            self._reachable.add(root)
+
+            # Byte ranges (start, end) that make up each cache file
+            numbers = {str(number) for number in members}
+            ranges: dict[str, list[tuple[int, int]]] = defaultdict(list)
+            for line in index.decode().splitlines():
+                if not line.strip():
+                    continue
+                entry = json.loads(line)
+                param, level = entry.get("param"), entry.get("levelist", "")
+                path = targets.get((param, level)) or targets.get((param, ""))
+                if (
+                    path is not None
+                    and entry.get("type") == fc_type
+                    and entry.get("step") == str(grib_file.step)
+                    and (fc_type != "pf" or entry.get("number") in numbers)
+                ):
+                    start = int(entry["_offset"])
+                    ranges[path].append((start, start + int(entry["_length"])))
+            # Fields the index does not hold completely are left to the retrieves
+            expected = len(numbers) if fc_type == "pf" else 1
+            complete = {
+                path: sorted(spans)
+                for path, spans in ranges.items()
+                if len(spans) >= expected
+            }
+            if not complete:
+                return None
+
+            # obstore merges neighbouring ranges and reads them in parallel
+            spans = sorted({span for spans in complete.values() for span in spans})
+            buffers = await self._store(root).get_ranges_async(
+                key,
+                starts=[start for start, _ in spans],
+                ends=[end for _, end in spans],
+            )
+            messages = dict(zip(spans, buffers))
+            for path, spans in complete.items():
+                # Messages in file order, as a retrieve of this field writes them
+                atomic_write_bytes(
+                    path, b"".join(bytes(messages[span]) for span in spans)
+                )
+        except Exception as error:
+            return error
+        return None
+
+    def _store(self, root: str, patient: bool = True) -> AsyncReadableStore:
+        """Object store of a mirror.
+
+        Parameters
+        ----------
+        root : str
+            Root of the mirror as returned by ``_split_url``, e.g.
+            ``https://data.ecmwf.int``
+        patient : bool, optional
+            Wait long between the tries of a failed request (``RETRY_CONFIG``),
+            by default True. Otherwise give up within seconds
+            (``FIRST_READ_RETRY_CONFIG``).
+
+        Returns
+        -------
+        AsyncReadableStore
+            Store of the mirror, one per mirror and kind
+        """
+        if (root, patient) not in self._stores:
+            # Trust the certificate authorities the open data client trusts
+            # (certifi) on top of the ones of the system: older systems do not
+            # know the authority of the ECMWF portal
+            with open(certifi.where()) as file:
+                root_certificates = file.read()
+            options: dict[str, Any] = {
+                "client_options": {
+                    "pool_max_idle_per_host": str(4 * self.MAX_CONCURRENT_FILES),
+                    "root_certificate": root_certificates,
+                    "connect_timeout": "10s",
+                },
+                "retry_config": (
+                    self.RETRY_CONFIG if patient else self.FIRST_READ_RETRY_CONFIG
+                ),
+            }
+            parts = urlsplit(root)
+            if parts.netloc.endswith(self.AZURE_HOST):
+                # The container on Azure is read with access tokens of the
+                # Planetary Computer, which obstore fetches and renews
+                credentials = PlanetaryComputerAsyncCredentialProvider(
+                    account_name=parts.netloc.split(".")[0],
+                    container_name=parts.path.strip("/"),
+                )
+                store = AzureStore(credential_provider=credentials, **options)
+            else:
+                store = HTTPStore.from_url(root, **options)
+            self._stores[(root, patient)] = store
+        return self._stores[(root, patient)]
+
+    def _split_url(self, url: str) -> tuple[str, str]:
+        """Split the URL of a file into the root of its mirror and its key.
+
+        Parameters
+        ----------
+        url : str
+            URL of a file on a mirror
+
+        Returns
+        -------
+        tuple[str, str]
+            Root of the mirror (scheme and host, on Azure also the container)
+            and the key of the file below it
+        """
+        parts = urlsplit(url)
+        root, key = f"{parts.scheme}://{parts.netloc}", parts.path.lstrip("/")
+        if parts.netloc.endswith(self.AZURE_HOST):
+            container, _, key = key.partition("/")
+            root = f"{root}/{container}"
+        return root, key
+
+    async def _download_ifs_grib_cached(
+        self,
+        time: datetime,
+        lead_time: timedelta,
+        variable: str,
+        levtype: str,
+        level: str | list[str],
+        fc_type: str,
+        members: list[int],
+    ) -> str:
+        """Download GRIB2 file to (temporary) cache."""
+        if isinstance(level, str):
+            level = [level]
+
+        cache_path = self._cache_path(
+            time, lead_time, variable, levtype, level, fc_type, members
+        )
 
         if not pathlib.Path(cache_path).is_file():
             request: dict[str, Any] = {

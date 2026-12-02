@@ -231,10 +231,25 @@ def _fetch_instantaneous(
         array = _select_labels(array, "lead_time", lead_time, source)
         return array.sel(variable=variables)
 
+    valid_times = [_offset_times(time, lead) for lead in lead_time]
+    fetched: xr.DataArray | None = None
+    if len(valid_times) > 1:
+        requested = np.concatenate(valid_times)
+        # Fetch the valid times of all lead times with one request, so the source
+        # can batch its downloads across them. Only when no valid time repeats:
+        # repeated labels are separate samples and stay separate requests.
+        if len(np.unique(requested)) == len(requested):
+            fetched = cast(DataSource, source)(
+                cast(TimeArray, requested), variables, **_members(member)
+            )
+            fetched = _select_labels(fetched, "time", requested, source)
+
     arrays = []
-    for lead in lead_time:
-        valid_time = _offset_times(time, lead)
-        array = cast(DataSource, source)(valid_time, variables, **_members(member))
+    for lead, valid_time in zip(lead_time, valid_times):
+        if fetched is None:
+            array = cast(DataSource, source)(valid_time, variables, **_members(member))
+        else:
+            array = fetched
         array = _select_labels(array, "time", valid_time, source)
         array = array.sel(variable=variables)
         array = array.expand_dims(

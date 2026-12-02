@@ -349,14 +349,38 @@ def test_native_time_windows(source_cls):
         for call in source.requests
         if len(call) == (3 if source_cls is NativeForecastSource else 2)
     ]
-    assert len(calls) == (1 if source_cls is NativeForecastSource else 2)
-    for i, call in enumerate(calls):
-        np.testing.assert_array_equal(call[-1], labels)
-        if source_cls is NativeForecastSource:
-            np.testing.assert_array_equal(call[0], times)
-            np.testing.assert_array_equal(call[1], leads)
-        else:
-            np.testing.assert_array_equal(call[0], times + leads[i])
+    # An analysis source gets the valid times of all lead times in one request.
+    assert len(calls) == 1
+    np.testing.assert_array_equal(calls[0][-1], labels)
+    if source_cls is NativeForecastSource:
+        np.testing.assert_array_equal(calls[0][0], times)
+        np.testing.assert_array_equal(calls[0][1], leads)
+    else:
+        np.testing.assert_array_equal(
+            calls[0][0], np.concatenate([times + lead for lead in leads])
+        )
+
+
+def test_analysis_lead_times_share_one_request_unless_valid_times_repeat():
+    # Distinct valid times: one request covers every lead time.
+    source = AnalysisSource()
+    leads = np.array([-6, 0], dtype="timedelta64[h]")
+    merged = fetch_data(source, TIME, np.array(["a"]), leads)
+    assert len(source.requests) == 1
+    np.testing.assert_array_equal(
+        source.requests[0][0], np.concatenate([TIME + lead for lead in leads])
+    )
+
+    # Repeated valid times are separate samples, they stay one request per lead.
+    source = AnalysisSource()
+    times = TIME + np.array([0, 6], dtype="timedelta64[h]")
+    leads = np.array([0, 6], dtype="timedelta64[h]")
+    separate = fetch_data(source, times, np.array(["a"]), leads)
+    assert len(source.requests) == 2
+    for request_, lead in zip(source.requests, leads):
+        np.testing.assert_array_equal(request_[0], times + lead)
+    np.testing.assert_array_equal(merged.lead_time, np.array([-6, 0], "timedelta64[h]"))
+    np.testing.assert_array_equal(separate.time, times)
 
 
 def test_duplicate_normalized_quantities_fail_before_fetch():
