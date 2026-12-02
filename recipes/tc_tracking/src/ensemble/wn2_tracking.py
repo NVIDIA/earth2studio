@@ -289,9 +289,6 @@ class WN2TrackWriter:
         header = {"model": cfg.model, **model_kwargs}
         return cls(model, cfg.store_dir, cfg.batch_size, header)
 
-    def attempt_started(self, item: WorkItem, attempt: int, seed: int) -> None:
-        """Nothing to discard: the model resets its tracks with every rollout."""
-
     def batch_finished(self, item: WorkItem, seed: int | None, attempts: int) -> None:
         """Write the member's tracks, unless the batch failed.
 

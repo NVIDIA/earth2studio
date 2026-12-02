@@ -23,12 +23,16 @@ import time
 from pathlib import Path
 
 import pytest
+from summarize_results import render, results
 
 RUNNER = Path(__file__).with_name("run_data_tests.py")
 
 
 @pytest.fixture(autouse=True)
 def isolated_live_selection(monkeypatch):
+    for name in list(os.environ):
+        if name.startswith("EARTH2STUDIO_LIVE_DOWNLOAD_"):
+            monkeypatch.delenv(name)
     for name in ("DATA_TEST_LIVE", "DATA_TEST_BASE", "DATA_TEST_CHANGED_FILES"):
         monkeypatch.delenv(name, raising=False)
 
@@ -352,6 +356,13 @@ def test_later():
     assert "real assertion" in result.stdout
     assert "real error" in result.stdout
     assert "live download stuck" in result.stdout
+    cases = results(tmp_path / "results")
+    assert len(cases) == 3
+    assert cases["test_live.py::test_timeout"]["status"] == "XFAIL"
+    report = render(tmp_path / "results")
+    assert "Live call exceeded" in report
+    assert "real assertion" in report
+    assert "3 test cases attempted" in report
     with pytest.raises(ProcessLookupError):
         os.kill(int((tmp_path / "old_pid").read_text()), 0)
 
@@ -417,6 +428,7 @@ def test_live_teardown_timeout_is_failure(tmp_path: Path):
 
 def test_enabled_live_tests_bypass_testmon(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("DATA_TEST_CHANGED_FILES", "earth2studio/data/gfs.py")
+    monkeypatch.setenv("EARTH2STUDIO_LIVE_DOWNLOAD_PERCENT", "0")
     body = "import pytest\n@pytest.mark.live\ndef test_live():\n pass\n"
     for _ in range(2):
         result, summary = run_files(
@@ -426,6 +438,50 @@ def test_enabled_live_tests_bypass_testmon(tmp_path: Path, monkeypatch):
         )
         assert result.returncode == 0, result.stdout
         assert next(iter(summary[0]["tests"].values()))["status"] == "PASSED"
+
+
+def test_live_sampling_seed_survives_supervisor_restart(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv(
+        "EARTH2STUDIO_LIVE_DOWNLOAD_REPORT_DIR", str(tmp_path / "selection")
+    )
+    result, summary = run_files(
+        tmp_path,
+        {"test_live.py": """
+import time, pytest
+from pathlib import Path
+@pytest.mark.live(timeout=0.1)
+def test_restart_once():
+    time.sleep(60)
+@pytest.fixture
+def download(request):
+    with open('executed.txt', 'a') as stream:
+        stream.write(request.node.nodeid + '\\n')
+@pytest.mark.live
+@pytest.mark.parametrize('case', range(100))
+def test_live(case, download):
+    pass
+"""},
+        "--file-timeout",
+        "5",
+        pytest_args=(
+            "--live=sampled",
+            "--live-download-percent=50",
+            "--live-download-seed=restart-123",
+        ),
+    )
+    assert result.returncode == 0, result.stdout
+    reports = [
+        json.loads(path.read_text()) for path in (tmp_path / "selection").glob("*.json")
+    ]
+    assert len(reports) == 2
+    assert {report["seed"] for report in reports} == {"restart-123"}
+    first, second = sorted(reports, key=lambda report: -len(report["tests"]))
+    assert first["tests"]["test_live.py::test_restart_once"]
+    assert second["tests"] == {node: first["tests"][node] for node in second["tests"]}
+    selected = {node for node, keep in second["tests"].items() if keep}
+    assert 0 < len(selected) < 100
+    assert set((tmp_path / "executed.txt").read_text().splitlines()) == selected
+    assert summary[0]["tests"]["test_live.py::test_restart_once"]["status"] == "XFAIL"
 
 
 def test_live_restarts_keep_cumulative_file_budget(tmp_path: Path):

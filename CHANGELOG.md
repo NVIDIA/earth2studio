@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `Pipeline` lead-time reductions per stream, such as weekly means with `LeadWindow`.
+- `Pipeline.run_items`, which runs a rank's work items and can be overridden to run
+  items that become known during the run.
+- TC tracking recipe: unstable batches are retried by whichever rank is free, as soon
+  as the unstable attempt is written, instead of on the same rank.
 - TC tracking recipe: WeatherNext 2 Cyclones with its built-in cyclone tracker,
   and a notebook comparing its intensities with those of TempestExtremes.
 - TC tracking recipe: analysis notebooks and their helpers in `analysis/`, with a
@@ -25,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `OISST(device="cuda")` returns a CuPy-backed array on the requested device instead
+  of raising `ValueError: NumPy backend requires a CPU device`.
+- `OPERA` returns `tprate` in kg m-2 s-1 (converted from the mm h-1 stored in the
+  files) and supports `tpf` as the same quantity, so `tprate` has one unit across
+  data sources. The vocabulary entry for `tprate` now documents kg m-2 s-1.
 - Fixed noisy StormScope Flash GOES forecasts when a missing input band masked
   every history patch; fill raw NaNs before normalization and patch masking.
 - `CAMulator` converts the CO2 forcing from ppm to mol mol-1 in float64; the
