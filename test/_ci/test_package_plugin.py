@@ -49,6 +49,58 @@ def test_unit():
 """
 
 
+def test_summary_prioritizes_failures(tmp_path):
+    outcomes = {
+        "test_a.py::test_skipped": "SKIPPED",
+        "test_b.py::test_passed": "PASSED",
+        "test_c.py::test_expected": "XFAIL",
+        "test_d.py::test_interrupted": "INTERRUPTED",
+        "test_z.py::test_failed": "FAILED",
+        "test_pending.py::test_pending": "NOT RUN",
+    }
+    events = [
+        {"event": "collected", "marked": {node: ["package"] for node in outcomes}}
+    ]
+    for node, status in outcomes.items():
+        if status == "NOT RUN":
+            continue
+        events.append({"event": "phase", "nodeid": node})
+        if status == "INTERRUPTED":
+            continue
+        events.extend(
+            [
+                {
+                    "event": "report",
+                    "nodeid": node,
+                    "phase": "call",
+                    "outcome": status,
+                    "reason": "bad <value> | detail" if status == "FAILED" else "",
+                },
+                {"event": "finished", "nodeid": node},
+            ]
+        )
+    (tmp_path / "events.jsonl").write_text(
+        "\n".join(json.dumps(event) for event in events)
+    )
+
+    summary = render(tmp_path)
+    visible = summary.split("<details>", 1)[0]
+    assert "test_z.py::test_failed" in visible
+    assert "test_d.py::test_interrupted" in visible
+    assert "bad &lt;value&gt; &#124; detail" in visible
+    assert visible.index("test_z.py::test_failed") < visible.index(
+        "### Model checkpoints"
+    )
+    assert "4 test cases attempted" in visible
+    for status in outcomes.values():
+        assert f"**1 {status}**" in visible
+    assert "test_a.py" not in visible
+    assert "test_pending.py" not in visible
+    assert "test_a.py" in summary
+    assert "test_pending.py" in summary
+    assert "Live data sources" not in summary
+
+
 def run_sample(
     tmp_path, *options, files=("test_models.py",), overrides=None, live=False
 ):

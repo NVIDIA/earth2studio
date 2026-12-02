@@ -84,49 +84,86 @@ def render(root: Path) -> str:
         "INTERRUPTED",
         "NOT RUN",
     )
+    issues = [
+        (node, case)
+        for node, case in sorted(cases.items())
+        if case["status"] in {"FAILED", "INTERRUPTED"}
+    ]
+    if issues:
+        lines.extend(["### Failures and interrupted tests", ""])
+        for node, case in issues[:30]:
+            lines.append(f"- **{case['status']}** {cell(node)}: {cell(case['reason'])}")
+        if len(issues) > 30:
+            lines.append(f"- {len(issues) - 30} more results in the artifacts.")
+        lines.append("")
     for kind, title in (
         ("package", "Model checkpoints"),
         ("live", "Live data sources"),
     ):
         selected = {node: case for node, case in cases.items() if kind in case["kinds"]}
+        if not selected:
+            continue
         lines.extend([f"### {title}", ""])
+        totals = Counter(case["status"] for case in selected.values())
         checked = sum(
             case["status"] not in {"SKIPPED", "NOT RUN"} for case in selected.values()
         )
         if not checked:
-            lines.append(
-                "No checks ran (none selected, skipped, or tests did not start)."
+            lines.append("No checks ran.")
+        lines.append(
+            f"{checked} test cases attempted: "
+            + ", ".join(
+                f"**{totals[status]} {status}**"
+                for status in statuses
+                if totals[status]
             )
-        else:
-            lines.append(
-                f"{checked} test cases attempted; XFAIL is not a successful check."
-            )
+            + "."
+        )
+        if totals["XFAIL"]:
+            lines.append("XFAIL is not a successful check.")
         lines.append("")
         groups = defaultdict(Counter)
         for node, case in selected.items():
             groups[node.split("::")[0]][case["status"]] += 1
-        if groups:
+        for inactive in (False, True):
+            modules = [
+                (module, counts)
+                for module, counts in sorted(groups.items())
+                if (sum(counts.values()) == counts["SKIPPED"] + counts["NOT RUN"])
+                == inactive
+            ]
+            if not modules:
+                continue
+            if inactive:
+                lines.extend(
+                    ["<details><summary>Modules with no tests run</summary>", ""]
+                )
             lines.extend(
                 [
                     "| Model/source test module | " + " | ".join(statuses) + " |",
                     "| --- | " + " | ".join("---:" for _ in statuses) + " |",
                 ]
             )
-            for module, counts in sorted(groups.items()):
+            for module, counts in modules:
                 lines.append(
                     f"| {cell(module)} | "
                     + " | ".join(str(counts[status]) for status in statuses)
                     + " |"
                 )
             lines.append("")
+            if inactive:
+                lines.extend(["</details>", ""])
         issues = [
             (node, case)
             for node, case in sorted(selected.items())
-            if case["status"] in {"FAILED", "XFAIL", "XPASS", "INTERRUPTED"}
+            if case["status"] in {"XFAIL", "XPASS"}
         ]
         if issues:
             lines.extend(
-                ["<details><summary>Failures and expected failures</summary>", ""]
+                [
+                    "<details><summary>Expected failures and unexpected passes</summary>",
+                    "",
+                ]
             )
             for node, case in issues[:30]:
                 lines.append(
@@ -138,6 +175,8 @@ def render(root: Path) -> str:
             if len(issues) > 30:
                 lines.append(f"- {len(issues) - 30} more results in the artifacts.")
             lines.extend(["", "</details>", ""])
+    if not cases:
+        lines.extend(["No checkpoint or live-test results were recorded.", ""])
     lines.append(f"Full test IDs and logs: test-results-{cell(root.name)} artifact.")
     return "\n".join(lines) + "\n"
 
