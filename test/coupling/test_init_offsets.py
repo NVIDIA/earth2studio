@@ -27,7 +27,21 @@ import numpy as np
 import pytest
 import torch
 import xarray as xr
-from test_coupling_toys import ATMOS_GRID, T0, H, _check, signature
+from test_coupling_toys import (
+    ATMOS_GRID,
+    OCEAN_GRID,
+    T0,
+    TO_ATMOS,
+    TO_OCEAN,
+    Fill,
+    H,
+    _check,
+    atmosphere,
+    ocean,
+    run,
+    series,
+    signature,
+)
 
 from earth2studio.coupling import Connector, CoupledRunner, CouplingError
 from earth2studio.data import InitOffsetSource
@@ -326,6 +340,56 @@ def test_later_component_conditioned_by_a_coupled_producer() -> None:
     assert streams["global"] == {h: float(h) for h in range(6)}
     leads = runner.output_coords(final)["regional"]["lead_time"].values / H
     np.testing.assert_array_equal(leads, [2, 3, 4, 5])
+
+
+def test_offsetting_every_component_changes_nothing() -> None:
+    # The held atmosphere/ocean feedback pair, both started 6 h earlier, has no
+    # SST source: before the item time, the atmosphere must hold-read the
+    # ocean's initial condition as the unshifted run does at +0 h.
+    def build(offsets: dict | None) -> CoupledRunner:
+        return CoupledRunner(
+            {"atmos": atmosphere(), "ocean": ocean()},
+            [
+                Connector("ocean", "atmos", time="hold", regridder=TO_ATMOS),
+                Connector("atmos", "ocean", regridder=TO_OCEAN),
+            ],
+            sources={
+                "atmos": Fill(ATMOS_GRID, {"z1000": 0.0, "sst": 2.0}),
+                "ocean": Fill(OCEAN_GRID, {"sst": 2.0, "z1000": 0.0}),
+            },
+            init_offsets=offsets,
+        )
+
+    offset = np.timedelta64(-6, "h")
+    plain = run(build(None), 102)
+    shifted = run(build({"atmos": offset, "ocean": offset}), 96)
+    for name in ("atmos", "ocean"):
+        expected = {h - 6: v for h, v in series(plain[name]).items() if h >= 6}
+        np.testing.assert_allclose(
+            list(series(shifted[name]).values()),
+            [expected[h] for h in series(shifted[name])],
+            rtol=1e-6,
+        )
+        assert set(series(shifted[name])) <= set(expected)
+
+
+def test_component_starting_after_the_end_does_nothing() -> None:
+    late_ic = Analysis()
+    runner = CoupledRunner(
+        {"base": Clock(), "late": Clock()},
+        sources={"base": Analysis(), "late": late_ic},
+        init_offsets={"late": np.timedelta64(6, "h")},
+    )
+    # Ending at +3 h, the late component fetches, runs and streams nothing.
+    final = np.timedelta64(3, "h")
+    assert "late" not in _streams(runner, 3)
+    assert "late" not in runner.output_coords(final)
+    requests = runner.data_requests(WorkItem(T0, final))
+    assert all(r.source is not late_ic for r in requests)
+    assert late_ic.times == []
+    # Ending at +8 h, it starts at +6 h and stops at the end.
+    assert _streams(runner, 8)["late"] == {6: 6.0, 7: 7.0, 8: 8.0}
+    assert late_ic.times == [T0 + 6 * H]
 
 
 def test_zero_offset_matches_no_offset() -> None:

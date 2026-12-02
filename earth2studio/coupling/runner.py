@@ -507,7 +507,8 @@ class CoupledRunner:
     ) -> Mapping[str, CoordinateSystem]:
         """Return each component's stream signature through ``final_lead_time``."""
         leads: dict[tuple[str, int], list[int]] = {}
-        for event in self._scheduler.run(_Planner(), self._final(final_lead_time)):
+        final = self._final(final_lead_time)
+        for event in self._scheduler.run(_Planner(), final):
             for slot in event.slots:
                 key = (event.node.name, slot)
                 leads.setdefault(key, []).extend(int(v) for v in event.leads)
@@ -517,9 +518,8 @@ class CoupledRunner:
                 values = np.unique(
                     np.array(leads.get((name, slot), []), dtype=np.int64)
                 )
-                values = values[
-                    values >= 0
-                ]  # frames before the item time feed consumers only
+                # Frames before the item time feed consumers only.
+                values = values[(values >= 0) & (values <= final)]
                 if not values.size:
                     continue
                 dtype = (
@@ -548,12 +548,11 @@ class CoupledRunner:
                 _component_seed(self.seed, name), item.time, member_id, node.model
             )
         execution = _Execution(self, item)
-        for event in self._scheduler.run(
-            execution, self._final(item.final_lead_time), retention=self._retention
-        ):
+        final = self._final(item.final_lead_time)
+        for event in self._scheduler.run(execution, final, retention=self._retention):
             # Frames before the item time, from components initialized earlier and
-            # diagnostics of them, feed consumers only.
-            keep = event.leads >= 0
+            # diagnostics of them, feed consumers only; none go past the end.
+            keep = (event.leads >= 0) & (event.leads <= final)
             if not event.slots or event.frames is None or not keep.any():
                 continue
             frames = event.frames

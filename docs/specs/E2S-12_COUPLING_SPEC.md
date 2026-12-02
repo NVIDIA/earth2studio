@@ -201,8 +201,9 @@ The component runs as it would for a work item at `time + offset`:
   at or before the item time run during initialization. Frames before the item
   time, and those of diagnostics fed by them, feed consumers but are left out of
   every stream: a component offset by -6 h starts its stream with its 6 h forecast.
-- Input slots are still fetched from sources. Diagnostics and components with
-  DataFrame slots take no offset.
+- Input slots are still fetched from sources. A component initialized after the
+  final lead time fetches and publishes nothing in that item. Diagnostics and
+  components with DataFrame slots take no offset.
 
 ### Streams
 

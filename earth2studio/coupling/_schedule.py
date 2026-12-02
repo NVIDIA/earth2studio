@@ -165,18 +165,16 @@ class _Scheduler:
                         self.triggered[connector.src].append(dst)
 
     def ticks(self, final: int) -> list[int]:
-        """Lead times after the item time at which some stateful chunk is due.
+        """Lead times at which some stateful component's chunk is due.
 
-        Chunks due at or before the item time, from components initialized
-        earlier, run during initialization.
+        Components initialized before the item time have ticks at or before zero.
         """
         ticks: set[int] = set()
         for node in self.nodes.values():
             if node.stateful:
                 k = 0
                 while node.due(k) <= final:
-                    if node.due(k) > 0:
-                        ticks.add(node.due(k))
+                    ticks.add(node.due(k))
                     k += 1
         return sorted(ticks)
 
@@ -266,9 +264,16 @@ class _Run:
     # -- initialization ----------------------------------------------------
 
     def initialize(self) -> Iterator[_Event]:
-        """Fetch every stateful component's inputs and publish initial conditions."""
+        """Fetch every stateful component's inputs and publish initial conditions.
+
+        A component initialized after the final lead time has nothing to do in
+        this item: it fetches and publishes nothing.
+        """
         for node in self.s.nodes.values():
             if not node.stateful:
+                continue
+            gridded = [s for s in node.inputs if not s.frame and not s.static]
+            if min(int(node.initial_leads(s)[0]) for s in gridded) > self.final:
                 continue
             arrays = self.executor.initial(node)
             buffer = self.buffers[node.name]
@@ -406,7 +411,12 @@ class _Run:
             progress = False
             for name, node in self.s.nodes.items():
                 if node.stateful:
-                    while node.due(self.next_chunk[name]) <= min(tick, self.final):
+                    # Initialization (ordinal 0) runs no chunks, so each chunk,
+                    # even one due before the item time, runs on a tick after
+                    # the initial conditions, and hold edges can read them.
+                    while ordinal and node.due(self.next_chunk[name]) <= min(
+                        tick, self.final
+                    ):
                         k = self.next_chunk[name]
                         plans = self._plans(node, node.slots_for(k), k, ordinal)
                         states = self._state_plans(node, k, ordinal)
