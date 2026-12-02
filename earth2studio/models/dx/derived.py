@@ -331,9 +331,9 @@ class DerivedVPD(_DerivedDiagnostic):
 
 
 class DerivedSurfacePressure(_DerivedDiagnostic):
-    """Interpolates the surface pressure in hPa from pressure level geopotential,
-    surface geopotential and optionally temperature. The calculation is based on
-    linear interpolation of the logarithm of pressure, as well as an optional
+    """Interpolates the surface pressure (in Pa) from geopotential on pressure levels
+    (given in hPa), surface geopotential and optionally temperature. The calculation
+    is based on linear interpolation of the logarithm of pressure, as well as an optional
     second-order correction based on temperature and an empirical adjustment.
 
     Note
