@@ -1186,11 +1186,8 @@ surface temperature, which the IFS produces (parameter 34)
 but the open data does not include. The configs therefore
 take only `sst` from ERA5: `supplemented_source` in
 `src/data/tc_hunt_data_utils.py` combines both sources with
-Earth2Studio's `CompositeSource`. This is needed for WN2
-alone; FCN3 and AIFS-ENS do not read the
-sea surface temperature (AIFS-ENS uses the skin temperature,
-which the open data has) and get every variable from the
-IFS.
+Earth2Studio's `CompositeSource`. FCN3 and AIFS-ENS do not
+need this.
 
 On several GPUs, fill the data cache with a single process
 first, see the note on parallelism in
