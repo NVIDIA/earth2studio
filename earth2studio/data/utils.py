@@ -249,7 +249,7 @@ def _source_statistics(source: DataSource | ForecastSource) -> tuple[str, ...]:
     # Import locally: composites themselves use the fetching helpers in this module.
     from earth2studio.data.composite import _Composite
 
-    if isinstance(source, RegriddedSource):
+    if isinstance(source, (RegriddedSource, InitOffsetSource)):
         return _source_statistics(source.source)
     if isinstance(source, _Composite):
         supported = [_source_statistics(s) for s in source.sources.values()]
@@ -552,6 +552,19 @@ def fetch_dataframe(
         return df
 
 
+def _shift_init(array: xr.DataArray, offset: np.timedelta64) -> xr.DataArray:
+    """Relabel ``array`` as initialized ``offset`` later, keeping its valid times.
+
+    ``time`` moves by ``offset`` and ``lead_time`` back by it; either may be absent.
+    """
+    coords = {}
+    if "time" in array.coords:
+        coords["time"] = array.coords["time"].values + offset
+    if "lead_time" in array.coords:
+        coords["lead_time"] = array.coords["lead_time"].values - offset
+    return array.assign_coords(coords)
+
+
 class RegriddedSource:
     """Data or forecast source whose fields are regridded onto a target grid.
 
@@ -636,6 +649,152 @@ class RegriddedSource:
                 "async fetch"
             )
         return self.regridder(await self.source.fetch(*args, **kwargs))
+
+
+class InitOffsetSource:
+    """Forecast source that serves each request from another forecast cycle.
+
+    Fields for initialization time ``t`` and lead time ``L`` are read from the
+    wrapped source's cycle ``t + offset`` at lead ``L - offset``, so each field
+    keeps its valid time ``t + L``. A negative offset emulates operational data
+    latency: the field comes from the latest cycle that would already have been
+    available. Results are labelled with the requested ``time`` and
+    ``lead_time``, so the wrapper stands in for the source wherever a
+    ``ForecastSource`` is accepted, for example as a model's forcing source in a
+    runner.
+
+    Parameters
+    ----------
+    source : ForecastSource
+        Forecast source to read other cycles from. Its lead times must reach
+        ``lead_time - offset`` for every request.
+    offset : np.timedelta64 | timedelta
+        Time from the requested initialization to the cycle that is read, for
+        example ``np.timedelta64(-6, "h")`` for the cycle six hours earlier.
+
+    Raises
+    ------
+    TypeError
+        If ``source`` is not a forecast source.
+
+    Examples
+    --------
+    StormCast-CONUS initialized at 06 UTC, conditioned on the 00 UTC GFS cycle:
+
+    >>> forcing = InitOffsetSource(
+    ...     RegriddedSource(GFS_FX(), regridder), np.timedelta64(-6, "h")
+    ... )
+    >>> runner = PrognosticRunner(model, HRRR(), forcing=(forcing,))
+    """
+
+    def __init__(
+        self, source: ForecastSource, offset: np.timedelta64 | timedelta
+    ) -> None:
+        if not _is_forecast_source(source):
+            raise TypeError(
+                f"{type(source).__name__} is not a forecast source; "
+                "InitOffsetSource reads other forecast cycles"
+            )
+        self.source = source
+        self.offset: np.timedelta64 = np.timedelta64(offset).astype("timedelta64[ns]")
+
+    @property
+    def is_forecast(self) -> bool:
+        """Always ``True``: requests take ``(time, lead_time, variable)``."""
+        return True
+
+    @property
+    def is_ensemble(self) -> bool:
+        """Whether the wrapped source selects ensemble members."""
+        return _is_ensemble_source(self.source)
+
+    @property
+    def device(self) -> torch.device:
+        """Device the wrapped source returns fields on."""
+        return torch.device(getattr(self.source, "device", "cpu"))
+
+    def _cycle(self, time: Any, lead_time: Any) -> tuple[TimeArray, LeadTimeArray]:
+        """The cycle and lead times that serve a request."""
+        time = normalize_time_precision(np.atleast_1d(np.asarray(time, "datetime64")))
+        lead = np.atleast_1d(np.asarray(lead_time, "timedelta64"))
+        lead = lead.astype("timedelta64[ns]") - self.offset
+        return _offset_times(time, self.offset), cast(LeadTimeArray, lead)
+
+    def _relabel(
+        self, array: xr.DataArray, time: TimeArray, lead_time: LeadTimeArray
+    ) -> xr.DataArray:
+        """Select the cycle's fields and label them with the requested times."""
+        array = _select_labels(array, "time", time, self.source)
+        array = _select_labels(array, "lead_time", lead_time, self.source)
+        return _shift_init(array, -self.offset)
+
+    def __call__(
+        self,
+        time: TimeArray,
+        lead_time: LeadTimeArray,
+        variable: VariableArray,
+        **kwargs: Any,
+    ) -> xr.DataArray:
+        """Fetch from the other cycle and label with the requested times.
+
+        Parameters
+        ----------
+        time : TimeArray
+            Requested initialization timestamps (UTC).
+        lead_time : LeadTimeArray
+            Lead times from the requested initialization.
+        variable : VariableArray
+            Variables to return.
+        **kwargs : Any
+            Further request arguments of the wrapped source, such as ``member``.
+
+        Returns
+        -------
+        xr.DataArray
+            Fields valid at ``time + lead_time``, from cycle ``time + offset``.
+        """
+        cycle = self._cycle(time, lead_time)
+        return self._relabel(self.source(*cycle, variable, **kwargs), *cycle)  # type: ignore[call-arg]
+
+    async def fetch(
+        self,
+        time: TimeArray,
+        lead_time: LeadTimeArray,
+        variable: VariableArray,
+        **kwargs: Any,
+    ) -> xr.DataArray:
+        """Asynchronously fetch from the other cycle.
+
+        Parameters
+        ----------
+        time : TimeArray
+            Requested initialization timestamps (UTC).
+        lead_time : LeadTimeArray
+            Lead times from the requested initialization.
+        variable : VariableArray
+            Variables to return.
+        **kwargs : Any
+            Further request arguments of the wrapped source, such as ``member``.
+
+        Returns
+        -------
+        xr.DataArray
+            Fields valid at ``time + lead_time``, from cycle ``time + offset``.
+
+        Raises
+        ------
+        AttributeError
+            If the wrapped source does not support async fetch.
+        """
+        if not hasattr(self.source, "fetch"):
+            raise AttributeError(
+                f"Wrapped source {type(self.source).__name__} does not support "
+                "async fetch"
+            )
+        cycle = self._cycle(time, lead_time)
+        return self._relabel(
+            await self.source.fetch(*cycle, variable, **kwargs), *cycle
+        )
 
 
 _FrameRequest = tuple[DataFrameSource | ForecastFrameSource, Mapping[str, Any]]

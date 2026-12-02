@@ -86,6 +86,7 @@ output: generated/data
 {% autosummary %}
 earth2studio.data.CompositeForecastSource
 earth2studio.data.CompositeSource
+earth2studio.data.InitOffsetSource
 earth2studio.data.RegriddedSource
 {% endautosummary %}
 

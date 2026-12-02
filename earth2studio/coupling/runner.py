@@ -21,6 +21,7 @@ from __future__ import annotations
 import math
 import zlib
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
+from datetime import timedelta
 from itertools import chain
 from typing import Any, TypeAlias
 
@@ -48,6 +49,7 @@ from earth2studio.data import (
     fetch_dataframe,
 )
 from earth2studio.data.base import DataFrameSource, ForecastFrameSource
+from earth2studio.data.utils import InitOffsetSource, _is_forecast_source, _shift_init
 from earth2studio.grids import infer_grid, same_geometry
 from earth2studio.models.px.utils import PrognosticMixin
 from earth2studio.models.utils import recommended_sources
@@ -109,6 +111,11 @@ class CoupledRunner:
     seeds each member alone. A perturbation, by contrast, draws each member alone
     under its own seed.
 
+    A component in ``init_offsets`` runs as if for a work item at ``time +
+    offset``, reading forecast sources from that cycle through
+    :class:`~earth2studio.data.InitOffsetSource`. Its frames keep their valid
+    times; those before the item time feed consumers but are not streamed.
+
     Parameters
     ----------
     components : Mapping[str, Any]
@@ -143,6 +150,10 @@ class CoupledRunner:
         Initial-condition perturbation per stateful component, applied to its
         first input slot as :class:`~earth2studio.run.PrognosticRunner` applies
         it, from the component's offset seed, by default none.
+    init_offsets : Mapping[str, np.timedelta64 | timedelta], optional
+        Initialization time of each named stateful component relative to the
+        item time, negative for earlier, such as a global model started from the
+        analysis 6 h before the regional model it drives, by default none.
 
     Raises
     ------
@@ -161,6 +172,7 @@ class CoupledRunner:
         devices: Mapping[str, torch.device | str] | None = None,
         source_member: Callable[[int], Hashable] | None = None,
         perturbation: Mapping[str, Perturbation] | None = None,
+        init_offsets: Mapping[str, np.timedelta64 | timedelta] | None = None,
     ) -> None:
         if not components:
             raise CouplingError("CoupledRunner needs at least one component")
@@ -215,6 +227,9 @@ class CoupledRunner:
                     "initial condition"
                 )
             _check_perturbation(perturb)
+        for name, offset in (init_offsets or {}).items():
+            self._set_offset(name, offset)
+        self._offset_sources: dict[tuple[str, int], InitOffsetSource] = {}
         self.spacing = self._spacing()
         self._check_windows()
         self._scheduler = _Scheduler(
@@ -337,6 +352,25 @@ class CoupledRunner:
         for i in sorted(used):
             _check_geometry(connector, src.outputs[i], slot.signature)
         self.connectors[key] = self.connectors.get(key, ()) + (connector,)
+
+    def _set_offset(self, name: str, offset: np.timedelta64 | timedelta) -> None:
+        if name not in self.nodes:
+            raise CouplingError(
+                f"Initialization offset given for unknown component {name!r}"
+                + _suggest(name, self.nodes)
+            )
+        node = self.nodes[name]
+        if not node.stateful:
+            raise CouplingError(
+                f"Initialization offset given for diagnostic {name!r}, which runs "
+                "when its inputs arrive"
+            )
+        if any(slot.frame for slot in node.inputs + node.forcing):
+            raise CouplingError(
+                f"Component {name!r} takes DataFrames; initialization offsets do "
+                "not yet support DataFrame slots"
+            )
+        node.offset = int(_ns(np.timedelta64(offset))[0])
 
     def _spacing(self) -> dict[str, int]:
         """Lead-time spacing of each component's published frames."""
@@ -480,9 +514,14 @@ class CoupledRunner:
         coords: dict[str, CoordinateSystem] = {}
         for name, node in self.nodes.items():
             for slot, (stream, output) in enumerate(zip(node.streams, node.outputs)):
-                if (name, slot) not in leads:
+                values = np.unique(
+                    np.array(leads.get((name, slot), []), dtype=np.int64)
+                )
+                values = values[
+                    values >= 0
+                ]  # frames before the item time feed consumers only
+                if not values.size:
                     continue
-                values = np.unique(np.array(leads[(name, slot)], dtype=np.int64))
                 dtype = (
                     output["lead_time"].dtype
                     if "lead_time" in output.coords
@@ -512,8 +551,15 @@ class CoupledRunner:
         for event in self._scheduler.run(
             execution, self._final(item.final_lead_time), retention=self._retention
         ):
-            if event.slots and event.frames is not None:
-                yield dict(zip(event.streams, event.frames))
+            # Frames before the item time, from components initialized earlier and
+            # diagnostics of them, feed consumers only.
+            keep = event.leads >= 0
+            if not event.slots or event.frames is None or not keep.any():
+                continue
+            frames = event.frames
+            if not keep.all():
+                frames = tuple(x.isel(lead_time=np.flatnonzero(keep)) for x in frames)
+            yield dict(zip(event.streams, frames))
 
     def describe(self, final_lead_time: np.timedelta64) -> str:
         """Return the components, connectors and schedule through ``final_lead_time``."""
@@ -522,6 +568,8 @@ class CoupledRunner:
         for name, node in self.nodes.items():
             if node.stateful:
                 kind, when = "stateful", f"every {_fmt(node.cadence)[1:]}"
+                if node.offset:
+                    when += f", initialized at {_fmt(node.offset)}"
             else:
                 kind, when = "diagnostic", "when its inputs arrive"
             if len(node.streams) > 1:
@@ -597,7 +645,7 @@ class _Requests:
 
     def initial(self, node: _Node) -> None:
         for slot in node.inputs:
-            leads = [0] if slot.frame else slot.leads
+            leads = [0] if slot.frame else node.initial_leads(slot)
             self._add(node, slot, slot.labels, leads)
 
     def fire(self, event: _Event, buffers: Mapping[str, _Buffer]) -> None:
@@ -660,7 +708,9 @@ class _Execution:
 
     def initial(self, node: _Node) -> tuple[Any, ...]:
         values = tuple(
-            self._fetch(node, slot, slot.labels, [0] if slot.frame else slot.leads)
+            self._fetch(
+                node, slot, slot.labels, [0] if slot.frame else node.initial_leads(slot)
+            )
             for slot in node.inputs
         )
         perturbation = self.runner.perturbation.get(node.name)
@@ -682,13 +732,18 @@ class _Execution:
         node = event.node
         args = tuple(self._value(node, plan, buffers) for plan in event.plans)
         if node.stateful:
+            # Fields are labelled on the item's clock; an offset model sees its own.
+            offset = np.timedelta64(node.offset, "ns")
+            args = _shift(args, offset)
             if event.index == 0:
                 x = self._overwrite(event, self.inputs.pop(node.name), buffers)
-                y, state = node.model.initialize(*x, *args)
+                y, state = node.model.initialize(*_shift(x, offset), *args)
             else:
                 y = self._overwrite(event, self.y[node.name], buffers)
-                y, state = node.model.step(*y, *args, state=self.state[node.name])
-            ys = y if isinstance(y, tuple) else (y,)
+                y, state = node.model.step(
+                    *_shift(y, offset), *args, state=self.state[node.name]
+                )
+            ys = _shift(y if isinstance(y, tuple) else (y,), -offset)
             self.y[node.name], self.state[node.name] = ys, state
             return ys
         outputs = node.model(*args)
@@ -936,11 +991,26 @@ def _slot_sources(
     return tuple(given) + (None,) * (count - len(given))
 
 
+def _shift(arrays: tuple[Any, ...], offset: np.timedelta64) -> tuple[Any, ...]:
+    """Relabel gridded fields as initialized ``offset`` later, keeping valid times.
+
+    A component's offset moves item-clock fields onto its own clock, and its
+    negation moves its outputs back. Other values, such as ``None``, pass through.
+    """
+    if not offset:
+        return arrays
+    return tuple(
+        _shift_init(x, offset) if isinstance(x, xr.DataArray) else x for x in arrays
+    )
+
+
 def _source(runner: CoupledRunner, node: _Node, slot: _Slot) -> Any:
     """The slot's given source, else the model's recommendation.
 
     Recommendations are built only when a fetch needs one, as models may load
-    grids or regridders to build them.
+    grids or regridders to build them. An offset component's forecast sources
+    read the cycle it is initialized from, through one
+    :class:`~earth2studio.data.InitOffsetSource` per slot.
     """
     position = len(node.inputs) + slot.index if slot.forcing else slot.index
     source = runner.sources[node.name][position]
@@ -957,6 +1027,13 @@ def _source(runner: CoupledRunner, node: _Node, slot: _Slot) -> Any:
         raise CouplingError(
             f"Component {node.name!r} {slot} needs a source: pass one in sources" + hint
         )
+    if node.offset and not slot.frame and _is_forecast_source(source):
+        key = (node.name, position)
+        if key not in runner._offset_sources:
+            runner._offset_sources[key] = InitOffsetSource(
+                source, np.timedelta64(node.offset, "ns")
+            )
+        source = runner._offset_sources[key]
     return source
 
 
