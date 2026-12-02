@@ -1280,7 +1280,8 @@ hundred kilometres.
 
 <!-- markdownlint-disable MD013 MD033 -->
 <div align="center">
-<img src="https://huggingface.co/datasets/nvidia/earth2studio-assets/resolve/main/recipes/tc_tracking/wn2_melissa_tracks.png" width="80%" alt="Ensemble tracks of Melissa, one panel per run, with the IBTrACS best track">
+<img src="https://huggingface.co/datasets/nvidia/earth2studio-assets/resolve/main/recipes/tc_tracking/wn2_melissa_tracks.png" width="49%" alt="Ensemble tracks of Melissa, one panel per run, with the IBTrACS best track">
+<img src="https://huggingface.co/datasets/nvidia/earth2studio-assets/resolve/main/recipes/tc_tracking/wn2_ragasa_tracks.png" width="49%" alt="Ensemble tracks of Ragasa, one panel per run, with the IBTrACS best track">
 </div>
 <!-- markdownlint-enable MD013 MD033 -->
 
@@ -1344,7 +1345,8 @@ too smooth for the eyewall.
 
 <!-- markdownlint-disable MD013 MD033 -->
 <div align="center">
-<img src="https://huggingface.co/datasets/nvidia/earth2studio-assets/resolve/main/recipes/tc_tracking/wn2_melissa_wind_pressure.png" width="80%" alt="Maximum wind against minimum pressure of every track point of Melissa, for each run and the IBTrACS best track">
+<img src="https://huggingface.co/datasets/nvidia/earth2studio-assets/resolve/main/recipes/tc_tracking/wn2_melissa_wind_pressure.png" width="49%" alt="Maximum wind against minimum pressure of every track point of Melissa, for each run and the IBTrACS best track">
+<img src="https://huggingface.co/datasets/nvidia/earth2studio-assets/resolve/main/recipes/tc_tracking/wn2_ragasa_wind_pressure.png" width="49%" alt="Maximum wind against minimum pressure of every track point of Ragasa, for each run and the IBTrACS best track">
 </div>
 <!-- markdownlint-enable MD013 MD033 -->
 

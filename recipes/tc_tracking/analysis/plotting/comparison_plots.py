@@ -117,10 +117,13 @@ def plot_tracks(
     n_cols = min(len(ensembles), 2)
     n_rows = -(-len(ensembles) // n_cols)
     projection = ccrs.PlateCarree(central_longitude=float(points["lon"].mean()))
+    # panels as high as the map region needs, plus room for titles and header
+    aspect = (extent[3] - extent[2]) / (extent[1] - extent[0])
+    panel_height = 0.85 * panel_size * min(max(aspect, 0.4), 1.2) + 0.6
     fig, axes = plt.subplots(
         n_rows,
         n_cols,
-        figsize=(panel_size * n_cols, panel_size * 0.8 * n_rows),
+        figsize=(panel_size * n_cols, panel_height * n_rows + 0.7),
         subplot_kw={"projection": projection},
         squeeze=False,
         layout="constrained",
@@ -248,7 +251,7 @@ def plot_wind_pressure(
         The scatter plot
     """
     wind, pressure = VARIABLES["wind_speed"], VARIABLES["msl"]
-    fig, ax = plt.subplots(figsize=(10, 6), layout="constrained")
+    fig, ax = plt.subplots(figsize=(7, 7), layout="constrained")
     for ensemble in ensembles.values():
         ax.scatter(
             ensemble.tracks["msl"] * pressure.factor,
@@ -271,7 +274,7 @@ def plot_wind_pressure(
     ax.set_xlabel(pressure.axis_label)
     ax.set_ylabel(wind.axis_label)
     _style_axes(ax)
-    _add_header(fig, f"Wind-pressure relationship {storm.label}")
+    _add_header(fig, f"Wind-pressure relationship {storm.label}", ncol=3)
     return fig
 
 
@@ -366,11 +369,12 @@ def _draw_over_time(
     _style_time_axis(ax, period)
 
 
-def _add_header(fig: Figure, title: str) -> None:
+def _add_header(fig: Figure, title: str, ncol: int | None = None) -> None:
     """Give a figure a bold title and, beneath it, one legend for all its axes.
 
     The figure needs ``layout="constrained"``, which makes room for both above
-    the axes. Entries with the same label on several axes are shown once.
+    the axes. Entries with the same label on several axes are shown once, by
+    default all in one row; ``ncol`` sets the entries per row instead.
     """
     entries: dict[str, Artist] = {}
     for ax in fig.axes:
@@ -381,7 +385,7 @@ def _add_header(fig: Figure, title: str) -> None:
         entries.values(),
         entries.keys(),
         loc="outside upper center",
-        ncol=len(entries),
+        ncol=ncol or len(entries),
         frameon=False,
         title=title,
         title_fontproperties={"weight": "bold", "size": "large"},
