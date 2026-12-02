@@ -1167,8 +1167,7 @@ python main.py --config-name=melissa_wn2.yaml
 python main.py --config-name=melissa_wn2.yaml model=fcn3 \
     '~wn2_tracking' '~model_kwargs' project=melissa_fcn3
 python main.py --config-name=melissa_wn2.yaml model=aifs \
-    deterministic=True '~wn2_tracking' '~model_kwargs' \
-    project=melissa_aifs
+    '~wn2_tracking' '~model_kwargs' project=melissa_aifs
 
 # optional: TempestExtremes on the IFS analysis
 python main.py --config-name=extract_ifs.yaml
