@@ -46,9 +46,16 @@ def owner(module: str) -> tuple[str, str] | None:
     return None
 
 
-def imports(tree: ast.AST, package: str):
+def imports(tree: ast.AST, package: str, *, module_scope: bool = False):
     """Resolve absolute and relative import statements, including local/type-only ones."""
-    for node in ast.walk(tree):
+    pending = [tree]
+    while pending:
+        node = pending.pop()
+        if module_scope and isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+        ):
+            continue
+        pending.extend(ast.iter_child_nodes(node))
         if isinstance(node, ast.Import):
             for alias in node.names:
                 yield node.lineno, alias.name, None, alias.asname or alias.name
@@ -74,10 +81,11 @@ def violations(root: Path) -> list[str]:
         is_package = parts[-1] == "__init__"
         module = ".".join(parts[:-1] if is_package else parts)
         package = module if is_package else module.rpartition(".")[0]
+        tree = ast.parse(path.read_bytes())
         modules[module] = (
             path,
-            list(imports(ast.parse(path.read_bytes()), package)),
-            is_package,
+            list(imports(tree, package)),
+            list(imports(tree, package, module_scope=True)),
         )
     if not modules or not all(
         any(module.startswith(prefix + ".") for module in modules)
@@ -94,7 +102,7 @@ def violations(root: Path) -> list[str]:
             return {f"{base}.{name}"}
         if name and base in modules:
             targets = set()
-            for _, target, imported, exposed in modules[base][1]:
+            for _, target, imported, exposed in modules[base][2]:
                 if exposed == name or name == "*" or imported == "*":
                     targets.update(
                         resolve(
@@ -119,7 +127,8 @@ def violations(root: Path) -> list[str]:
         # Category __init__ exports have no owner. Implementation package exports
         # still belong to that implementation and must respect its boundary.
         for line, base, name, _ in entries:
-            targets = resolve(base, name)
+            # Importing a shared name through a wrapper still loads that wrapper.
+            targets = {base} | resolve(base, name)
             for target in targets:
                 if target in (*MODEL_ROOTS, DATA_ROOT) and (
                     name is None or f"{base}.{name}" == target

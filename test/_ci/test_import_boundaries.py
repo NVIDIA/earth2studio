@@ -38,21 +38,35 @@ class ImportBoundariesTest(unittest.TestCase):
                 source(f"earth2studio.models.{category}.utils", "class Mixin: pass")
                 source(f"earth2studio.models.{category}.one", "class One: pass")
             source("earth2studio.data.base", "class Source: pass")
-            source("earth2studio.data.utils", "def helper(): pass")
+            source(
+                "earth2studio.data.utils",
+                "def helper():\n    from .one import helper\n"
+                "class Helper:\n    from .one import Helper\n"
+                "async def async_helper():\n    from .one import async_helper",
+            )
             source("earth2studio.data.one", "class One: pass")
             source("earth2studio.data.__init__", "from .one import One as Exported")
             source("earth2studio.models.px.__init__", "from .one import One")
+            source(
+                "earth2studio.models.px.one",
+                "from .utils import Mixin\nclass One: pass",
+            )
             source(
                 "earth2studio.models.px.two",
                 "from .base import Model\nfrom .utils import Mixin\nfrom earth2studio.data import Exported",
             )
             source(
                 "earth2studio.data.two",
-                "from .base import Source\nfrom .utils import helper",
+                "from .base import Source\nfrom .utils import helper, Helper, async_helper",
             )
             self.assertEqual(violations(root), [])
 
             cases = [
+                (
+                    "earth2studio.models.px.two",
+                    "from .one import Mixin",
+                    "earth2studio.models.px.one",
+                ),
                 (
                     "earth2studio.models.px.two",
                     "from .one import One",
