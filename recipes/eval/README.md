@@ -496,9 +496,7 @@ instead (pure-DA initial conditions only).
 
 `model.fill_variables` lists variables to take from that same fill path
 even though the analysis provides them, for a field whose training data
-had another land mask. The Atlas CRPS HealDA scorecard takes `sst` from
-ERA5 this way, because ERA5 has no `sst` over land while HealDA's `sst`
-carries land values. Listed variables join the fill set, so `predownload.py`
+had another land mask. Listed variables join the fill set, so `predownload.py`
 caches them in `data.zarr` as well, and they apply even with
 `model.fill_missing_variables=false`.
 
@@ -858,6 +856,7 @@ group members alike: `members_per_rank` equal to `member_batch`, or both 1.
 | `scoring.online.ensemble_group_size` | Ranks per group `G`; `null` → `G = ensemble_size / K` |
 | `scoring.online.members_per_rank` | Members per rank `K`; `> 1` batches `K` members per item (every runner but `assimilation`) |
 | `scoring.online.stats_store` | The durable artifact (default `stats.zarr`) |
+| `scoring.online.stats_write_workers` | Threads writing each initial condition's statistics on the root (default 16; `1` writes serially) |
 | `scoring.online.climatology` | A `DataSource` on the verification grid; required for ACC |
 <!-- markdownlint-enable MD013 -->
 
