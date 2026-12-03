@@ -16,12 +16,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pd.DataFrame` outputs, which `Pipeline` scores and writes through the new
   `FrameIOBackend` protocol. `ParquetBackend` stores one Parquet file per time and
   member.
+- `CDS_ERA5` serves ERA5 on the 137 model levels from the
+  `reanalysis-era5-complete` dataset: `u`, `v`, `w`, `t`, `q`, `clwc`, `ciwc`,
+  `crwc` and `cswc` with the suffix `k` (e.g. `t137k`), as in `ARCO_ERA5`.
 - `Pipeline.run_items`, which runs a rank's work items and can be overridden to run
   items that become known during the run.
 - TC tracking recipe: unstable batches are retried by whichever rank is free, as soon
   as the unstable attempt is written, instead of on the same rank.
+- TC tracking recipe: WeatherNext 2 Cyclones with its built-in cyclone tracker,
+  and a notebook comparing its intensities with those of TempestExtremes.
+- TC tracking recipe: analysis notebooks and their helpers in `analysis/`, with a
+  lightweight environment of their own; all units metric.
 
 ### Changed
+
+- Eval recipe online scoring writes statistics on a thread pool for faster writes.
+- HealDA v2 model refresh: `HealDAv2` now loads the new Muon-trained checkpoint by
+  default, with improved forecast skill. Hugging Face pinned to a commit; healda moved
+  to 0.2.0.
 
 ### Deprecated
 
