@@ -103,7 +103,7 @@ dataset = xr.open_zarr("forecast.zarr")
 ## Tabular Output
 
 Streams that yield DataFrames, such as cyclone tracks, are written by a
-`FrameBackend` instead. `ParquetBackend` writes one Parquet file per forecast time
+`FrameIOBackend` instead. `ParquetBackend` writes one Parquet file per forecast time
 and ensemble member:
 
 ```python

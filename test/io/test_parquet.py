@@ -22,7 +22,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from earth2studio.io import FrameBackend, IOBackend, ParquetBackend
+from earth2studio.io import FrameIOBackend, IOBackend, ParquetBackend
 from earth2studio.utils.type import FrameSchema
 
 T0 = np.datetime64("2026-01-01T00", "ns")
@@ -54,7 +54,7 @@ def _frame(time: np.datetime64, members: list[int], value: float) -> pd.DataFram
 
 def test_conforms_to_the_frame_protocol_only() -> None:
     backend = ParquetBackend("unused")
-    assert isinstance(backend, FrameBackend)
+    assert isinstance(backend, FrameIOBackend)
     assert not isinstance(backend, IOBackend)
 
 

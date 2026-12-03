@@ -69,7 +69,7 @@ class IOBackend(Protocol):
 
 # --8<-- [start:frame-backend-interface]
 @runtime_checkable
-class FrameBackend(Protocol):
+class FrameIOBackend(Protocol):
     """Interface for a DataFrame IO backend."""
 
     def add_table(self, schema: FrameSchema) -> None:

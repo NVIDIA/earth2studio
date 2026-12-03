@@ -147,7 +147,7 @@ host memory.
   the frame, adds `ensemble` from the item's one member if it is missing, and
   writes it. `output_variables`, `reduction` and `regridder` apply to field
   streams only and raise `ValueError` for tabular ones.
-- **Storage.** A tabular stream's backend is a `FrameBackend` (see
+- **Storage.** A tabular stream's backend is a `FrameIOBackend` (see
   [E2S-10_IO_SPEC.md](E2S-10_IO_SPEC.md#dataframe-backends)), such as
   `ParquetBackend`, which writes one file per `(time, member)` when each item
   flushes. Ranks never share a file, so distributed runs need no further
@@ -367,7 +367,7 @@ class OutputManager:
 - `prepare` builds templates from the sorted unique item times and the sorted
   union of `member_ids` and adds them to every backend. Tabular streams get
   their schema with leading `ensemble` and `time` columns through
-  `FrameBackend.add_table`; a backend of the wrong kind raises `ValueError`. `Pipeline` runs it on
+  `FrameIOBackend.add_table`; a backend of the wrong kind raises `ValueError`. `Pipeline` runs it on
   rank 0 first; on the other ranks it only validates (`I4`).
 - `write` skips streams without a backend; `flush` flushes all (`I9`).
 - `close` is idempotent: it closes every backend (`I11`) and returns the first
@@ -531,7 +531,7 @@ All three batch members (`supports_member_batching = True`) and take
 | `X21` | With `sync`, every rank calls it once per round, idle ranks with `None` |
 | `X22` | With `source_member`, slots read from ensemble sources fetch the item's mapped members |
 | `X23` | A reduction must fit its stream and every item's final lead time, or `run` raises first |
-| `X24` | Frame schemas have `lead_time`, never `time`/`ensemble`; their stores are `FrameBackend` |
+| `X24` | Frame schemas have `lead_time`, no `time`/`ensemble`; stores are `FrameIOBackend` |
 | `X25` | Frames hold their schema columns; `Pipeline` adds `time`, and `ensemble` for one member |
 
 Tests live in `test/run/`. `X7`, `X9`'s collectives, `X13`, `X18`, `X20` and `X21` run

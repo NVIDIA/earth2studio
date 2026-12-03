@@ -41,7 +41,7 @@ from loguru import logger
 from earth2studio.data import DataSource, ForecastSource
 from earth2studio.grids import infer_grid, same_geometry
 from earth2studio.grids.base import E2S_GRID_ID, Regridder
-from earth2studio.io.base import FrameBackend, IOBackend
+from earth2studio.io.base import FrameIOBackend, IOBackend
 from earth2studio.models.dx import DiagnosticModel
 from earth2studio.models.px import PrognosticModel
 from earth2studio.run._fields import map_field
@@ -119,8 +119,8 @@ class Pipeline:
     ----------
     runner : Runner
         Executes one work item at a time, yielding outputs keyed by stream.
-    output : Mapping[str, IOBackend | FrameBackend] | None, optional
-        Backend per stream: a :class:`~earth2studio.io.base.FrameBackend` for
+    output : Mapping[str, IOBackend | FrameIOBackend] | None, optional
+        Backend per stream: a :class:`~earth2studio.io.base.FrameIOBackend` for
         streams yielding DataFrames, an :class:`~earth2studio.io.base.IOBackend`
         for the rest. Streams left out are not written. ``None`` writes
         nothing, for scorer-only runs, by default None
@@ -172,7 +172,7 @@ class Pipeline:
     def __init__(
         self,
         runner: Runner,
-        output: Mapping[str, IOBackend | FrameBackend] | None = None,
+        output: Mapping[str, IOBackend | FrameIOBackend] | None = None,
         scorer: Scorer | None = None,
         output_variables: Mapping[str, Sequence[str]] | None = None,
         reduction: Mapping[str, LeadReduction] | None = None,

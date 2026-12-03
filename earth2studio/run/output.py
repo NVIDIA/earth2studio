@@ -32,7 +32,7 @@ import xarray as xr
 from loguru import logger
 from numpy.typing import ArrayLike
 
-from earth2studio.io.base import FrameBackend, IOBackend
+from earth2studio.io.base import FrameIOBackend, IOBackend
 from earth2studio.io.utils import output_template
 from earth2studio.run.work import WorkItem, _validate_items
 from earth2studio.utils.type import CoordinateSystem, FrameSchema
@@ -54,14 +54,14 @@ class OutputManager:
 
     Parameters
     ----------
-    backends : Mapping[str, IOBackend | FrameBackend]
+    backends : Mapping[str, IOBackend | FrameIOBackend]
         Stream name to the backend its outputs are written to: a
-        :class:`FrameBackend` for tabular streams, an :class:`IOBackend` for
+        :class:`FrameIOBackend` for tabular streams, an :class:`IOBackend` for
         the rest.
     """
 
-    def __init__(self, backends: Mapping[str, IOBackend | FrameBackend]) -> None:
-        self.backends: dict[str, IOBackend | FrameBackend] = dict(backends)
+    def __init__(self, backends: Mapping[str, IOBackend | FrameIOBackend]) -> None:
+        self.backends: dict[str, IOBackend | FrameIOBackend] = dict(backends)
         self._unscheduled: set[str] = set()
         self._closed = False
 
@@ -122,10 +122,10 @@ class OutputManager:
         for stream, backend in self.backends.items():
             schema = schemas[stream]
             if not isinstance(schema, xr.DataArray):
-                if not isinstance(backend, FrameBackend):
+                if not isinstance(backend, FrameIOBackend):
                     raise ValueError(
                         f"Stream '{stream}' yields DataFrames, so its backend "
-                        f"must be a FrameBackend, not {type(backend).__name__}"
+                        f"must be a FrameIOBackend, not {type(backend).__name__}"
                     )
                 columns = FrameSchema()
                 if members.size:
@@ -134,7 +134,7 @@ class OutputManager:
                 columns.update(schema)
                 backend.add_table(columns)
                 continue
-            if isinstance(backend, FrameBackend):
+            if isinstance(backend, FrameIOBackend):
                 raise ValueError(
                     f"Stream '{stream}' yields DataArrays, but its backend "
                     f"{type(backend).__name__} stores DataFrames"

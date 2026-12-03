@@ -591,7 +591,7 @@ def test_scorer_receives_frames_with_time() -> None:
     "schema, kwargs, match",
     [
         (_TRACKS, {"output_variables": {"tracks": ["value"]}}, "does not apply"),
-        (_TRACKS, {"output": {"tracks": KVBackend()}}, "must be a FrameBackend"),
+        (_TRACKS, {"output": {"tracks": KVBackend()}}, "must be a FrameIOBackend"),
         (FrameSchema(value=_TRACKS["value"]), {}, "no 'lead_time' column"),
         (FrameSchema(time=_TRACKS["lead_time"], **_TRACKS), {}, "Pipeline adds"),
         (FrameSchema(missing=_TRACKS["value"], **_TRACKS), {}, "lacks columns"),
