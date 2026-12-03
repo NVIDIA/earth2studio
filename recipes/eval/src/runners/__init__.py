@@ -23,9 +23,7 @@
     runner: assimilation      # DA analyses scored directly
     runner: assimilation_forecast   # DA analyses initialize a prognostic
     runner: stormscope        # coupled GOES and MRMS nowcast
-    runner:                   # a built-in with options
-        name: window_mean
-        window: 30D
+    runner: {name: forecast}  # a built-in as a mapping, with any options
 
 A custom builder is any importable callable ``(cfg, **options) -> Runner``::
 
@@ -43,8 +41,6 @@ from collections.abc import Callable
 from typing import Any
 
 import hydra
-import numpy as np
-import pandas as pd
 from loguru import logger
 from omegaconf import DictConfig, OmegaConf
 
@@ -59,12 +55,8 @@ BUILTIN_RUNNERS: dict[str, str] = {
     "assimilation": "src.runners.assimilation.assimilation",
     "assimilation_forecast": "src.runners.assimilation.assimilation_forecast",
     "stormscope": "src.runners.stormscope.stormscope",
-    "window_mean": "src.runners.seasonal.window_mean",
 }
 """Built-in runner names and the builder callables they resolve to."""
-
-DEFAULT_WINDOW = "30D"
-"""Window of a ``window_mean`` run that sets none."""
 
 
 def runner_spec(cfg: DictConfig) -> dict[str, Any]:
@@ -108,80 +100,6 @@ def runner_spec(cfg: DictConfig) -> dict[str, Any]:
     if "_target_" not in spec:
         raise ValueError("cfg.runner mapping needs 'name' or '_target_'")
     return spec
-
-
-def is_window_mean(cfg: DictConfig) -> bool:
-    """Whether ``cfg.runner`` selects the ``window_mean`` builder."""
-    return runner_spec(cfg)["_target_"] == BUILTIN_RUNNERS["window_mean"]
-
-
-def as_window(value: Any) -> np.timedelta64:
-    """Read a window length the way :class:`~src.runners.seasonal.WindowMeanRunner` does.
-
-    Parameters
-    ----------
-    value : Any
-        Anything :class:`pandas.Timedelta` reads, such as ``"30D"`` or ``"720h"``.
-
-    Returns
-    -------
-    np.timedelta64
-        The length in nanoseconds, so ``"1D"`` and ``"24h"`` compare equal.
-    """
-    return np.timedelta64(pd.Timedelta(value).to_timedelta64(), "ns")
-
-
-def window_length(cfg: DictConfig) -> np.timedelta64 | None:
-    """Averaging window of a ``window_mean`` run, ``None`` for any other runner.
-
-    Parameters
-    ----------
-    cfg : DictConfig
-        Full campaign config.
-
-    Returns
-    -------
-    np.timedelta64 | None
-        The window in nanoseconds (:func:`as_window`), or ``None``.
-    """
-    if not is_window_mean(cfg):
-        return None
-    return as_window(runner_spec(cfg).get("window", DEFAULT_WINDOW))
-
-
-def require_window_mean_verification(cfg: DictConfig, live: Any) -> None:
-    """Refuse to verify window means against instantaneous fields.
-
-    A ``window_mean`` forecast is a mean over each window, which the
-    campaign's ``data_source`` cannot verify.  Verification must come from
-    a bring-your-own ``verification_source``, a configured
-    ``predownload.verification.source`` serving window means at the window
-    ends on the output grid, or the verification store ``predownload.py``
-    wrote from such a source (marked with ``src.data.WINDOW_MEANS_ATTR``).
-
-    Parameters
-    ----------
-    cfg : DictConfig
-        Full campaign config.
-    live : Any
-        The configured ``predownload.verification.source`` node, or None
-        when verification would fall back to ``data_source``.
-
-    Raises
-    ------
-    ValueError
-        If the run is a ``window_mean`` run with neither source configured.
-    """
-    if live is not None or cfg.get("verification_source") is not None:
-        return
-    if is_window_mean(cfg):
-        raise ValueError(
-            "window_mean forecasts are means over each window, which the "
-            "instantaneous fields of data_source cannot verify. Set "
-            "verification_source or predownload.verification.source to a source "
-            "serving window means at the window ends on the output grid (then "
-            "predownload.py can cache it), or disable verification."
-        )
 
 
 def build_runner(cfg: DictConfig, prefer_predownloaded: bool = True) -> Runner:

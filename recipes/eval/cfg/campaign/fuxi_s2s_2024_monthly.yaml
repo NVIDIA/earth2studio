@@ -16,7 +16,7 @@
 # limitations under the License.
 
 # Monthly aggregations of FuXi-S2S forecasts, approximated by fixed 30-day
-# windows.  The window_mean runner does not support calendar-month means
+# windows.  output.lead_window does not support calendar-month means
 # labelled by integer lead month: a stream's lead_time axis is a
 # timedelta64 axis shared by every initial condition, and a calendar month
 # has no fixed length.  A FuXi-S2S daily mean carries the 00 UTC stamp of
@@ -30,9 +30,6 @@
 defaults:
     - override /model: fuxi_s2s
 
-runner:
-    name: window_mean
-    window: 30D              # a whole number of model steps
 run_id: fuxi_s2s_2024_monthly
 
 start_times:
@@ -50,13 +47,18 @@ predownload:
 
 output:
     # Variables kept in forecast.zarr, one field per window.  FuXi-S2S
-    # outputs carry the model's qualified daily-mean labels.
+    # outputs carry the model's qualified daily-mean labels; the stored
+    # 30-day means compose them, e.g. t2m:mean:-697h:+23h.
     variables:
         - t2m:mean:-1h:23h
         - t850:mean:-1h:23h
         - z500:mean:-1h:23h
         - msl:mean:-1h:23h
         - tp:mean:0h:24h
+    # Store means over 30-day windows of lead time, labelled by each
+    # window's end (30D, 60D).  The lead-0 initial condition enters no window.
+    lead_window:
+        window: 30D          # a whole number of model steps
     # 1 degree output grid; remove to keep the model's 1.5 degree grid.
     regrid:
         grid:

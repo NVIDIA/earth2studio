@@ -46,9 +46,10 @@ A :class:`earth2studio.run.ProgressStore` records progress per time
 under ``<output.path>/.progress_predownload_<role>``.  Re-running with the
 same config skips finished times.  Set ``predownload.overwrite=true`` to
 recreate the stores from scratch; changing the campaign's times, variables,
-sources, output grid or averaging window also requires it, since the zarr
-stores have a fixed layout.  The progress manifest records all five and
-refuses a mismatch.
+sources, output grid or ``output.lead_window`` also requires it, since the zarr
+stores have a fixed layout.  The progress manifest records all of them (a
+lead window through its variable labels and lead times) and refuses a
+mismatch.
 
 Typical usage
 -------------
@@ -71,7 +72,7 @@ import json
 import os
 import shutil
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -80,12 +81,10 @@ import hydra
 import numpy as np
 import torch
 import xarray as xr
-import zarr
 from loguru import logger
 from omegaconf import DictConfig
 from src.campaign import build_items
 from src.data import (
-    WINDOW_MEANS_ATTR,
     FrameRequest,
     frame_filename,
     frame_store_path,
@@ -102,18 +101,14 @@ from src.logs import (
 )
 from src.output import (
     OutputRegridder,
+    check_scored_labels,
+    plan_streams,
     progress_path,
     sentinel_path,
     store_path,
     verification_regridder,
 )
-from src.runners import (
-    DEFAULT_WINDOW,
-    build_runner,
-    is_window_mean,
-    require_window_mean_verification,
-    runner_spec,
-)
+from src.runners import build_runner
 
 from earth2studio.data import fetch_data, fetch_dataframe
 from earth2studio.grids import GridDefinition
@@ -162,8 +157,6 @@ class GriddedStore:
     variables: list[str]
     lead_times: np.ndarray | None = None
     regrid: OutputRegridder | None = None
-    attrs: dict[str, Any] = field(default_factory=dict)
-    """Root attributes written on the store, describing what it holds."""
 
     @property
     def target_grid(self) -> GridDefinition | None:
@@ -353,11 +346,13 @@ def plan_verification_store(
     the runner's own ``data`` source, or a ``verification_source`` the runner
     exposes (StormScope composes its GOES and MRMS observations).  Valid times
     are every initial
-    time plus every lead of the runner's forecast stream.  The fields land on
+    time plus every stored lead of the forecast stream.  The fields land on
     the ``output.regrid`` grid when the campaign names one, else on the
-    forecast grid (see :func:`src.output.verification_regridder`).  The
-    planner refuses a ``window_mean`` run falling back to ``data_source``
-    (:func:`src.runners.require_window_mean_verification`).
+    forecast grid (see :func:`src.output.verification_regridder`).
+    Variables are ``scoring.variables``, else every stored output variable.
+    Under ``output.lead_window`` they are the stored labels
+    (``t2m:mean:720h``) and the leads are the window ends, so the source
+    computes the same window means natively.
 
     Parameters
     ----------
@@ -380,12 +375,6 @@ def plan_verification_store(
         logger.info("verification_source is bring-your-own; not cached.")
         return None
     node = pd_cfg.get("source", None)
-    require_window_mean_verification(cfg, node)
-    attrs: dict[str, Any] = {}
-    if is_window_mean(cfg):
-        # The configured source serves window means; mark the store so scoring
-        # accepts it for this runner later without the source configured.
-        attrs[WINDOW_MEANS_ATTR] = str(runner_spec(cfg).get("window", DEFAULT_WINDOW))
     if node is None:
         node = cfg.get("data_source", None)
     source = instantiate_source(node)
@@ -399,15 +388,16 @@ def plan_verification_store(
             "data_source. Skipping the verification store."
         )
         return None
-    scoring = cfg.get("scoring", None) or {}
-    variables = [
-        str(v) for v in (scoring.get("variables", None) or cfg.output.variables)
-    ]
     if not items:
         return None
     final_lead_time = max(item.final_lead_time for item in items)
-    schemas = runner.output_coords(final_lead_time)
-    schema = _forecast_schema(schemas)
+    plan = plan_streams(cfg, runner.output_coords(final_lead_time))
+    check_scored_labels(cfg, plan)
+    scoring = cfg.get("scoring", None) or {}
+    variables = [str(v) for v in scoring.get("variables", None) or []] or [
+        v for names in plan.stored_variables.values() for v in names
+    ]
+    schema = _forecast_schema(plan.schemas)
     leads = np.asarray(schema.coords["lead_time"].values, dtype="timedelta64[ns]")
     initial = _as_times(item.time for item in items)
     times = _as_times((initial[:, None] + leads[None, :]).reshape(-1))
@@ -417,7 +407,6 @@ def plan_verification_store(
         times,
         variables,
         regrid=verification_regridder(cfg, schema),
-        attrs=attrs,
     )
 
 
@@ -480,10 +469,12 @@ def plan_frame_stores(
 def _upgrade_manifest(path: Path, manifest: Mapping[str, Any]) -> None:
     """Retire a manifest written before the current keys when the rest matches.
 
-    A store filled before the recipe recorded its source, grid and
-    attributes keeps resuming: the progress store writes the full manifest
-    again on setup.
-    A manifest whose shared keys differ stays, and the resume fails on it.
+    A store filled before the recipe recorded its source and grid, or while
+    it still recorded store attributes (always empty unless the run stored
+    window means), keeps resuming: the progress store writes the full
+    manifest again on setup.
+    A manifest whose shared keys differ, or that records a retired key with a
+    value, stays, and the resume fails on it.
 
     Parameters
     ----------
@@ -500,12 +491,14 @@ def _upgrade_manifest(path: Path, manifest: Mapping[str, Any]) -> None:
         return  # the progress store reports the broken file itself
     current = json.loads(json.dumps(dict(manifest), sort_keys=True, default=str))
     added = set(current) - set(stored)
-    if not added or set(stored) - set(current):
+    retired = set(stored) - set(current)
+    if not (added or retired) or any(stored[key] for key in retired):
         return
-    if any(stored[key] != current[key] for key in stored):
+    if any(stored[key] != current[key] for key in set(stored) & set(current)):
         return
     logger.info(
-        f"Progress manifest {path} predates the keys {sorted(added)}; recording them."
+        f"Progress manifest {path} differs only in keys "
+        f"{sorted(added | retired)}; recording the current manifest."
     )
     path.unlink()
 
@@ -632,9 +625,6 @@ def download_gridded_store(
         ),
         "source": source_signature(store.source),
         "grid": None if store.target_grid is None else store.target_grid.fingerprint(),
-        # What the fields are, such as the window of window means: a resume
-        # must not relabel a store filled for another window.
-        "attrs": dict(store.attrs),
     }
     if overwrite and rank == 0:
         _remove_dir(path)
@@ -662,8 +652,6 @@ def download_gridded_store(
             first = _fetch_field(store, probe_time)
             fetched[probe_time] = first
             backend.add_array(_store_template(first, store.times))
-            if store.attrs:
-                zarr.open_group(path, mode="r+").attrs.update(store.attrs)
         return backend
 
     backend = rank0_first_checked(open_backend)
