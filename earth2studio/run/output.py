@@ -24,16 +24,21 @@ rank-local and runs no collectives; ``Pipeline`` orders the ranks around it.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
+import pandas as pd
 import xarray as xr
 from loguru import logger
 from numpy.typing import ArrayLike
 
-from earth2studio.io.base import IOBackend
+from earth2studio.io.base import FrameIOBackend, IOBackend
 from earth2studio.io.utils import output_template
 from earth2studio.run.work import WorkItem, _validate_items
-from earth2studio.utils.type import CoordinateSystem
+from earth2studio.utils.type import CoordinateSystem, FrameSchema
+
+if TYPE_CHECKING:
+    import cudf
 
 # Dimensions work is distributed over: an item writes one `time` and its
 # `member_ids` along `ensemble`. Every other dimension is written whole by a
@@ -49,17 +54,21 @@ class OutputManager:
 
     Parameters
     ----------
-    backends : Mapping[str, IOBackend]
-        Stream name to the backend its outputs are written to.
+    backends : Mapping[str, IOBackend | FrameIOBackend]
+        Stream name to the backend its outputs are written to: a
+        :class:`FrameIOBackend` for tabular streams, an :class:`IOBackend` for
+        the rest.
     """
 
-    def __init__(self, backends: Mapping[str, IOBackend]) -> None:
-        self.backends: dict[str, IOBackend] = dict(backends)
+    def __init__(self, backends: Mapping[str, IOBackend | FrameIOBackend]) -> None:
+        self.backends: dict[str, IOBackend | FrameIOBackend] = dict(backends)
         self._unscheduled: set[str] = set()
         self._closed = False
 
     def prepare(
-        self, schemas: Mapping[str, CoordinateSystem], items: Sequence[WorkItem]
+        self,
+        schemas: Mapping[str, CoordinateSystem | FrameSchema],
+        items: Sequence[WorkItem],
     ) -> None:
         """Create or validate every store, spanning all work items.
 
@@ -70,22 +79,26 @@ class OutputManager:
         with no scheduled lead times, such as a diagnostic that starts at the
         first forecast when every item ends at lead time 0, gets no store. Adding
         arrays that already exist only validates them (``I4``), so ranks after
-        the first one to prepare change nothing (``X13``).
+        the first one to prepare change nothing (``X13``). A tabular stream's
+        store gets its schema with leading ``ensemble`` (for ensembles) and
+        ``time`` columns.
 
         Parameters
         ----------
-        schemas : Mapping[str, CoordinateSystem]
+        schemas : Mapping[str, CoordinateSystem | FrameSchema]
             Planning signature per stream, as a runner's ``output_coords``
             gives them: ``lead_time``, ``variable`` and the grid's dimensions
-            are fixed, ``time`` and ``ensemble`` are not.
+            are fixed, ``time`` and ``ensemble`` are not. Tabular streams give
+            a ``FrameSchema``.
         items : Sequence[WorkItem]
             Every item of the run, including the items already done.
 
         Raises
         ------
         ValueError
-            If a backend names a stream without a schema, or ``items`` is empty
-            or repeats a ``(time, member)``.
+            If a backend names a stream without a schema or does not fit its
+            stream's kind, or ``items`` is empty or repeats a
+            ``(time, member)``.
         """
         unknown = sorted(set(self.backends).difference(schemas))
         if unknown:
@@ -108,6 +121,24 @@ class OutputManager:
 
         for stream, backend in self.backends.items():
             schema = schemas[stream]
+            if not isinstance(schema, xr.DataArray):
+                if not isinstance(backend, FrameIOBackend):
+                    raise ValueError(
+                        f"Stream '{stream}' yields DataFrames, so its backend "
+                        f"must be a FrameIOBackend, not {type(backend).__name__}"
+                    )
+                columns = FrameSchema()
+                if members.size:
+                    columns["ensemble"] = np.empty(0, dtype=np.int64)
+                columns["time"] = np.empty(0, dtype="datetime64[ns]")
+                columns.update(schema)
+                backend.add_table(columns)
+                continue
+            if isinstance(backend, FrameIOBackend):
+                raise ValueError(
+                    f"Stream '{stream}' yields DataArrays, but its backend "
+                    f"{type(backend).__name__} stores DataFrames"
+                )
             if "lead_time" in schema.dims and schema.sizes["lead_time"] == 0:
                 logger.info(f"Stream '{stream}' has no scheduled outputs; no store")
                 self._unscheduled.add(stream)
@@ -153,20 +184,23 @@ class OutputManager:
                 "rank's items, and shared storage may be corrupted."
             )
 
-    def write(self, stream: str, x: xr.DataArray) -> None:
-        """Write one field, skipping streams without a backend.
+    def write(
+        self, stream: str, x: xr.DataArray | pd.DataFrame | cudf.DataFrame
+    ) -> None:
+        """Write one output, skipping streams without a backend.
 
         Parameters
         ----------
         stream : str
-            Stream the field belongs to.
-        x : xr.DataArray
-            Field to write, located in the store by its coordinate labels.
+            Stream the output belongs to.
+        x : xr.DataArray | pd.DataFrame | cudf.DataFrame
+            Field to write, located in the store by its coordinate labels, or
+            frame to write, keyed by its ``time`` and ``ensemble`` columns.
         """
         backend = self.backends.get(stream)
         if backend is None:
             return
-        backend.write(x)
+        backend.write(x)  # type: ignore[arg-type]
 
     def flush(self) -> None:
         """Flush every backend, making earlier writes visible to readers (``I9``)."""
