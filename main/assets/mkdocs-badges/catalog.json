@@ -2089,6 +2089,15 @@
     },
     {
       "classifiers": [],
+      "signature": "ParquetBackend(root: str | os.PathLike)",
+      "source": "modules/generated/io/ParquetBackend.md",
+      "summary": "Store DataFrame streams as Parquet files, one per time and member.",
+      "symbol": "earth2studio.io.ParquetBackend",
+      "title": "ParquetBackend",
+      "url": "modules/generated/io/ParquetBackend/"
+    },
+    {
+      "classifiers": [],
       "signature": "XarrayBackend(**xr_kwargs: Any)",
       "source": "modules/generated/io/XarrayBackend.md",
       "summary": "An in-memory IO backend holding an [`xarray.Dataset`][xarray.Dataset].",
@@ -4037,7 +4046,7 @@
     },
     {
       "classifiers": [],
-      "signature": "Pipeline(runner: Runner, output: Mapping[str, IOBackend] | None = None, scorer: Scorer | None = None, output_variables: Mapping[str, Sequence[str]] | None = None, reduction: Mapping[str, LeadReduction] | None = None, regridder: Mapping[str, Regridder] | None = None, progress: ProgressStore | None = None, device: torch.device | str = 'auto', sync: Callable[[WorkItem | None], None] | None = None)",
+      "signature": "Pipeline(runner: Runner, output: Mapping[str, IOBackend | FrameIOBackend] | None = None, scorer: Scorer | None = None, output_variables: Mapping[str, Sequence[str]] | None = None, reduction: Mapping[str, LeadReduction] | None = None, regridder: Mapping[str, Regridder] | None = None, progress: ProgressStore | None = None, device: torch.device | str = 'auto', sync: Callable[[WorkItem | None], None] | None = None)",
       "source": "modules/generated/workflows/Pipeline.md",
       "summary": "Run work items through a runner on every rank, writing one store per stream.",
       "symbol": "earth2studio.run.Pipeline",

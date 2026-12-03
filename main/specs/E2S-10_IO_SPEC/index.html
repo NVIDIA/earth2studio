@@ -3678,6 +3678,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#dataframe-backends" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DataFrame Backends
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#migration" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3944,6 +3955,38 @@ extent. Spatial replacements raise, as in <code>coord_array_like</code>.</li>
 <li>Grid metadata, auxiliary coordinates, dtype, name and user attributes carry over;
 the result is allocation-free and has no dynamic dimensions.</li>
 </ul>
+<h3 id="dataframe-backends">DataFrame Backends<a class="headerlink" href="#dataframe-backends" title="Permanent link">&para;</a></h3>
+<p>Tabular streams (see
+<a href="../E2S-11_EXECUTION_CONTRACT_SPEC/#dataframe-streams">E2S-11_EXECUTION_CONTRACT_SPEC.md</a>)
+write through a second protocol with the same lifecycle:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nd">@runtime_checkable</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="k">class</span><span class="w"> </span><span class="nc">FrameIOBackend</span><span class="p">(</span><span class="n">Protocol</span><span class="p">):</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">add_table</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">schema</span><span class="p">:</span> <span class="n">FrameSchema</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">write</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">x</span><span class="p">:</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span> <span class="o">|</span> <span class="n">cudf</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">flush</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">close</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
+</code></pre></div>
+<ul>
+<li><code>add_table</code> creates storage for frames holding the schema's columns, which
+include <code>time</code> and, for ensembles, <code>ensemble</code>. Adding the same schema again is a
+no-op and a different one raises <code>ValueError</code> (as <code>I4</code>).</li>
+<li><code>write</code> stores the rows of <code>x</code>, a pandas or cuDF frame, keyed by its <code>time</code>
+and <code>ensemble</code> columns.
+Rows for one key may arrive over several writes. Writing a key again after a
+flush replaces it, so a rerun item overwrites its earlier rows.</li>
+<li><code>flush</code> and <code>close</code> behave as for <code>IOBackend</code> (<code>I9</code>, <code>I11</code>).</li>
+</ul>
+<p><code>ParquetBackend(root)</code> buffers rows until <code>flush</code>, then writes one file per key,
+<code>{root}/{time}.parquet</code> or <code>{root}/{time}_ens{member}.parquet</code> with <code>time</code> as
+<code>YYYYmmddTHHMMSS</code>, through a hidden temporary file and an atomic rename. Every
+file uses the schema's dtypes, with string and object columns as Arrow strings
+and times and durations in nanoseconds, so files agree even where a column is all
+null. Each
+item writes only its own files, so no collective or append is needed, and
+<code>write_blocks</code> is 1 along <code>time</code> and <code>ensemble</code>. Keys without rows, such as an
+item whose frames were all empty, write no file. <code>add_table</code> also raises if
+<code>root</code> already holds files with another schema. <code>pd.read_parquet(root)</code> reads
+the whole stream back.</p>
 <h3 id="migration">Migration<a class="headerlink" href="#migration" title="Permanent link">&para;</a></h3>
 <p>The legacy tensor protocol is replaced, not deprecated alongside. Development will
 proceed in two steps:</p>

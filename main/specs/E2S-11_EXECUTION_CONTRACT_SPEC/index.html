@@ -3618,6 +3618,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#dataframe-streams" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DataFrame streams
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#seeding" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3927,9 +3938,13 @@ final lead time must be a multiple of the runner's step.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">Runner</span><span class="p">(</span><span class="n">Protocol</span><span class="p">):</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>    <span class="n">supports_member_batching</span><span class="p">:</span> <span class="nb">bool</span>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">to</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">device</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Runner</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">output_coords</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">final_lead_time</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">CoordinateSystem</span><span class="p">]</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">data_requests</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">item</span><span class="p">:</span> <span class="n">WorkItem</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">DataRequest</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span>
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">run_item</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">item</span><span class="p">:</span> <span class="n">WorkItem</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Iterator</span><span class="p">[</span><span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">xr</span><span class="o">.</span><span class="n">DataArray</span><span class="p">]]</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">output_coords</span><span class="p">(</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>        <span class="bp">self</span><span class="p">,</span> <span class="n">final_lead_time</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">CoordinateSystem</span> <span class="o">|</span> <span class="n">FrameSchema</span><span class="p">]</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">data_requests</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">item</span><span class="p">:</span> <span class="n">WorkItem</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">DataRequest</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">run_item</span><span class="p">(</span>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>        <span class="bp">self</span><span class="p">,</span> <span class="n">item</span><span class="p">:</span> <span class="n">WorkItem</span>
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Iterator</span><span class="p">[</span><span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">xr</span><span class="o">.</span><span class="n">DataArray</span> <span class="o">|</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">]]</span>
 </code></pre></div>
 <ul>
 <li><strong>Built once, run per item.</strong> A runner binds sources, never data; inputs are
@@ -3938,7 +3953,8 @@ final lead time must be a multiple of the runner's step.</p>
   (variables, grid, lead-time pattern), written to its own store. Each yielded
   mapping is one step, holding one output per stream that published at it.
   Different grids or cadences need separate streams. Names follow the producing
-  model or component.</li>
+  model or component. Tabular streams yield DataFrames (see
+  <a href="#dataframe-streams">DataFrame streams</a>).</li>
 <li><strong>Requests.</strong> <code>data_requests(item)</code> describes every <code>fetch_data</code> call without
   fetching, for predownload. <code>()</code> means no inputs; <code>None</code> means not knowable
   upfront.</li>
@@ -3973,6 +3989,32 @@ coordinates, dtype and attributes, and is an upper bound: runs may stop early.
 schema's fixed dimensions, plus a leading <code>ensemble</code> labeled <code>item.member_ids</code>
 when the runner batches members. Its <code>lead_time</code> labels lie within the schema's;
 other fixed labels equal the schema's.</p>
+<h4 id="dataframe-streams">DataFrame streams<a class="headerlink" href="#dataframe-streams" title="Permanent link">&para;</a></h4>
+<p>Tabular products, such as cyclone tracks or observation-space diagnostics, are
+streams whose outputs are pandas or cuDF DataFrames. <code>Pipeline</code> passes cuDF
+frames through unchanged, as it does device-backed fields; backends copy them to
+host memory.</p>
+<ul>
+<li><strong>Schema.</strong> <code>output_coords</code> gives a <code>FrameSchema</code>: column names mapped to
+  arrays of their dtypes, as model slots declare tabular inputs. It must hold a
+  <code>lead_time</code> column and must not hold <code>time</code> or <code>ensemble</code>, which <code>Pipeline</code>
+  adds.</li>
+<li><strong>Outputs.</strong> Each yielded frame holds at least the schema's columns, one row
+  per record; <code>Pipeline</code> drops other columns. A runner batching members adds an
+  <code>ensemble</code> column labeled with member IDs, as fields carry an <code>ensemble</code>
+  dimension. A frame may be empty.</li>
+<li><strong>Supervision.</strong> <code>Pipeline</code> adds a <code>time</code> column labeled <code>item.time</code>, scores
+  the frame, adds <code>ensemble</code> from the item's one member if it is missing, and
+  writes it. <code>output_variables</code>, <code>reduction</code> and <code>regridder</code> apply to field
+  streams only and raise <code>ValueError</code> for tabular ones.</li>
+<li><strong>Storage.</strong> A tabular stream's backend is a <code>FrameIOBackend</code> (see
+  <a href="../E2S-10_IO_SPEC/#dataframe-backends">E2S-10_IO_SPEC.md</a>), such as
+  <code>ParquetBackend</code>, which writes one file per <code>(time, member)</code> when each item
+  flushes. Ranks never share a file, so distributed runs need no further
+  coordination, and resume is unchanged: an item is done once its files are
+  written. A rerun at another horizon would replace a finished item's file, so
+  the manifest records the items' final lead times for tabular streams.</li>
+</ul>
 <h4 id="seeding">Seeding<a class="headerlink" href="#seeding" title="Permanent link">&para;</a></h4>
 <p>Before each item's rollout or first call, a runner seeds every stochastic model
 with <code>model.set_rng(member_seed(self.seed, item.time, member_id), reset=True)</code>,
@@ -4102,7 +4144,8 @@ not compose cannot be reduced.</p>
 <a id="__codelineno-5-29" name="__codelineno-5-29" href="#__codelineno-5-29"></a>    <span class="n">raise_if_any_failed</span><span class="p">(</span><span class="n">error</span> <span class="ow">or</span> <span class="n">close_error</span><span class="p">)</span>     <span class="c1"># collective</span>
 </code></pre></div>
 <p><code>_emit</code> filters, regrids, calls <code>scorer.update</code>, adds <code>ensemble</code> if the store has
-it and <code>x</code> lacks it, then writes.</p>
+it and <code>x</code> lacks it, then writes. Frames skip filtering and regridding and gain a
+<code>time</code> column instead.</p>
 <ul>
 <li><strong>Stores span all items</strong>, not the remaining ones, so a resume at any world
   size reuses them. Shorter final lead times leave fill values.</li>
@@ -4121,8 +4164,10 @@ it and <code>x</code> lacks it, then writes.</p>
 <h4 id="scorer">Scorer<a class="headerlink" href="#scorer" title="Permanent link">&para;</a></h4>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">Scorer</span><span class="p">(</span><span class="n">Protocol</span><span class="p">):</span>
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">begin_item</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">item</span><span class="p">:</span> <span class="n">WorkItem</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">update</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">item</span><span class="p">:</span> <span class="n">WorkItem</span><span class="p">,</span> <span class="n">stream</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">x</span><span class="p">:</span> <span class="n">xr</span><span class="o">.</span><span class="n">DataArray</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">finish_item</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">item</span><span class="p">:</span> <span class="n">WorkItem</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">update</span><span class="p">(</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>        <span class="bp">self</span><span class="p">,</span> <span class="n">item</span><span class="p">:</span> <span class="n">WorkItem</span><span class="p">,</span> <span class="n">stream</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">x</span><span class="p">:</span> <span class="n">xr</span><span class="o">.</span><span class="n">DataArray</span> <span class="o">|</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>    <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">finish_item</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">item</span><span class="p">:</span> <span class="n">WorkItem</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
 </code></pre></div>
 <p>A minimal online-scoring hook. <code>update</code> receives what would be written, before
 <code>ensemble</code> is added. Metrics, verification data and cross-rank communication stay
@@ -4151,7 +4196,9 @@ every rank in the same round. Items are marked done only after their round's
 </code></pre></div>
 <ul>
 <li><code>prepare</code> builds templates from the sorted unique item times and the sorted
-  union of <code>member_ids</code> and adds them to every backend. <code>Pipeline</code> runs it on
+  union of <code>member_ids</code> and adds them to every backend. Tabular streams get
+  their schema with leading <code>ensemble</code> and <code>time</code> columns through
+  <code>FrameIOBackend.add_table</code>; a backend of the wrong kind raises <code>ValueError</code>. <code>Pipeline</code> runs it on
   rank 0 first; on the other ranks it only validates (<code>I4</code>).</li>
 <li><code>write</code> skips streams without a backend; <code>flush</code> flushes all (<code>I9</code>).</li>
 <li><code>close</code> is idempotent: it closes every backend (<code>I11</code>) and returns the first
@@ -4208,7 +4255,8 @@ backends report it; default <code>ZarrBackend</code> chunking passes, <code>chun
 <li><strong>Listed once.</strong> Only rank 0 calls <code>remaining</code>; <code>Pipeline</code> broadcasts it.</li>
 </ul>
 <p><code>Pipeline</code> builds the manifest as JSON: <code>version</code> (<code>2</code>), <code>streams</code> (per stream:
-dims, non-spatial labels, grid ID and dtype, and whether it is written), <code>seed</code>
+dims, non-spatial labels, grid ID and dtype, or for tabular streams column dtypes
+and the items' distinct final lead times, and whether it is written), <code>seed</code>
 (<code>runner.seed</code> or <code>null</code>), <code>member_groups</code> (the distinct ordered member groups
 of the items, <code>[[]]</code> without members), and <code>tags</code>. The store merges its <code>tags</code> in, so a tag
 change is a mismatch. Model identity is not detectable, so callers record it in
@@ -4365,6 +4413,14 @@ cadences, and yields component-named streams.</p>
 <tr>
 <td><code>X23</code></td>
 <td>A reduction must fit its stream and every item's final lead time, or <code>run</code> raises first</td>
+</tr>
+<tr>
+<td><code>X24</code></td>
+<td>Frame schemas have <code>lead_time</code>, no <code>time</code>/<code>ensemble</code>; stores are <code>FrameIOBackend</code></td>
+</tr>
+<tr>
+<td><code>X25</code></td>
+<td>Frames hold their schema columns; <code>Pipeline</code> adds <code>time</code>, and <code>ensemble</code> for one member</td>
 </tr>
 </tbody>
 </table>

@@ -3980,7 +3980,10 @@ when to run, so the runner rejects its DataFrame slots. It fits elsewhere:</p>
   seeding when they are stochastic.</li>
 <li>Components that run on a fixed cadence from sources alone, such as
   observation-only analyses.</li>
-<li>DataFrame payloads through connectors, and DataFrame-valued streams.</li>
+<li>DataFrame payloads through connectors, and DataFrame output slots on coupled
+  components. <code>Runner</code> and <code>Pipeline</code> accept DataFrame streams (see
+  <a href="../E2S-11_EXECUTION_CONTRACT_SPEC/#dataframe-streams">E2S-11_EXECUTION_CONTRACT_SPEC.md</a>),
+  but <code>CoupledRunner</code> does not yet publish them.</li>
 <li>Output slots that advance at different lead times; split them, as for DLESyM.</li>
 <li>Mid-item checkpoints and iterator hooks on coupled models.</li>
 <li>Fields with a <code>level</code> dimension. Levels are encoded in variable names; a
@@ -3992,8 +3995,10 @@ when to run, so the runner rejects its DataFrame slots. It fits elsewhere:</p>
 <ol>
 <li><strong>Units.</strong> Connected slots exchange lexicon units. A lexicon units table
    would let connectors reject renames across units and sums over rates.</li>
-<li><strong>DataFrame streams.</strong> <code>Runner.run_item</code> yields DataArrays only, which blocks
-   tabular products such as TC tracks as coupled outputs.</li>
+<li><strong>DataFrame outputs of components.</strong> <code>Runner</code> and <code>Pipeline</code> carry
+   DataFrame streams, but <code>CoupledRunner</code> stream signatures and connectors are
+   DataArray-only, which blocks tabular products such as TC tracks as coupled
+   outputs.</li>
 </ol>
 
 

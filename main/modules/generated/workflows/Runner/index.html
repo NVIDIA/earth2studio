@@ -3633,7 +3633,7 @@
 <h1 id="runner"><code>Runner</code><a class="headerlink" href="#runner" title="Permanent link">&para;</a></h1>
 <p><strong>Import path:</strong> <code>earth2studio.run.Runner</code></p>
 <p><a href="" id="earth2studio.run.Runner"></a></p>
-<p><a class="e2s-source-link" href="https://github.com/NVIDIA/earth2studio/blob/main/earth2studio/run/runner.py#L75-L123" title="earth2studio/run/runner.py:75">View source on GitHub</a></p>
+<p><a class="e2s-source-link" href="https://github.com/NVIDIA/earth2studio/blob/main/earth2studio/run/runner.py#L79-L133" title="earth2studio/run/runner.py:79">View source on GitHub</a></p>
 <h2 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">&para;</a></h2>
 
 
@@ -3666,6 +3666,8 @@ own store, keyed by its name. When implementing a runner:</p>
 <li>An output may hold a subset of its stream's variables, as an initial
   condition holding only a model's inputs does; stores keep NaN for the
   rest.</li>
+<li>A tabular stream, such as cyclone tracks, declares a <code>FrameSchema</code> and
+  yields pandas or cuDF DataFrame outputs holding its columns.</li>
 </ul>
 
 
@@ -3721,16 +3723,18 @@ own store, keyed by its name. When implementing a runner:</p>
 <a href="#earth2studio.run.Runner.output_coords" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">output_coords</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">final_lead_time</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" title="numpy.timedelta64" href="https://numpy.org/doc/stable/reference/arrays.scalars.html#numpy.timedelta64">timedelta64</a></span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-external" title="collections.abc.Mapping" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Mapping">Mapping</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">,</span> <span class="n"><span title="earth2studio.utils.type.CoordinateSystem">CoordinateSystem</span></span><span class="p">]</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-external" title="collections.abc.Mapping" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Mapping">Mapping</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">,</span> <span class="n"><span title="earth2studio.utils.type.CoordinateSystem">CoordinateSystem</span></span> <span class="o">|</span> <span class="n"><span title="earth2studio.utils.type.FrameSchema">FrameSchema</span></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
 
         <p>Return each stream's planning signature for one item.</p>
-<p>Each signature is an allocation-free DataArray whose fixed dimensions are
-<code>lead_time</code> followed by the field dimensions. <code>time</code> and <code>ensemble</code>
-appear only in the dynamic prefix; supervision replaces them with the
-concrete values from the items.</p>
+<p>A field stream's signature is an allocation-free DataArray whose fixed
+dimensions are <code>lead_time</code> followed by the field dimensions. <code>time</code>
+and <code>ensemble</code> appear only in the dynamic prefix; supervision replaces
+them with the concrete values from the items. A tabular stream's is a
+<code>FrameSchema</code> with a <code>lead_time</code> column and neither <code>time</code> nor
+<code>ensemble</code>, which supervision adds.</p>
 
 
     </div>
@@ -3779,7 +3783,9 @@ concrete values from the items.</p>
 <a href="#earth2studio.run.Runner.run_item" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">run_item</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">item</span><span class="p">:</span> <span class="n"><span title="earth2studio.run.work.WorkItem">WorkItem</span></span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-external" title="collections.abc.Iterator" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Iterator">Iterator</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" title="collections.abc.Mapping" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Mapping">Mapping</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-external" title="xarray.DataArray" href="https://docs.xarray.dev/en/stable/generated/xarray.DataArray.html#xarray.DataArray">DataArray</a></span><span class="p">]]</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-external" title="collections.abc.Iterator" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Iterator">Iterator</a></span><span class="p">[</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n"><a class="autorefs autorefs-external" title="collections.abc.Mapping" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Mapping">Mapping</a></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-external" title="xarray.DataArray" href="https://docs.xarray.dev/en/stable/generated/xarray.DataArray.html#xarray.DataArray">DataArray</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-external" title="pandas.DataFrame" href="https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.html#pandas.DataFrame">DataFrame</a></span> <span class="o">|</span> <span class="n"><span title="cudf.DataFrame">DataFrame</span></span><span class="p">]</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">

@@ -3622,7 +3622,7 @@
 <h1 id="pipeline"><code>Pipeline</code><a class="headerlink" href="#pipeline" title="Permanent link">&para;</a></h1>
 <p><strong>Import path:</strong> <code>earth2studio.run.Pipeline</code></p>
 <p><a href="" id="earth2studio.run.Pipeline"></a></p>
-<p><a class="e2s-source-link" href="https://github.com/NVIDIA/earth2studio/blob/main/earth2studio/run/pipeline.py#L96-L597" title="earth2studio/run/pipeline.py:96">View source on GitHub</a></p>
+<p><a class="e2s-source-link" href="https://github.com/NVIDIA/earth2studio/blob/main/earth2studio/run/pipeline.py#L109-L665" title="earth2studio/run/pipeline.py:109">View source on GitHub</a></p>
 <h2 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">&para;</a></h2>
 
 
@@ -3655,12 +3655,14 @@ initialize a process group first; without one, <code>run</code> is single-proces
         </li>
         <li class="doc-section-item field-body">
             <b><code>output</code></b>
-              (<code><a class="autorefs autorefs-external" title="collections.abc.Mapping" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Mapping">Mapping</a>[<a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>, <span title="earth2studio.io.base.IOBackend">IOBackend</span>] | None</code>, default:
+              (<code><a class="autorefs autorefs-external" title="collections.abc.Mapping" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Mapping">Mapping</a>[<a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>, <span title="earth2studio.io.base.IOBackend">IOBackend</span> | <span title="earth2studio.io.base.FrameIOBackend">FrameIOBackend</span>] | None</code>, default:
                   <code>None</code>
 )
           –
           <div class="doc-md-description">
-            <p>Backend per stream. Streams left out are not written. <code>None</code> writes
+            <p>Backend per stream: a [<code>FrameIOBackend</code>][earth2studio.io.base.FrameIOBackend] for
+streams yielding DataFrames, an [<code>IOBackend</code>][earth2studio.io.base.IOBackend]
+for the rest. Streams left out are not written. <code>None</code> writes
 nothing, for scorer-only runs, by default None</p>
           </div>
         </li>
