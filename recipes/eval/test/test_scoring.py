@@ -664,6 +664,22 @@ class TestOpenVerificationSource:
         assert isinstance(source, PredownloadedSource)
         assert source.store_path != other
 
+    def test_refuses_legacy_window_means(self, det_cfg):
+        import zarr
+
+        # The retired window_mean runner stored means under plain labels.
+        path = store_path(det_cfg, "verification.zarr")
+        zarr.open_group(path, mode="r+").attrs.update({"window_means": "24h"})
+        with pytest.raises(ValueError, match="retired window_mean runner"):
+            open_verification_source(det_cfg)
+        # A bring-your-own source is the user's choice; nothing to check.
+        with open_dict(det_cfg):
+            det_cfg.verification_source = {
+                "_target_": "src.data.PredownloadedSource",
+                "store_path": path,
+            }
+        assert open_verification_source(det_cfg).store_path == path
+
     def test_live_fallback(self, tmp_path):
         cfg = scoring_cfg(tmp_path)
         with open_dict(cfg):
