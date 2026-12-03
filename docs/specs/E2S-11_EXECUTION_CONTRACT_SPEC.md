@@ -74,9 +74,13 @@ final lead time must be a multiple of the runner's step.
 class Runner(Protocol):
     supports_member_batching: bool
     def to(self, device) -> Runner
-    def output_coords(self, final_lead_time) -> Mapping[str, CoordinateSystem]
+    def output_coords(
+        self, final_lead_time
+    ) -> Mapping[str, CoordinateSystem | FrameSchema]
     def data_requests(self, item: WorkItem) -> tuple[DataRequest, ...] | None
-    def run_item(self, item: WorkItem) -> Iterator[Mapping[str, xr.DataArray]]
+    def run_item(
+        self, item: WorkItem
+    ) -> Iterator[Mapping[str, xr.DataArray | pd.DataFrame]]
 ```
 
 - **Built once, run per item.** A runner binds sources, never data; inputs are
@@ -85,7 +89,8 @@ class Runner(Protocol):
   (variables, grid, lead-time pattern), written to its own store. Each yielded
   mapping is one step, holding one output per stream that published at it.
   Different grids or cadences need separate streams. Names follow the producing
-  model or component.
+  model or component. Tabular streams yield DataFrames (see
+  [DataFrame streams](#dataframe-streams)).
 - **Requests.** `data_requests(item)` describes every `fetch_data` call without
   fetching, for predownload. `()` means no inputs; `None` means not knowable
   upfront.
@@ -122,6 +127,33 @@ Each yielded output has dimensions `time`, labeled `item.time` alone, then the
 schema's fixed dimensions, plus a leading `ensemble` labeled `item.member_ids`
 when the runner batches members. Its `lead_time` labels lie within the schema's;
 other fixed labels equal the schema's.
+
+#### DataFrame streams
+
+Tabular products, such as cyclone tracks or observation-space diagnostics, are
+streams whose outputs are pandas or cuDF DataFrames. `Pipeline` passes cuDF
+frames through unchanged, as it does device-backed fields; backends copy them to
+host memory.
+
+- **Schema.** `output_coords` gives a `FrameSchema`: column names mapped to
+  arrays of their dtypes, as model slots declare tabular inputs. It must hold a
+  `lead_time` column and must not hold `time` or `ensemble`, which `Pipeline`
+  adds.
+- **Outputs.** Each yielded frame holds at least the schema's columns, one row
+  per record; `Pipeline` drops other columns. A runner batching members adds an
+  `ensemble` column labeled with member IDs, as fields carry an `ensemble`
+  dimension. A frame may be empty.
+- **Supervision.** `Pipeline` adds a `time` column labeled `item.time`, scores
+  the frame, adds `ensemble` from the item's one member if it is missing, and
+  writes it. `output_variables`, `reduction` and `regridder` apply to field
+  streams only and raise `ValueError` for tabular ones.
+- **Storage.** A tabular stream's backend is a `FrameIOBackend` (see
+  [E2S-10_IO_SPEC.md](E2S-10_IO_SPEC.md#dataframe-backends)), such as
+  `ParquetBackend`, which writes one file per `(time, member)` when each item
+  flushes. Ranks never share a file, so distributed runs need no further
+  coordination, and resume is unchanged: an item is done once its files are
+  written. A rerun at another horizon would replace a finished item's file, so
+  the manifest records the items' final lead times for tabular streams.
 
 #### Seeding
 
@@ -272,7 +304,8 @@ def run(self, items):
 ```
 
 `_emit` filters, regrids, calls `scorer.update`, adds `ensemble` if the store has
-it and `x` lacks it, then writes.
+it and `x` lacks it, then writes. Frames skip filtering and regridding and gain a
+`time` column instead.
 
 - **Stores span all items**, not the remaining ones, so a resume at any world
   size reuses them. Shorter final lead times leave fill values.
@@ -293,7 +326,9 @@ it and `x` lacks it, then writes.
 ```python
 class Scorer(Protocol):
     def begin_item(self, item: WorkItem) -> None: ...
-    def update(self, item: WorkItem, stream: str, x: xr.DataArray) -> None: ...
+    def update(
+        self, item: WorkItem, stream: str, x: xr.DataArray | pd.DataFrame
+    ) -> None: ...
     def finish_item(self, item: WorkItem) -> None: ...
 ```
 
@@ -330,7 +365,9 @@ class OutputManager:
 ```
 
 - `prepare` builds templates from the sorted unique item times and the sorted
-  union of `member_ids` and adds them to every backend. `Pipeline` runs it on
+  union of `member_ids` and adds them to every backend. Tabular streams get
+  their schema with leading `ensemble` and `time` columns through
+  `FrameIOBackend.add_table`; a backend of the wrong kind raises `ValueError`. `Pipeline` runs it on
   rank 0 first; on the other ranks it only validates (`I4`).
 - `write` skips streams without a backend; `flush` flushes all (`I9`).
 - `close` is idempotent: it closes every backend (`I11`) and returns the first
@@ -396,7 +433,8 @@ class ProgressStore:
 - **Listed once.** Only rank 0 calls `remaining`; `Pipeline` broadcasts it.
 
 `Pipeline` builds the manifest as JSON: `version` (`2`), `streams` (per stream:
-dims, non-spatial labels, grid ID and dtype, and whether it is written), `seed`
+dims, non-spatial labels, grid ID and dtype, or for tabular streams column dtypes
+and the items' distinct final lead times, and whether it is written), `seed`
 (`runner.seed` or `null`), `member_groups` (the distinct ordered member groups
 of the items, `[[]]` without members), and `tags`. The store merges its `tags` in, so a tag
 change is a mismatch. Model identity is not detectable, so callers record it in
@@ -493,6 +531,8 @@ All three batch members (`supports_member_batching = True`) and take
 | `X21` | With `sync`, every rank calls it once per round, idle ranks with `None` |
 | `X22` | With `source_member`, slots read from ensemble sources fetch the item's mapped members |
 | `X23` | A reduction must fit its stream and every item's final lead time, or `run` raises first |
+| `X24` | Frame schemas have `lead_time`, no `time`/`ensemble`; stores are `FrameIOBackend` |
+| `X25` | Frames hold their schema columns; `Pipeline` adds `time`, and `ensemble` for one member |
 
 Tests live in `test/run/`. `X7`, `X9`'s collectives, `X13`, `X18`, `X20` and `X21` run
 under `torchrun` with two CPU ranks on gloo; the rest run single-process.
