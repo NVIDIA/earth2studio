@@ -17,8 +17,9 @@
 """Output stores: paths, IO backends and per-stream variable selection.
 
 :class:`earth2studio.run.Pipeline` owns the store lifecycle; this module only
-turns the ``output`` config block into backends and decides which of a runner's
-streams carry the requested variables.  Every stream writes into the same
+turns the ``output`` config block into backends, decides which of a runner's
+streams carry the requested variables, and plans any lead-time reduction of
+them (``output.lead_window``).  Every stream writes into the same
 ``forecast.zarr`` group, so prognostic and diagnostic variables sit side by
 side.
 """
@@ -50,7 +51,13 @@ from earth2studio.grids import (
     select_subset,
 )
 from earth2studio.io import AsyncZarrBackend, IOBackend, ZarrBackend
-from earth2studio.run import ProgressStore, WorkItem
+from earth2studio.run import (
+    LeadReduction,
+    LeadWindow,
+    ProgressStore,
+    WorkItem,
+    map_field,
+)
 from earth2studio.run.work import MANIFEST_NAME, broadcast
 from earth2studio.utils.coords import CoordSystem
 from earth2studio.utils.type import CoordinateSystem
@@ -476,6 +483,154 @@ def stream_variables(
             f"{available}"
         )
     return selected
+
+
+@dataclass
+class StreamPlan:
+    """What a run writes per stream, as :class:`earth2studio.run.Pipeline` stores it.
+
+    Attributes
+    ----------
+    variables : dict[str, list[str]]
+        Runner variables kept per written stream (``Pipeline.output_variables``).
+    reduction : dict[str, LeadReduction]
+        Lead-time reduction per stream (``Pipeline.reduction``), empty without
+        ``output.lead_window``.
+    schemas : dict[str, CoordinateSystem]
+        Stored signature of each written stream before regridding: its kept
+        variables, reduced and relabelled when a reduction applies.
+    """
+
+    variables: dict[str, list[str]]
+    reduction: dict[str, LeadReduction]
+    schemas: dict[str, CoordinateSystem]
+
+    @property
+    def stored_variables(self) -> dict[str, list[str]]:
+        """Variable names per stream as stored, such as ``t2m:mean:168h``."""
+        return {
+            stream: [str(v) for v in np.asarray(schema["variable"].values)]
+            for stream, schema in self.schemas.items()
+        }
+
+
+def lead_window(cfg: DictConfig) -> LeadWindow | None:
+    """Build the ``output.lead_window`` reduction, or ``None`` when unset.
+
+    Configured as::
+
+        output:
+            lead_window:
+                window: 30D      # a whole number of model output steps
+                method: mean     # mean | sum | min | max
+                ends: null       # window ends; default window, 2 * window, ...
+
+    Parameters
+    ----------
+    cfg : DictConfig
+        Config with the ``output`` block.
+
+    Returns
+    -------
+    LeadWindow | None
+        The reduction applied to every written stream.
+
+    Raises
+    ------
+    ValueError
+        If the block is not a mapping with a ``window`` or names unknown keys.
+    """
+    spec: Any = cfg.output.get("lead_window", None)
+    if spec is None:
+        return None
+    if isinstance(spec, DictConfig):
+        spec = OmegaConf.to_container(spec, resolve=True)
+    if not isinstance(spec, dict) or "window" not in spec:
+        raise ValueError("output.lead_window must be a mapping with a 'window'")
+    unknown = sorted(set(spec).difference({"window", "method", "ends"}))
+    if unknown:
+        raise ValueError(f"output.lead_window has unknown keys {unknown}")
+    return LeadWindow(**spec)
+
+
+def plan_streams(
+    cfg: DictConfig, schemas: Mapping[str, CoordinateSystem]
+) -> StreamPlan:
+    """Plan the written streams from ``output.variables`` and ``output.lead_window``.
+
+    Parameters
+    ----------
+    cfg : DictConfig
+        Config with the ``output`` block.
+    schemas : Mapping[str, CoordinateSystem]
+        Stream schemas from ``runner.output_coords``.
+
+    Returns
+    -------
+    StreamPlan
+        Variables, reductions and stored signatures of the written streams.
+
+    Raises
+    ------
+    ValueError
+        If no stream produces a requested variable, or a stream cannot be
+        reduced over ``output.lead_window``.
+    """
+    variables = stream_variables(schemas, list(cfg.output.variables))
+    window = lead_window(cfg)
+    # Pipeline copies the reduction per stream.
+    reduction: dict[str, LeadReduction] = (
+        {} if window is None else {stream: window for stream in variables}
+    )
+    stored: dict[str, CoordinateSystem] = {}
+    for stream, names in variables.items():
+        signature = map_field(schemas[stream], OrderedDict(variable=np.array(names)))
+        if stream in reduction:
+            try:
+                signature = reduction[stream].output_coords(signature)
+            except ValueError as error:
+                raise ValueError(
+                    f"output.lead_window cannot reduce stream {stream!r}: {error}"
+                ) from error
+        stored[stream] = signature
+    return StreamPlan(variables, reduction, stored)
+
+
+def check_scored_labels(cfg: DictConfig, plan: StreamPlan) -> None:
+    """Require ``scoring.variables`` to name stored labels under a lead window.
+
+    ``scoring.variables`` defaults to ``output.variables``, the runner's
+    names; under ``output.lead_window`` the store holds relabelled means
+    instead, which verification must fetch by the same labels.
+
+    Parameters
+    ----------
+    cfg : DictConfig
+        Config with the ``output`` and ``scoring`` blocks.
+    plan : StreamPlan
+        The run's stream plan from :func:`plan_streams`.
+
+    Raises
+    ------
+    ValueError
+        If a scored variable is a runner name the lead window relabelled.
+    """
+    if not plan.reduction:
+        return
+    renamed = {
+        name: label
+        for stream, names in plan.variables.items()
+        for name, label in zip(names, plan.stored_variables[stream])
+    }
+    scoring = cfg.get("scoring", None) or {}
+    scored = [str(v) for v in scoring.get("variables", None) or []]
+    stale = [v for v in scored if v in renamed and renamed[v] != v]
+    if stale:
+        raise ValueError(
+            f"scoring.variables {stale} name runner variables, but "
+            f"output.lead_window stores them as {[renamed[v] for v in stale]}; "
+            "set scoring.variables to the stored labels."
+        )
 
 
 def _target_grid(spec: Any) -> str | LatLonGrid:
