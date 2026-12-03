@@ -274,10 +274,10 @@ not compose cannot be reduced.
 `stored_coords(signatures, output_variables=, reduction=, regridder=)` returns
 what `run` stores per stream for the given runner signatures: selected variables,
 then the reduction's lead axis and labels, then the regridder's target grid.
-Frames pass through. It is the same planning `run` applies, validates the same
-way and leaves the reductions unchanged, so callers can size what must exist
-before the pipeline, such as a scorer or a verification store, without repeating
-it.
+Frames pass through. It is the planning `run` itself uses and raises the same
+errors. It plans with copies of the reductions, so the instances passed are left
+unchanged. Callers use it to set up anything that needs the stored coordinates
+before the pipeline runs, such as a scorer or a verification store.
 
 #### Run loop
 

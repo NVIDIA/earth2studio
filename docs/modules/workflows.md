@@ -64,8 +64,10 @@ earth2studio.run.Pipeline
 earth2studio.run.Scorer
 {% endautosummary %}
 
-`stored_coords` plans what a `Pipeline` stores per stream from the same settings,
-for what must be sized before it runs, such as a scorer or a verification store.
+`stored_coords` returns the coordinates a `Pipeline` will store for each stream,
+given the runner's signatures and the same `output_variables`, `reduction` and
+`regridder` settings. Use it to set up anything that needs those coordinates before
+the pipeline runs, such as a scorer or a verification store.
 
 <!-- e2s-autosummary
 currentmodule: earth2studio.run

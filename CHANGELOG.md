@@ -12,9 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `Pipeline` lead-time reductions per stream, such as weekly means with `LeadWindow`.
-- `earth2studio.run.stored_coords` plans what a `Pipeline` stores per stream from the
-  same settings, so callers can size scorers or verification stores without
-  repeating that planning.
+- `earth2studio.run.stored_coords` returns the coordinates a `Pipeline` will store
+  for each stream, so a scorer or verification store can be set up before the
+  pipeline runs.
 - DataFrame output streams: runners may declare a `FrameSchema` stream and yield
   `pd.DataFrame` outputs, which `Pipeline` scores and writes through the new
   `FrameIOBackend` protocol. `ParquetBackend` stores one Parquet file per time and
