@@ -44,7 +44,8 @@ class ParquetBackend:
     Every file is stored with the schema's dtypes, string and object columns
     as Arrow strings, so files agree even where a column is all null. Ranks
     writing different keys never share a file. Read the store back with
-    ``pd.read_parquet(root)``.
+    ``pd.read_parquet(root)``; for another layout, such as files per lead time,
+    rewrite it with ``pyarrow.dataset.write_dataset``.
 
     Parameters
     ----------
@@ -59,7 +60,7 @@ class ParquetBackend:
     """
 
     write_blocks = {"time": 1, "ensemble": 1}
-    """Every ``(time, ensemble)`` key has its own file."""
+    """Ranks may write any split of times and members, as each pair has its own file."""
 
     def __init__(self, root: str | os.PathLike) -> None:
         self.root = Path(root)
@@ -67,8 +68,10 @@ class ParquetBackend:
         self._buffer: dict[tuple[Hashable, ...], list[pd.DataFrame]] = {}
         self._closed = False
 
-    def add_frame(self, schema: FrameSchema) -> None:
+    def add_table(self, schema: FrameSchema) -> None:
         """Create the store directory and record the schema's columns and dtypes.
+
+        Adding the same schema again does nothing.
 
         Parameters
         ----------
@@ -79,7 +82,8 @@ class ParquetBackend:
         Raises
         ------
         ValueError
-            If ``schema`` has no ``time`` column.
+            If ``schema`` has no ``time`` column, or differs from a schema
+            already added or from the files already in ``root``.
         """
         if "time" not in schema:
             raise ValueError("ParquetBackend needs a 'time' column to key files")
@@ -90,7 +94,16 @@ class ParquetBackend:
                 dtype = np.dtype(f"{dtype.str[:3]}[ns]")
             arrow = pa.string() if dtype.kind in "OU" else pa.from_numpy_dtype(dtype)
             fields.append((name, arrow))
-        self.schema = pa.schema(fields)
+        table = pa.schema(fields)
+        if self.schema.names and not table.equals(self.schema):
+            raise ValueError(f"ParquetBackend already stores schema {self.schema}")
+        stored = next(self.root.glob("*.parquet"), None)
+        if stored is not None and not table.equals(pq.read_schema(stored)):
+            raise ValueError(
+                f"Schema differs from the files in '{self.root}', such as "
+                f"'{stored.name}'; write to a new root or clear it"
+            )
+        self.schema = table
         self.root.mkdir(parents=True, exist_ok=True)
 
     def write(self, x: pd.DataFrame | cudf.DataFrame) -> None:

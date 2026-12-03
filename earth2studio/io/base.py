@@ -72,8 +72,11 @@ class IOBackend(Protocol):
 class FrameBackend(Protocol):
     """Interface for a DataFrame IO backend."""
 
-    def add_frame(self, schema: FrameSchema) -> None:
+    def add_table(self, schema: FrameSchema) -> None:
         """Create storage for the frames a schema describes.
+
+        Adding the same schema again is a no-op; a different one raises
+        ``ValueError``.
 
         Parameters
         ----------

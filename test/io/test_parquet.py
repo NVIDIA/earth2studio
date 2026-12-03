@@ -60,7 +60,7 @@ def test_conforms_to_the_frame_protocol_only() -> None:
 
 def test_rows_are_written_per_time_and_member_on_flush(tmp_path: Path) -> None:
     backend = ParquetBackend(tmp_path / "tracks")
-    backend.add_frame(_schema())
+    backend.add_table(_schema())
     backend.write(_frame(T0, [0, 1], 1.0))
     backend.write(_frame(T0, [0], 2.0))
     backend.write(_frame(T1, [0], 3.0).iloc[:0])
@@ -81,7 +81,7 @@ def test_rows_are_written_per_time_and_member_on_flush(tmp_path: Path) -> None:
 
 def test_rewriting_a_key_replaces_its_file(tmp_path: Path) -> None:
     backend = ParquetBackend(tmp_path)
-    backend.add_frame(_schema())
+    backend.add_table(_schema())
     backend.write(_frame(T0, [0], 1.0))
     backend.flush()
     backend.write(_frame(T0, [0], 2.0))
@@ -93,15 +93,31 @@ def test_deterministic_files_are_keyed_by_time(tmp_path: Path) -> None:
     schema = _schema()
     del schema["ensemble"]
     backend = ParquetBackend(tmp_path)
-    backend.add_frame(schema)
+    backend.add_table(schema)
     backend.write(_frame(T1, [0], 1.0))
     backend.close()
     assert [p.name for p in tmp_path.iterdir()] == ["20260102T000000.parquet"]
 
 
+def test_schema_changes_raise(tmp_path: Path) -> None:
+    backend = ParquetBackend(tmp_path)
+    backend.add_table(_schema())
+    backend.add_table(_schema())
+    deterministic = _schema()
+    del deterministic["ensemble"]
+    with pytest.raises(ValueError, match="already stores"):
+        backend.add_table(deterministic)
+    backend.write(_frame(T0, [0], 1.0))
+    backend.close()
+
+    ParquetBackend(tmp_path).add_table(_schema())
+    with pytest.raises(ValueError, match="differs from the files"):
+        ParquetBackend(tmp_path).add_table(deterministic)
+
+
 def test_missing_columns_and_closed_writes_raise(tmp_path: Path) -> None:
     backend = ParquetBackend(tmp_path)
-    backend.add_frame(_schema())
+    backend.add_table(_schema())
     with pytest.raises(ValueError, match="lacks columns"):
         backend.write(_frame(T0, [0], 1.0).drop(columns="value"))
     backend.close()
@@ -112,7 +128,7 @@ def test_missing_columns_and_closed_writes_raise(tmp_path: Path) -> None:
 def test_cudf_frames_are_stored(tmp_path: Path) -> None:
     cudf = pytest.importorskip("cudf")
     backend = ParquetBackend(tmp_path)
-    backend.add_frame(_schema())
+    backend.add_table(_schema())
     backend.write(cudf.from_pandas(_frame(T0, [0, 1], 2.0)))
     backend.close()
     assert pd.read_parquet(tmp_path)["value"].tolist() == [2.0, 2.0]

@@ -218,14 +218,15 @@ write through a second protocol with the same lifecycle:
 ```python
 @runtime_checkable
 class FrameBackend(Protocol):
-    def add_frame(self, schema: FrameSchema) -> None: ...
+    def add_table(self, schema: FrameSchema) -> None: ...
     def write(self, x: pd.DataFrame | cudf.DataFrame) -> None: ...
     def flush(self) -> None: ...
     def close(self) -> None: ...
 ```
 
-- `add_frame` creates storage for frames holding the schema's columns, which
-include `time` and, for ensembles, `ensemble`.
+- `add_table` creates storage for frames holding the schema's columns, which
+include `time` and, for ensembles, `ensemble`. Adding the same schema again is a
+no-op and a different one raises `ValueError` (as `I4`).
 - `write` stores the rows of `x`, a pandas or cuDF frame, keyed by its `time`
 and `ensemble` columns.
 Rows for one key may arrive over several writes. Writing a key again after a
@@ -240,7 +241,8 @@ and times and durations in nanoseconds, so files agree even where a column is al
 null. Each
 item writes only its own files, so no collective or append is needed, and
 `write_blocks` is 1 along `time` and `ensemble`. Keys without rows, such as an
-item whose frames were all empty, write no file. `pd.read_parquet(root)` reads
+item whose frames were all empty, write no file. `add_table` also raises if
+`root` already holds files with another schema. `pd.read_parquet(root)` reads
 the whole stream back.
 
 ### Migration

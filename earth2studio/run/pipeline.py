@@ -586,10 +586,13 @@ class Pipeline:
         items: Sequence[WorkItem],
     ) -> dict[str, Any]:
         written = set(self.output or {})
+        # A frame store keeps one file per time and member, so a rerun at another
+        # horizon would replace rows a finished item wrote.
+        horizons = sorted({str(item.final_lead_time) for item in items})
         return {
             "version": MANIFEST_VERSION,
             "streams": {
-                stream: _stream_manifest(schema, stream in written)
+                stream: _stream_manifest(schema, stream in written, horizons)
                 for stream, schema in sorted(schemas.items())
             },
             "seed": getattr(self.runner, "seed", None),
@@ -744,17 +747,17 @@ def _regridded_signature(
 
 
 def _stream_manifest(
-    schema: CoordinateSystem | FrameSchema, written: bool
+    schema: CoordinateSystem | FrameSchema, written: bool, horizons: list[str]
 ) -> dict[str, Any]:
     """Describe a stored schema for the progress manifest.
 
     Records dimensions, non-spatial labels, grid identity and dtype, or a
-    frame's column dtypes; item times and members are left out, since a resume
-    may change them.
+    frame's column dtypes and the items' final lead times ``horizons``; item
+    times and members are left out, since a resume may change them.
     """
     if not isinstance(schema, xr.DataArray):
         columns = {name: str(np.asarray(v).dtype) for name, v in schema.items()}
-        return {"columns": columns, "written": written}
+        return {"columns": columns, "final_lead_times": horizons, "written": written}
     spatial = set(schema.attrs.get("dims", ()))
     dynamic = set(schema.attrs.get(E2S_DYNAMIC_DIMS, ()))
     labels = {

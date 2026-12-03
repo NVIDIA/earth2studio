@@ -132,7 +132,7 @@ class OutputManager:
                     columns["ensemble"] = np.empty(0, dtype=np.int64)
                 columns["time"] = np.empty(0, dtype="datetime64[ns]")
                 columns.update(schema)
-                backend.add_frame(columns)
+                backend.add_table(columns)
                 continue
             if isinstance(backend, FrameBackend):
                 raise ValueError(

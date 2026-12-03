@@ -564,6 +564,20 @@ def test_frame_streams_write_one_file_per_time_and_member(
         "lead_time": "timedelta64[ns]",
         "value": "float32",
     }
+    assert manifest["streams"]["tracks"]["final_lead_times"] == ["43200 seconds"]
+
+    # A rerun at a shorter horizon would replace the finished items' files.
+    with pytest.raises(ValueError, match="differing keys: streams"):
+        Pipeline(
+            _Tracks(),
+            output={"tracks": ParquetBackend(tmp_path / "tracks")},
+            progress=ProgressStore(tmp_path / "progress"),
+            device="cpu",
+        ).run(
+            work_items(
+                [T0], np.timedelta64(6, "h"), members=[3, 5], member_batch=member_batch
+            )
+        )
 
 
 def test_scorer_receives_frames_with_time() -> None:

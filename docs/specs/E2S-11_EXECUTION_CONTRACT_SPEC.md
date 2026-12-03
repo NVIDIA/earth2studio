@@ -152,7 +152,8 @@ host memory.
   `ParquetBackend`, which writes one file per `(time, member)` when each item
   flushes. Ranks never share a file, so distributed runs need no further
   coordination, and resume is unchanged: an item is done once its files are
-  written.
+  written. A rerun at another horizon would replace a finished item's file, so
+  the manifest records the items' final lead times for tabular streams.
 
 #### Seeding
 
@@ -366,7 +367,7 @@ class OutputManager:
 - `prepare` builds templates from the sorted unique item times and the sorted
   union of `member_ids` and adds them to every backend. Tabular streams get
   their schema with leading `ensemble` and `time` columns through
-  `FrameBackend.add_frame`; a backend of the wrong kind raises `ValueError`. `Pipeline` runs it on
+  `FrameBackend.add_table`; a backend of the wrong kind raises `ValueError`. `Pipeline` runs it on
   rank 0 first; on the other ranks it only validates (`I4`).
 - `write` skips streams without a backend; `flush` flushes all (`I9`).
 - `close` is idempotent: it closes every backend (`I11`) and returns the first
@@ -432,7 +433,8 @@ class ProgressStore:
 - **Listed once.** Only rank 0 calls `remaining`; `Pipeline` broadcasts it.
 
 `Pipeline` builds the manifest as JSON: `version` (`2`), `streams` (per stream:
-dims, non-spatial labels, grid ID and dtype, and whether it is written), `seed`
+dims, non-spatial labels, grid ID and dtype, or for tabular streams column dtypes
+and the items' distinct final lead times, and whether it is written), `seed`
 (`runner.seed` or `null`), `member_groups` (the distinct ordered member groups
 of the items, `[[]]` without members), and `tags`. The store merges its `tags` in, so a tag
 change is a mismatch. Model identity is not detectable, so callers record it in
