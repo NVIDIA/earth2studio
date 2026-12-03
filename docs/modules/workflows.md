@@ -64,6 +64,19 @@ earth2studio.run.Pipeline
 earth2studio.run.Scorer
 {% endautosummary %}
 
+`stored_coords` plans what a `Pipeline` stores per stream from the same settings,
+for what must be sized before it runs, such as a scorer or a verification store.
+
+<!-- e2s-autosummary
+currentmodule: earth2studio.run
+template: function
+output: generated/workflows
+-->
+
+{% autosummary %}
+earth2studio.run.stored_coords
+{% endautosummary %}
+
 ## Lead Time Reductions
 
 <!-- e2s-autosummary

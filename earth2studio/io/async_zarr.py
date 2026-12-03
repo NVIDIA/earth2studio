@@ -17,12 +17,11 @@
 import asyncio
 import concurrent
 import concurrent.futures
-import datetime
 import itertools
 import threading
 import warnings
 from collections import OrderedDict
-from collections.abc import Callable, Hashable, Iterator, Mapping
+from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 # import threading
@@ -31,7 +30,6 @@ from typing import TYPE_CHECKING, Any, TypeAlias
 import fsspec
 import fsspec.asyn
 import numpy as np
-import pandas as pd
 import xarray as xr
 import zarr
 from fsspec.asyn import AsyncFileSystem
@@ -207,13 +205,17 @@ class _ShardBuffer:
         return regions
 
 
+_DEFAULT_PARALLEL_DIMS = ("ensemble", "time", "lead_time")
+
+
 class AsyncZarrBackend:
     """Async Zarr v3 IO Backend
 
     An asynchronous Zarr backend for inference pipelines that produce
     data faster than a store can absorb it synchronously. Iteratively generated dimensions
-    (time, lead_time, ensemble) go into `parallel_coords` with their complete value sets,
-    each inference step writes one slice along them, and `close()` is called at the end
+    (ensemble, time, lead_time) are named in `parallel_dims`, `add_array` takes their
+    complete labels from its template, each inference step writes one slice along them,
+    and `close()` is called at the end
     to drain pending writes and write out any incomplete shard. Remote stores are supported
     through `store`, and Zarr v3 sharding via `shard_coords` keeps the file count of
     large campaigns low.
@@ -221,7 +223,7 @@ class AsyncZarrBackend:
     Warning
     -------
     Write restriction: a field may hold any subset of the store's labels
-    along a dimension of `parallel_coords`, but every other dimension must be written
+    along a dimension of `parallel_dims`, but every other dimension must be written
     in full. Those dimensions are a single chunk, so a partial write would make two
     writes share a chunk and race. A narrower write raises `ValueError`. The
     `variable` dimension is exempt: each label is a separate array, so any subset of
@@ -261,14 +263,12 @@ class AsyncZarrBackend:
         Path location to place zarr store. Required unless `store` is provided,
         in which case it is ignored (the store then defines the output location)
         and may be None.
-    parallel_coords : CoordSystem
-        Coordinates that enable parallel writes during inference. These coordinates
-        specify which dimensions will be written in parallel via async operations,
-        typically representing dimensions that are iteratively generated (such as time
-        or lead_time). The chunk size for each of these dimensions will be set to 1.
-        These coordinates should contain the complete set of values needed for the
-        entire  inference pipeline. The remaining coordinates of a given array will be
-        populated upon the first write to the respective array.
+    parallel_dims : Sequence[str], optional
+        Dimensions written one slice at a time, possibly concurrently, typically the
+        iteratively generated ones. Each is chunked with a size of 1, and a write may
+        hold any subset of its labels; every other dimension is written in full. Their
+        labels come from the `add_array` template like any other coordinate. Names an
+        array lacks are ignored, by default ("ensemble", "time", "lead_time")
     fs_factory : Callable[..., fsspec.spec.AbstractFileSystem] | None, optional
         Deprecated, use `store` instead. FSSpec file system factory method: a
         callable that returns an instance of the filesystem to write with.
@@ -295,9 +295,9 @@ class AsyncZarrBackend:
         Compression codec to use when creating any new arrays. If None, will use no
         compressor, by default None
     chunked_coords : dict[str, int], optional
-        Chunk sizes for coordinates that are not in `parallel_coords`. By default any
+        Chunk sizes for coordinates that are not in `parallel_dims`. By default any
         such coordinate is stored as a single chunk spanning its full length. Keys not
-        present in a given array are ignored. A coordinate in `parallel_coords` is
+        present in a given array are ignored. A coordinate in `parallel_dims` is
         always chunked with a size of 1 and raises a ValueError here unless the
         requested size is 1; use `shard_coords` to group such coordinates into larger
         shards, by default {}
@@ -324,21 +324,28 @@ class AsyncZarrBackend:
         Additional configuration forwarded to ``obstore.store.from_url`` when
         `store` is a URL string (e.g. ``region``, ``skip_signature``, credentials),
         by default {}
+    parallel_coords : CoordSystem | None, optional
+        Deprecated, use `parallel_dims`. Only its keys are used; the labels come from
+        the `add_array` template, by default None
 
     Raises
     ------
     ImportError
         If Zarr 2.0 is installed. This io backend only supports Zarr 3.0
     TypeError
-        If a provided fs_factory is not a callable when no `store` is given
+        If a provided fs_factory is not a callable when no `store` is given, or
+        `parallel_dims` is not a sequence of dimension names
     ValueError
         If a `shard_coords` value is not positive, if neither `file_name` nor
-        `store` is provided, or if `store_kwargs` is passed with a non-URL store
+        `store` is provided, if `store_kwargs` is passed with a non-URL store, or if
+        both `parallel_dims` and `parallel_coords` are given
 
     Warns
     -----
     FutureWarning
         If `fs_factory` is provided; pass the output location via `store`
+    FutureWarning
+        If `parallel_coords` is provided; name the dimensions with `parallel_dims`
 
     Notes
     -----
@@ -361,7 +368,7 @@ class AsyncZarrBackend:
 
     Sharding
 
-    Because every coordinate in `parallel_coords` is chunked with a size of 1, a large
+    Because every dimension in `parallel_dims` is chunked with a size of 1, a large
     inference campaign can produce an enormous number of small files, which is a common
     way to exhaust an inode quota on a parallel filesystem. Sharding packs many chunks
     into a single storage object to avoid that. The chunk layout is unchanged, so
@@ -383,7 +390,7 @@ class AsyncZarrBackend:
 
     Sharding composes with `zarr_codecs`, which compresses the inner chunks within a
     shard, and with `chunked_coords`, which sets the chunk size of coordinates outside
-    `parallel_coords`.
+    `parallel_dims`.
 
     Examples
     --------
@@ -396,7 +403,7 @@ class AsyncZarrBackend:
     >>> lead_times = np.array([np.timedelta64(6 * i, "h") for i in range(4)])
     >>> io = AsyncZarrBackend(
     ...     "forecast.zarr",
-    ...     parallel_coords={"time": times, "lead_time": lead_times},
+    ...     parallel_dims=("time", "lead_time"),
     ...     blocking=False,
     ...     shard_coords={"lead_time": 4},  # optional: 4 chunks per storage object
     ... )
@@ -427,7 +434,7 @@ class AsyncZarrBackend:
     def __init__(
         self,
         file_name: str | None,
-        parallel_coords: CoordSystem,
+        parallel_dims: Sequence[str] = _DEFAULT_PARALLEL_DIMS,
         fs_factory: Callable[..., fsspec.spec.AbstractFileSystem] | None = None,
         blocking: bool = True,
         pool_size: int = 8,
@@ -439,7 +446,28 @@ class AsyncZarrBackend:
         max_inflight_shards: int = 4,
         store: "str | zarr.abc.store.Store | obstore.store.ObjectStore | None" = None,
         store_kwargs: dict[str, Any] = {},
+        parallel_coords: CoordSystem | None = None,
     ) -> None:
+        if isinstance(parallel_dims, Mapping):
+            # parallel_coords passed positionally, as before parallel_dims
+            parallel_coords, parallel_dims = parallel_dims, _DEFAULT_PARALLEL_DIMS
+        if parallel_coords is not None:
+            if tuple(parallel_dims) != _DEFAULT_PARALLEL_DIMS:
+                raise ValueError("Pass parallel_dims or parallel_coords, not both")
+            warnings.warn(
+                "parallel_coords is deprecated and will be removed in a future "
+                "release; name the dimensions with parallel_dims, add_array takes "
+                "their labels from its template",
+                FutureWarning,
+                stacklevel=2,
+            )
+            parallel_dims = tuple(str(dim) for dim in parallel_coords)
+        if isinstance(parallel_dims, str) or not all(
+            isinstance(dim, str) for dim in parallel_dims
+        ):
+            raise TypeError("parallel_dims must be a sequence of dimension names")
+        self.parallel_dims: tuple[str, ...] = tuple(parallel_dims)
+
         # Obstore-backed output store; when set the fsspec machinery is bypassed
         # and every loop in the pool shares this single store instance (obstore
         # binds each request to the calling event loop, so cross-loop sharing is
@@ -485,7 +513,6 @@ class AsyncZarrBackend:
                 AsyncFileSystem.cachable = False
 
         self.overwrite = False  # Not formally supported
-        self.parallel_coords = self._scrub_coordinates(parallel_coords.copy())
         # Parameter to also chunk some of the other dims if needed
         self.chunked_coords: dict[str, int] = dict(chunked_coords)
         self.shard_coords: dict[str, int] = dict(shard_coords)
@@ -505,10 +532,10 @@ class AsyncZarrBackend:
                 raise ValueError(
                     f"Chunk size for coordinate '{key}' must be positive but got {value}"
                 )
-            if key in self.parallel_coords and value != 1:
+            if key in self.parallel_dims and value != 1:
                 raise ValueError(
                     f"Chunk size {value} requested for coordinate '{key}', which is in "
-                    "`parallel_coords`. Parallel coordinates are always chunked with a "
+                    "`parallel_dims`. Parallel coordinates are always chunked with a "
                     "size of 1 so concurrent writers never share a chunk; use "
                     "`shard_coords` to group them into larger shards instead."
                 )
@@ -570,7 +597,6 @@ class AsyncZarrBackend:
         self.root, self.fs = fsspec.asyn.sync(
             loop, self._initialize_zarr_group, file_name, fs_factory, zarr_kwargs
         )
-        fsspec.asyn.sync(loop, self._validate_parallel_coords)
         self.loop = loop
         fsspec.asyn.sync(loop, self._read_layout)
 
@@ -653,24 +679,6 @@ class AsyncZarrBackend:
             loops.append(asyncio.new_event_loop())
             threading.Thread(target=loops[-1].run_forever, daemon=True).start()
         return loops
-
-    async def _validate_parallel_coords(self) -> None:
-        """Runs a few checks on the parallel coords to make sure they are valid"""
-        # Verify all index coordinate arrays have unique values
-        for key, value in self.parallel_coords.items():
-            if len(np.unique(value)) != len(value):
-                raise ValueError(
-                    f"Chunked coordinate array '{key}' contains duplicate values. "
-                    + "All index coordinates must have unique values."
-                )
-            if await self.root.contains(key):
-                # Check that all elements in value are in parallel_coords array
-                data = await (await self.root.get(key)).getitem(slice(None))
-                if not np.array_equal(data, value):
-                    raise ValueError(
-                        f"Parallel coordinate array '{key}' already present in Zarr store but has different values than provided array. "
-                        + "This isn't allowed, either make them the same, create a new Zarr store (suggested) or modify the existing arrays manually."
-                    )
 
     async def _initialize_zarr_group(
         self,
@@ -838,7 +846,7 @@ class AsyncZarrBackend:
     def _compute_chunks(self, sizes: Mapping[Hashable, int]) -> dict[Hashable, int]:
         """Chunk size of each dimension of an array
 
-        Dimensions of `parallel_coords` are always chunked with a size of one so writes
+        Dimensions of `parallel_dims` are always chunked with a size of one so writes
         along them never share a chunk, and `chunked_coords` cannot override that;
         every other dimension is a single chunk unless `chunked_coords` says otherwise.
 
@@ -853,14 +861,13 @@ class AsyncZarrBackend:
             Chunk size of each dimension, in dimension order
         """
         chunked = {
-            dim: 1 if dim in self.parallel_coords else size
-            for dim, size in sizes.items()
+            dim: 1 if dim in self.parallel_dims else size for dim, size in sizes.items()
         }
         chunked.update(
             {
                 dim: size
                 for dim, size in self.chunked_coords.items()
-                if dim in chunked and dim not in self.parallel_coords
+                if dim in chunked and dim not in self.parallel_dims
             }
         )
         return chunked
@@ -909,7 +916,7 @@ class AsyncZarrBackend:
         for key, size in array_coords.items():
             chunk_size = chunked[key]
             if key not in self.shard_coords:
-                shards[key] = chunk_size if key in self.parallel_coords else size
+                shards[key] = chunk_size if key in self.parallel_dims else size
                 continue
 
             shard_size = self.shard_coords[key]
@@ -917,17 +924,17 @@ class AsyncZarrBackend:
                 raise ValueError(
                     f"Shard size {shard_size} for coordinate '{key}' of array '{name}' "
                     + f"must be a multiple of its chunk size {chunk_size}. "
-                    + "Coordinates in `parallel_coords` have a chunk size of 1, others "
+                    + "Coordinates in `parallel_dims` have a chunk size of 1, others "
                     + "default to their full length unless set via `chunked_coords`."
                 )
             dim_size = size
-            if key not in self.parallel_coords and shard_size < dim_size:
+            if key not in self.parallel_dims and shard_size < dim_size:
                 raise ValueError(
                     f"Shard size {shard_size} for coordinate '{key}' of array '{name}' "
                     + f"is smaller than its length {dim_size}. Non-parallel coordinates "
                     + "are always written as a single slice so their shard size must "
                     + "cover the full dimension. Set the shard size to at least "
-                    + f"{dim_size} or add '{key}' to `parallel_coords`."
+                    + f"{dim_size} or add '{key}' to `parallel_dims`."
                 )
             if shard_size > dim_size:
                 logger.warning(
@@ -950,34 +957,6 @@ class AsyncZarrBackend:
             + f"buffer holds {buffer_bytes / 1e9:.2f} GB of host memory"
         )
         return shard_shape
-
-    def _scrub_coordinates(self, coords: CoordSystem) -> CoordSystem:
-        """And cleaning / adjustment operations on coordinates, modifies in place
-
-        Parameters
-        ----------
-        coords : CoordSystem
-            Input coordinate system
-
-        Returns
-        -------
-        CoordSystem
-            Scrubbed coordinate system
-        """
-        for key, value in coords.items():
-            # Handle some datetime conversions for users
-            if np.issubdtype(value.dtype, object):
-                if isinstance(value[0], datetime.datetime):
-                    coords[key] = value.astype("datetime64[ns]")
-                elif isinstance(value[0], datetime.timedelta):
-                    coords[key] = value.astype("timedelta64[ns]")
-
-            if len(coords[key].shape) == 0:
-                raise ValueError(
-                    f"Coordinate {key} has a 0 shape, needs to be a 1D coordinate"
-                )
-
-        return coords
 
     async def _register_shard_specs(self, array_names: list[str]) -> None:
         """Records the shard geometry of each array, read back from the Zarr metadata
@@ -1442,21 +1421,19 @@ class AsyncZarrBackend:
         Parameters
         ----------
         template : xr.DataArray
-            Concrete coordinate signature; field values are never read. Along a
-            dimension of `parallel_coords` the template must hold exactly the values
-            given at construction, in order, since those size the stored arrays.
+            Concrete coordinate signature; field values are never read. It holds
+            the complete labels of every dimension, including those in
+            `parallel_dims`, since they size the stored arrays.
 
         Raises
         ------
         ValueError
             If the template is not concrete, names no array, collides with a
-            coordinate, disagrees with a stored coordinate or dimension, or holds
-            different labels than `parallel_coords` along a parallel dimension
+            coordinate, or disagrees with a stored coordinate or dimension
         """
         if self._closed:
             raise RuntimeError("Cannot add arrays to a closed AsyncZarrBackend")
         plan = plan_arrays(template, self._coords)
-        self._check_parallel_extent(template, plan)
         clashes = set(map(str, plan.coords)).intersection(self._arrays)
         if clashes:
             raise ValueError(f"Coordinates collide with arrays: {sorted(clashes)}")
@@ -1485,43 +1462,10 @@ class AsyncZarrBackend:
         for name in plan.names:
             self._arrays[name] = dict(zip(plan.dims, plan.shape))
 
-    def _check_parallel_extent(self, template: xr.DataArray, plan: ArrayPlan) -> None:
-        """Requires parallel dimensions to hold their construction values, in order
-
-        `parallel_coords` holds the complete value set of every parallel dimension,
-        so a template that disagrees would create an array that later writes could
-        not be located in.
-
-        Parameters
-        ----------
-        template : xr.DataArray
-            Template being added
-        plan : ArrayPlan
-            Storage the template requires
-
-        Raises
-        ------
-        ValueError
-            If a parallel dimension of the template is unlabelled or holds different
-            labels than `parallel_coords`
-        """
-        for dim, values in self.parallel_coords.items():
-            if dim not in plan.dims:
-                continue
-            labels = template.coords[dim].values if dim in template.coords else None
-            if labels is None or not pd.Index(np.asarray(labels)).equals(
-                pd.Index(np.asarray(values))
-            ):
-                raise ValueError(
-                    f"Parallel dimension '{dim}' must hold the values given to "
-                    "`parallel_coords` at construction, in order; they size the "
-                    "stored arrays"
-                )
-
     def write(self, x: xr.DataArray) -> None:
         """Write a field at the positions its coordinate labels identify
 
-        Along a dimension of `parallel_coords` the field may hold any subset of the
+        Along a dimension of `parallel_dims` the field may hold any subset of the
         store's labels; every other dimension must be written in full (see the write
         restriction in the class docstring). Writes are chunk aligned, so parallel
         steps never share a chunk.
@@ -1613,12 +1557,12 @@ class AsyncZarrBackend:
         for name, indexers, field in plan_write(x, self._arrays, self._coord_values):
             positions: dict[Hashable, np.ndarray | None] = {}
             for dim, size in self._arrays[name].items():
-                if dim in self.parallel_coords:
+                if dim in self.parallel_dims:
                     positions[dim] = _positions(indexers[dim], size)
                 elif not _spans_axis(indexers[dim], size):
                     raise ValueError(
                         f"Dimension '{dim}' of array '{name}' is not in "
-                        "`parallel_coords`, so it is a single chunk and must be "
+                        "`parallel_dims`, so it is a single chunk and must be "
                         f"written in full ({size} labels); partial writes of such "
                         "dimensions are not supported for thread safety reasons"
                     )

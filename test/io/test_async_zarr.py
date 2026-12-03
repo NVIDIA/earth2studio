@@ -86,7 +86,7 @@ async def test_async_zarr_write(times: np.ndarray, tmp_path: str) -> None:
     different positions"""
     z = AsyncZarrBackend(
         f"{tmp_path}/output.zarr",
-        parallel_coords={"time": times},
+        parallel_dims=("time",),
     )
     zsync = zarr.open(f"{tmp_path}/output.zarr")
 
@@ -121,7 +121,7 @@ async def test_async_zarr_async_write(
     """The coroutine API writes through the backend's own loop"""
     z = AsyncZarrBackend(
         f"{tmp_path}/output.zarr",
-        parallel_coords={"time": TIMES},
+        parallel_dims=("time",),
         fs_factory=fs_factory,
     )
     coords = OrderedDict({"time": TIMES, "lat": LAT, "lon": LON})
@@ -160,7 +160,7 @@ async def test_async_zarr_non_blocking(tmp_path: str) -> None:
     def make(path: str, blocking: bool) -> AsyncZarrBackend:
         z = AsyncZarrBackend(
             path,
-            parallel_coords={"time": times},
+            parallel_dims=("time",),
             fs_factory=fs_factory,
             blocking=blocking,
         )
@@ -212,7 +212,7 @@ async def test_async_zarr_2d_index(
     """Two parallel dimensions at once, with a custom chunk size on a third"""
     z = AsyncZarrBackend(
         f"{tmp_path}/output.zarr",
-        parallel_coords={"time": times, "lead_time": leads},
+        parallel_dims=("time", "lead_time"),
         chunked_coords={"lat": 8},
         blocking=True,
     )
@@ -243,7 +243,7 @@ async def test_async_zarr_split_variables(tmp_path: str) -> None:
     variables = ["t2m", "tcwv"]
     z = AsyncZarrBackend(
         f"{tmp_path}/output.zarr",
-        parallel_coords={"time": TIMES},
+        parallel_dims=("time",),
         blocking=False,
     )
     coords = OrderedDict(
@@ -264,7 +264,7 @@ async def test_async_zarr_split_variables(tmp_path: str) -> None:
     # A subset of variables is a valid write, each one is its own array
     z2 = AsyncZarrBackend(
         f"{tmp_path}/output.zarr",
-        parallel_coords={"time": TIMES},
+        parallel_dims=("time",),
     )
     single = OrderedDict(
         {"time": TIMES[:1], "variable": np.asarray(["t2m"]), "lat": LAT, "lon": LON}
@@ -309,7 +309,7 @@ def test_async_zarr_remote(blocking: bool) -> None:
     x = torch.randn(len(TIMES), 2, 8, 16)
     z = AsyncZarrBackend(
         root,
-        parallel_coords={"time": TIMES},
+        parallel_dims=("time",),
         fs_factory=fs_factory,
         blocking=blocking,
     )
@@ -346,19 +346,18 @@ def test_async_zarr_remote(blocking: bool) -> None:
 
 
 def test_async_zarr_construction_errors(tmp_path: str) -> None:
-    """Constructor validation of the filesystem factory and parallel coordinates"""
+    """Constructor validation of the filesystem factory and parallel dimensions"""
     # Non-callable fsspec factory
     with pytest.raises(TypeError):
         AsyncZarrBackend(
-            f"{tmp_path}/test.zarr", parallel_coords={}, fs_factory="not_callable"
+            f"{tmp_path}/test.zarr", parallel_dims=(), fs_factory="not_callable"
         )
 
-    # Repeated values in a parallel coordinate cannot be located
-    with pytest.raises(ValueError):
-        AsyncZarrBackend(
-            f"{tmp_path}/test.zarr",
-            parallel_coords={"time": np.array([TIMES[0], TIMES[0]])},
-        )
+    # Parallel dimensions are named, not given as one string or as labels
+    with pytest.raises(TypeError, match="parallel_dims"):
+        AsyncZarrBackend(f"{tmp_path}/test.zarr", parallel_dims="time")
+    with pytest.raises(TypeError, match="parallel_dims"):
+        AsyncZarrBackend(f"{tmp_path}/test.zarr", parallel_dims=[TIMES])
 
     # A filesystem that is not asynchronous cannot be written through
     class NonAsyncFileSystem(fsspec.AbstractFileSystem):
@@ -370,33 +369,54 @@ def test_async_zarr_construction_errors(tmp_path: str) -> None:
     with pytest.raises(TypeError):
         AsyncZarrBackend(
             f"{tmp_path}/test.zarr",
-            parallel_coords={},
+            parallel_dims=(),
             fs_factory=lambda: NonAsyncFileSystem(),
         )
 
 
-def test_async_zarr_parallel_coord_extent(tmp_path: str) -> None:
-    """A template must hold the full parallel coordinate, in order"""
-    z = AsyncZarrBackend(
-        f"{tmp_path}/extent.zarr",
-        parallel_coords={"time": TIMES},
-    )
+def test_async_zarr_parallel_labels_come_from_the_template(tmp_path: str) -> None:
+    """The first template sizes a parallel dimension; later ones must agree"""
+    z = AsyncZarrBackend(f"{tmp_path}/extent.zarr", parallel_dims=("time",))
     coords = OrderedDict({"time": TIMES, "lat": LAT, "lon": LON})
-
-    # A subset of the parallel values would size the array short
-    with pytest.raises(ValueError, match="parallel_coords"):
-        z.add_array(template(OrderedDict(coords, time=TIMES[:2]), name="short"))
-    # ... as would a reordering, the stored coordinate must match the template
-    with pytest.raises(ValueError, match="parallel_coords"):
-        z.add_array(template(OrderedDict(coords, time=TIMES[::-1]), name="flipped"))
-    # ... or values that were never declared
-    with pytest.raises(ValueError, match="parallel_coords"):
-        other = TIMES + np.timedelta64(1, "D")
-        z.add_array(template(OrderedDict(coords, time=other), name="other"))
-
     z.add_array(template(coords, name="fields"))
+
+    # Another set of labels, a subset or a reordering cannot share the store
+    for time in (TIMES[:2], TIMES[::-1], TIMES + np.timedelta64(1, "D")):
+        with pytest.raises(ValueError, match="time"):
+            z.add_array(template(OrderedDict(coords, time=time), name="other"))
+    # Repeated labels could not be located by a write
+    with pytest.raises(ValueError):
+        z.add_array(
+            template(OrderedDict(coords, time=TIMES[[0, 0, 1]]), name="repeated")
+        )
+
+    # Parallel dimensions take any subset of their labels per write
+    x = torch.randn(1, 16, 32)
+    z.write(field(OrderedDict(coords, time=TIMES[1:2]), x, name="fields"))
     z.close()
     assert z["fields"].shape == (3, 16, 32)
+    assert np.allclose(np.asarray(z["fields"][1:2]), x.numpy())
+
+
+def test_async_zarr_parallel_coords_is_deprecated(tmp_path: str) -> None:
+    """parallel_coords still works, by its keys only, and warns"""
+    leads = lead_times(2)
+    with pytest.warns(FutureWarning, match="parallel_dims"):
+        z = AsyncZarrBackend(
+            f"{tmp_path}/legacy.zarr",
+            parallel_coords=OrderedDict({"lead_time": leads}),
+        )
+    assert z.parallel_dims == ("lead_time",)
+    # Passed positionally, as before parallel_dims took its place
+    with pytest.warns(FutureWarning, match="parallel_dims"):
+        z = AsyncZarrBackend(f"{tmp_path}/legacy.zarr", {"lead_time": leads})
+    assert z.parallel_dims == ("lead_time",)
+    with pytest.raises(ValueError, match="not both"):
+        AsyncZarrBackend(
+            f"{tmp_path}/legacy.zarr",
+            parallel_dims=("time",),
+            parallel_coords={"lead_time": leads},
+        )
 
 
 def test_async_zarr_write_errors(tmp_path: str) -> None:
@@ -404,7 +424,7 @@ def test_async_zarr_write_errors(tmp_path: str) -> None:
     leads = lead_times(4)
     z = AsyncZarrBackend(
         f"{tmp_path}/write_errors.zarr",
-        parallel_coords={"lead_time": leads},
+        parallel_dims=("lead_time",),
     )
     coords = OrderedDict({"lead_time": leads, "lat": LAT, "lon": LON})
 
@@ -441,7 +461,7 @@ async def test_async_zarr_close(tmp_path: str) -> None:
     leads = lead_times(2)
     z = AsyncZarrBackend(
         f"{tmp_path}/test.zarr",
-        parallel_coords={"lead_time": leads},
+        parallel_dims=("lead_time",),
         blocking=False,
         pool_size=2,
     )
@@ -473,7 +493,7 @@ async def test_async_zarr_codecs(zarr_codecs: object, tmp_path: str) -> None:
     times = TIMES[:1]
     z = AsyncZarrBackend(
         f"{tmp_path}/output_codecs.zarr",
-        parallel_coords={"time": times},
+        parallel_dims=("time",),
         zarr_codecs=zarr_codecs,
     )
     coords = OrderedDict({"time": times, "lat": LAT, "lon": LON})
@@ -494,12 +514,12 @@ async def test_async_zarr_codecs(zarr_codecs: object, tmp_path: str) -> None:
 
 @pytest.mark.asyncio
 async def test_async_zarr_existing_store(tmp_path: str) -> None:
-    """Reopening a store validates the parallel coordinates against it"""
+    """Reopening a store keeps its arrays; templates must match its labels"""
     initial_time = np.array([np.datetime64("2021-01-01"), np.datetime64("2021-01-02")])
     store = f"{tmp_path}/existing_store.zarr"
     coords = OrderedDict({"time": initial_time, "lat": LAT, "lon": LON})
 
-    z_initial = AsyncZarrBackend(store, parallel_coords={"time": initial_time})
+    z_initial = AsyncZarrBackend(store, parallel_dims=("time",))
     z_initial.add_array(template(coords, name="test_array"))
     x = torch.randn(2, 16, 32)
     for i in range(len(initial_time)):
@@ -507,19 +527,17 @@ async def test_async_zarr_existing_store(tmp_path: str) -> None:
         z_initial.write(field(step, x[i : i + 1], name="test_array"))
     z_initial.close()
 
-    # Parallel coordinates that disagree with the stored ones are rejected up front
+    # The reopened store keeps its arrays and coordinates
+    z_valid = AsyncZarrBackend(store, parallel_dims=("time",))
+    # Templates with labels that disagree with the stored ones are rejected
     for invalid in (
         np.array([np.datetime64("2021-01-01"), np.datetime64("2021-01-03")]),
         initial_time[:1],
     ):
-        with pytest.raises(ValueError):
-            AsyncZarrBackend(
-                store,
-                parallel_coords={"time": invalid},
+        with pytest.raises(ValueError, match="time"):
+            z_valid.add_array(
+                template(OrderedDict(coords, time=invalid), name="invalid")
             )
-
-    # Matching ones reopen the store, which keeps its arrays and coordinates
-    z_valid = AsyncZarrBackend(store, parallel_coords={"time": initial_time})
     assert "test_array" in z_valid
     # Re-adding the stored array is a no-op, the data survives
     z_valid.add_array(template(coords, name="test_array"))
@@ -564,7 +582,7 @@ async def test_async_zarr_shard_write(
     leads = lead_times(nsteps)
     z = AsyncZarrBackend(
         f"{tmp_path}/output.zarr",
-        parallel_coords={"lead_time": leads},
+        parallel_dims=("lead_time",),
         fs_factory=LocalFileSystem,
         blocking=False,
         pool_size=8,
@@ -607,7 +625,7 @@ async def test_async_zarr_shard_single_write_per_shard(
 
     z = AsyncZarrBackend(
         f"{tmp_path}/output.zarr",
-        parallel_coords={"lead_time": leads},
+        parallel_dims=("lead_time",),
         blocking=False,
         pool_size=8,
         shard_coords={"lead_time": shard_size},
@@ -665,7 +683,7 @@ async def test_async_zarr_shard_restart(tmp_path: str) -> None:
     def backend() -> AsyncZarrBackend:
         z = AsyncZarrBackend(
             store,
-            parallel_coords={"lead_time": leads},
+            parallel_dims=("lead_time",),
             shard_coords={"lead_time": shard_size},
         )
         z.add_array(template(coords, name="fields"))
@@ -703,7 +721,7 @@ async def test_async_zarr_shard_reopen_without_add_array(tmp_path: str) -> None:
     def backend() -> AsyncZarrBackend:
         return AsyncZarrBackend(
             f"{tmp_path}/reopen.zarr",
-            parallel_coords={"lead_time": leads},
+            parallel_dims=("lead_time",),
             shard_coords={"lead_time": nsteps},
             blocking=False,
             pool_size=8,
@@ -733,7 +751,7 @@ async def test_async_zarr_shard_multi_dim(tmp_path: str) -> None:
 
     z = AsyncZarrBackend(
         f"{tmp_path}/output.zarr",
-        parallel_coords={"time": times, "lead_time": leads},
+        parallel_dims=("time", "lead_time"),
         blocking=False,
         pool_size=4,
         shard_coords={"time": 2, "lead_time": 2},
@@ -772,7 +790,7 @@ async def test_async_zarr_shard_with_codecs_and_chunked_coords(tmp_path: str) ->
     leads = lead_times(nsteps)
     z = AsyncZarrBackend(
         f"{tmp_path}/output.zarr",
-        parallel_coords={"lead_time": leads},
+        parallel_dims=("lead_time",),
         zarr_codecs=zarr.codecs.BloscCodec(cname="zstd"),
         chunked_coords={"lat": 8},
         shard_coords={"lead_time": 2, "lat": 16},
@@ -799,7 +817,7 @@ async def test_async_zarr_shard_async_write(tmp_path: str) -> None:
     leads = lead_times(nsteps)
     z = AsyncZarrBackend(
         f"{tmp_path}/output.zarr",
-        parallel_coords={"lead_time": leads},
+        parallel_dims=("lead_time",),
         fs_factory=MemoryFileSystem,
         shard_coords={"lead_time": shard_size},
     )
@@ -827,7 +845,7 @@ def test_async_zarr_pool_throttle_counts_pending(tmp_path: str) -> None:
     """
     z = AsyncZarrBackend(
         f"{tmp_path}/throttle.zarr",
-        parallel_coords={"lead_time": lead_times(2)},
+        parallel_dims=("lead_time",),
         blocking=False,
         pool_size=4,
     )
@@ -858,7 +876,7 @@ def test_async_zarr_pool_throttle_no_head_of_line_block(tmp_path: str) -> None:
     """
     z = AsyncZarrBackend(
         f"{tmp_path}/headofline.zarr",
-        parallel_coords={"lead_time": lead_times(2)},
+        parallel_dims=("lead_time",),
         blocking=False,
         pool_size=4,
     )
@@ -887,7 +905,7 @@ def test_async_zarr_pool_throttle_surfaces_errors(tmp_path: str) -> None:
     """A write that failed must not have its exception silently discarded"""
     z = AsyncZarrBackend(
         f"{tmp_path}/throttle_err.zarr",
-        parallel_coords={"lead_time": lead_times(2)},
+        parallel_dims=("lead_time",),
         blocking=False,
         pool_size=4,
     )
@@ -918,7 +936,7 @@ async def test_async_zarr_shard_inflight_limit(
 
     z = AsyncZarrBackend(
         f"{tmp_path}/inflight.zarr",
-        parallel_coords={"lead_time": leads},
+        parallel_dims=("lead_time",),
         blocking=False,
         pool_size=8,
         shard_coords={"lead_time": shard_size},
@@ -981,29 +999,29 @@ async def test_async_zarr_shard_validation(tmp_path: str) -> None:
     with pytest.raises(ValueError):
         AsyncZarrBackend(
             f"{tmp_path}/bad0.zarr",
-            parallel_coords={"lead_time": leads},
+            parallel_dims=("lead_time",),
             shard_coords={"lead_time": 0},
         )
 
     # chunked_coords must never widen a parallel coordinate's chunk of 1, nor be
     # non-positive
-    with pytest.raises(ValueError, match="parallel_coords"):
+    with pytest.raises(ValueError, match="parallel_dims"):
         AsyncZarrBackend(
             f"{tmp_path}/widened.zarr",
-            parallel_coords={"lead_time": leads},
+            parallel_dims=("lead_time",),
             chunked_coords={"lead_time": 2},
         )
     with pytest.raises(ValueError, match="must be positive"):
         AsyncZarrBackend(
             f"{tmp_path}/nonpositive.zarr",
-            parallel_coords={"lead_time": leads},
+            parallel_dims=("lead_time",),
             chunked_coords={"lat": 0},
         )
 
     # Shard size must be a multiple of the chunk size of that coordinate
     z = AsyncZarrBackend(
         f"{tmp_path}/bad1.zarr",
-        parallel_coords={"lead_time": leads},
+        parallel_dims=("lead_time",),
         chunked_coords={"lat": 8},
         shard_coords={"lat": 12},
     )
@@ -1013,7 +1031,7 @@ async def test_async_zarr_shard_validation(tmp_path: str) -> None:
     # A shard size equal to the chunk size is a no-op, array stays unsharded
     z = AsyncZarrBackend(
         f"{tmp_path}/noop.zarr",
-        parallel_coords={"lead_time": leads},
+        parallel_dims=("lead_time",),
         shard_coords={"lat": 16},
     )
     z.add_array(template(coords, name="fields"))
@@ -1028,7 +1046,7 @@ def test_async_zarr_nonblocking_no_aliasing(tmp_path: str) -> None:
     coords = _shard_coords(leads)
     z = AsyncZarrBackend(
         f"{tmp_path}/aliasing.zarr",
-        parallel_coords={"lead_time": leads},
+        parallel_dims=("lead_time",),
         blocking=False,
         pool_size=4,
     )
@@ -1054,7 +1072,7 @@ def test_async_zarr_datetime_coords_converted(tmp_path: str) -> None:
     stamps = np.array([datetime.datetime(2024, 1, 1)], dtype=object)
     z = AsyncZarrBackend(
         f"{tmp_path}/datetime.zarr",
-        parallel_coords={"time": stamps},
+        parallel_dims=("time",),
         blocking=True,
     )
     coords = OrderedDict({"time": stamps, "lat": LAT})
@@ -1074,7 +1092,7 @@ def test_async_zarr_write_after_consolidate(tmp_path: str) -> None:
     def backend() -> AsyncZarrBackend:
         return AsyncZarrBackend(
             f"{tmp_path}/consolidated.zarr",
-            parallel_coords={"lead_time": leads},
+            parallel_dims=("lead_time",),
             blocking=True,
         )
 
@@ -1109,7 +1127,7 @@ def test_async_zarr_shard_with_chunked_spatial_coord(tmp_path: str) -> None:
 
     z = AsyncZarrBackend(
         f"{tmp_path}/shard_chunk.zarr",
-        parallel_coords={"lead_time": leads},
+        parallel_dims=("lead_time",),
         chunked_coords={"lat": 4},
         shard_coords={"lead_time": 4},
         blocking=True,
@@ -1135,7 +1153,7 @@ def test_async_zarr_object_store_memory_url() -> None:
     times = np.array([np.datetime64("2024-01-01"), np.datetime64("2024-01-02")])
     z = AsyncZarrBackend(
         "ignored.zarr",
-        parallel_coords=OrderedDict({"time": times}),
+        parallel_dims=("time",),
         store="memory:///",
     )
     # No fsspec filesystem is constructed on the object-store path
@@ -1161,9 +1179,7 @@ def test_async_zarr_default_local_is_fsspec_free(tmp_path: str) -> None:
     coords = OrderedDict({"time": times, "lat": LAT, "lon": LON})
     x = torch.randn(1, 16, 32)
 
-    z = AsyncZarrBackend(
-        f"{tmp_path}/default_local.zarr", parallel_coords={"time": times}
-    )
+    z = AsyncZarrBackend(f"{tmp_path}/default_local.zarr", parallel_dims=("time",))
     assert z.fs is None
     assert all(fs is None for fs in z.fs_pool)
 
@@ -1176,13 +1192,13 @@ def test_async_zarr_default_local_is_fsspec_free(tmp_path: str) -> None:
     with pytest.warns(FutureWarning, match="fs_factory is deprecated"):
         AsyncZarrBackend(
             f"{tmp_path}/legacy.zarr",
-            parallel_coords={"time": times},
+            parallel_dims=("time",),
             fs_factory=LocalFileSystem,
         )
 
     # store also accepts a plain local path (no URL scheme required)
     z3 = AsyncZarrBackend(
-        None, parallel_coords={"time": times}, store=f"{tmp_path}/plain_path.zarr"
+        None, parallel_dims=("time",), store=f"{tmp_path}/plain_path.zarr"
     )
     z3.add_array(template(coords, name="fields"))
     z3.write(field(coords, x))
@@ -1193,7 +1209,7 @@ def test_async_zarr_default_local_is_fsspec_free(tmp_path: str) -> None:
     with pytest.raises(ValueError):
         AsyncZarrBackend(
             None,
-            parallel_coords={"time": times},
+            parallel_dims=("time",),
             store=f"{tmp_path}/plain_kwargs.zarr",
             store_kwargs={"region": "us-east-1"},
         )
@@ -1205,7 +1221,7 @@ def test_async_zarr_object_store_ignores_fs_factory() -> None:
     times = np.array([np.datetime64("2024-01-01")])
     z = AsyncZarrBackend(
         None,  # file_name not required on the store path
-        parallel_coords=OrderedDict({"time": times}),
+        parallel_dims=("time",),
         fs_factory=None,  # non-callable placeholder must not raise
         store="memory:///",
     )
@@ -1222,7 +1238,7 @@ def test_async_zarr_object_store_ignores_fs_factory() -> None:
     # A callable fs_factory alongside a store still takes the store path
     z2 = AsyncZarrBackend(
         None,
-        parallel_coords=OrderedDict({"time": times}),
+        parallel_dims=("time",),
         fs_factory=LocalFileSystem,
         store="memory:///",
     )
@@ -1231,7 +1247,7 @@ def test_async_zarr_object_store_ignores_fs_factory() -> None:
 
     # Without a store, file_name is still required
     with pytest.raises(ValueError):
-        AsyncZarrBackend(None, parallel_coords=OrderedDict({"time": times}))
+        AsyncZarrBackend(None, parallel_dims=("time",))
 
     # store_kwargs only applies to URL stores
     import obstore.store
@@ -1239,7 +1255,7 @@ def test_async_zarr_object_store_ignores_fs_factory() -> None:
     with pytest.raises(ValueError):
         AsyncZarrBackend(
             None,
-            parallel_coords=OrderedDict({"time": times}),
+            parallel_dims=("time",),
             store=obstore.store.MemoryStore(),
             store_kwargs={"region": "us-east-1"},
         )
@@ -1257,7 +1273,7 @@ def test_async_zarr_object_store_local_instance(tmp_path: str) -> None:
 
     z = AsyncZarrBackend(
         "ignored.zarr",
-        parallel_coords=OrderedDict({"time": times}),
+        parallel_dims=("time",),
         store=obstore.store.LocalStore(root),
     )
     z.add_array(template(coords, name="fields"))
@@ -1270,7 +1286,7 @@ def test_async_zarr_object_store_local_instance(tmp_path: str) -> None:
     # Restart into the same store with a fresh backend and complete the array
     z2 = AsyncZarrBackend(
         "ignored.zarr",
-        parallel_coords=OrderedDict({"time": times}),
+        parallel_dims=("time",),
         store=obstore.store.LocalStore(root),
     )
     z2.write(field(OrderedDict(coords, time=times[1:2]), x[1:2]))
@@ -1286,7 +1302,7 @@ def test_async_zarr_object_store_file_url(tmp_path: str) -> None:
 
     z = AsyncZarrBackend(
         "ignored.zarr",
-        parallel_coords=OrderedDict({"time": times}),
+        parallel_dims=("time",),
         store=f"file://{root}",
     )
     coords = OrderedDict({"time": times, "lat": LAT, "lon": LON})
@@ -1306,7 +1322,7 @@ def test_async_zarr_object_store_zarr_instance() -> None:
     zstore = zarr.storage.ObjectStore(obstore.store.MemoryStore(), read_only=False)
     z = AsyncZarrBackend(
         "ignored.zarr",
-        parallel_coords=OrderedDict({"time": times}),
+        parallel_dims=("time",),
         store=zstore,
     )
     coords = OrderedDict({"time": times, "lat": LAT, "lon": LON})
@@ -1319,7 +1335,7 @@ def test_async_zarr_object_store_zarr_instance() -> None:
     with pytest.raises(ValueError):
         AsyncZarrBackend(
             "ignored.zarr",
-            parallel_coords=OrderedDict({"time": times}),
+            parallel_dims=("time",),
             store=zstore.with_read_only(True),
         )
 
@@ -1334,7 +1350,7 @@ def test_async_zarr_object_store_non_blocking(tmp_path: str) -> None:
 
     z = AsyncZarrBackend(
         "ignored.zarr",
-        parallel_coords=OrderedDict({"time": times}),
+        parallel_dims=("time",),
         store=obstore.store.LocalStore(root),
         blocking=False,
         pool_size=2,
@@ -1359,7 +1375,7 @@ def test_async_zarr_object_store_sharded(tmp_path: str) -> None:
 
     z = AsyncZarrBackend(
         "ignored.zarr",
-        parallel_coords=OrderedDict({"lead_time": leads}),
+        parallel_dims=("lead_time",),
         shard_coords={"lead_time": 2},
         store=obstore.store.LocalStore(root),
     )
@@ -1382,7 +1398,7 @@ async def test_async_zarr_object_store_async_write() -> None:
     times = np.array([np.datetime64("2024-01-01")])
     z = AsyncZarrBackend(
         "ignored.zarr",
-        parallel_coords=OrderedDict({"time": times}),
+        parallel_dims=("time",),
         store="memory:///",
     )
     coords = OrderedDict({"time": times, "lat": LAT, "lon": LON})
@@ -1404,14 +1420,14 @@ def test_async_zarr_object_store_parity(tmp_path: str) -> None:
     fs_root = f"{tmp_path}/parity_fs.zarr"
     zf = AsyncZarrBackend(
         fs_root,
-        parallel_coords=OrderedDict({"time": times}),
+        parallel_dims=("time",),
         fs_factory=LocalFileSystem,
     )
     ob_root = f"{tmp_path}/parity_ob"
     os.makedirs(ob_root, exist_ok=True)
     zo = AsyncZarrBackend(
         "ignored.zarr",
-        parallel_coords=OrderedDict({"time": times}),
+        parallel_dims=("time",),
         store=obstore.store.LocalStore(ob_root),
     )
     for backend in (zf, zo):
@@ -1465,7 +1481,7 @@ def test_async_zarr_object_store_remote(blocking: bool) -> None:
     x = torch.randn(len(TIMES), 2, 8, 16)
     z = AsyncZarrBackend(
         "unused.zarr",
-        parallel_coords={"time": TIMES},
+        parallel_dims=("time",),
         store=store,
         blocking=blocking,
     )
@@ -1497,7 +1513,7 @@ def test_async_zarr_add_array_eager_and_idempotent(tmp_path: str) -> None:
     coords = _shard_coords(leads)
     z = AsyncZarrBackend(
         f"{tmp_path}/add_array.zarr",
-        parallel_coords=OrderedDict({"lead_time": leads}),
+        parallel_dims=("lead_time",),
         blocking=True,
     )
     z.add_array(template(coords, name="fields_1"))
@@ -1519,7 +1535,7 @@ def test_async_zarr_add_array_heterogeneous_dims(tmp_path: str) -> None:
     leads = lead_times(2)
     z = AsyncZarrBackend(
         f"{tmp_path}/hetero.zarr",
-        parallel_coords=OrderedDict({"lead_time": leads}),
+        parallel_dims=("lead_time",),
         blocking=True,
     )
     z.add_array(
@@ -1543,7 +1559,7 @@ def test_async_zarr_add_array_coord_mismatch_raises(tmp_path: str) -> None:
     """A coordinate cannot hold two different sets of labels in one store"""
     z = AsyncZarrBackend(
         f"{tmp_path}/mismatch.zarr",
-        parallel_coords={},
+        parallel_dims=(),
         blocking=True,
     )
     z.add_array(
@@ -1556,7 +1572,7 @@ def test_async_zarr_add_array_coord_mismatch_raises(tmp_path: str) -> None:
     # The same check survives a restart, the store is read back on construction
     z2 = AsyncZarrBackend(
         f"{tmp_path}/mismatch.zarr",
-        parallel_coords={},
+        parallel_dims=(),
         blocking=True,
     )
     with pytest.raises(ValueError, match="quantile"):
@@ -1571,7 +1587,7 @@ def test_async_zarr_mapping_surface(tmp_path: str) -> None:
     coords = _shard_coords(leads)
     z = AsyncZarrBackend(
         f"{tmp_path}/surface.zarr",
-        parallel_coords=OrderedDict({"lead_time": leads}),
+        parallel_dims=("lead_time",),
         blocking=True,
     )
     z.add_array(template(coords, name="fields"))

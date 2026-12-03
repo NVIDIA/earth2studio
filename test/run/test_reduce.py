@@ -26,7 +26,7 @@ import xarray as xr
 
 from earth2studio.grids import BilinearRegridder, LatLonGrid
 from earth2studio.io import KVBackend
-from earth2studio.run import LeadWindow, Pipeline, WorkItem, work_items
+from earth2studio.run import LeadWindow, Pipeline, WorkItem, stored_coords, work_items
 from earth2studio.run.work import ProgressStore
 from earth2studio.utils.coords import E2S_STATISTICS, coord_array
 from earth2studio.utils.type import CoordinateSystem
@@ -458,3 +458,47 @@ def test_reduction_stays_on_the_device() -> None:
     (window,) = reduction.update(outputs[1])
     assert isinstance(window.data, cupy.ndarray)
     np.testing.assert_allclose(window.data.get(), 1.5)
+
+
+# -- planning ahead of a run ---------------------------------------------------
+
+
+def test_stored_coords_match_what_pipeline_stores() -> None:
+    target = LatLonGrid(np.array([10.0, 5.0, 0.0]), np.arange(0.0, 21.0, 5.0))
+    window = LeadWindow("12h")
+    settings: dict = {
+        "output_variables": {"forecast": ["u10m"]},
+        "reduction": {"forecast": window},
+        "regridder": {"copy": BilinearRegridder(LatLonGrid(LAT, LON), target)},
+    }
+    runner = _Steps(streams=("forecast", "copy"))
+    planned = stored_coords(runner.output_coords(np.timedelta64(24, "h")), **settings)
+
+    forecast, copy = KVBackend(), KVBackend()
+    Pipeline(
+        runner, output={"forecast": forecast, "copy": copy}, device="cpu", **settings
+    ).run(work_items([T0], np.timedelta64(24, "h")))
+    for stream, store in (("forecast", forecast), ("copy", copy)):
+        schema = planned[stream]
+        assert list(store) == list(schema["variable"].values)
+        for dim in ("lead_time", "lat", "lon"):
+            np.testing.assert_array_equal(store.coords[dim], schema[dim].values)
+    assert list(planned["forecast"]["variable"].values) == ["u10m:mean:12h"]
+    np.testing.assert_array_equal(planned["forecast"]["lead_time"].values, _h(12, 24))
+
+
+@pytest.mark.parametrize(
+    "settings, match",
+    [
+        ({"reduction": {"forcast": LeadWindow("12h")}}, "unknown streams"),
+        ({"output_variables": {"forecast": ["t2m"]}}, "unknown variables"),
+        ({"output_variables": {"forecast": []}}, "names no variables"),
+        ({"reduction": {"forecast": LeadWindow("9h")}}, "Cannot reduce"),
+    ],
+)
+def test_stored_coords_rejects_what_pipeline_rejects(
+    settings: dict, match: str
+) -> None:
+    signatures = _Steps().output_coords(np.timedelta64(24, "h"))
+    with pytest.raises(ValueError, match=match):
+        stored_coords(signatures, **settings)
