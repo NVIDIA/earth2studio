@@ -22,8 +22,8 @@
 # (the same 48 ICs, members, variables and scoring against ERA5), so the
 # two campaigns compare the initializations like for like.  The
 # assimilation_forecast runner builds each IC from two HealDA v2 analyses
-# (Atlas needs t-6h and t), computed from NNJA observations; sst and tp06
-# come from ERA5 (see model below).
+# (Atlas needs t-6h and t), computed from NNJA observations; tp06 comes
+# from ERA5 (see model below).
 #
 # Scores computed for 48 ICs — four per month on the 1st/8th/15th/22nd at
 # 00/06/12/18 UTC respectively with 14-day window, monthly and regional
@@ -37,7 +37,7 @@
 #     the model's own calibrated noise (perturbation would double-count).
 #   * 56 steps of 6 h, native 721x1440 [90,-90] grid (no regridding)
 #   * needs t-6h history: two HealDA analyses per IC; the predownload
-#     stage stores only the ERA5 fill variables, sst and tp06.
+#     stage stores only the ERA5 fill variable, tp06.
 # ---------------------------------------------------------------------------
 defaults:
     # Regional splits (bands, headline boxes, continents) — one shared choice for every
@@ -58,12 +58,8 @@ model:
         # sensor channels, the configuration HealDA v2 was trained with.
     forecast:
         architecture: earth2studio.models.px.AtlasCRPS
-    # tp06 has no HealDA analysis, so it comes from ERA5.  sst comes from
-    # ERA5 too although HealDA analyses it: Atlas was trained on ERA5 sst,
-    # which has no values over land, and HealDA's land values (about
-    # 290 K) pushed the 6-hour t2m RMSE to 12 K in a test run.
+    # tp06 has no HealDA analysis, so it comes from ERA5.
     fill_missing_variables: true
-    fill_variables: [sst]
 
 # Four ICs per month at 00/06/12/18 UTC (see header).
 start_times:
