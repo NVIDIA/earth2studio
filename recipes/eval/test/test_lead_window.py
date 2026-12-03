@@ -50,6 +50,20 @@ ENDS = np.array([H12, 2 * H12], dtype="timedelta64[ns]")
 LABELS = ["t2m:mean:12h", "z500:mean:12h"]
 
 
+class Counting(Persistence):
+    """Persistence whose state grows by one every step, so each lead differs."""
+
+    def _forward(self, x: xr.DataArray) -> xr.DataArray:
+        y = super()._forward(x)
+        y.e2s.to_torch()[0].add_(1.0)
+        return y
+
+    def step(self, y: xr.DataArray, state: None) -> tuple[xr.DataArray, None]:
+        out, state = super().step(y, state)
+        out.e2s.to_torch()[0].add_(1.0)
+        return out, state
+
+
 class StatisticRandom(SeededRandom):
     """Seeded random fields under any label, declaring native window means."""
 
@@ -114,6 +128,7 @@ def test_plan_rejects_partial_windows(base_cfg) -> None:
 def test_main_run_stores_window_means_on_the_output_grid(base_cfg) -> None:
     cfg = _window_cfg(base_cfg)
     with open_dict(cfg):
+        cfg.model._target_ = "test.test_lead_window.Counting"
         cfg.output.regrid = {
             "grid": {
                 "lat": {"start": 90.0, "stop": -90.0, "num": 2},
@@ -128,17 +143,24 @@ def test_main_run_stores_window_means_on_the_output_grid(base_cfg) -> None:
     np.testing.assert_array_equal(ds["lead_time"].values, ENDS)
     assert ds["t2m:mean:12h"].shape[-2:] == (2, 2)
 
-    # Each window holds the mean of its two steps of the unreduced rollout.
-    steps_cfg = base_cfg.copy()
+    # The unreduced rollout holds the initial condition plus k at lead k * 6h,
+    # so window k (leads 12k - 6h and 12k) averages to the IC plus 2k - 0.5:
+    # the lead-0 initial condition enters no window.
+    steps_cfg = cfg.copy()
     with open_dict(steps_cfg):
         steps_cfg.output.lead_window = None
         steps_cfg.output.path = os.path.join(cfg.output.path, "steps")
     run(steps_cfg)
     steps = xr.open_zarr(store_path(steps_cfg), consolidated=False)["t2m"]
-    for k, end in enumerate(ENDS):
-        window = steps.sel(lead_time=[end - H6, end]).mean("lead_time")
+    initial = steps.sel(lead_time=np.timedelta64(0, "h")).values
+    for k, end in enumerate(ENDS, start=1):
         np.testing.assert_allclose(
-            ds["t2m:mean:12h"].isel(lead_time=k).values, window.values, rtol=1e-6
+            steps.sel(lead_time=end).values, initial + 2 * k, rtol=1e-6
+        )
+        np.testing.assert_allclose(
+            ds["t2m:mean:12h"].sel(lead_time=end).values,
+            initial + 2 * k - 0.5,
+            rtol=1e-6,
         )
 
 

@@ -60,7 +60,7 @@ from earth2studio.utils.cupy import from_torch
 from earth2studio.utils.type import CoordinateSystem
 
 from .campaign import online_scoring
-from .data import resolve_source
+from .data import resolve_source, store_name
 from .output import (
     OutputRegridder,
     progress_path,
@@ -336,6 +336,10 @@ def open_prediction_store(cfg: DictConfig) -> xr.Dataset:
     return xr.open_zarr(path, consolidated=False)
 
 
+_LEGACY_WINDOW_MEANS = "window_means"
+"""Root attribute the retired ``window_mean`` runner set on window-mean stores."""
+
+
 def open_verification_source(cfg: DictConfig) -> Any:
     """Resolve the verification data source.
 
@@ -345,6 +349,8 @@ def open_verification_source(cfg: DictConfig) -> Any:
     stored over ``output.lead_window`` carry the window in their variable
     labels (``t2m:mean:720h``), so the source serves the matching window
     means, and a saved store of another window lacks the scored variables.
+    A saved store of window means from the retired ``window_mean`` runner
+    holds them under plain labels (``t2m``), so it is refused.
 
     Parameters
     ----------
@@ -358,9 +364,20 @@ def open_verification_source(cfg: DictConfig) -> Any:
     Raises
     ------
     ValueError
-        If no config entry names a verification source.
+        If no config entry names a verification source, or the saved store
+        holds window means under plain labels.
     """
     byo = cfg.get("verification_source")
+    saved = store_path(cfg, store_name("verification"))
+    if byo is None and os.path.isdir(saved):
+        with xr.open_zarr(saved, consolidated=False) as ds:
+            window = ds.attrs.get(_LEGACY_WINDOW_MEANS)
+        if window is not None:
+            raise ValueError(
+                f"{saved} holds {window} window means under plain variable "
+                "labels, written by the retired window_mean runner. Re-run "
+                "predownload.py with predownload.overwrite=true to rebuild it."
+            )
     predownload = cfg.get("predownload", None) or {}
     configured = (predownload.get("verification", None) or {}).get("source", None)
     live = configured if configured is not None else cfg.get("data_source")
