@@ -165,7 +165,10 @@ class _Scheduler:
                         self.triggered[connector.src].append(dst)
 
     def ticks(self, final: int) -> list[int]:
-        """Lead times at which some stateful component's chunk is due."""
+        """Lead times at which some stateful component's chunk is due.
+
+        Components initialized before the item time have ticks at or before zero.
+        """
         ticks: set[int] = set()
         for node in self.nodes.values():
             if node.stateful:
@@ -261,9 +264,16 @@ class _Run:
     # -- initialization ----------------------------------------------------
 
     def initialize(self) -> Iterator[_Event]:
-        """Fetch every stateful component's inputs and publish initial conditions."""
+        """Fetch every stateful component's inputs and publish initial conditions.
+
+        A component initialized after the final lead time has nothing to do in
+        this item: it fetches and publishes nothing.
+        """
         for node in self.s.nodes.values():
             if not node.stateful:
+                continue
+            gridded = [s for s in node.inputs if not s.frame and not s.static]
+            if min(int(node.initial_leads(s)[0]) for s in gridded) > self.final:
                 continue
             arrays = self.executor.initial(node)
             buffer = self.buffers[node.name]
@@ -272,10 +282,10 @@ class _Run:
             for i, slot in enumerate(node.inputs):
                 if i not in node.ic_slots:
                     continue
-                for j, lead in enumerate(slot.leads):
+                for j, lead in enumerate(node.initial_leads(slot)):
                     frame = None if arrays is None else arrays[i].isel(lead_time=[j])
                     buffer.add(int(lead), frozenset(slot.labels), 0, frame)
-            leads = np.array([node.ic_lead], dtype=np.int64)
+            leads = np.array([node.ic_lead + node.offset], dtype=np.int64)
             event = _Event(0, 0, node, "initial condition", 0, leads, node.ic_slots)
             if arrays is not None:
                 event.frames = tuple(
@@ -401,7 +411,12 @@ class _Run:
             progress = False
             for name, node in self.s.nodes.items():
                 if node.stateful:
-                    while node.due(self.next_chunk[name]) <= min(tick, self.final):
+                    # Initialization (ordinal 0) runs no chunks, so each chunk,
+                    # even one due before the item time, runs on a tick after
+                    # the initial conditions, and hold edges can read them.
+                    while ordinal and node.due(self.next_chunk[name]) <= min(
+                        tick, self.final
+                    ):
                         k = self.next_chunk[name]
                         plans = self._plans(node, node.slots_for(k), k, ordinal)
                         states = self._state_plans(node, k, ordinal)

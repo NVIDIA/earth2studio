@@ -33,6 +33,7 @@ from earth2studio.data import (
     DataArrayFile,
     DataSource,
     ForecastSource,
+    InitOffsetSource,
     Random,
     RandomDataFrame,
     RegriddedSource,
@@ -571,6 +572,135 @@ def test_regridded_forecast_source_dispatch():
     assert array.dims == ("time", "lead_time", "variable", "lat", "lon")
     np.testing.assert_array_equal(array["lead_time"], lead_time)
     np.testing.assert_array_equal(array["lon"], _COARSE_GRID.longitude)
+
+
+class _CycleSource:
+    """Forecast source whose values encode their cycle and valid hour."""
+
+    def __init__(self):
+        self.requests = []
+
+    def _field(self, time, lead_time, variable, member=None):
+        self.requests.append((np.asarray(time), np.asarray(lead_time)))
+
+        def hours(t):
+            return (t - np.datetime64("2024-01-01", "ns")) / np.timedelta64(1, "h")
+
+        cycle = hours(np.asarray(time, "datetime64[ns]"))[:, None, None]
+        lead = np.asarray(lead_time) / np.timedelta64(1, "h")
+        valid = cycle + lead[None, :, None]
+        values = 1000 * cycle + valid + np.zeros(len(variable))
+        array = xr.DataArray(
+            values,
+            dims=("time", "lead_time", "variable"),
+            coords={"time": time, "lead_time": lead_time, "variable": variable},
+        )
+        if member is not None:
+            array = array.expand_dims(ensemble=np.atleast_1d(member))
+        return array
+
+    def __call__(self, time, lead_time, variable, member=None):
+        return self._field(time, lead_time, variable, member)
+
+    async def fetch(self, time, lead_time, variable, member=None):
+        return self._field(time, lead_time, variable, member)
+
+
+@pytest.mark.parametrize(
+    "offset", [np.timedelta64(-6, "h"), datetime.timedelta(hours=-6)]
+)
+def test_init_offset_source(offset):
+    time = np.array(["2024-01-01T06", "2024-01-01T12"], dtype="datetime64[ns]")
+    lead_time = np.array([1, 2], dtype="timedelta64[h]")
+    variable = np.array(["a", "b"])
+    wrapped = _CycleSource()
+    source = InitOffsetSource(wrapped, offset)
+    assert isinstance(source, ForecastSource)
+    assert source.is_forecast and source.is_ensemble
+    assert source.device == torch.device("cpu")
+
+    for array in (
+        source(time, lead_time, variable),
+        asyncio.run(source.fetch(time, lead_time, variable)),
+        fetch_data(source, time, variable, lead_time),
+    ):
+        # Labelled with the request, read from the cycle six hours earlier.
+        np.testing.assert_array_equal(array["time"], time)
+        np.testing.assert_array_equal(
+            array["lead_time"], lead_time.astype("timedelta64[ns]")
+        )
+        cycle = np.array([0, 6])[:, None, None]
+        valid = np.array([6, 12])[:, None, None] + np.array([1, 2])[None, :, None]
+        np.testing.assert_array_equal(
+            array.transpose("time", "lead_time", "variable").values,
+            np.broadcast_to(1000 * cycle + valid, (2, 2, 2)),
+        )
+    requested_time, requested_lead = wrapped.requests[-1]
+    np.testing.assert_array_equal(requested_time, time - np.timedelta64(6, "h"))
+    np.testing.assert_array_equal(requested_lead, lead_time + np.timedelta64(6, "h"))
+
+    # Members are forwarded; scalars are accepted like other sources.
+    array = source(
+        np.datetime64("2024-01-01T06"), np.timedelta64(1, "h"), ["a"], member=[3]
+    )
+    assert array.dims == ("ensemble", "time", "lead_time", "variable")
+    assert array.item() == 7
+
+
+def test_init_offset_source_later_cycle():
+    # A positive offset reads a later cycle at a shorter lead.
+    wrapped = _CycleSource()
+    source = InitOffsetSource(wrapped, np.timedelta64(6, "h"))
+    array = source(np.datetime64("2024-01-01T00"), np.timedelta64(12, "h"), ["a"])
+    np.testing.assert_array_equal(array["time"], [np.datetime64("2024-01-01T00")])
+    np.testing.assert_array_equal(array["lead_time"], [np.timedelta64(12, "h")])
+    assert array.item() == 1000 * 6 + 12
+    time, lead = wrapped.requests[-1]
+    np.testing.assert_array_equal(time, [np.datetime64("2024-01-01T06")])
+    np.testing.assert_array_equal(lead, [np.timedelta64(6, "h")])
+
+
+def test_init_offset_source_zero_offset_and_regridded():
+    time = np.array(["2024-01-01T12"], dtype="datetime64[ns]")
+    lead_time = np.array([np.timedelta64(0, "h"), np.timedelta64(6, "h")])
+    variable = np.array(["a"])
+    native = _NativeForecastSource()
+    source = InitOffsetSource(
+        RegriddedSource(native, _CoarseningRegridder()), np.timedelta64(0, "h")
+    )
+    xr.testing.assert_identical(
+        fetch_data(source, time, variable, lead_time),
+        fetch_data(
+            RegriddedSource(native, _CoarseningRegridder()), time, variable, lead_time
+        ),
+    )
+
+
+def test_init_offset_source_errors():
+    with pytest.raises(TypeError, match="not a forecast source"):
+        InitOffsetSource(_NativeSource(), np.timedelta64(-6, "h"))
+
+    class _SyncSource:
+        def __call__(self, time, lead_time, variable):
+            return _NativeForecastSource()(time, lead_time, variable)
+
+    source = InitOffsetSource(_SyncSource(), np.timedelta64(-6, "h"))
+    assert not source.is_ensemble
+    with pytest.raises(AttributeError, match="async fetch"):
+        asyncio.run(
+            source.fetch(np.datetime64("2024-01-01"), np.timedelta64(0, "h"), "a")
+        )
+
+    class _WrongCycle(_NativeForecastSource):
+        def __call__(self, time, lead_time, variable):
+            return super().__call__(time + np.timedelta64(1, "h"), lead_time, variable)
+
+    with pytest.raises(ValueError):
+        InitOffsetSource(_WrongCycle(), np.timedelta64(-6, "h"))(
+            np.array([np.datetime64("2024-01-01T06")]),
+            np.array([np.timedelta64(1, "h")]),
+            np.array(["a"]),
+        )
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="cuda missing")

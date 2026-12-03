@@ -54,7 +54,7 @@ class CoupledRunner:  # satisfies earth2studio.run.Runner
     supports_member_batching = True
     def __init__(
         self, components, connectors=(), sources=None, seed=0, devices=None,
-        source_member=None, perturbation=None,
+        source_member=None, perturbation=None, init_offsets=None,
     ): ...
     def describe(self, final_lead_time) -> str: ...
     def to(self, device) -> CoupledRunner: ...
@@ -186,6 +186,25 @@ runner logs a warning at construction when a stateful component sets one. Use
 `perturbation=` for the initial condition, or a diagnostic component or
 connector for per-step changes.
 
+### Initialization offsets
+
+`init_offsets` maps stateful components to the time `offset` from the item time
+at which they are initialized: negative for a global model started from an
+earlier analysis, as in operations, positive for a component that starts later.
+The component runs as it would for a work item at `time + offset`:
+
+- The model sees `time + offset` and its own lead times.
+- Its forecast sources read that cycle through `InitOffsetSource`, which serves
+  request `(time, L)` from `(time + offset, L - offset)`; analysis sources are
+  read at the same valid times either way. One mechanism offsets data and models.
+- On the item's clock its frames carry its lead times plus `offset`. Chunks due
+  at or before the item time run during initialization. Frames before the item
+  time, and those of diagnostics fed by them, feed consumers but are left out of
+  every stream: a component offset by -6 h starts its stream with its 6 h forecast.
+- Input slots are still fetched from sources. A component initialized after the
+  final lead time fetches and publishes nothing in that item. Diagnostics and
+  components with DataFrame slots take no offset.
+
 ### Streams
 
 Each output slot yields one stream: named after the component when it has one
@@ -239,6 +258,7 @@ when to run, so the runner rejects its DataFrame slots. It fits elsewhere:
 | `C10` | An empty DataFrame from a source is passed as `None` |
 | `C11` | A stateful chunk due by the final lead time that cannot run raises, naming the cycle or the missing frame; construction checks this first |
 | `C12` | One uniquely named stream per output slot; `describe`, `output_coords` and `data_requests` come from the scheduler that runs the item; `data_requests` lists `fetch_data` calls only, not DataFrame fetches |
+| `C13` | A component with an initialization offset runs on a clock starting `offset` from the item time, reads forecast sources from that cycle, publishes frames at their valid times, and streams only frames at or after the item time |
 
 ### Out of scope or future work
 
