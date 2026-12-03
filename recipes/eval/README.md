@@ -496,9 +496,7 @@ instead (pure-DA initial conditions only).
 
 `model.fill_variables` lists variables to take from that same fill path
 even though the analysis provides them, for a field whose training data
-had another land mask. The Atlas CRPS HealDA scorecard takes `sst` from
-ERA5 this way, because ERA5 has no `sst` over land while HealDA's `sst`
-carries land values. Listed variables join the fill set, so `predownload.py`
+had another land mask. Listed variables join the fill set, so `predownload.py`
 caches them in `data.zarr` as well, and they apply even with
 `model.fill_missing_variables=false`.
 
