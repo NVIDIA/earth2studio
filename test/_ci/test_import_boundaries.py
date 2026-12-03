@@ -16,6 +16,7 @@
 
 """Exercise import boundaries with real source trees, without model dependencies."""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -112,6 +113,40 @@ class ImportBoundariesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(ValueError):
                 violations(Path(directory))
+
+    def test_configured_roots_shared_modules_and_exact_exceptions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package = root / "example" / "sources"
+            package.mkdir(parents=True)
+            (package / "helpers.py").write_text("class Helper: pass")
+            (package / "one.py").write_text("class One: pass")
+            (package / "two.py").write_text(
+                "from .helpers import Helper\nfrom .one import One"
+            )
+            config = root / "boundaries.json"
+            settings = {
+                "groups": {"sources": {"example.sources": ["helpers"]}},
+                "exceptions": [["example.sources.two", "example.sources.one"]],
+            }
+            config.write_text(json.dumps(settings))
+            self.assertEqual(violations(root, config), [])
+            (package / "three.py").write_text("from .one import One")
+            (package / "two.py").write_text(
+                "from .helpers import Helper\nfrom .one import One\nfrom .three import One"
+            )
+            found = violations(root, config)
+            self.assertEqual(len(found), 2)
+            self.assertTrue(
+                any("two -> example.sources.three" in item for item in found)
+            )
+            self.assertTrue(
+                any("three -> example.sources.one" in item for item in found)
+            )
+            settings["exceptions"] = [["example.sources.*", "example.sources.one"]]
+            config.write_text(json.dumps(settings))
+            with self.assertRaises(ValueError):
+                violations(root, config)
 
 
 if __name__ == "__main__":

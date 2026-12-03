@@ -18,31 +18,54 @@
 
 import argparse
 import ast
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MODEL_ROOTS = tuple(f"earth2studio.models.{kind}" for kind in ("px", "dx", "da"))
-DATA_ROOT = "earth2studio.data"
-SHARED_DATA = {
-    "base",
-    "utils",
-    "utils_bufr",
-    "utils_eumetsat",
-    "utils_ir",
-    "utils_ncep",
-    "_gdal",
-}
+CONFIG = Path(__file__).with_name("import_boundaries.json")
 
 
-def owner(module: str) -> tuple[str, str] | None:
+def load_config(path: Path) -> dict:
+    """Load boundary groups and exact, line-independent import exceptions."""
+    config = json.loads(path.read_text())
+    if not isinstance(config, dict) or set(config) != {"groups", "exceptions"}:
+        raise ValueError("Expected groups and exceptions in import boundary config")
+    if not isinstance(config["groups"], dict) or not config["groups"]:
+        raise ValueError("Expected nonempty boundary groups")
+    for roots in config["groups"].values():
+        if not isinstance(roots, dict) or not roots:
+            raise ValueError("Expected roots mapped to shared module names")
+        for prefix, shared in roots.items():
+            if not all(part.isidentifier() for part in prefix.split(".")) or not (
+                isinstance(shared, list)
+                and all(
+                    isinstance(name, str) and name.isidentifier() for name in shared
+                )
+            ):
+                raise ValueError("Invalid boundary root or shared module name")
+    if not isinstance(config["exceptions"], list) or any(
+        not isinstance(pair, list)
+        or len(pair) != 2
+        or not all(
+            isinstance(module, str)
+            and all(part.isidentifier() for part in module.split("."))
+            for module in pair
+        )
+        for pair in config["exceptions"]
+    ):
+        raise ValueError("Exceptions must be exact source/target module pairs")
+    return config
+
+
+def owner(module: str, groups: dict) -> tuple[str, str] | None:
     """Return the implementation boundary, excluding designated shared modules."""
-    for prefix in (*MODEL_ROOTS, DATA_ROOT):
-        if not module.startswith(prefix + "."):
-            continue
-        name = module[len(prefix) + 1 :].split(".")[0]
-        shared = SHARED_DATA if prefix == DATA_ROOT else {"base", "utils"}
-        if name not in shared:
-            return ("data" if prefix == DATA_ROOT else "models", f"{prefix}.{name}")
+    for group, roots in groups.items():
+        for prefix, shared in roots.items():
+            if not module.startswith(prefix + "."):
+                continue
+            name = module[len(prefix) + 1 :].split(".")[0]
+            if name not in shared:
+                return (group, f"{prefix}.{name}")
     return None
 
 
@@ -72,10 +95,19 @@ def imports(tree: ast.AST, package: str, *, module_scope: bool = False):
                 yield node.lineno, base, alias.name, alias.asname or alias.name
 
 
-def violations(root: Path) -> list[str]:
+def violations(root: Path, config_path: Path = CONFIG) -> list[str]:
     """Inspect source syntax and follow re-exports without importing the package."""
+    config = load_config(config_path)
+    groups = config["groups"]
+    roots = {prefix for prefixes in groups.values() for prefix in prefixes}
+    exceptions = {tuple(pair) for pair in config["exceptions"]}
     modules = {}
-    for path in sorted((root / "earth2studio").rglob("*.py")):
+    paths = {
+        path
+        for package in {prefix.split(".")[0] for prefix in roots}
+        for path in (root / package).rglob("*.py")
+    }
+    for path in sorted(paths):
         relative = path.relative_to(root).with_suffix("")
         parts = relative.parts
         is_package = parts[-1] == "__init__"
@@ -88,10 +120,11 @@ def violations(root: Path) -> list[str]:
             list(imports(tree, package, module_scope=True)),
         )
     if not modules or not all(
-        any(module.startswith(prefix + ".") for module in modules)
-        for prefix in (*MODEL_ROOTS, DATA_ROOT)
+        any(module.startswith(prefix + ".") for module in modules) for prefix in roots
     ):
-        raise ValueError("Expected Earth2Studio model and data source directories")
+        raise ValueError(
+            "Expected source directories for every configured boundary root"
+        )
 
     def resolve(base: str, name: str | None, seen: frozenset = frozenset()) -> set[str]:
         key = (base, name)
@@ -121,7 +154,7 @@ def violations(root: Path) -> list[str]:
 
     found = set()
     for module, (path, entries, _) in modules.items():
-        source = owner(module)
+        source = owner(module, groups)
         if source is None:
             continue
         # Category __init__ exports have no owner. Implementation package exports
@@ -130,13 +163,13 @@ def violations(root: Path) -> list[str]:
             # Importing a shared name through a wrapper still loads that wrapper.
             targets = {base} | resolve(base, name)
             for target in targets:
-                if target in (*MODEL_ROOTS, DATA_ROOT) and (
-                    name is None or f"{base}.{name}" == target
-                ):
+                if (module, target) in exceptions:
+                    continue
+                if target in roots and (name is None or f"{base}.{name}" == target):
                     found.add(
                         f"{path.relative_to(root)}:{line}: import shared helpers directly, not {target}"
                     )
-                destination = owner(target)
+                destination = owner(target, groups)
                 if (
                     destination
                     and destination[0] == source[0]
@@ -150,9 +183,10 @@ def main() -> int:
     """Print violations and return a lint exit status."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--config", type=Path, default=CONFIG)
     args = parser.parse_args()
     try:
-        found = violations(args.root.resolve())
+        found = violations(args.root.resolve(), args.config)
     except (OSError, SyntaxError, ValueError) as error:
         parser.exit(2, f"Import scan incomplete: {error}\n")
     for violation in found:

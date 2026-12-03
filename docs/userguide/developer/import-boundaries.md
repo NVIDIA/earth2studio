@@ -7,7 +7,7 @@ Keep implementations standalone. Import contracts and shared helpers, not siblin
 - A source in `data` must not import another source implementation.
 - Standard `base` and `utils` imports are valid, including `PrognosticModel` and
   `PrognosticMixin`. Existing `data/utils_*.py` helpers and `_gdal.py` are shared.
-  The checker lists these explicitly; a new helper needs review before exemption.
+   The config lists these explicitly; a new helper needs review before exemption.
 - Models may import data sources. Shared packaging, neural networks, grids, and
   project utilities remain available.
 - Category `__init__.py` files may export implementations. Consumers of shared
@@ -50,17 +50,24 @@ This is a direct-import rule, not a transitive independence claim. It does not t
 function calls, dynamic imports, or assignment-based aliases. Standard utility
 imports remain valid even when those utilities internally depend on implementations.
 
-## Existing debt
+## Configuration and existing exceptions
 
-The inspected checkout has 19 violating import locations: 17 model and two data-source
+`test/_ci/import_boundaries.json` owns the boundary roots, shared module names, and
+exceptions. Roots in the same group cannot import each other's implementations.
+Shared names apply to the first module below each root. Use `--config PATH` to
+select another config; `--root` alone keeps the trusted checker's config.
+
+The config exempts 19 existing source/target pairs: 17 model and two data-source
 locations. Examples include AIFS-family helpers, CorrDiff bases, DA wrappers importing
 PX/DX wrappers, `cfs_reforecast -> cfs`, and `planetary_computer -> goes`.
 StormScope also has cross-file imports; a good same-file inheritance pattern does
 not exempt those imports.
 
-The command reports all violations. There is no silent baseline or blanket family
-exception. It is a separate make target and manual hook until existing debt is
-resolved or maintainers approve narrow exceptions; it does not change `make lint`.
+Exceptions match exact importing and imported module names, independent of line
+numbers. They do not exempt a whole file, family, or new import target. Remove a
+pair when its dependency is removed; additions need maintainer review. The current
+checkout passes with these exceptions. New non-exempt dependencies still fail.
+The checker remains a separate make target and manual hook; it does not change `make lint`.
 Prefer independent wrappers, even with repeated code. Share genuine neural-network
 components in `models.nn` or pass protocol-compatible components. Do not create a new
 abstraction merely to silence lint or remove duplication.
