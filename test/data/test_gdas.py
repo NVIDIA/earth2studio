@@ -216,6 +216,23 @@ def test_nomads_gdas_url_builder():
 
 
 @pytest.mark.timeout(15)
+def test_nomads_gdas_url_builder_gfs_dump():
+    ds = NomadsGDASObsConv(cache=False, verbose=False, dump="gfs")
+    assert ds._build_uri("prepbufr", datetime(2026, 4, 5, 12)) == (
+        "pub/data/nccf/com/obsproc/prod/gfs.20260405/gfs.t12z.prepbufr.nr"
+    )
+    assert ds._build_uri("gpsro", datetime(2026, 4, 5, 12)) == (
+        "pub/data/nccf/com/obsproc/prod/gfs.20260405/gfs.t12z.gpsro.tm00.bufr_d.nr"
+    )
+    gdas = NomadsGDASObsConv(cache=False, verbose=False)
+    uri_gfs = ds._build_uri("prepbufr", datetime(2026, 4, 5, 12))
+    uri_gdas = gdas._build_uri("prepbufr", datetime(2026, 4, 5, 12))
+    assert ds.local_path(uri_gfs) != gdas.local_path(uri_gdas)
+    with pytest.raises(ValueError):
+        NomadsGDASObsConv(cache=False, verbose=False, dump="gdas_late")
+
+
+@pytest.mark.timeout(15)
 def test_nomads_gdas_lexicon():
     # All expected variables should be in the lexicon
     expected_vars = ["u", "v", "t", "q", "pres", "gps"]
