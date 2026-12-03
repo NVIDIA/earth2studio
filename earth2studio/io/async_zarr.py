@@ -263,12 +263,13 @@ class AsyncZarrBackend:
         Path location to place zarr store. Required unless `store` is provided,
         in which case it is ignored (the store then defines the output location)
         and may be None.
-    parallel_dims : Sequence[str], optional
+    parallel_dims : Sequence[str] | None, optional
         Dimensions written one slice at a time, possibly concurrently, typically the
         iteratively generated ones. Each is chunked with a size of 1, and a write may
         hold any subset of its labels; every other dimension is written in full. Their
         labels come from the `add_array` template like any other coordinate. Names an
-        array lacks are ignored, by default ("ensemble", "time", "lead_time")
+        array lacks are ignored. None means ("ensemble", "time", "lead_time"),
+        by default None
     fs_factory : Callable[..., fsspec.spec.AbstractFileSystem] | None, optional
         Deprecated, use `store` instead. FSSpec file system factory method: a
         callable that returns an instance of the filesystem to write with.
@@ -434,7 +435,7 @@ class AsyncZarrBackend:
     def __init__(
         self,
         file_name: str | None,
-        parallel_dims: Sequence[str] = _DEFAULT_PARALLEL_DIMS,
+        parallel_dims: Sequence[str] | None = None,
         fs_factory: Callable[..., fsspec.spec.AbstractFileSystem] | None = None,
         blocking: bool = True,
         pool_size: int = 8,
@@ -450,9 +451,11 @@ class AsyncZarrBackend:
     ) -> None:
         if isinstance(parallel_dims, Mapping):
             # parallel_coords passed positionally, as before parallel_dims
-            parallel_coords, parallel_dims = parallel_dims, _DEFAULT_PARALLEL_DIMS
+            if parallel_coords is not None:
+                raise ValueError("Pass parallel_dims or parallel_coords, not both")
+            parallel_coords, parallel_dims = parallel_dims, None
         if parallel_coords is not None:
-            if tuple(parallel_dims) != _DEFAULT_PARALLEL_DIMS:
+            if parallel_dims is not None:
                 raise ValueError("Pass parallel_dims or parallel_coords, not both")
             warnings.warn(
                 "parallel_coords is deprecated and will be removed in a future "
@@ -462,6 +465,8 @@ class AsyncZarrBackend:
                 stacklevel=2,
             )
             parallel_dims = tuple(str(dim) for dim in parallel_coords)
+        if parallel_dims is None:
+            parallel_dims = _DEFAULT_PARALLEL_DIMS
         if isinstance(parallel_dims, str) or not all(
             isinstance(dim, str) for dim in parallel_dims
         ):

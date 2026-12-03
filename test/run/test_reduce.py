@@ -487,6 +487,23 @@ def test_stored_coords_match_what_pipeline_stores() -> None:
     np.testing.assert_array_equal(planned["forecast"]["lead_time"].values, _h(12, 24))
 
 
+class _Planning(LeadWindow):
+    """A reduction that records the signature it planned, as the protocol allows."""
+
+    planned: CoordinateSystem | None = None
+
+    def output_coords(self, signature: CoordinateSystem) -> CoordinateSystem:
+        self.planned = signature
+        return super().output_coords(signature)
+
+
+def test_stored_coords_plans_with_copies_of_the_reductions() -> None:
+    window = _Planning("12h")
+    signatures = _Steps().output_coords(np.timedelta64(24, "h"))
+    stored_coords(signatures, reduction={"forecast": window})
+    assert window.planned is None
+
+
 @pytest.mark.parametrize(
     "settings, match",
     [

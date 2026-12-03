@@ -626,9 +626,9 @@ def stored_coords(
     output_variables : Mapping[str, Sequence[str]] | None, optional
         Variables kept per stream, as for :class:`Pipeline`, by default None
     reduction : Mapping[str, LeadReduction] | None, optional
-        Lead-time reduction per stream, as for :class:`Pipeline`. Only
-        ``output_coords`` is called, so the instances are left unchanged,
-        by default None
+        Lead-time reduction per stream, as for :class:`Pipeline`. Planning uses
+        a copy of each, as :class:`Pipeline` does, so the instances passed are
+        left unchanged, by default None
     regridder : Mapping[str, Regridder] | None, optional
         Regridder per stream, as for :class:`Pipeline`, by default None
 
@@ -659,7 +659,7 @@ def stored_coords(
     schemas, _, _ = _plan_streams(
         signatures,
         _output_variables(output_variables),
-        dict(reduction or {}),
+        {stream: copy.deepcopy(r) for stream, r in (reduction or {}).items()},
         dict(regridder or {}),
     )
     return schemas

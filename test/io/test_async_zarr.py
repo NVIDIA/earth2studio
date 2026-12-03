@@ -411,12 +411,19 @@ def test_async_zarr_parallel_coords_is_deprecated(tmp_path: str) -> None:
     with pytest.warns(FutureWarning, match="parallel_dims"):
         z = AsyncZarrBackend(f"{tmp_path}/legacy.zarr", {"lead_time": leads})
     assert z.parallel_dims == ("lead_time",)
-    with pytest.raises(ValueError, match="not both"):
-        AsyncZarrBackend(
-            f"{tmp_path}/legacy.zarr",
-            parallel_dims=("time",),
-            parallel_coords={"lead_time": leads},
-        )
+    # Both are rejected, even when parallel_dims spells out the default
+    for dims in (("time",), ("ensemble", "time", "lead_time")):
+        with pytest.raises(ValueError, match="not both"):
+            AsyncZarrBackend(
+                f"{tmp_path}/legacy.zarr",
+                parallel_dims=dims,
+                parallel_coords={"lead_time": leads},
+            )
+    assert AsyncZarrBackend(f"{tmp_path}/default.zarr").parallel_dims == (
+        "ensemble",
+        "time",
+        "lead_time",
+    )
 
 
 def test_async_zarr_write_errors(tmp_path: str) -> None:
