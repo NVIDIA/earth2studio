@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   items that become known during the run.
 - TC tracking recipe: unstable batches are retried by whichever rank is free, as soon
   as the unstable attempt is written, instead of on the same rank.
+- TC tracking recipe: WeatherNext 2 Cyclones with its built-in cyclone tracker,
+  and a notebook comparing its intensities with those of TempestExtremes.
+- TC tracking recipe: analysis notebooks and their helpers in `analysis/`, with a
+  lightweight environment of their own; all units metric.
 
 ### Changed
 
