@@ -362,7 +362,7 @@ def test_later():
     report = render(tmp_path / "results")
     assert "Live call exceeded" in report
     assert "real assertion" in report
-    assert "3 test cases attempted" in report
+    assert "Live data sources: 2 failed / 1 xfail" in report
     with pytest.raises(ProcessLookupError):
         os.kill(int((tmp_path / "old_pid").read_text()), 0)
 
