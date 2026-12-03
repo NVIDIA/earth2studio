@@ -3667,7 +3667,7 @@
 <p><span class="mkdocs-badge-list"><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="region:global" data-badge-group="region" style="--badge-color:#0d47a1;--badge-text-color:#fff"><span class="mkdocs-badge__icon"><i class="fa-solid fa-globe"></i></span><span class="mkdocs-badge__label">Global</span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="class:data-assimilation" data-badge-group="class" style="--badge-color:#d63384;--badge-text-color:#fff" title="Data Assimilation"><span class="mkdocs-badge__label">DA</span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="product:wind" data-badge-group="product" style="--badge-color:#4dabf7;--badge-text-color:#fff" title="Surface Winds"><span class="mkdocs-badge__icon"><i class="fa-solid fa-wind"></i></span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="product:temp" data-badge-group="product" style="--badge-color:#fd7e14;--badge-text-color:#fff" title="Surface Temperature"><span class="mkdocs-badge__icon"><i class="fa-solid fa-temperature-half"></i></span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="product:atmos" data-badge-group="product" style="--badge-color:#74c0fc;--badge-text-color:#fff" title="Atmosphere"><span class="mkdocs-badge__icon"><i class="fa-solid fa-cloud"></i></span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="product:insitu" data-badge-group="product" style="--badge-color:#2f9e44;--badge-text-color:#fff" title="In-Situ Observations"><span class="mkdocs-badge__icon"><i class="fa-solid fa-tower-observation"></i></span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="product:sat" data-badge-group="product" style="--badge-color:#1c7ed6;--badge-text-color:#fff" title="Satellite"><span class="mkdocs-badge__icon"><i class="fa-solid fa-satellite"></i></span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="year:2026" data-badge-group="year" style="--badge-color:#1A1A1A;--badge-text-color:#fff"><span class="mkdocs-badge__label">2026</span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="gpu:40gb" data-badge-group="gpu" style="--badge-color:#3d7a26;--badge-text-color:#fff" title="40 GB VRAM (A100, L40S, H100, GH200, H200, B40, B100, B200)"><span class="mkdocs-badge__label">40 GB</span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="provider:nvidia" data-badge-group="provider" style="--badge-color:#3d7a26;--badge-text-color:#fff"><span class="mkdocs-badge__label">NVIDIA</span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="backend:pytorch" data-badge-group="backend" style="--badge-color:#ee4c2c;--badge-text-color:#fff"><span class="mkdocs-badge__icon"><i class="fa-solid fa-fire"></i></span><span class="mkdocs-badge__label">PyTorch</span></span></span></p>
 <p><strong>Import path:</strong> <code>earth2studio.models.da.HealDAv2</code></p>
 <p><a href="" id="earth2studio.models.da.HealDAv2"></a></p>
-<p><a class="e2s-source-link" href="https://github.com/NVIDIA/earth2studio/blob/main/earth2studio/models/da/healda_v2.py#L95-L402" title="earth2studio/models/da/healda_v2.py:95">View source on GitHub</a> <a class="e2s-source-link e2s-install-link" href="../../../../../userguide/about/install/?method=uv&amp;source=github&amp;category=data-assimilation&amp;item=da-healda-v2#install-command" title="category=data-assimilation item=da-healda-v2">View install commands</a></p>
+<p><a class="e2s-source-link" href="https://github.com/NVIDIA/earth2studio/blob/main/earth2studio/models/da/healda_v2.py#L95-L404" title="earth2studio/models/da/healda_v2.py:95">View source on GitHub</a> <a class="e2s-source-link e2s-install-link" href="../../../../../userguide/about/install/?method=uv&amp;source=github&amp;category=data-assimilation&amp;item=da-healda-v2#install-command" title="category=data-assimilation item=da-healda-v2">View install commands</a></p>
 <h2 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">&para;</a></h2>
 
 
@@ -4056,7 +4056,7 @@ All use a <code>(-45h, +3h)</code> time tolerance around each analysis time.</p>
 <a href="#da.healda_v2.HealDAv2.load_model" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">load_model</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">package</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="earth2studio.models.auto.Package" href="../../auto/Package/#earth2studio.models.auto.Package">Package</a></span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">checkpoint_name</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">=</span> <span class="s2">&quot;healda_v2.checkpoint&quot;</span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">checkpoint_name</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></span> <span class="o">=</span> <span class="s2">&quot;healda_v2_muon.checkpoint&quot;</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="earth2studio.models.da.base.AssimilationModel">AssimilationModel</span></span>
 </code></pre></div>
 
@@ -4080,11 +4080,13 @@ fields are downloaded to the HealDA cache on first use.</p>
         <li class="doc-section-item field-body">
             <b><code>checkpoint_name</code></b>
               (<code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></code>, default:
-                  <code>&#39;healda_v2.checkpoint&#39;</code>
+                  <code>&#39;healda_v2_muon.checkpoint&#39;</code>
 )
           –
           <div class="doc-md-description">
-            <p>Checkpoint filename, by default "healda_v2.checkpoint"</p>
+            <p>Checkpoint filename, by default "healda_v2_muon.checkpoint" (trained with a
+Muon optimizer based recipe). "healda_v2.checkpoint" is the earlier,
+AdamW-trained checkpoint.</p>
           </div>
         </li>
     </ul>
