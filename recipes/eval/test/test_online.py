@@ -51,6 +51,7 @@ from src.online import (  # noqa: E402
     MultiRefScorer,
     OnlineRun,
     OnlineScorer,
+    _ParallelZarrBackend,
     build_group_comm,
     build_statistics,
     check_verification_coverage,
@@ -282,6 +283,7 @@ class TestSettings:
         assert settings.members_per_rank == 1
         assert settings.ensemble_group_size is None
         assert settings.stats_store == "stats.zarr"
+        assert settings.stats_write_workers == 16
         assert settings.scores_store is None
         assert settings.pairwise_comm_dtype is torch.bfloat16
         assert settings.moment_comm_dtype is torch.float64
@@ -300,6 +302,7 @@ class TestSettings:
         "override,match",
         [
             ("scoring.online.members_per_rank=0", "members_per_rank"),
+            ("scoring.online.stats_write_workers=0", "stats_write_workers"),
             ("scoring.online.pairwise_comm_dtype=int8", "pairwise_comm_dtype"),
             ("scoring.online.moment_comm_dtype=bfloat16", "moment_comm_dtype"),
             ("scoring.online.variable_chunk=-1", "variable_chunk"),
@@ -855,6 +858,100 @@ class TestVerification:
         check_verification_coverage(
             FixedSource(), [T0, T1], LEADS, VARIABLES
         )  # unknown coverage
+
+
+class TestParallelStatsWrite:
+    NAMES = [f"v{i}" for i in range(40)]
+
+    @staticmethod
+    def _field(values, times, leads=(0, 1, 2)):
+        names = TestParallelStatsWrite.NAMES
+        return xr.DataArray(
+            values,
+            dims=("time", "lead_time", "variable"),
+            coords={"time": times, "lead_time": list(leads), "variable": names},
+        )
+
+    def _backend(self, cls, path, **kwargs):
+        times = np.array([T0, T1], dtype="datetime64[ns]")
+        backend = cls(str(path), chunks={"time": 1}, **kwargs)
+        backend.add_array(self._field(np.full((2, 3, len(self.NAMES)), np.nan), times))
+        return backend
+
+    @pytest.mark.parametrize("workers", [1, 16])
+    def test_matches_the_serial_backend(self, tmp_path, workers) -> None:
+        from earth2studio.io import ZarrBackend
+
+        rng = np.random.default_rng(0)
+        t1 = np.array([T1], dtype="datetime64[ns]")
+        first = self._field(rng.normal(size=(1, 3, len(self.NAMES))), t1)
+        # A label subset (orthogonal indexing), then a second write to the
+        # same chunks before any flush: the later one must win, as serially.
+        subset = self._field(rng.normal(size=(1, 2, len(self.NAMES))), t1, (0, 2))
+        stores = []
+        for cls, kwargs in (
+            (ZarrBackend, {}),
+            (_ParallelZarrBackend, {"workers": workers}),
+        ):
+            backend = self._backend(cls, tmp_path / cls.__name__, **kwargs)
+            buffer = first.copy()
+            backend.write(buffer)
+            buffer.values[:] = 0.0  # the caller reuses its buffer
+            backend.write(subset)
+            stores.append(backend.to_xarray().load())
+        xr.testing.assert_identical(stores[0], stores[1])
+
+    def test_flush_waits_for_every_write_and_raises(self, tmp_path) -> None:
+        backend = self._backend(_ParallelZarrBackend, tmp_path / "s", workers=4)
+        store = backend._store
+
+        def failing(name, selection, data):
+            if name in ("v3", "v7"):
+                raise OSError(f"disk full writing {name}")
+            store(name, selection, data)
+
+        backend._store = failing
+        t1 = np.array([T1], dtype="datetime64[ns]")
+        backend.write(self._field(np.ones((1, 3, len(self.NAMES))), t1))
+        with pytest.raises(OSError, match="disk full writing v3"):
+            backend.flush()
+        assert backend._writes == []
+        backend._store = store
+        written = backend.to_xarray().load()
+        for name in self.NAMES:
+            expected = 1.0 if name not in ("v3", "v7") else np.nan
+            np.testing.assert_array_equal(written[name].values[1], expected)
+
+    def test_close_flushes_and_stops_the_pool(self, tmp_path) -> None:
+        backend = self._backend(_ParallelZarrBackend, tmp_path / "s", workers=4)
+        pool = backend._pool
+        t1 = np.array([T1], dtype="datetime64[ns]")
+        backend.write(self._field(np.ones((1, 3, len(self.NAMES))), t1))
+        backend.close()
+        assert backend._pool is None and pool._shutdown
+        assert float(backend["v0"][1, 0]) == 1.0
+        with pytest.raises(RuntimeError, match="closed"):
+            backend.write(self._field(np.ones((1, 3, len(self.NAMES))), t1))
+
+    def test_layout_follows_arrays_added_by_another_process(self, tmp_path) -> None:
+        from earth2studio.io import ZarrBackend
+
+        backend = self._backend(_ParallelZarrBackend, tmp_path / "s", workers=4)
+        times = np.array([T0, T1], dtype="datetime64[ns]")
+        t1 = times[1:]
+        backend.write(self._field(np.ones((1, 3, len(self.NAMES))), t1))
+        backend.flush()  # the layout is cached now
+        extra = xr.DataArray(
+            np.full((2, 3, 1), np.nan),
+            dims=("time", "lead_time", "variable"),
+            coords={"time": times, "lead_time": [0, 1, 2], "variable": ["extra"]},
+        )
+        ZarrBackend(str(tmp_path / "s"), chunks={"time": 1}).add_array(extra)
+        backend.add_array(extra)  # sees it exists, does not recreate it
+        backend.write(extra.isel(time=[1]).fillna(2.0))
+        backend.flush()
+        assert float(backend["extra"][1, 0]) == 2.0
+        assert float(backend["v0"][1, 0]) == 1.0
 
 
 class TestStoreSchema:

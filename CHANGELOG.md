@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `Pipeline` lead-time reductions per stream, such as weekly means with `LeadWindow`.
+- DataFrame output streams: runners may declare a `FrameSchema` stream and yield
+  `pd.DataFrame` outputs, which `Pipeline` scores and writes through the new
+  `FrameIOBackend` protocol. `ParquetBackend` stores one Parquet file per time and
+  member.
 - `CDS_ERA5` serves ERA5 on the 137 model levels from the
   `reanalysis-era5-complete` dataset: `u`, `v`, `w`, `t`, `q`, `clwc`, `ciwc`,
   `crwc` and `cswc` with the suffix `k` (e.g. `t137k`), as in `ARCO_ERA5`.
@@ -27,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   near-surface wind speed and vapor pressure deficit.
 
 ### Changed
+
+- Eval recipe online scoring writes statistics on a thread pool for faster writes.
+- HealDA v2 model refresh: `HealDAv2` now loads the new Muon-trained checkpoint by
+  default, with improved forecast skill. Hugging Face pinned to a commit; healda moved
+  to 0.2.0.
 
 ### Deprecated
 

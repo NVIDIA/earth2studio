@@ -100,6 +100,24 @@ import xarray as xr
 dataset = xr.open_zarr("forecast.zarr")
 ```
 
+## Tabular Output
+
+Streams that yield DataFrames, such as cyclone tracks, are written by a
+`FrameIOBackend` instead. `ParquetBackend` writes one Parquet file per forecast time
+and ensemble member:
+
+```python
+import pandas as pd
+from earth2studio.io import ParquetBackend, ZarrBackend
+
+output = {
+    "forecast": ZarrBackend("forecast.zarr"),
+    "tracks": ParquetBackend("tracks"),
+}
+Pipeline(runner, output=output).run(items)
+tracks = pd.read_parquet("tracks")
+```
+
 ## Create Your Own Backend
 
 Implement the four methods in a local class. Validate templates and writes before

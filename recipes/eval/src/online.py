@@ -67,6 +67,7 @@ import re
 import shutil
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -128,6 +129,9 @@ _LAYOUT_DIMS: dict[str, tuple[str, ...]] = {
 # Default members per float64 abs-diff tile; see OnlineSettings.
 _PAIRWISE_MEMBER_TILE = 8
 
+# Default threads writing a statistics slab; see OnlineSettings.
+_STATS_WRITE_WORKERS = 16
+
 
 def _layout_dims(layout: str, n_regions: int) -> tuple[str, ...]:
     """Store dims for ``layout``; a ``region`` axis follows ``time`` with regions."""
@@ -156,6 +160,9 @@ class OnlineSettings:
         Ensemble members per rank ``K``; every item carries this many members.
     stats_store : str
         Filename of the statistics store under ``output.path``.
+    stats_write_workers : int
+        Threads writing each initial condition's statistics slab, one small
+        chunk per array; ``1`` writes them one after another on the root.
     scores_store : str | None
         Where :func:`finalize_stats` writes.  ``None`` falls back to
         ``scoring.output.store_name``.
@@ -198,6 +205,7 @@ class OnlineSettings:
     ensemble_group_size: int | None
     members_per_rank: int
     stats_store: str
+    stats_write_workers: int
     scores_store: str | None
     moment_comm_dtype: torch.dtype
     climatology: Any
@@ -320,11 +328,21 @@ def parse_online_settings(cfg: DictConfig) -> OnlineSettings:
             "scoring.regions."
         )
 
+    stats_write_workers = _int_or(
+        block.get("stats_write_workers", _STATS_WRITE_WORKERS), _STATS_WRITE_WORKERS
+    )
+    if stats_write_workers < 1:
+        raise ValueError(
+            "scoring.online.stats_write_workers must be >= 1, got "
+            f"{stats_write_workers}."
+        )
+
     group_size = block.get("ensemble_group_size", None)
     return OnlineSettings(
         ensemble_group_size=None if group_size is None else int(group_size),
         members_per_rank=members_per_rank,
         stats_store=str(block.get("stats_store", "stats.zarr")),
+        stats_write_workers=stats_write_workers,
         scores_store=(
             None
             if block.get("scores_store", None) is None
@@ -2140,6 +2158,139 @@ def add_stats_arrays(
         backend.add_array(template)
 
 
+class _ParallelZarrBackend(ZarrBackend):
+    """:class:`~earth2studio.io.ZarrBackend` for the statistics store's slab writes.
+
+    A slab touches one small chunk in each of several hundred arrays.  The
+    base backend lists every array's metadata on each :meth:`write` and
+    writes the chunks one after another, seconds per initial condition on a
+    parallel file system.  This one caches the layout and the array handles
+    (refreshed whenever the base class rereads the store or creates an
+    array) and writes the chunks on a thread pool.  :meth:`flush` waits for
+    every write and raises if any failed; reads flush first, so a flushed
+    store holds exactly what the base backend writes.
+
+    Parameters
+    ----------
+    *args : Any
+        Forwarded to :class:`~earth2studio.io.ZarrBackend`.
+    workers : int, optional
+        Writer threads; ``1`` writes synchronously, by default
+        :data:`_STATS_WRITE_WORKERS`
+    **kwargs : Any
+        Forwarded to :class:`~earth2studio.io.ZarrBackend`.
+    """
+
+    def __init__(
+        self, *args: Any, workers: int = _STATS_WRITE_WORKERS, **kwargs: Any
+    ) -> None:
+        self._pool = (
+            ThreadPoolExecutor(workers, thread_name_prefix="stats-write")
+            if workers > 1
+            else None
+        )
+        self._writes: list[Future] = []
+        self._last: dict[str, Future] = {}
+        self._arrays: dict[str, Mapping[Any, int]] | None = None
+        self._handles: dict[str, Any] = {}
+        super().__init__(*args, **kwargs)
+
+    def _forget_layout(self) -> None:
+        self._arrays = None
+        self._handles = {}
+
+    def _read_store_state(self, chunks: dict[str, int]) -> None:
+        self._forget_layout()
+        super()._read_store_state(chunks)
+
+    def _create(self, *args: Any, **kwargs: Any) -> Any:
+        self._forget_layout()
+        return super()._create(*args, **kwargs)
+
+    def _layout(
+        self,
+    ) -> tuple[dict[str, Mapping[Any, int]], dict[Any, np.ndarray]]:
+        if self._arrays is None:
+            self._arrays, _ = super()._layout()
+        return dict(self._arrays), dict(self.coords)
+
+    def _store(self, name: str, selection: tuple, data: np.ndarray) -> None:
+        array = self._handles.get(name)
+        if array is None:
+            array = self._handles[name] = self.root[name]
+        if any(not isinstance(index, slice) for index in selection):
+            array.oindex[selection] = data
+        else:
+            array[selection] = data
+
+    def _write_array(self, name: str, selection: tuple, data: np.ndarray) -> None:
+        if self._pool is None:
+            self._store(name, selection, data)
+            return
+        # Copied: the caller may reuse its buffer once write() returns.  Writes
+        # to one array run in submission order, as they would serially.
+        future = self._pool.submit(
+            self._store_after, self._last.get(name), name, selection, np.array(data)
+        )
+        self._writes.append(future)
+        self._last[name] = future
+
+    def _store_after(self, previous: Future | None, *args: Any) -> None:
+        # The pool runs tasks in submission order, so `previous` has already
+        # started: waiting on it cannot deadlock.
+        if previous is not None:
+            wait([previous])
+        self._store(*args)
+
+    def flush(self) -> None:
+        """Wait for every pending chunk write; raise the first failure.
+
+        All writes finish (or fail) before this returns, so nothing is left
+        writing behind an exception; failures after the first are logged.
+        """
+        writes, self._writes = self._writes, []
+        self._last = {}
+        wait(writes)
+        errors = [e for e in (f.exception() for f in writes) if e is not None]
+        for error in errors[1:]:
+            logger.error(f"Statistics store write also failed: {error!r}")
+        if errors:
+            raise errors[0]
+        super().flush()
+
+    def __getitem__(self, item: str) -> Any:
+        """Gets item in Zarr Group, flushing pending writes first.
+
+        Parameters
+        ----------
+        item : str
+        """
+        self.flush()
+        return super().__getitem__(item)
+
+    def read(self, *args: Any, **kwargs: Any) -> Any:
+        """Flush pending writes, then :meth:`ZarrBackend.read`.
+
+        Parameters
+        ----------
+        *args : Any
+            Forwarded to :meth:`ZarrBackend.read`.
+        **kwargs : Any
+            Forwarded to :meth:`ZarrBackend.read`.
+        """
+        self.flush()
+        return super().read(*args, **kwargs)
+
+    def close(self) -> None:
+        """Flush, reject later writes and stop the writer threads."""
+        try:
+            super().close()
+        finally:
+            if self._pool is not None:
+                self._pool.shutdown(wait=True)
+                self._pool = None
+
+
 def open_stats_store(
     path: str,
     array_groups: Sequence[tuple[CoordSystem, Sequence[str]]],
@@ -2147,6 +2298,7 @@ def open_stats_store(
     resume: bool,
     overwrite: bool,
     recorded: int = 0,
+    workers: int = _STATS_WRITE_WORKERS,
 ) -> ZarrBackend:
     """Create or reopen a statistics store on every rank.  Collective.
 
@@ -2154,7 +2306,8 @@ def open_stats_store(
     first, then rank 0 creates the store before the other ranks open it,
     through :func:`src.logs.rank0_first_checked`, so a failure on rank 0
     reaches every rank.  Each chunk holds one initial condition, on the
-    synchronous :class:`~earth2studio.io.ZarrBackend`.
+    synchronous :class:`~earth2studio.io.ZarrBackend` with its array writes
+    spread over a thread pool (:class:`_ParallelZarrBackend`).
 
     Parameters
     ----------
@@ -2172,6 +2325,8 @@ def open_stats_store(
         Items the progress store records as done, by default 0;
         :func:`src.output.prepare_store` refuses a resume into a missing
         store with records.
+    workers : int, optional
+        Threads writing each slab, by default :data:`_STATS_WRITE_WORKERS`
 
     Returns
     -------
@@ -2192,7 +2347,7 @@ def open_stats_store(
     prepare_store(path, resume, overwrite, rank, recorded)
 
     def _open() -> ZarrBackend:
-        backend = ZarrBackend(path, chunks={"time": 1})
+        backend = _ParallelZarrBackend(path, chunks={"time": 1}, workers=workers)
         add_stats_arrays(backend, array_groups, region_names)
         return backend
 
@@ -3276,7 +3431,13 @@ class OnlineRun:
             store_names.append(named_store_filename(settings.stats_store, name))
             path = os.path.join(cfg.output.path, store_names[-1])
             stores[name] = open_stats_store(
-                path, groups, region_names, resume, overwrite, recorded
+                path,
+                groups,
+                region_names,
+                resume,
+                overwrite,
+                recorded,
+                workers=settings.stats_write_workers,
             )
             scorers[name] = OnlineScorer(
                 settings=settings,
