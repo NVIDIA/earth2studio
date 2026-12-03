@@ -580,6 +580,43 @@ class TestAccumulation:
             ds["crps_t1__z500"].values, sum(offsets) * N_POINTS, rtol=1e-6
         )
 
+    @pytest.mark.parametrize(
+        "offsets, sorts",
+        [([5.0, 0.0, 7.0, 1.0, 3.0, 6.0, 2.0, 4.0], True), ([4.0, 0.0, 1.0], False)],
+    )
+    def test_auto_kernel_sorts_from_eight_members(
+        self, tmp_path, monkeypatch, offsets, sorts
+    ) -> None:
+        """The default kernel end to end: sorted from 8 members, all pairs below."""
+        import src.online as online
+
+        calls = []
+        sorted_pair_sum = online._sorted_pair_sum
+
+        def spy(*args, **kwargs):
+            calls.append(1)
+            return sorted_pair_sum(*args, **kwargs)
+
+        monkeypatch.setattr(online, "_sorted_pair_sum", spy)
+        members = len(offsets)
+        cfg, settings = _settings(
+            tmp_path, pairwise_comm_dtype="float64", members_per_rank=members
+        )
+        assert settings.crps_kernel == "auto"
+        source = FixedSource()
+        scorer, path = _make_scorer(tmp_path, cfg, settings, members, source)
+        _score_offsets(scorer, source, offsets)
+        scorer._store.close()
+        assert bool(calls) is sorts
+        ds = xr.open_zarr(path, consolidated=False).sel(time=T0)
+        pairs = sum(abs(a - b) for i, a in enumerate(offsets) for b in offsets[i + 1 :])
+        np.testing.assert_allclose(
+            ds["crps_t2__t2m"].values, pairs * N_POINTS, rtol=1e-6
+        )
+        np.testing.assert_allclose(
+            ds["crps_t1__z500"].values, sum(offsets) * N_POINTS, rtol=1e-6
+        )
+
     @pytest.mark.parametrize("kernel", ["sorted", "pairwise"])
     def test_bfloat16_exchange_stays_close(self, tmp_path, kernel) -> None:
         cfg, settings = _settings(
