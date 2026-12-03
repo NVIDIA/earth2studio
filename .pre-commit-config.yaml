@@ -16,6 +16,16 @@ ci:
     skip: [uv-lock]
 
 repos:
+-   repo: local
+    hooks:
+    - id: import-boundaries
+      name: Model and data-source import boundaries
+      entry: python test/_ci/lint_imports.py
+      language: python
+      pass_filenames: false
+      always_run: true
+      stages: [manual]
+
 -   repo: https://github.com/psf/black-pre-commit-mirror
     rev: 26.10.1
     hooks:
