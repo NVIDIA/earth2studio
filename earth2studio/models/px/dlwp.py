@@ -361,6 +361,7 @@ class DLWP(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     def to_equirectangular(self, x: torch.Tensor) -> torch.Tensor:
         """[6,64,64] cs to [721,1440] eqr"""
         input_shape = x.shape[:-3]
+        self.N = self.N.coalesce()
         x = (self.N @ x.reshape(-1, 6 * 64 * 64).T).T
         x = x.reshape(*input_shape, 721, 1440)
         return x
