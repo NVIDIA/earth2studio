@@ -25,9 +25,14 @@ Breaking API changes; see [MIGRATION.md](MIGRATION.md) for upgrade instructions.
 - NNJA raw conventional dumps, GPS-RO profile metadata, and IASI radiances.
 - NumPy/CuPy field backends, an autograd-preserving Torch backend, and `.e2s` accessors.
 - Model contract checks and component specifications.
-- Added `ACE2SXSHiELDData` for the published ACE2S-X-SHiELD initial conditions and
-  forcing, and `ACE2p5ERA5Data`, which reads the ACE2.5-ERA5 reference Zarr stores
-  from the Hugging Face bucket.
+- Added ACE2S-X-SHiELD (`ACE2SXSHiELD`) and the HiROv2 downscaler, plus
+  `ACE2SXSHiELDData` for the published X-SHiELD initial conditions and forcing.
+  Both models use the existing `ace2` extra.
+- Added the ACE2.5-ERA5 prognostic models (`ACE2p5ERA5` for the 1° daily
+  checkpoint, `ACE2p5ERA5_6H` for the 1° 6-hourly checkpoint, and
+  `ACE2p5ERA5_4Deg` for the 4° daily checkpoint) and `ACE2p5ERA5Data`, which reads
+  the ACE2.5-ERA5 reference Zarr stores from the Hugging Face bucket. The models use
+  the existing `ace2` extra.
 - Added a 4° Gaussian grid (`gaussian-4deg`) and lexicon entries for the ACE2.5
   surface stress and `*_mean` outputs.
 
@@ -68,6 +73,11 @@ Breaking API changes; see [MIGRATION.md](MIGRATION.md) for upgrade instructions.
 
 - Added core CuPy (Linux/Windows), RMM (Linux), and pyproj dependencies.
 - Added `weathermesh5c` and `da-aida` extras; updated HealDA.
+- Moved the `ace2` extra's fme git pin from `e211cad` to ace tag `v2026.10.0`, which
+  is required to load the ACE2.5-ERA5 6-hourly and 4° checkpoints (the intermediate
+  `v2026.8.1` pin cannot load them). The pin change may alter ACE2-ERA5 outputs,
+  because fme 2026.8.1 changed `conserve_dry_air`; re-validate ACE2-ERA5 results
+  before relying on exact numbers.
 - Raised the `huggingface-hub` minimum to `1.6.0`, the first release that reads
   `hf://buckets/` paths used by `ACE2p5ERA5Data`.
 
