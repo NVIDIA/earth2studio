@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `crwc` and `cswc` with the suffix `k` (e.g. `t137k`), as in `ARCO_ERA5`.
 - `Pipeline.run_items`, which runs a rank's work items and can be overridden to run
   items that become known during the run.
+- `DerivedHDW` diagnostic for the Hot-Dry-Windy Index, a fire weather index from
+  near-surface wind speed and vapor pressure deficit.
 - TC tracking recipe: unstable batches are retried by whichever rank is free, as soon
   as the unstable attempt is written, instead of on the same rank.
 - TC tracking recipe: WeatherNext 2 Cyclones with its built-in cyclone tracker,
