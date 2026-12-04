@@ -306,7 +306,8 @@ class TestGHCNMock:
             ("t2m", "TAVG", 200, 293.15),  # 20.0 C -> K
             ("d2m", "ADPT", 150, 288.15),  # 15.0 C -> K
             ("tp", "PRCP", 100, 0.01),  # 10.0 mm -> 0.01 m
-            ("sd", "SNWD", 500, 0.5),  # 500 mm -> 0.5 m
+            ("sd", "WESD", 500, 0.05),  # 50.0 mm -> 0.05 m
+            ("sde", "SNWD", 500, 0.5),  # 500 mm -> 0.5 m
             ("ws10m", "AWND", 50, 5.0),  # 50 tenths m/s -> 5 m/s
             ("tcc", "ACMH", 80, 0.8),  # 80% -> 0.8 fraction
         ],
@@ -411,6 +412,50 @@ class TestGHCNMock:
 
         assert captured[0] == ("_fetch_station_element", 60.0)
         assert captured[-1] == ("_fetch_year_element", 300.0)
+
+    @patch("earth2studio.data.ghcn.GHCNDaily.get_station_metadata")
+    def test_mock_fetch_snow(self, mock_get_meta):
+        """sd is the water equivalent of the snow on the ground, sde its depth.
+
+        A day with 89 mm of snow on the ground holding 16.5 mm of water and no
+        new snowfall.
+        """
+        mock_get_meta.return_value = self._build_station_metadata()
+        raw = {"SNWD": 89, "WESD": 165, "SNOW": 0}
+
+        def read_element(store, path):
+            element = path.split("ELEMENT=")[1].split("/")[0]
+            df = pd.DataFrame(
+                {
+                    "ID": ["USW00013722"],
+                    "DATE": ["20230101"],
+                    "DATA_VALUE": [raw[element]],
+                    "Q_FLAG": [None],
+                }
+            )
+            buf = pa.BufferOutputStream()
+            pq.write_table(pa.Table.from_pandas(df), buf)
+            return buf.getvalue().to_pybytes()
+
+        ds = GHCNDaily(stations=["USW00013722"], cache=False, verbose=False)
+        ds.store = MagicMock()
+        with (
+            patch(
+                "earth2studio.data.ghcn.obstore_list_prefix",
+                AsyncMock(
+                    side_effect=lambda store, prefix, **_: [f"{prefix}0.parquet"]
+                ),
+            ),
+            patch(
+                "earth2studio.data.ghcn.obstore_read_range",
+                AsyncMock(side_effect=read_element),
+            ),
+        ):
+            result = ds(datetime(2023, 1, 1), ["sd", "sde"])
+
+        observation = result.set_index("variable")["observation"]
+        assert np.isclose(observation["sd"], 0.0165)
+        assert np.isclose(observation["sde"], 0.089)
 
 
 def test_ghcn_cache_freshness(tmp_path):
