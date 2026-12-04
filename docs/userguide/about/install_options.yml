@@ -68,6 +68,8 @@ categories:
         summary: ACE-2 model dependencies.
         api_refs:
           - earth2studio.models.px.ACE2ERA5
+          - earth2studio.data.ACE2SXSHiELDData
+          - earth2studio.data.ACE2p5ERA5Data
       - id: camulator
         label: CAMulator
         extra: camulator

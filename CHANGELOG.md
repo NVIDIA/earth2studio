@@ -25,6 +25,11 @@ Breaking API changes; see [MIGRATION.md](MIGRATION.md) for upgrade instructions.
 - NNJA raw conventional dumps, GPS-RO profile metadata, and IASI radiances.
 - NumPy/CuPy field backends, an autograd-preserving Torch backend, and `.e2s` accessors.
 - Model contract checks and component specifications.
+- Added `ACE2SXSHiELDData` for the published ACE2S-X-SHiELD initial conditions and
+  forcing, and `ACE2p5ERA5Data`, which reads the ACE2.5-ERA5 reference Zarr stores
+  from the Hugging Face bucket.
+- Added a 4° Gaussian grid (`gaussian-4deg`) and lexicon entries for the ACE2.5
+  surface stress and `*_mean` outputs.
 
 ### Changed
 
@@ -63,6 +68,8 @@ Breaking API changes; see [MIGRATION.md](MIGRATION.md) for upgrade instructions.
 
 - Added core CuPy (Linux/Windows), RMM (Linux), and pyproj dependencies.
 - Added `weathermesh5c` and `da-aida` extras; updated HealDA.
+- Raised the `huggingface-hub` minimum to `1.6.0`, the first release that reads
+  `hf://buckets/` paths used by `ACE2p5ERA5Data`.
 
 ## [0.20.0] - 2026-10-29
 
