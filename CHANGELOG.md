@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Renamed the AIDA assimilation models to `WeatherMesh5CDA` (analysis only) and
+  `WeatherMesh5CWithDA` (analysis plus forecast), and the `da-aida` extra to
+  `da-weathermesh5c`, to avoid a naming conflict with another product.
 - `Pipeline` lead-time reductions per stream, such as weekly means with `LeadWindow`.
 - DataFrame output streams: runners may declare a `FrameSchema` stream and yield
   `pd.DataFrame` outputs, which `Pipeline` scores and writes through the new
