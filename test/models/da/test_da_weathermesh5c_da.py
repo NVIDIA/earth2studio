@@ -31,8 +31,8 @@ from earth2studio.coupling import CoupledRunner
 from earth2studio.data import fetch_dataframe
 from earth2studio.io import ZarrBackend
 from earth2studio.models.da.weathermesh5c_da import (
-    WeatherMesh5CDA,
     IASI_CHANNELS,
+    WeatherMesh5CDA,
     WeatherMesh5CWithDA,
     _pack,
     _reports,
