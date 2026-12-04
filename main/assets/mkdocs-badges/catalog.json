@@ -2464,6 +2464,21 @@
     {
       "classifiers": [
         "region:global",
+        "product:wind",
+        "product:atmos",
+        "provider:nvidia",
+        "backend:pytorch"
+      ],
+      "signature": "DerivedHDW(levels: list[int | str] = [1000, 975, 950], grid: str | GridDefinition = 'latlon-0.25deg')",
+      "source": "modules/generated/models/dx/DerivedHDW.md",
+      "summary": "Calculates the Hot-Dry-Windy Index (HDW), a fire weather index, from wind, temperature and relative humidity on near-surface levels. The calculation is based on the formula:",
+      "symbol": "earth2studio.models.dx.DerivedHDW",
+      "title": "DerivedHDW",
+      "url": "modules/generated/models/dx/DerivedHDW/"
+    },
+    {
+      "classifiers": [
+        "region:global",
         "product:atmos",
         "provider:nvidia",
         "backend:pytorch"

@@ -4543,6 +4543,47 @@
   {
     "badges": [
       "region:global",
+      "product:wind",
+      "product:atmos",
+      "provider:nvidia",
+      "backend:pytorch"
+    ],
+    "chips": [
+      "Diagnostic",
+      "NVIDIA",
+      "PyTorch",
+      "Surface Winds",
+      "Atmosphere"
+    ],
+    "filters": {
+      "backend": [
+        "PyTorch"
+      ],
+      "class": [],
+      "gpu": [],
+      "product": [
+        "Surface Winds",
+        "Atmosphere"
+      ],
+      "provider": [
+        "NVIDIA"
+      ],
+      "region": [
+        "Global"
+      ],
+      "year": []
+    },
+    "group": "Diagnostic",
+    "kind": "model",
+    "signature": "DerivedHDW(levels: list[int | str] = [1000, 975, 950], grid: str | GridDefinition = 'latlon-0.25deg')",
+    "summary": "Calculates the Hot-Dry-Windy Index (HDW), a fire weather index, from wind, temperature and relative humidity on near-surface levels. The calculation is based on the formula:",
+    "title": "DerivedHDW",
+    "tone": "model",
+    "url": "../../../modules/generated/models/dx/DerivedHDW"
+  },
+  {
+    "badges": [
+      "region:global",
       "product:atmos",
       "provider:nvidia",
       "backend:pytorch"
