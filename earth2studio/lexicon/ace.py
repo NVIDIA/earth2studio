@@ -38,6 +38,7 @@ def _build_variable_mappings() -> tuple[dict[str, str], dict[str, str]]:
         "t2m": "TMP2m",
         "q2m": "Q2m",
         "sp": "PRESsfc",
+        "msl": "PRMSL",
         "skt": "surface_temperature",
         "z": "HGTsfc",
         "mtdwswrf": "DSWRFtoa",
@@ -59,6 +60,17 @@ def _build_variable_mappings() -> tuple[dict[str, str], dict[str, str]]:
         "msshf": "SHTFLsfc",
         "mslhf": "LHTFLsfc",
         "mttwp": "tendency_of_total_water_path_due_to_advection",
+        "frzp": "total_frozen_precipitation_rate",
+        # Surface stress and daily means (ACE2.5-ERA5 diagnostics)
+        "ewss": "eastward_surface_stress",
+        "nsss": "northward_surface_stress",
+        "sp_mean": "PRESsfc_mean",
+        "t2m_mean": "TMP2m_mean",
+        "q2m_mean": "Q2m_mean",
+        "u10m_mean": "UGRD10m_mean",
+        "v10m_mean": "VGRD10m_mean",
+        "wind10m_mean": "WIND10m_mean",
+        "skt_mean": "surface_temperature_mean",
     }
     # Model levels (k = 0..7)
     for k in range(8):

@@ -23,11 +23,17 @@ import torch
 import xarray as xr
 
 import earth2studio.models.px.ace2 as ace_src
-from earth2studio.data import Random, fetch_data
+from earth2studio.data import ACE2p5ERA5Data, ACE2SXSHiELDData, Random, fetch_data
 from earth2studio.data.ace2 import ACE_GRID_LAT, ACE_GRID_LON
+from earth2studio.grids import resolve_grid
+from earth2studio.lexicon.ace import ACELexicon
 from earth2studio.models.conformance import check_prognostic_contract
 from earth2studio.models.px.ace2 import (
     ACE2ERA5,
+    ACE2p5ERA5,
+    ACE2p5ERA5_4Deg,
+    ACE2p5ERA5_6H,
+    ACE2SXSHiELD,
     _cftime_to_npdatetime64,
     _npdatetime64_to_cftime,
 )
@@ -38,6 +44,8 @@ from earth2studio.utils.imports import OptionalDependencyFailure
 def optional_backend(monkeypatch):
     if ace_src.__file__ in OptionalDependencyFailure.failures:
         monkeypatch.delitem(OptionalDependencyFailure.failures, ace_src.__file__)
+
+    if not hasattr(ace_src.BatchData, "new_on_device"):
 
         class Batch:
             @classmethod
@@ -509,3 +517,286 @@ def test_time_conversion_helpers_roundtrip():
     dt_bad = _cftime_to_npdatetime64(cf_bad)
     assert np.isnat(dt_bad[0])
     assert dt_bad[1] == np.datetime64("2005-01-01T00:00:00")
+
+
+# fme 2026.8.1 rejects tensors that are not already on get_device(), which is
+# CUDA whenever a GPU is visible, so tests run on the device fme will use.
+_DEVICE = ["cuda:0" if torch.cuda.is_available() else "cpu"]
+
+# (class, grid, default dt, checkpoint file, reference store)
+MODELS = [
+    (
+        ACE2p5ERA5,
+        "gaussian-f90",
+        np.timedelta64(24, "h"),
+        "ace2.5-era5.tar",
+        "1deg-daily",
+    ),
+    (
+        ACE2p5ERA5_6H,
+        "gaussian-f90",
+        np.timedelta64(6, "h"),
+        "ace2.5-era5-6h.tar",
+        "1deg-6hourly",
+    ),
+    (
+        ACE2p5ERA5_4Deg,
+        "gaussian-4deg",
+        np.timedelta64(24, "h"),
+        "ace2.5-era5-4deg.tar",
+        "4deg-daily",
+    ),
+]
+
+
+class _SmallStepper(torch.nn.Module):
+    prognostic_names = ["UGRD10m", "VGRD10m", "PRESsfc"]
+    _input_only_names = ["DSWRFtoa", "global_mean_co2"]
+    out_names = ["UGRD10m", "VGRD10m", "PRESsfc", "PRATEsfc", "PRMSL"]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.register_buffer("device_buffer", torch.empty(0))
+
+    def predict_paired(self, ic, forcing_batch):
+        batch, _, lat, lon = ic._data.data[self.prognostic_names[0]].shape
+        output = PhooOutput()
+        output.prediction = {
+            key: torch.randn(batch, 1, lat, lon, device=self.device_buffer.device)
+            for key in self.out_names
+        }
+        return output, None
+
+
+class _Package:
+    """Stands in for a Package: resolves a checkpoint name to itself."""
+
+    def resolve(self, name: str) -> str:
+        return name
+
+
+def _grid_coords(model):
+    grid = resolve_grid(model._GRID).coords()
+    return np.asarray(grid["lat"].values), np.asarray(grid["lon"].values)
+
+
+def _forcing(model, x, continuation=False):
+    signature = model.forcing_coords()
+    leads = x.lead_time.values[-1:] + signature.lead_time.values
+    if continuation:
+        leads = leads[-1:]
+    lat, lon = _grid_coords(model)
+    forcing = fetch_data(
+        Random({"lat": lat, "lon": lon}),
+        x.time.values,
+        signature.coords["variable"].values,
+        leads,
+        device=x.e2s.to_torch()[0].device,
+    )
+    for dim in reversed(x.dims[: x.get_axis_num("time")]):
+        forcing = forcing.expand_dims({dim: x.coords[dim].values}).copy(deep=True)
+    return forcing
+
+
+def _initial(model, device):
+    time = np.array([np.datetime64("2014-01-01T00:00")])
+    signature = model.input_coords()
+    lat, lon = _grid_coords(model)
+    x = fetch_data(
+        Random({"lat": lat, "lon": lon}),
+        time,
+        signature.coords["variable"].values,
+        signature.lead_time.values,
+        device=device,
+    )
+    kept = {
+        key: value
+        for key, value in signature.attrs.items()
+        if key
+        not in (
+            "earth2studio_kind",
+            "earth2studio_schema_version",
+            "earth2studio_dynamic_dims",
+        )
+    }
+    x.attrs.update(kept)
+    return x
+
+
+@pytest.mark.parametrize("cls, grid, dt, checkpoint, store", MODELS)
+def test_ace2p5_class_metadata(cls, grid, dt, checkpoint, store):
+    assert cls._GRID == grid
+    assert cls._DEFAULT_DT == dt
+    assert cls._CHECKPOINT_FILE == checkpoint
+    assert cls._STORE == store
+    model = cls(_SmallStepper())
+    lat, lon = _grid_coords(model)
+    assert len(model.lat) == lat.size
+    assert len(model.lon) == lon.size
+    assert model._dt == dt
+
+
+@pytest.mark.parametrize("cls, grid, dt, checkpoint, store", MODELS)
+def test_ace2p5_dt_override(cls, grid, dt, checkpoint, store):
+    model = cls(_SmallStepper(), dt=np.timedelta64(12, "h"))
+    assert model._dt == np.timedelta64(12, "h")
+
+
+@pytest.mark.parametrize("cls, grid, dt, checkpoint, store", MODELS)
+def test_ace2p5_default_sources_read_matching_store(cls, grid, dt, checkpoint, store):
+    model = cls(_SmallStepper())
+    initial, forcing = model.default_sources()
+    assert isinstance(initial, ACE2p5ERA5Data)
+    assert isinstance(forcing, ACE2p5ERA5Data)
+    assert initial.store == store
+    assert forcing.store == store
+
+
+@pytest.mark.parametrize("cls, grid, dt, checkpoint, store", MODELS)
+def test_ace2p5_load_model_resolves_checkpoint(
+    cls, grid, dt, checkpoint, store, monkeypatch
+):
+    seen: list[str] = []
+
+    def fake_load_stepper(path):
+        seen.append(path)
+        return _SmallStepper()
+
+    monkeypatch.setattr(ace_src, "load_stepper", fake_load_stepper)
+    model = cls.load_model(_Package())
+    assert seen == [checkpoint]
+    assert model._dt == dt
+
+
+@pytest.mark.parametrize("device", _DEVICE)
+@pytest.mark.parametrize("cls, grid, dt, checkpoint, store", MODELS)
+def test_ace2p5_rollout_replay_ignores_later_set_rng(
+    cls, grid, dt, checkpoint, store, device
+):
+    model = cls(_SmallStepper()).to(device)
+    model.set_rng(0)
+    x = _initial(model, device)
+    forcing = _forcing(model, x)
+    y, state = model.initialize(x, forcing)
+    assert y.lead_time.values[0] == dt
+    nxt = _forcing(model, y, continuation=True)
+    before = x.copy(deep=True)
+    advanced, _ = model.step(y, nxt, state)
+    model.set_rng(99)
+    replayed, _ = model.step(y, nxt, state)
+    xr.testing.assert_allclose(advanced, replayed)
+    xr.testing.assert_identical(x, before)
+    model.set_rng(1)
+    other, _ = model.initialize(x, forcing)
+    y_tensor, _ = y.e2s.to_torch()
+    other_tensor, _ = other.e2s.to_torch()
+    assert not torch.allclose(y_tensor, other_tensor)
+
+
+@pytest.mark.parametrize("cls, grid, dt, checkpoint, store", MODELS)
+def test_ace2p5_set_rng_signature(cls, grid, dt, checkpoint, store):
+    model = cls(_SmallStepper())
+    assert model.stochastic is True
+    model.set_rng(0)
+    assert model._rng is not None
+
+
+@pytest.mark.parametrize("device", _DEVICE)
+@pytest.mark.parametrize("cls, grid, dt, checkpoint, store", MODELS)
+def test_ace2p5_conformance(cls, grid, dt, checkpoint, store, device):
+    model = cls(_SmallStepper()).to(device)
+    assert check_prognostic_contract(model, device=device) == [
+        "P21: checkpoint serialization requires component-specific tests"
+    ]
+
+
+@pytest.mark.package
+@pytest.mark.parametrize("device", _DEVICE)
+@pytest.mark.parametrize("cls, grid, dt, checkpoint, store", MODELS)
+def test_ace2p5_package(cls, grid, dt, checkpoint, store, device):
+    """Loads the real checkpoint from Hugging Face and steps it once."""
+    model = cls.load_model(cls.load_default_package()).to(device)
+    initial, forcing = model.default_sources()
+    model.set_rng(0)
+    signature = model.input_coords()
+    x = fetch_data(
+        initial,
+        np.array([np.datetime64("2014-01-01T00:00")]),
+        signature.coords["variable"].values,
+        signature.lead_time.values,
+        device=device,
+    )
+    x.attrs.update(
+        {
+            key: value
+            for key, value in signature.attrs.items()
+            if key
+            not in (
+                "earth2studio_kind",
+                "earth2studio_schema_version",
+                "earth2studio_dynamic_dims",
+            )
+        }
+    )
+    fsig = model.forcing_coords()
+    leads = x.lead_time.values[-1:] + fsig.lead_time.values
+    frc = fetch_data(
+        forcing,
+        x.time.values,
+        fsig.coords["variable"].values,
+        leads,
+        device=device,
+    )
+    for dim in reversed(x.dims[: x.get_axis_num("time")]):
+        frc = frc.expand_dims({dim: x.coords[dim].values}).copy(deep=True)
+    y, state = model.initialize(x, frc)
+    assert y.lead_time.values[0] == dt
+    y_tensor, _ = y.e2s.to_torch()
+    assert bool(torch.isfinite(y_tensor).all())
+
+
+def test_ace2s_xshield_msl_lexicon():
+    assert ACELexicon["msl"][0] == "PRMSL"
+    assert ACELexicon.get_e2s_from_fme("PRMSL") == "msl"
+
+
+def test_ace2s_xshield_default_sources():
+    model = ACE2SXSHiELD(_SmallStepper())
+    initial, forcing = model.default_sources()
+    assert isinstance(initial, ACE2SXSHiELDData)
+    assert isinstance(forcing, ACE2SXSHiELDData)
+    assert initial._mode == "initial_conditions"
+    assert forcing._mode == "forcing"
+    assert initial._HF_REPO_ID == "allenai/HiRO-ACEv2"
+
+
+@pytest.mark.parametrize("device", _DEVICE)
+def test_ace2s_xshield_rollout_replay_ignores_later_set_rng(device):
+    model = ACE2SXSHiELD(_SmallStepper()).to(device)
+    model.set_rng(0)
+    x = _initial(model, device)
+    forcing = _forcing(model, x)
+    y, state = model.initialize(x, forcing)
+    assert "tp" in set(y.coords["variable"].values)
+    assert "msl" in set(y.coords["variable"].values)
+    assert y.lead_time.values[0] == np.timedelta64(6, "h")
+    nxt = _forcing(model, y, continuation=True)
+    before = x.copy(deep=True)
+    advanced, _ = model.step(y, nxt, state)
+    model.set_rng(99)
+    replayed, _ = model.step(y, nxt, state)
+    xr.testing.assert_allclose(advanced, replayed)
+    xr.testing.assert_identical(x, before)
+    model.set_rng(1)
+    other, _ = model.initialize(x, forcing)
+    y_tensor, _ = y.e2s.to_torch()
+    other_tensor, _ = other.e2s.to_torch()
+    assert not torch.allclose(y_tensor, other_tensor)
+
+
+@pytest.mark.parametrize("device", _DEVICE)
+def test_ace2s_xshield_conformance(device):
+    model = ACE2SXSHiELD(_SmallStepper()).to(device)
+    assert check_prognostic_contract(model, device=device) == [
+        "P21: checkpoint serialization requires component-specific tests"
+    ]
