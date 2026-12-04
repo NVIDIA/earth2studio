@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `ACE2SXSHiELDData` for the published ACE2S-X-SHiELD initial conditions and
+  forcing, and `earth2studio.data.ACE2p5ERA5` for the Ai2 reference Zarr stores.
+- Added a 4° Gaussian grid (`gaussian-4deg`) and ACE2.5 diagnostic lexicon entries.
+
 - Eval recipe: `load_args_by_member` builds one ensemble from multiple
   prognostic checkpoints for online scoring.
 - `DWDSynop` reads live SYNOP surface observations from DWD’s German and
@@ -125,6 +129,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Dependencies
 
 - The `data` extra now requires `earth2bufr` version 0.1.2 or later.
+- Raised the `huggingface-hub` and `fsspec` minimums to `1.6.0` and `2024.12.0`
+  for reading Zarr stores from Hugging Face buckets.
 
 ## [1.0.0] - 2026-11-18
 

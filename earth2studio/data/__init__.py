@@ -16,6 +16,7 @@
 
 from . import _gdal  # noqa: F401  (must come before the ECMWF-backed sources)
 from .ace2 import ACE2ERA5Data
+from .ai2 import ACE2p5ERA5, ACE2SXSHiELDData
 from .arco import ARCO, ARCO_ERA5
 from .base import (
     DataFrameSource,
