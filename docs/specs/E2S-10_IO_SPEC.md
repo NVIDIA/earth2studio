@@ -160,12 +160,25 @@ After `flush`, opening the store with Xarray (`xr.open_zarr`, `xr.open_dataset`,
 the in-memory dataset) yields, for each array:
 
 - the written values, with fill values at unwritten positions;
-- dimension coordinates equal to the template's: `time` as `datetime64[ns]`,
-`lead_time` as `timedelta64[ns]`, and other labels unchanged. Labels nanoseconds
-cannot hold, such as climate years before 1678, keep a coarser unit instead of
-wrapping; Xarray may decode such netCDF times as `cftime` dates;
+- dimension coordinates equal to the template's: `time` as `datetime64` and
+`lead_time` as `timedelta64` in the store's time unit (see below), and other labels
+unchanged. Xarray may decode netCDF dates outside the nanosecond range as `cftime`
+dates;
 - the template's auxiliary coordinates and coordinate attributes;
 - the persisted attributes above, so `infer_grid` recovers the template's grid.
+
+### Time Units
+
+`plan_arrays` converts datetime and timedelta coordinates to one unit, read from
+`EARTH2STUDIO_TIME_UNIT` (`ns`, `us`, `ms` or `s`; default `ns`) each time it plans
+a template. A conversion that would overflow, such as the year 311 in nanoseconds,
+or lose precision raises `ValueError`; labels are never wrapped, truncated or given
+another unit. Each backend records the unit: netCDF in CF `units`
+(`<unit> since 1970-01-01 00:00:00` with a `proleptic_gregorian` calendar, or
+`<unit>` and a `dtype` attribute for durations), Zarr in the array data type. A
+reopened store keeps its recorded unit whatever the setting says: templates,
+writes and reads are matched against stored labels in the stored unit. See the
+[coordinates user guide](../userguide/components/coordinates.md#time_unit_userguide).
 
 ### Rules
 
@@ -182,6 +195,7 @@ wrapping; Xarray may decode such netCDF times as `cftime` dates;
 | `I9`  | After `flush`, the store round-trips values, coordinates and persisted attributes      |
 | `I10` | Signature markers and `earth2studio_statistics` are not persisted                      |
 | `I11` | `close` flushes and finalizes; later writes raise and repeated closes are no-ops       |
+| `I12` | Time labels use the store's time unit; overflow or precision loss raises `ValueError`  |
 
 A shared test suite in `test/io/` checks these rules for every migrated backend.
 There is no runtime conformance checker: backends are few and rarely added.
