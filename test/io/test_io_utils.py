@@ -19,7 +19,14 @@ import pytest
 import xarray as xr
 
 from earth2studio.grids import E2S_CRS, LatLonGrid
-from earth2studio.io.utils import output_template, plan_arrays, plan_read, plan_write
+from earth2studio.io.utils import (
+    TIME_UNIT_ENV,
+    output_template,
+    plan_arrays,
+    plan_read,
+    plan_write,
+    time_unit,
+)
 from earth2studio.models.px import Persistence
 from earth2studio.utils.coords import (
     E2S_DYNAMIC_DIMS,
@@ -92,17 +99,59 @@ def test_plan_arrays(signature: xr.DataArray) -> None:
     assert plan.attrs[E2S_CRS] == signature.attrs[E2S_CRS]
 
 
-def test_plan_arrays_out_of_range_times() -> None:
-    # Labels nanoseconds cannot hold keep their own unit instead of wrapping
+def test_time_unit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(TIME_UNIT_ENV, raising=False)
+    assert time_unit() == "ns"
+    monkeypatch.setenv(TIME_UNIT_ENV, "us")
+    assert time_unit() == "us"
+    monkeypatch.setenv(TIME_UNIT_ENV, "D")
+    with pytest.raises(ValueError, match=TIME_UNIT_ENV):
+        time_unit()
+
+
+@pytest.mark.parametrize("unit", ["us", "ms", "s"])
+def test_plan_arrays_out_of_range_times(
+    monkeypatch: pytest.MonkeyPatch, unit: str
+) -> None:
+    # Climate years nanoseconds cannot hold are stored in the configured unit
+    monkeypatch.setenv(TIME_UNIT_ENV, unit)
     times = np.array(["0311-01-01", "2311-07-01"], dtype="datetime64[s]")
     leads = np.array([0, 400 * 365], dtype="timedelta64[D]")
     template = coord_array(
         ("time", "lead_time"), {"time": times, "lead_time": leads}, name="a"
     )
     plan = plan_arrays(template)
-    assert plan.coords["time"].dtype == np.dtype("datetime64[s]")
+    assert plan.coords["time"].dtype == np.dtype(f"datetime64[{unit}]")
+    assert plan.coords["lead_time"].dtype == np.dtype(f"timedelta64[{unit}]")
     np.testing.assert_array_equal(plan.coords["time"].values, times)
     np.testing.assert_array_equal(plan.coords["lead_time"].values, leads)
+
+
+def test_plan_arrays_time_unit_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Labels the unit cannot hold raise instead of wrapping or truncating
+    monkeypatch.setenv(TIME_UNIT_ENV, "ns")
+    climate = np.array(["0311-01-01"], dtype="datetime64[s]")
+    with pytest.raises(ValueError, match="'time' label 0311-01-01.*overflow"):
+        plan_arrays(coord_array(("time",), {"time": climate}, name="a"))
+    leads = np.array([400 * 365], dtype="timedelta64[D]")
+    with pytest.raises(ValueError, match="'lead_time'.*overflow"):
+        plan_arrays(coord_array(("lead_time",), {"lead_time": leads}, name="a"))
+
+    monkeypatch.setenv(TIME_UNIT_ENV, "us")
+    fine = np.array(["2024-01-01T00:00:00.000001500"], dtype="datetime64[ns]")
+    with pytest.raises(ValueError, match="losing precision"):
+        plan_arrays(coord_array(("time",), {"time": fine}, name="a"))
+
+
+def test_plan_arrays_keeps_stored_unit(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Coordinates already in a store keep their unit, whatever the setting says
+    monkeypatch.setenv(TIME_UNIT_ENV, "ns")
+    template = coord_array(("time", "lat"), {"time": TIMES, "lat": [0.0]}, name="a")
+    existing = {"time": xr.Variable("time", TIMES.astype("datetime64[us]"))}
+    plan = plan_arrays(template, existing)
+    assert list(plan.coords) == ["lat"]
+    with pytest.raises(ValueError, match="time"):
+        plan_arrays(template, {"time": xr.Variable("time", TIMES[::-1])})
 
 
 def test_plan_arrays_existing_coords() -> None:
@@ -176,3 +225,17 @@ def test_plan_read() -> None:
     np.testing.assert_array_equal(indexers["lat"], [2, 0])  # requested order
     with pytest.raises(ValueError, match="differ"):
         plan_read({"variable": ["t2m"], "lat": [0.0]}, arrays, coords)
+
+
+def test_plan_read_in_stored_unit(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Labels are looked up in the unit the store recorded, not the setting
+    monkeypatch.setenv(TIME_UNIT_ENV, "ns")
+    arrays = {"t2m": {"time": 2}}
+    times = np.array(["0311-01-01", "2311-07-01"], dtype="datetime64[s]")
+    coords = {"time": times.astype("datetime64[us]")}
+    selection = {"variable": ["t2m"], "time": times[::-1]}
+    _, _, indexers = plan_read(selection, arrays, coords)
+    np.testing.assert_array_equal(indexers["time"], [1, 0])
+    fine = np.array(["2024-01-01T00:00:00.000000001"], dtype="datetime64[ns]")
+    with pytest.raises(ValueError, match="losing precision"):
+        plan_read({"variable": ["t2m"], "time": fine}, arrays, coords)

@@ -16,6 +16,7 @@
 
 """Shared helpers for DataArray IO backends and output planning."""
 
+import os
 from collections.abc import Hashable, Mapping
 from dataclasses import dataclass
 from typing import Any, TypeAlias
@@ -36,6 +37,13 @@ from earth2studio.utils.type import CoordinateSystem
 
 # Attributes determined by the signature or its variable labels; never stored
 _DROPPED_ATTRS = (E2S_KIND, E2S_SCHEMA_VERSION, E2S_DYNAMIC_DIMS, E2S_STATISTICS)
+
+# Storage unit of datetime and timedelta coordinates in new stores
+TIME_UNIT_ENV = "EARTH2STUDIO_TIME_UNIT"
+TIME_UNITS = ("ns", "us", "ms", "s")
+DEFAULT_TIME_UNIT = "ns"
+# NumPy datetime units from coarsest to finest, to tell overflow from rounding
+_UNIT_ORDER = ("Y", "M", "W", "D", "h", "m", "s", "ms", "us", "ns", "ps", "fs", "as")
 
 Indexer: TypeAlias = slice | np.ndarray
 
@@ -145,6 +153,31 @@ def output_template(
     return template
 
 
+def time_unit() -> str:
+    """Unit IO backends store new datetime and timedelta coordinates in.
+
+    Read from ``EARTH2STUDIO_TIME_UNIT`` each time a template is planned, by
+    default ``ns``. Coordinates already in a store keep the unit they were stored
+    in.
+
+    Returns
+    -------
+    str
+        ``ns``, ``us``, ``ms`` or ``s``.
+
+    Raises
+    ------
+    ValueError
+        If the environment variable holds another value.
+    """
+    unit = os.environ.get(TIME_UNIT_ENV, DEFAULT_TIME_UNIT)
+    if unit not in TIME_UNITS:
+        raise ValueError(
+            f"{TIME_UNIT_ENV} must be one of {', '.join(TIME_UNITS)}, not {unit!r}"
+        )
+    return unit
+
+
 def plan_arrays(
     template: xr.DataArray, existing: Mapping[Hashable, xr.Variable] | None = None
 ) -> ArrayPlan:
@@ -162,28 +195,31 @@ def plan_arrays(
     ArrayPlan
         Array names, dimensions, missing coordinates, dtype and attributes.
         Coordinates depending on ``variable`` cannot be stored per array and are
-        omitted.
+        omitted. Datetime and timedelta coordinates are in :func:`time_unit`, or
+        in the unit of the coordinate already in the store.
 
     Raises
     ------
     ValueError
         If the template is not concrete, has repeated labels, names an array after a
-        coordinate, or has coordinates that differ from the store.
+        coordinate, has coordinates that differ from the store, or has time labels
+        that would overflow or lose precision in their storage unit.
     """
     _validate_template(template)
     existing = dict(existing or {})
     names = _array_names(template)
     dims = _field_dims(template)
+    unit = time_unit()
     coords: dict[Hashable, xr.Variable] = {}
     for key, value in template.coords.items():
         if key == "variable" or "variable" in value.dims:
             continue
-        variable = value.variable
-        variable = xr.Variable(
-            variable.dims,
-            _normalize_labels(np.asarray(variable.values)),
-            variable.attrs,
-        )
+        values = np.asarray(value.values)
+        if key in existing:
+            values = _match_unit(key, values, np.asarray(existing[key].values))
+        else:
+            values = _to_unit(key, values, unit)
+        variable = xr.Variable(value.dims, values, value.attrs)
         if key in existing:
             if not _same_variable(existing[key], variable):
                 raise ValueError(f"Coordinate '{key}' differs from the store")
@@ -346,20 +382,40 @@ def _field_dims(x: xr.DataArray) -> tuple[Hashable, ...]:
     return tuple(dim for dim in x.dims if dim != "variable")
 
 
-def _normalize_labels(values: np.ndarray) -> np.ndarray:
-    """Store datetime and timedelta labels at nanosecond precision when they fit.
+def _to_unit(name: Hashable, values: np.ndarray, unit: str) -> np.ndarray:
+    """Convert datetime or timedelta labels to ``unit``, exactly or not at all.
 
-    Labels nanoseconds cannot hold, such as climate dates before 1678 or after 2262,
-    keep their own unit: casting them would silently wrap them to other dates.
+    NumPy wraps labels that overflow a finer unit, e.g. the year 311 becomes 2064
+    in nanoseconds, and truncates labels a coarser unit cannot hold. Both raise
+    here instead.
     """
     if values.dtype.kind not in "mM":
         return values
-    nanoseconds: np.ndarray = values.astype(f"{values.dtype.kind}8[ns]")
+    dtype = np.dtype(f"{values.dtype.kind}8[{unit}]")
+    if values.dtype == dtype:
+        return values
+    converted: np.ndarray = values.astype(dtype)
     nat = np.isnat(values)
-    exact = np.array_equal(np.isnat(nanoseconds), nat) and bool(
-        np.all((nanoseconds.astype(values.dtype) == values) | nat)
-    )
-    return nanoseconds if exact else values
+    lost = ~nat & (np.isnat(converted) | (converted.astype(values.dtype) != values))
+    if lost.any():
+        source = np.datetime_data(values.dtype)[0]
+        finer = source not in _UNIT_ORDER or (
+            unit in _UNIT_ORDER and _UNIT_ORDER.index(unit) > _UNIT_ORDER.index(source)
+        )
+        problem = "overflow" if finer else "losing precision"
+        raise ValueError(
+            f"Cannot convert '{name}' label {values[lost].flat[0]} to {dtype} "
+            f"without {problem}. {TIME_UNIT_ENV} sets the time unit of new "
+            f"coordinates: one of {', '.join(TIME_UNITS)}"
+        )
+    return converted
+
+
+def _match_unit(name: Hashable, values: np.ndarray, stored: np.ndarray) -> np.ndarray:
+    """Convert time labels to the unit of stored labels of the same kind."""
+    if values.dtype.kind not in "mM" or stored.dtype.kind != values.dtype.kind:
+        return values
+    return _to_unit(name, values, np.datetime_data(stored.dtype)[0])
 
 
 def _same_variable(left: xr.Variable, right: xr.Variable) -> bool:
@@ -414,7 +470,8 @@ def _locate(
         elif dim not in coords:
             raise ValueError(f"The store has no labels along '{dim}'")
         else:
-            labels = _normalize_labels(np.asarray(x.coords[dim].values))
+            # Labels are looked up in the stored unit, whatever new stores use
+            labels = _match_unit(dim, np.asarray(x.coords[dim].values), coords[dim])
             positions[dim] = _label_positions(dim, labels, coords[dim])
     return positions
 

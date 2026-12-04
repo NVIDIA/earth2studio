@@ -25,7 +25,8 @@ import xarray as xr
 
 from earth2studio.grids import LatLonGrid
 from earth2studio.io import NetCDF4Backend
-from earth2studio.io.netcdf4 import LEAD_TIME_UNITS, TIME_CALENDAR, TIME_UNITS
+from earth2studio.io.netcdf4 import TIME_CALENDAR
+from earth2studio.io.utils import TIME_UNIT_ENV
 from earth2studio.utils.coords import coord_array
 
 # Protocol behavior is covered by test_io_contract.py
@@ -144,8 +145,14 @@ def test_netcdf4_reopen(tmp_path: Path) -> None:
         )
 
 
-def test_netcdf4_cf_time_encoding(tmp_path: Path) -> None:
-    # Labels are stored as CF nanosecond integers, which cftime also reads
+@pytest.mark.parametrize(
+    "unit, cf_unit", [("ns", "nanoseconds"), ("us", "microseconds"), ("s", "seconds")]
+)
+def test_netcdf4_cf_time_encoding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unit: str, cf_unit: str
+) -> None:
+    # Labels are stored as CF integers in the configured unit, which cftime reads
+    monkeypatch.setenv(TIME_UNIT_ENV, unit)
     path = tmp_path / "store.nc"
     io = NetCDF4Backend(path, backend_kwargs={"mode": "w"})
     io.add_array(make_template())
@@ -153,44 +160,53 @@ def test_netcdf4_cf_time_encoding(tmp_path: Path) -> None:
 
     with netCDF4.Dataset(path) as dataset:
         time = dataset["time"]
-        assert time.units == TIME_UNITS
+        assert time.units == f"{cf_unit} since 1970-01-01 00:00:00"
         assert time.calendar == TIME_CALENDAR
         np.testing.assert_array_equal(
-            time[:], TIMES.astype("datetime64[ns]").astype("int64")
+            time[:], TIMES.astype(f"datetime64[{unit}]").astype("int64")
         )
-        assert dataset["lead_time"].units == LEAD_TIME_UNITS
+        assert dataset["lead_time"].units == cf_unit
+        assert dataset["lead_time"].getncattr("dtype") == f"timedelta64[{unit}]"
 
     with xr.open_dataset(path) as dataset:
-        assert dataset["time"].dtype == np.dtype("datetime64[ns]")
-        assert dataset["lead_time"].dtype == np.dtype("timedelta64[ns]")
         np.testing.assert_array_equal(dataset["time"].values, TIMES)
         np.testing.assert_array_equal(dataset["lead_time"].values, LEADS)
 
 
-def test_netcdf4_out_of_range_times(tmp_path: Path) -> None:
-    # Climate years and lead times nanoseconds cannot hold are stored in seconds and
-    # read back unchanged after reopening, instead of wrapping to other dates
+def test_netcdf4_out_of_range_times(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Climate years and lead times nanoseconds cannot hold are stored in
+    # microseconds, and the reopened store keeps them while the setting says ns
+    monkeypatch.setenv(TIME_UNIT_ENV, "us")
     times = np.array(["0311-01-01", "2311-07-01"], dtype="datetime64[s]")
     leads = np.array([0, 400 * 365 * 24], dtype="timedelta64[h]")
     path = tmp_path / "store.nc"
     io = NetCDF4Backend(path, backend_kwargs={"mode": "w"})
     io.add_array(make_template(times, leads))
-    field = make_field(times, lead_time=leads)
-    io.write(field)
+    first = make_field(times[:1], lead_time=leads, seed=1)
+    io.write(first)
     io.close()
 
     with netCDF4.Dataset(path) as dataset:
-        assert dataset["time"].units == "seconds since 1970-01-01 00:00:00"
-        assert dataset["lead_time"].units == "seconds"
+        assert dataset["time"].units == "microseconds since 1970-01-01 00:00:00"
+        assert dataset["lead_time"].units == "microseconds"
 
-    # Compare in the given units: comparing to nanosecond labels would wrap both sides
-    io = NetCDF4Backend(path, backend_kwargs={"mode": "r"})
-    stored = io.to_xarray()
-    np.testing.assert_array_equal(stored["time"].values.astype(times.dtype), times)
-    np.testing.assert_array_equal(stored["lead_time"].values.astype(leads.dtype), leads)
-    selection = {"time": times[:1], "lead_time": leads, "variable": VARIABLES}
+    monkeypatch.setenv(TIME_UNIT_ENV, "ns")
+    io = NetCDF4Backend(path)
+    selection = {"time": times, "lead_time": leads, "variable": VARIABLES}
+    stored = io.read({**selection, **GRID.coords()})
+    assert stored["time"].dtype == np.dtype("datetime64[us]")
+    assert stored["lead_time"].dtype == np.dtype("timedelta64[us]")
+    np.testing.assert_array_equal(stored["time"].values, times)
+    np.testing.assert_array_equal(stored["lead_time"].values, leads)
+    io.add_array(make_template(times, leads))  # an identical re-add is a no-op
+    second = make_field(times[1:], lead_time=leads, seed=2)
+    io.write(second)
+    selection = {"time": times[::-1], "lead_time": leads, "variable": VARIABLES}
     result = io.read({**selection, **GRID.coords()})
-    np.testing.assert_array_equal(result.values, field.values[:1])
+    np.testing.assert_array_equal(result.values[0], second.values[0])
+    np.testing.assert_array_equal(result.values[1], first.values[0])
     io.close()
 
 

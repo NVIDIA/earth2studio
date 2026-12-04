@@ -26,20 +26,12 @@ import xarray as xr
 from netCDF4 import Dataset, Variable
 from numpy.typing import ArrayLike, DTypeLike
 
-from earth2studio.io.utils import (
-    Indexer,
-    _normalize_labels,
-    plan_arrays,
-    plan_read,
-    plan_write,
-)
+from earth2studio.io.utils import Indexer, plan_arrays, plan_read, plan_write
 
-# CF encodings that round-trip nanosecond labels through Xarray without loss
-TIME_UNITS = "nanoseconds since 1970-01-01 00:00:00"
+# CF encoding of time labels in the unit they are stored in: datetimes as
+# "<unit> since TIME_REFERENCE" with TIME_CALENDAR, timedeltas as "<unit>"
+TIME_REFERENCE = "1970-01-01 00:00:00"
 TIME_CALENDAR = "proleptic_gregorian"
-LEAD_TIME_UNITS = "nanoseconds"
-# CF unit names for the NumPy units labels are stored in; labels nanoseconds cannot
-# hold, such as climate dates before 1678, use the finest unit that holds them
 CF_UNITS = {
     "ns": "nanoseconds",
     "us": "microseconds",
@@ -67,6 +59,13 @@ class NetCDF4Backend:
     ----
     Attribute values netCDF cannot store natively, such as lists and
     dictionaries, are stored as JSON strings and are read back as strings.
+
+    Note
+    ----
+    Time coordinates are stored as CF integers in the unit
+    ``EARTH2STUDIO_TIME_UNIT`` selects, recorded in their ``units`` attribute, e.g.
+    ``microseconds since 1970-01-01 00:00:00``. A reopened file keeps that unit.
+    See Time Units in Stored Outputs in the coordinates user guide.
     """
 
     def __init__(
@@ -355,21 +354,17 @@ class NetCDF4Backend:
 
 
 def _encode_variable(variable: xr.Variable) -> xr.Variable:
-    """Encode datetime and timedelta labels as CF integers.
+    """Encode datetime and timedelta labels as CF integers in their own unit.
 
-    Labels are stored in nanoseconds when they fit, which is the usual case, and in
-    the finest unit down to seconds that holds them otherwise.
+    Planning has already converted the labels to the store's time unit, so the CF
+    ``units`` attribute records that unit.
     """
     values = np.asarray(variable.values)
     attrs = dict(variable.attrs)
     if values.dtype.kind in "mM":
-        values = _normalize_labels(values)
         unit = np.datetime_data(values.dtype)[0]
-        if unit not in CF_UNITS:  # e.g. days or years, which seconds hold exactly
-            unit = "s"
-        values = values.astype(f"{values.dtype.kind}8[{unit}]")
         if values.dtype.kind == "M":
-            since = f"{CF_UNITS[unit]} since 1970-01-01 00:00:00"
+            since = f"{CF_UNITS[unit]} since {TIME_REFERENCE}"
             attrs |= {"units": since, "calendar": TIME_CALENDAR}
         else:
             attrs |= {"units": CF_UNITS[unit], "dtype": f"timedelta64[{unit}]"}
@@ -378,7 +373,7 @@ def _encode_variable(variable: xr.Variable) -> xr.Variable:
 
 
 def _decode_variable(name: Hashable, variable: Variable) -> xr.Variable:
-    """Decode a stored coordinate, normalizing time labels to nanoseconds if they fit."""
+    """Decode a stored coordinate, keeping time labels in their stored unit."""
     attrs = {
         key: variable.getncattr(key)
         for key in variable.ncattrs()
@@ -389,11 +384,10 @@ def _decode_variable(name: Hashable, variable: Variable) -> xr.Variable:
     if labels is not None:
         cf_attrs = ("units", "calendar", "dtype")
         attrs = {key: value for key, value in attrs.items() if key not in cf_attrs}
-        return xr.Variable(variable.dimensions, _normalize_labels(labels), attrs)
+        return xr.Variable(variable.dimensions, labels, attrs)
     raw = xr.Variable(variable.dimensions, values, attrs)
     decoded = xr.conventions.decode_cf_variable(str(name), raw)
-    values = _normalize_labels(np.asarray(decoded.values))
-    return xr.Variable(decoded.dims, values, dict(decoded.attrs))
+    return xr.Variable(decoded.dims, np.asarray(decoded.values), dict(decoded.attrs))
 
 
 def _decode_labels(values: np.ndarray, attrs: Mapping[str, Any]) -> np.ndarray | None:
@@ -409,7 +403,7 @@ def _decode_labels(values: np.ndarray, attrs: Mapping[str, Any]) -> np.ndarray |
     units = str(attrs.get("units", ""))
     for unit, cf in CF_UNITS.items():
         if (
-            units == f"{cf} since 1970-01-01 00:00:00"
+            units == f"{cf} since {TIME_REFERENCE}"
             and attrs.get("calendar") == TIME_CALENDAR
         ):
             return values.astype("int64").astype(f"datetime64[{unit}]")

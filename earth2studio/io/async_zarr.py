@@ -39,7 +39,13 @@ from loguru import logger
 from zarr import AsyncGroup
 from zarr.core.array import CompressorsLike
 
-from earth2studio.io.utils import ArrayPlan, Indexer, plan_arrays, plan_write
+from earth2studio.io.utils import (
+    ArrayPlan,
+    Indexer,
+    _match_unit,
+    plan_arrays,
+    plan_write,
+)
 from earth2studio.utils.type import CoordSystem
 
 if TYPE_CHECKING:
@@ -965,12 +971,13 @@ class AsyncZarrBackend:
             Scrubbed coordinate system
         """
         for key, value in coords.items():
-            # Handle some datetime conversions for users
+            # Handle some datetime conversions for users. Python datetimes hold
+            # microseconds exactly; nanoseconds would wrap years outside 1678-2262
             if np.issubdtype(value.dtype, object):
                 if isinstance(value[0], datetime.datetime):
-                    coords[key] = value.astype("datetime64[ns]")
+                    coords[key] = value.astype("datetime64[us]")
                 elif isinstance(value[0], datetime.timedelta):
-                    coords[key] = value.astype("timedelta64[ns]")
+                    coords[key] = value.astype("timedelta64[us]")
 
             if len(coords[key].shape) == 0:
                 raise ValueError(
@@ -1508,8 +1515,12 @@ class AsyncZarrBackend:
         for dim, values in self.parallel_coords.items():
             if dim not in plan.dims:
                 continue
-            labels = template.coords[dim].values if dim in template.coords else None
-            if labels is None or not pd.Index(np.asarray(labels)).equals(
+            labels = None
+            if dim in template.coords:  # compare time labels in one unit
+                labels = _match_unit(
+                    dim, np.asarray(template.coords[dim].values), np.asarray(values)
+                )
+            if labels is None or not pd.Index(labels).equals(
                 pd.Index(np.asarray(values))
             ):
                 raise ValueError(
