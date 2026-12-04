@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Shared IO backend contract tests (rules I1-I11 in docs/specs/E2S-10_IO_SPEC.md).
+"""Shared IO backend contract tests (rules I1-I12 in docs/specs/E2S-10_IO_SPEC.md).
 
 Add each migrated backend to ``BACKENDS`` as a factory and a reader returning the
 store as an :class:`xarray.Dataset` after ``flush``. Backends offering ``read`` are
@@ -39,6 +39,7 @@ from earth2studio.io import (
     XarrayBackend,
     ZarrBackend,
 )
+from earth2studio.io.utils import TIME_UNIT_ENV
 from earth2studio.utils.coords import (
     E2S_DYNAMIC_DIMS,
     E2S_KIND,
@@ -61,6 +62,7 @@ BACKENDS = {
 TIMES = np.array(["2024-01-01T00", "2024-01-01T06"], dtype="datetime64[h]")
 LEADS = np.arange(3) * np.timedelta64(6, "h")
 VARIABLES = ["t2m", "tp:sum:6h"]
+CLIMATE_TIMES = np.array(["0311-01-01", "2311-07-01"], dtype="datetime64[s]")
 GRID = LatLonGrid(np.array([1.0, 0.0, -1.0]), np.arange(4.0))
 
 
@@ -294,6 +296,47 @@ def test_round_trip_metadata(backend: tuple[IOBackend, Callable]) -> None:
         for key in (E2S_KIND, E2S_SCHEMA_VERSION, E2S_DYNAMIC_DIMS, E2S_STATISTICS):
             assert key not in array.attrs
         assert infer_grid(array).fingerprint() == grid.fingerprint()
+
+
+def test_time_unit_rejects_overflow(
+    backend: tuple[IOBackend, Callable], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # I12: labels the time unit cannot hold raise instead of wrapping
+    monkeypatch.setenv(TIME_UNIT_ENV, "ns")
+    io, _ = backend
+    with pytest.raises(ValueError, match="'time' label 0311-01-01.*overflow"):
+        io.add_array(make_template().assign_coords(time=CLIMATE_TIMES))
+
+
+@pytest.mark.parametrize("unit", ["us", "s"])
+def test_time_unit_round_trip(
+    backend: tuple[IOBackend, Callable], monkeypatch: pytest.MonkeyPatch, unit: str
+) -> None:
+    # I12: climate years nanoseconds cannot hold round trip in a wider unit
+    io, read = backend
+    if isinstance(io, AsyncZarrBackend):
+        pytest.skip("Parallel coordinates are fixed at construction")
+    monkeypatch.setenv(TIME_UNIT_ENV, unit)
+    io.add_array(make_template().assign_coords(time=CLIMATE_TIMES))
+    field = make_field(time=CLIMATE_TIMES[::-1])
+    io.write(field)
+    io.flush()
+    stored = read(io)["t2m"].values
+    np.testing.assert_array_equal(stored, field.sel(variable="t2m").values[::-1])
+    if hasattr(io, "read"):
+        result = io.read(field)
+        assert result["time"].dtype == np.dtype(f"datetime64[{unit}]")
+        np.testing.assert_array_equal(result["time"].values, CLIMATE_TIMES[::-1])
+        np.testing.assert_array_equal(result.values, field.values)
+
+    # The store keeps its unit when the setting changes: nanoseconds would overflow
+    monkeypatch.setenv(TIME_UNIT_ENV, "ns")
+    io.add_array(make_template().assign_coords(time=CLIMATE_TIMES))
+    update = make_field(time=CLIMATE_TIMES[1:], seed=1)
+    io.write(update)
+    io.flush()
+    stored = read(io)["t2m"].values
+    np.testing.assert_array_equal(stored[1], update.sel(variable="t2m").values[0])
 
 
 def test_close(backend: tuple[IOBackend, Callable]) -> None:

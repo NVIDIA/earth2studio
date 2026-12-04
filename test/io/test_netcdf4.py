@@ -25,7 +25,8 @@ import xarray as xr
 
 from earth2studio.grids import LatLonGrid
 from earth2studio.io import NetCDF4Backend
-from earth2studio.io.netcdf4 import LEAD_TIME_UNITS, TIME_CALENDAR, TIME_UNITS
+from earth2studio.io.netcdf4 import TIME_CALENDAR
+from earth2studio.io.utils import TIME_UNIT_ENV
 from earth2studio.utils.coords import coord_array
 
 # Protocol behavior is covered by test_io_contract.py
@@ -36,24 +37,28 @@ VARIABLES = ["t2m", "tp:sum:6h"]
 GRID = LatLonGrid(np.array([1.0, 0.0, -1.0]), np.arange(4.0))
 
 
-def make_template() -> xr.DataArray:
+def make_template(
+    time: np.ndarray = TIMES, lead_time: np.ndarray = LEADS
+) -> xr.DataArray:
     return coord_array(
         ("time", "lead_time", "variable", "lat", "lon"),
-        {"time": TIMES, "lead_time": LEADS, "variable": VARIABLES},
+        {"time": time, "lead_time": lead_time, "variable": VARIABLES},
         grid=GRID,
         attrs={"units": "K"},
     )
 
 
-def make_field(time: np.ndarray = TIMES, seed: int = 0) -> xr.DataArray:
-    shape = (len(time), len(LEADS), len(VARIABLES), 3, 4)
+def make_field(
+    time: np.ndarray = TIMES, seed: int = 0, lead_time: np.ndarray = LEADS
+) -> xr.DataArray:
+    shape = (len(time), len(lead_time), len(VARIABLES), 3, 4)
     data = np.random.default_rng(seed).standard_normal(shape).astype(np.float32)
     return xr.DataArray(
         data,
         dims=("time", "lead_time", "variable", "lat", "lon"),
         coords={
             "time": time,
-            "lead_time": LEADS,
+            "lead_time": lead_time,
             "variable": VARIABLES,
             **GRID.coords(),
         },
@@ -140,8 +145,14 @@ def test_netcdf4_reopen(tmp_path: Path) -> None:
         )
 
 
-def test_netcdf4_cf_time_encoding(tmp_path: Path) -> None:
-    # Labels are stored as CF nanosecond integers, which cftime also reads
+@pytest.mark.parametrize(
+    "unit, cf_unit", [("ns", "nanoseconds"), ("us", "microseconds"), ("s", "seconds")]
+)
+def test_netcdf4_cf_time_encoding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unit: str, cf_unit: str
+) -> None:
+    # Labels are stored as CF integers in the configured unit, which cftime reads
+    monkeypatch.setenv(TIME_UNIT_ENV, unit)
     path = tmp_path / "store.nc"
     io = NetCDF4Backend(path, backend_kwargs={"mode": "w"})
     io.add_array(make_template())
@@ -149,18 +160,72 @@ def test_netcdf4_cf_time_encoding(tmp_path: Path) -> None:
 
     with netCDF4.Dataset(path) as dataset:
         time = dataset["time"]
-        assert time.units == TIME_UNITS
+        assert time.units == f"{cf_unit} since 1970-01-01 00:00:00"
         assert time.calendar == TIME_CALENDAR
         np.testing.assert_array_equal(
-            time[:], TIMES.astype("datetime64[ns]").astype("int64")
+            time[:], TIMES.astype(f"datetime64[{unit}]").astype("int64")
         )
-        assert dataset["lead_time"].units == LEAD_TIME_UNITS
+        assert dataset["lead_time"].units == cf_unit
+        assert dataset["lead_time"].getncattr("dtype") == f"timedelta64[{unit}]"
 
     with xr.open_dataset(path) as dataset:
-        assert dataset["time"].dtype == np.dtype("datetime64[ns]")
-        assert dataset["lead_time"].dtype == np.dtype("timedelta64[ns]")
         np.testing.assert_array_equal(dataset["time"].values, TIMES)
         np.testing.assert_array_equal(dataset["lead_time"].values, LEADS)
+
+
+def test_netcdf4_out_of_range_times(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Climate years and lead times nanoseconds cannot hold are stored in
+    # microseconds, and the reopened store keeps them while the setting says ns
+    monkeypatch.setenv(TIME_UNIT_ENV, "us")
+    times = np.array(["0311-01-01", "2311-07-01"], dtype="datetime64[s]")
+    leads = np.array([0, 400 * 365 * 24], dtype="timedelta64[h]")
+    path = tmp_path / "store.nc"
+    io = NetCDF4Backend(path, backend_kwargs={"mode": "w"})
+    io.add_array(make_template(times, leads))
+    first = make_field(times[:1], lead_time=leads, seed=1)
+    io.write(first)
+    io.close()
+
+    with netCDF4.Dataset(path) as dataset:
+        assert dataset["time"].units == "microseconds since 1970-01-01 00:00:00"
+        assert dataset["lead_time"].units == "microseconds"
+
+    monkeypatch.setenv(TIME_UNIT_ENV, "ns")
+    io = NetCDF4Backend(path)
+    selection = {"time": times, "lead_time": leads, "variable": VARIABLES}
+    stored = io.read({**selection, **GRID.coords()})
+    assert stored["time"].dtype == np.dtype("datetime64[us]")
+    assert stored["lead_time"].dtype == np.dtype("timedelta64[us]")
+    np.testing.assert_array_equal(stored["time"].values, times)
+    np.testing.assert_array_equal(stored["lead_time"].values, leads)
+    io.add_array(make_template(times, leads))  # an identical re-add is a no-op
+    second = make_field(times[1:], lead_time=leads, seed=2)
+    io.write(second)
+    selection = {"time": times[::-1], "lead_time": leads, "variable": VARIABLES}
+    result = io.read({**selection, **GRID.coords()})
+    np.testing.assert_array_equal(result.values[0], second.values[0])
+    np.testing.assert_array_equal(result.values[1], first.values[0])
+    io.close()
+
+
+def test_netcdf4_fractional_time_labels(tmp_path: Path) -> None:
+    # Floating-point times in the same units, as other tools may write, keep their
+    # fractions when the store is reopened
+    path = tmp_path / "store.nc"
+    with netCDF4.Dataset(path, "w") as dataset:
+        dataset.createDimension("time", 2)
+        time = dataset.createVariable("time", "f8", ("time",))
+        time.units = "seconds since 1970-01-01 00:00:00"
+        time.calendar = TIME_CALENDAR
+        time[:] = [0.25, 1.25]
+
+    io = NetCDF4Backend(path, backend_kwargs={"mode": "r"})
+    stored = io._stored_coords()["time"].values
+    io.close()
+    expected = np.array(["1970-01-01T00:00:00.25", "1970-01-01T00:00:01.25"])
+    np.testing.assert_array_equal(stored, expected.astype("datetime64[ns]"))
 
 
 def test_netcdf4_json_attributes(tmp_path: Path) -> None:
