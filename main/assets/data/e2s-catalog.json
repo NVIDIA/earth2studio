@@ -2539,7 +2539,7 @@
     },
     "group": "DataFrame Source",
     "kind": "data",
-    "signature": "NomadsGDASObsConv(time_tolerance: TimeTolerance = np.timedelta64(10, 'm'), cache: bool = True, verbose: bool = True, async_timeout: int = 600, async_workers: int = 4, decode_workers: int = 8, retries: int = 3, layout: Literal['long', 'wide'] = _DEFAULT_LAYOUT)",
+    "signature": "NomadsGDASObsConv(time_tolerance: TimeTolerance = np.timedelta64(10, 'm'), cache: bool = True, verbose: bool = True, async_timeout: int = 600, async_workers: int = 4, decode_workers: int = 8, retries: int = 3, layout: Literal['long', 'wide'] = _DEFAULT_LAYOUT, dump: Literal['gdas', 'gfs'] = 'gdas')",
     "summary": "Real-time GDAS conventional observations from NOAA NOMADS.",
     "title": "NomadsGDASObsConv",
     "tone": "observation",
