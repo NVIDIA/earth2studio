@@ -73,7 +73,8 @@ class NomadsGDASObsConv:
     (in-situ) observations from the NOAA Global Data Assimilation System
     (GDAS). Data is sourced from merged PrepBUFR and separate GPSRO files on
     NOMADS, updated 4 times daily (00z, 06z, 12z, 18z) with approximately
-    6-10 hours latency.
+    6-10 hours latency. ``dump="gfs"`` reads the early-cutoff GFS dump of the
+    same cycle instead, posted about 3 hours after the cycle time.
 
     Observation types include radiosondes (ADPUPA), surface stations (ADPSFC),
     aircraft (AIRCAR/AIRCFT), ships and buoys (SFCSHP), wind profilers
@@ -123,6 +124,11 @@ class NomadsGDASObsConv:
         ``SCHEMA``. ``"wide"`` returns one row per PrepBUFR report level or
         GPS-RO profile level, as :class:`earth2studio.data.NNJAObsConv` does.
         By default "long".
+    dump : {"gdas", "gfs"}, optional
+        Which NCEP observation dump to read. ``"gdas"`` is the late-cutoff dump
+        of the GDAS cycle, posted about 6 h after the cycle time. ``"gfs"`` is
+        the early-cutoff dump of the GFS cycle, posted about 3 h after the cycle
+        time with fewer late-arriving reports. By default "gdas".
 
     Warning
     -------
@@ -161,7 +167,11 @@ class NomadsGDASObsConv:
         decode_workers: int = 8,
         retries: int = 3,
         layout: Literal["long", "wide"] = _DEFAULT_LAYOUT,
+        dump: Literal["gdas", "gfs"] = "gdas",
     ) -> None:
+        if dump not in ("gdas", "gfs"):
+            raise ValueError(f"dump must be 'gdas' or 'gfs', got {dump!r}")
+        self._dump = dump
         self._tolerance_lower, self._tolerance_upper = normalize_time_tolerance(
             time_tolerance
         )
@@ -318,12 +328,13 @@ class NomadsGDASObsConv:
         """Build the NOMADS object key for a cycle file on the given route."""
         date_str = cycle.strftime("%Y%m%d")
         hour_str = f"{cycle.hour:02d}"
+        dump = self._dump
         if route == "gpsro":
             return (
-                f"{NOMADS_PREFIX}/gdas.{date_str}/"
-                f"gdas.t{hour_str}z.gpsro.tm00.bufr_d.nr"
+                f"{NOMADS_PREFIX}/{dump}.{date_str}/"
+                f"{dump}.t{hour_str}z.gpsro.tm00.bufr_d.nr"
             )
-        return f"{NOMADS_PREFIX}/gdas.{date_str}/gdas.t{hour_str}z.prepbufr.nr"
+        return f"{NOMADS_PREFIX}/{dump}.{date_str}/{dump}.t{hour_str}z.prepbufr.nr"
 
     # ------------------------------------------------------------------
     # File fetch (obstore HTTP)
