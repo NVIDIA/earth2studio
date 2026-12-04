@@ -231,7 +231,7 @@ def test_weathermesh_package_uses_resolved_assets(monkeypatch, core_model, tmp_p
         json.dumps(
             {
                 "schema_version": BUNDLE_SCHEMA_VERSION,
-                "model": "WeatherMesh-5c with AIDA",
+                "model": "WeatherMesh-5c with DA",
                 "files": [],
             }
         )

@@ -122,7 +122,7 @@ _TEST_DEPENDENCIES: dict[str, list[str]] = {
         "solarradiation-afno",
     ],
     # Model da tests
-    "test/models/da/test_da_aida.py": ["da-aida"],
+    "test/models/da/test_da_weathermesh5c_da.py": ["da-weathermesh5c"],
     "test/models/da/test_da_healda.py": ["da-healda"],
     "test/models/da/test_da_healda_v2.py": ["da-healda-v2"],
     "test/models/da/test_da_interp.py": ["da-interp"],
