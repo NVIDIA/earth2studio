@@ -35,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Eval recipe online scoring writes statistics on a thread pool for faster writes.
+- Eval recipe window means over lead time move from the `window_mean` runner to
+  `output.lead_window`, applied through `Pipeline` with `LeadWindow` for any runner.
+  Stored variables carry the window in their labels (`t2m:mean:720h`), so sources
+  with native time statistics verify them.
 - HealDA v2 model refresh: `HealDAv2` now loads the new Muon-trained checkpoint by
   default, with improved forecast skill. Hugging Face pinned to a commit; healda moved
   to 0.2.0.

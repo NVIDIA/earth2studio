@@ -38,6 +38,7 @@ Key features:
   - [Campaign configs](#campaign-configs)
   - [Model selection](#model-selection)
   - [Ensemble runs](#ensemble-runs)
+  - [Window means over lead time](#window-means-over-lead-time)
   - [Scoring](#scoring)
   - [Regional scoring](#regional-scoring)
   - [Event scoring](#event-scoring)
@@ -685,6 +686,39 @@ trajectories do depend on the item's members. The default `member_batch: 1`
 reproduces every member exactly. [Members per rank](#members-per-rank-k--1)
 covers batching.
 
+### Window means over lead time
+
+Subseasonal-to-seasonal archives store means over weeks or months of lead
+time rather than every step. `output.lead_window` has `earth2studio.run.Pipeline`
+reduce every written stream with `earth2studio.run.LeadWindow` before it is
+regridded, scored or stored:
+
+```yaml
+nsteps: 60                 # 60 daily steps: two 30-day windows
+output:
+    variables: [t2m, z500]
+    lead_window:
+        window: 30D        # a whole number of model output steps
+        method: mean       # mean | sum | min | max
+        ends: null         # window ends; default 30D, 60D, ... up to the final lead
+```
+
+The window ending at lead `e` covers `(e - window, e]` and is stored at
+`lead_time = e`, so the lead-0 initial condition enters no window. Without
+`ends`, the final lead time must be a whole number of windows. Explicit
+`ends` pick any windows, such as days 19-25 and 26-32 with
+`{window: 7D, ends: [25D, 32D]}`.
+
+Stored variables carry the reduction in their labels: `t2m` becomes
+`t2m:mean:720h`, and FuXi-S2S's daily mean `t2m:mean:-1h:23h` becomes
+`t2m:mean:-697h:+23h`. `output.variables` keeps naming the runner's
+variables, while `scoring.variables` names the stored labels. Verification
+sources with native time statistics, such as `arco_era5`, serve the same
+labels, so window means verify like any other variable. A saved
+`verification.zarr` of another window, or of instantaneous fields, lacks the
+scored labels, and scoring stops on it. Calendar months have no fixed
+length and are not supported; use `30D`. See `campaign=fuxi_s2s_2024`.
+
 ### Scoring
 
 Score inference outputs against verification data using any
@@ -887,7 +921,7 @@ root; model packages use the model cache either way.
 
 A batched rollout stacks members on the model's batch axis: one work item
 carries more than one `member_ids` entry. The library runners behind
-`forecast`, `assimilation_forecast`, `window_mean`, `diagnostic` and
+`forecast`, `assimilation_forecast`, `diagnostic` and
 `stormscope` all batch members; only the `assimilation` runner runs one
 member per item, and the pipeline rejects batched items for it. Offline
 runs batch members with the top-level `member_batch` setting instead. The
@@ -1160,8 +1194,7 @@ recipes/eval/
 │   ├── runners/         # Runner builders: src.runners.build_runner and the built-ins
 │   │   ├── __init__.py  #   BUILTIN_RUNNERS, build_runner, forecast, diagnostic builders
 │   │   ├── assimilation.py # AssimilationRunner, AnalysisSource, DA builders
-│   │   ├── stormscope.py #  stormscope builder: CoupledRunner over GOES + MRMS (goes/mrms)
-│   │   └── seasonal.py  #   WindowMeanRunner (window means of a rollout)
+│   │   └── stormscope.py #  stormscope builder: CoupledRunner over GOES + MRMS (goes/mrms)
 │   ├── data.py          # resolve_source, Predownloaded(Frame)Source, FrameRequest
 │   ├── models.py        # Model loading (prognostic, diagnostic, assimilation)
 │   ├── output.py        # Store paths, zarr backends, output regridders, per-stream variables
@@ -1198,7 +1231,7 @@ Each recipe module has a scoped responsibility:
 | `runners/` | `build_runner` from `cfg.runner`; built-in runners and their `source_roles` |
 | `data.py` | `resolve_source` (BYO, then pre-downloaded, then live); `PredownloadedSource` / `PredownloadedFrameSource` serving the pre-downloaded zarr / parquet stores |
 | `models.py` | Load prognostic, diagnostic, and assimilation models from config nodes |
-| `output.py` | Store paths; `build_backend` (ZarrBackend / AsyncZarrBackend); `build_regridders` from `output.regrid`; `stream_variables` |
+| `output.py` | Store paths; `build_backend` (ZarrBackend / AsyncZarrBackend); `build_regridders` from `output.regrid`; `stream_variables`; `plan_streams` with `output.lead_window` |
 | `scoring.py` | Metric instantiation, data loading/alignment, offline scoring loop |
 | `online.py` | In-loop scoring — ensemble-group comms, sufficient-statistic accumulators, `stats.zarr` → `scores.zarr` finalize |
 | `metrics.py`, `regions.py` | Recipe-specific statistics and regional masks |
@@ -1233,7 +1266,8 @@ lead-time pattern: `forecast` plus one stream per diagnostic for the
 forecast runner, `analysis` for DA, `goes` and `mrms` for StormScope.
 The recipe writes every stream into the one `<output.path>/forecast.zarr`
 group and splits `output.variables` over the streams carrying each name.
-It interpolates each stream onto the `output.regrid` grid when set, and
+It reduces each stream over `output.lead_window` and interpolates it onto
+the `output.regrid` grid when set, and
 records finished items in a `ProgressStore` at `<output.path>/.progress`
 for `resume=true`.
 
@@ -1242,7 +1276,7 @@ pass as keyword arguments to the builder:
 
 ```yaml
 runner: forecast                 # a built-in name
-runner: {name: window_mean, window: 30D}   # a built-in with options
+runner: {name: forecast}         # a built-in as a mapping, with any options
 runner: {_target_: my_pkg.my_runner, option: value}   # any importable builder
 ```
 
@@ -1254,16 +1288,14 @@ runner: {_target_: my_pkg.my_runner, option: value}   # any importable builder
 | `assimilation` | `AssimilationRunner` | One DA analysis per item as the `analysis` stream; requires `nsteps: 0` |
 | `assimilation_forecast` | `PrognosticRunner` reading from `AnalysisSource` | DA analyses initialize the prognostic rollout of `model.forecast` |
 | `stormscope` | `earth2studio.coupling.CoupledRunner` over `model.goes` and `model.mrms` | The GOES model feeds the radar model through one connector; streams `goes` and `mrms`, members batched |
-| `window_mean` | `WindowMeanRunner` over the forecast runner | Rollout stored as means over fixed windows (`window: 30D`); the `lead_time` axis holds the window ends. Verification needs a `verification_source` or `predownload.verification.source` of window means at those ends, and a saved `verification.zarr` must hold means over the run's own window. See `campaign=fuxi_s2s_2024` |
 <!-- markdownlint-enable MD013 -->
 
 ### Custom runners
 
 To add a custom inference loop, write a builder `(cfg, prefer_predownloaded=True,
 **options) -> Runner` and point `runner` at it with a `_target_` block.
-See [docs/extending.md](./docs/extending.md) for the full contract, the
-worked example (`src/runners/seasonal.py`) and how `predownload.py`
-derives its stores from the runner. Models that exchange fields need no
+See [docs/extending.md](./docs/extending.md) for the full contract and
+how `predownload.py` derives its stores from the runner. Models that exchange fields need no
 custom runner: `src/runners/stormscope.py` builds the library's
 `earth2studio.coupling.CoupledRunner` instead.
 

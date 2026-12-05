@@ -50,8 +50,10 @@ from src.logs import (
 from src.output import (
     build_backend,
     build_regridders,
+    check_scored_labels,
     check_shared_layout,
     parallel_coords,
+    plan_streams,
     prepare_store,
     progress_path,
     progress_tags,
@@ -59,7 +61,6 @@ from src.output import (
     retain_raw_output,
     sentinel_path,
     store_path,
-    stream_variables,
 )
 from src.runners import build_runner
 
@@ -140,8 +141,11 @@ def run(cfg: DictConfig, device: torch.device | str = "cpu") -> None:
     final_lead_time = max(item.final_lead_time for item in items)
     schemas = runner.output_coords(final_lead_time)
     regridders = build_regridders(cfg, schemas)
-    variables = stream_variables(schemas, list(cfg.output.variables))
-    check_shared_layout(schemas, regridders, list(variables))
+    # Stores, online scoring and verification see each stream as written:
+    # its kept variables, reduced over output.lead_window when set.
+    plan = plan_streams(cfg, schemas)
+    variables = plan.stored_variables
+    check_shared_layout(plan.schemas, regridders, list(variables))
 
     # Online scoring reduces each forecast to summary statistics in the
     # inference loop; it may also reorder the items so the ranks of an
@@ -151,9 +155,10 @@ def run(cfg: DictConfig, device: torch.device | str = "cpu") -> None:
     if online:
         from src.online import OnlineRun, parse_online_settings
 
+        check_scored_labels(cfg, plan)
         settings = parse_online_settings(cfg)
         online_run = OnlineRun.build(
-            cfg, settings, runner, items, schemas, regridders, variables, device
+            cfg, settings, runner, items, plan.schemas, regridders, variables, device
         )
         items = online_run.items
         scorer, sync = online_run.scorer, online_run.sync
@@ -168,7 +173,7 @@ def run(cfg: DictConfig, device: torch.device | str = "cpu") -> None:
 
     output = None
     if retain_raw_output(cfg):
-        lead_time = schemas[next(iter(variables))].coords["lead_time"].values
+        lead_time = plan.schemas[next(iter(variables))].coords["lead_time"].values
         parallel = parallel_coords(items, lead_time)
         overwrite = bool(cfg.output.get("overwrite", False))
         # A resume whose raw store has gone missing while the progress store
@@ -202,7 +207,8 @@ def run(cfg: DictConfig, device: torch.device | str = "cpu") -> None:
         runner,
         output=output,
         scorer=scorer,
-        output_variables=variables,
+        output_variables=plan.variables,
+        reduction=plan.reduction,
         regridder=regridders,
         progress=progress,
         device=device,
