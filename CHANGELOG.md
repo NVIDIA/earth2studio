@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HealDA v2 model refresh: `HealDAv2` now loads the new Muon-trained checkpoint by
   default, with improved forecast skill. Hugging Face pinned to a commit; healda moved
   to 0.2.0.
+- Eval recipe online fair CRPS uses a faster sort-based kernel from 8 members up.
 
 ### Deprecated
 
