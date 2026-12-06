@@ -359,6 +359,10 @@ def test_async_zarr_construction_errors(tmp_path: str) -> None:
     with pytest.raises(TypeError, match="parallel_dims"):
         AsyncZarrBackend(f"{tmp_path}/test.zarr", parallel_dims=[TIMES])
 
+    # A one-shot iterator of names is read once, not consumed by validation
+    backend = AsyncZarrBackend(f"{tmp_path}/test.zarr", parallel_dims=iter(["time"]))
+    assert backend.parallel_dims == ("time",)
+
     # A filesystem that is not asynchronous cannot be written through
     class NonAsyncFileSystem(fsspec.AbstractFileSystem):
         def __init__(self) -> None:
