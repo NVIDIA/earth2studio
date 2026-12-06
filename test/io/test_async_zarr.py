@@ -42,6 +42,7 @@ from fsspec.implementations.local import LocalFileSystem
 from fsspec.implementations.memory import MemoryFileSystem
 
 from earth2studio.io import AsyncZarrBackend
+from earth2studio.io.utils import TIME_UNIT_ENV
 from earth2studio.utils.coords import coord_array
 from earth2studio.utils.cupy import from_torch
 
@@ -536,6 +537,35 @@ async def test_async_zarr_existing_store(tmp_path: str) -> None:
     assert data.shape == (2, 16, 32)
     assert np.allclose(data[0], new_x[0].numpy())
     z_valid.close()
+
+
+def test_async_zarr_out_of_range_times(
+    tmp_path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Climate years keep their dates, given as Python datetimes too, on reopen"""
+    monkeypatch.setenv(TIME_UNIT_ENV, "us")
+    years = [datetime.datetime(311, 1, 1), datetime.datetime(2311, 7, 1)]
+    times = np.array(years, dtype="datetime64[us]")
+    store = f"{tmp_path}/climate.zarr"
+    coords = OrderedDict({"time": times, "lat": LAT, "lon": LON})
+    parallel = {"time": np.array(years, dtype=object)}
+    z = AsyncZarrBackend(store, parallel_coords=parallel)
+    z.add_array(template(coords, name="t2m"))
+    x = torch.randn(2, 16, 32)
+    z.write(field(coords, x, name="t2m"))
+    z.close()
+
+    # The reopened store keeps microseconds while the setting says nanoseconds
+    monkeypatch.setenv(TIME_UNIT_ENV, "ns")
+    reopened = AsyncZarrBackend(store, parallel_coords={"time": times})
+    assert reopened.coords["time"].dtype == np.dtype("datetime64[us]")
+    reopened.add_array(template(coords, name="t2m"))
+    step = OrderedDict(coords, time=times[1:])
+    reopened.write(field(step, x[:1], name="t2m"))
+    reopened.close()
+    stored = xr.open_zarr(store, consolidated=False)["t2m"].load()
+    np.testing.assert_array_equal(stored.time.values, times)
+    np.testing.assert_allclose(stored.values, x[[0, 0]].numpy())
 
 
 def _shard_coords(leads: np.ndarray) -> "OrderedDict[str, np.ndarray]":

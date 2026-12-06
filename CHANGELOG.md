@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lightweight environment of their own; all units metric.
 - `NomadsGDASObsConv(dump="gfs")` reads the early-cutoff GFS observation dump, posted
   about 3 h after the cycle time instead of about 6 h for the GDAS dump.
+- `EARTH2STUDIO_TIME_UNIT` (`ns`, `us`, `ms` or `s`, default `ns`) sets the unit IO
+  backends store time coordinates in; use `us` or coarser for climate years outside
+  1678 to 2262. Stores record the unit, and reopened stores keep it.
 
 ### Changed
 
@@ -63,6 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed `ISD` returning duplicate observations when the tolerance windows of
   several requested times overlap, and missing observations from the neighboring
   year when a window crosses a year boundary.
+- Fixed IO backends silently changing time and lead time labels that nanoseconds
+  cannot hold, such as climate years before 1678 or after 2262. Labels that do not
+  fit the storage unit now raise a `ValueError` instead of wrapping (#1401).
 - Fixed weighted running variance and standard deviation (`batch_update=True`) to use
   the same weighted denominator as the non-batched statistic.
 - Fixed asymmetric cyclic coordinate reorderings in map_coords bypassing the torch.roll
