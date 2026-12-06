@@ -1,0 +1,33 @@
+{
+  "groups": {
+    "models": {
+      "earth2studio.models.px": ["base", "utils"],
+      "earth2studio.models.dx": ["base", "utils"],
+      "earth2studio.models.da": ["base", "utils"]
+    },
+    "data": {
+      "earth2studio.data": ["base", "utils", "utils_bufr", "utils_eumetsat", "utils_ir", "utils_ncep", "_gdal"]
+    }
+  },
+  "exceptions": [
+    ["earth2studio.data.cfs_reforecast", "earth2studio.data.cfs"],
+    ["earth2studio.data.planetary_computer", "earth2studio.data.goes"],
+    ["earth2studio.models.da.aida", "earth2studio.models.px.weathermesh5c"],
+    ["earth2studio.models.da.sda_corrdiff_cosmo_era5", "earth2studio.models.dx.corrdiff_cosmo_era5"],
+    ["earth2studio.models.da.sda_stormcastconus", "earth2studio.models.px.stormcastconus"],
+    ["earth2studio.models.dx.corrdiff_cmip6", "earth2studio.models.dx.corrdiff"],
+    ["earth2studio.models.dx.corrdiff_cosmo_era5", "earth2studio.models.dx.corrdiff"],
+    ["earth2studio.models.dx.stormscope_dx_nsrdb", "earth2studio.models.px.stormscope"],
+    ["earth2studio.models.px.aifs2", "earth2studio.models.px.aifs"],
+    ["earth2studio.models.px.aifs2ens", "earth2studio.models.px.aifs"],
+    ["earth2studio.models.px.aifsens", "earth2studio.models.px.aifs"],
+    ["earth2studio.models.px.atlas_crps", "earth2studio.models.px.atlas"],
+    ["earth2studio.models.px.aurora1p5", "earth2studio.models.px.aurora"],
+    ["earth2studio.models.px.dlesym_v0_isccp_era5", "earth2studio.models.px.dlesym"],
+    ["earth2studio.models.px.gencast_mini", "earth2studio.models.px.graphcast_operational"],
+    ["earth2studio.models.px.graphcast_operational", "earth2studio.models.px.aurora"],
+    ["earth2studio.models.px.graphcast_small", "earth2studio.models.px.graphcast_operational"],
+    ["earth2studio.models.px.stormscope_meteosat", "earth2studio.models.px.stormscope"],
+    ["earth2studio.models.px.weathernext2_cyclones", "earth2studio.models.px.graphcast_operational"]
+  ]
+}

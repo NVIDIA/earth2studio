@@ -82,6 +82,7 @@ Follow the install skill for version selection, extras, and compatible GPU depen
 | Run Python | `uv run python <script.py>` or `.venv/bin/python <script.py>` |
 | Format this repository | `make format` |
 | Lint this repository | `make lint` |
+| Check model/source import boundaries | `make lint-imports`; [rules](docs/userguide/developer/import-boundaries.md) |
 | Run selected tests | `uv run pytest <test-path>` |
 | Check changed files | `uv run pre-commit run --files <paths>` |
 
