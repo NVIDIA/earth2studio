@@ -53,19 +53,17 @@ through constructors such as `icechunk.s3_storage(...)`.
 
 ## Asynchronous and Sharded Zarr Output
 
-`AsyncZarrBackend` overlaps storage writes with inference. Coordinates listed in
-`parallel_coords` have chunk size one, allowing separate forecast slices to be
+`AsyncZarrBackend` overlaps storage writes with inference. Dimensions named in
+`parallel_dims` have chunk size one, allowing separate forecast slices to be
 written independently. Large campaigns can consequently produce many small files.
 Zarr v3 sharding groups chunks into fewer storage objects:
 
 ```python
-from collections import OrderedDict
-
 from earth2studio.io import AsyncZarrBackend
 
 io = AsyncZarrBackend(
     "forecast.zarr",
-    parallel_coords=OrderedDict({"time": times, "lead_time": lead_times}),
+    parallel_dims=("time", "lead_time"),
     shard_coords={"lead_time": 8},
 )
 io.add_array(template)
@@ -121,7 +119,7 @@ initialization times and all leads for each forecast, sharding `lead_time` is sa
 ```python
 io = AsyncZarrBackend(
     "forecast.zarr",
-    parallel_coords=OrderedDict({"time": all_times, "lead_time": all_lead_times}),
+    parallel_dims=("time", "lead_time"),
     shard_coords={"lead_time": 8},
 )
 ```
@@ -149,7 +147,7 @@ repo = icechunk.Repository.open_or_create(
 session = repo.writable_session("main")
 io = AsyncZarrBackend(
     "unused",  # Location comes from the store
-    parallel_coords=OrderedDict({"time": times, "lead_time": lead_times}),
+    parallel_dims=("time", "lead_time"),
     shard_coords={"lead_time": 8},
     store=session.store,
 )
@@ -174,7 +172,7 @@ backed `zarr.storage.ObjectStore`, with native put and multipart-upload operatio
 ```python
 io = AsyncZarrBackend(
     "unused",
-    parallel_coords=OrderedDict({"time": times, "lead_time": lead_times}),
+    parallel_dims=("time", "lead_time"),
     store="s3://my-bucket/forecasts/run-001.zarr",
     store_kwargs={"region": "us-east-1"},
 )
@@ -187,7 +185,7 @@ from obstore.store import S3Store
 
 io = AsyncZarrBackend(
     "unused",
-    parallel_coords=OrderedDict({"time": times, "lead_time": lead_times}),
+    parallel_dims=("time", "lead_time"),
     store=S3Store("my-bucket", prefix="forecasts/run-001.zarr"),
 )
 ```
