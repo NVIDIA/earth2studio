@@ -11,9 +11,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Renamed the AIDA assimilation models to `WeatherMesh5CDA` (analysis only) and
-  `WeatherMesh5CWithDA` (analysis plus forecast), and the `da-aida` extra to
-  `da-weathermesh5c`, to avoid a naming conflict with another product.
 - `Pipeline` lead-time reductions per stream, such as weekly means with `LeadWindow`.
 - DataFrame output streams: runners may declare a `FrameSchema` stream and yield
   `pd.DataFrame` outputs, which `Pipeline` scores and writes through the new
@@ -37,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Renamed the AIDA assimilation models to `WeatherMesh5CDA` (analysis only) and
+  `WeatherMesh5CWithDA` (analysis plus forecast), and the `da-aida` extra to
+  `da-weathermesh5c`, to avoid a naming conflict with another product.
 - Eval recipe online scoring writes statistics on a thread pool for faster writes.
 - HealDA v2 model refresh: `HealDAv2` now loads the new Muon-trained checkpoint by
   default, with improved forecast skill. Hugging Face pinned to a commit; healda moved
