@@ -269,6 +269,16 @@ lacks makes its window NaN. Variables always take the composed label of
 verification can be fetched under the same labels; a stream whose labels do
 not compose cannot be reduced.
 
+#### Planning ahead
+
+`stored_coords(signatures, output_variables=, reduction=, regridder=)` returns
+what `run` stores per stream for the given runner signatures: selected variables,
+then the reduction's lead axis and labels, then the regridder's target grid.
+Frames pass through. It is the planning `run` itself uses and raises the same
+errors. It plans with copies of the reductions, so the instances passed are left
+unchanged. Callers use it to set up anything that needs the stored coordinates
+before the pipeline runs, such as a scorer or a verification store.
+
 #### Run loop
 
 ```python
@@ -383,8 +393,8 @@ output = rank0_first(
 )
 ```
 
-`AsyncZarrBackend` needs its parallel labels at construction, so its caller
-supplies the item times.
+`AsyncZarrBackend` names its parallel dimensions at construction; `prepare` hands
+it the labels of every item through the template, like any other backend.
 
 #### Distributed writes
 
@@ -533,6 +543,7 @@ All three batch members (`supports_member_batching = True`) and take
 | `X23` | A reduction must fit its stream and every item's final lead time, or `run` raises first |
 | `X24` | Frame schemas have `lead_time`, no `time`/`ensemble`; stores are `FrameIOBackend` |
 | `X25` | Frames hold their schema columns; `Pipeline` adds `time`, and `ensemble` for one member |
+| `X26` | `stored_coords` plans the variables, lead axis and grid `run` stores per stream |
 
 Tests live in `test/run/`. `X7`, `X9`'s collectives, `X13`, `X18`, `X20` and `X21` run
 under `torchrun` with two CPU ranks on gloo; the rest run single-process.
