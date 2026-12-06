@@ -591,6 +591,7 @@ nav:
     - Pangu: scorecard/generated/pangu.md
     - SFNO: scorecard/generated/sfno.md
     - StormCast: scorecard/generated/stormcast.md
+- Earth2Academy: https://nvidia.github.io/earth2academy/
 - Changelog: https://github.com/NVIDIA/earth2studio/blob/main/CHANGELOG.md
 not_in_nav: |
   404.md
