@@ -3642,95 +3642,6 @@
     "badges": [
       "region:global",
       "class:data-assimilation",
-      "product:atmos",
-      "provider:windborne",
-      "backend:pytorch",
-      "gpu:40gb"
-    ],
-    "chips": [
-      "Data Assimilation",
-      "Windborne",
-      "PyTorch",
-      "Atmosphere"
-    ],
-    "filters": {
-      "backend": [
-        "PyTorch"
-      ],
-      "class": [
-        "Data Assimilation"
-      ],
-      "gpu": [
-        "40 GB VRAM (A100, L40S, H100, GH200, H200, B40, B100, B200)"
-      ],
-      "product": [
-        "Atmosphere"
-      ],
-      "provider": [
-        "Windborne"
-      ],
-      "region": [
-        "Global"
-      ],
-      "year": []
-    },
-    "group": "Data Assimilation",
-    "kind": "model",
-    "signature": "AIDA(core_model: torch.nn.Module, assimilation_steps: int = 3, max_observations: int | None = None, variables: tuple[str, ...] | None = None)",
-    "summary": "WindBorne's AI data assimilation model.",
-    "title": "AIDA",
-    "tone": "assimilation",
-    "url": "../../../modules/generated/models/da/AIDA"
-  },
-  {
-    "badges": [
-      "region:global",
-      "class:medium-range",
-      "product:atmos",
-      "provider:windborne",
-      "backend:pytorch",
-      "gpu:40gb"
-    ],
-    "chips": [
-      "Data Assimilation",
-      "Medium Range",
-      "Windborne",
-      "PyTorch",
-      "Atmosphere"
-    ],
-    "filters": {
-      "backend": [
-        "PyTorch"
-      ],
-      "class": [
-        "Medium Range"
-      ],
-      "gpu": [
-        "40 GB VRAM (A100, L40S, H100, GH200, H200, B40, B100, B200)"
-      ],
-      "product": [
-        "Atmosphere"
-      ],
-      "provider": [
-        "Windborne"
-      ],
-      "region": [
-        "Global"
-      ],
-      "year": []
-    },
-    "group": "Data Assimilation",
-    "kind": "model",
-    "signature": "AIDAWeatherMesh5C(core_model: torch.nn.Module, assimilation_steps: int = 3, max_observations: int | None = None, fork_hour: int | None = 72, variables: tuple[str, ...] | None = None)",
-    "summary": "Global WeatherMesh-5c forecasts initialized by AIDA.",
-    "title": "AIDAWeatherMesh5C",
-    "tone": "model",
-    "url": "../../../modules/generated/models/da/AIDAWeatherMesh5C"
-  },
-  {
-    "badges": [
-      "region:global",
-      "class:data-assimilation",
       "class:downscaling",
       "product:wind",
       "product:temp",
@@ -4054,6 +3965,95 @@
     "title": "StormCastSDA",
     "tone": "radar",
     "url": "../../../modules/generated/models/da/StormCastSDA"
+  },
+  {
+    "badges": [
+      "region:global",
+      "class:data-assimilation",
+      "product:atmos",
+      "provider:windborne",
+      "backend:pytorch",
+      "gpu:40gb"
+    ],
+    "chips": [
+      "Data Assimilation",
+      "Windborne",
+      "PyTorch",
+      "Atmosphere"
+    ],
+    "filters": {
+      "backend": [
+        "PyTorch"
+      ],
+      "class": [
+        "Data Assimilation"
+      ],
+      "gpu": [
+        "40 GB VRAM (A100, L40S, H100, GH200, H200, B40, B100, B200)"
+      ],
+      "product": [
+        "Atmosphere"
+      ],
+      "provider": [
+        "Windborne"
+      ],
+      "region": [
+        "Global"
+      ],
+      "year": []
+    },
+    "group": "Data Assimilation",
+    "kind": "model",
+    "signature": "WeatherMesh5CDA(core_model: torch.nn.Module, assimilation_steps: int = 3, max_observations: int | None = None, variables: tuple[str, ...] | None = None)",
+    "summary": "WindBorne's AI data assimilation model.",
+    "title": "WeatherMesh5CDA",
+    "tone": "assimilation",
+    "url": "../../../modules/generated/models/da/WeatherMesh5CDA"
+  },
+  {
+    "badges": [
+      "region:global",
+      "class:medium-range",
+      "product:atmos",
+      "provider:windborne",
+      "backend:pytorch",
+      "gpu:40gb"
+    ],
+    "chips": [
+      "Data Assimilation",
+      "Medium Range",
+      "Windborne",
+      "PyTorch",
+      "Atmosphere"
+    ],
+    "filters": {
+      "backend": [
+        "PyTorch"
+      ],
+      "class": [
+        "Medium Range"
+      ],
+      "gpu": [
+        "40 GB VRAM (A100, L40S, H100, GH200, H200, B40, B100, B200)"
+      ],
+      "product": [
+        "Atmosphere"
+      ],
+      "provider": [
+        "Windborne"
+      ],
+      "region": [
+        "Global"
+      ],
+      "year": []
+    },
+    "group": "Data Assimilation",
+    "kind": "model",
+    "signature": "WeatherMesh5CWithDA(core_model: torch.nn.Module, assimilation_steps: int = 3, max_observations: int | None = None, fork_hour: int | None = 72, variables: tuple[str, ...] | None = None)",
+    "summary": "Global WeatherMesh-5c forecasts initialized by WeatherMesh5CDA.",
+    "title": "WeatherMesh5CWithDA",
+    "tone": "model",
+    "url": "../../../modules/generated/models/da/WeatherMesh5CWithDA"
   },
   {
     "badges": [

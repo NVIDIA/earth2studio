@@ -133,7 +133,7 @@
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://nvidia.github.io/earth2studio/main/examples/05_data_assimilation/05_aida_weathermesh/</loc>
+         <loc>https://nvidia.github.io/earth2studio/main/examples/05_data_assimilation/05_weathermesh5c_da/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
@@ -689,14 +689,6 @@
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
-         <loc>https://nvidia.github.io/earth2studio/main/modules/generated/models/da/AIDA/</loc>
-         <lastmod>2026-12-06</lastmod>
-    </url>
-    <url>
-         <loc>https://nvidia.github.io/earth2studio/main/modules/generated/models/da/AIDAWeatherMesh5C/</loc>
-         <lastmod>2026-12-06</lastmod>
-    </url>
-    <url>
          <loc>https://nvidia.github.io/earth2studio/main/modules/generated/models/da/CorrDiffCosmoEra5SDA/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
@@ -718,6 +710,14 @@
     </url>
     <url>
          <loc>https://nvidia.github.io/earth2studio/main/modules/generated/models/da/StormCastSDA/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://nvidia.github.io/earth2studio/main/modules/generated/models/da/WeatherMesh5CDA/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://nvidia.github.io/earth2studio/main/modules/generated/models/da/WeatherMesh5CWithDA/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>

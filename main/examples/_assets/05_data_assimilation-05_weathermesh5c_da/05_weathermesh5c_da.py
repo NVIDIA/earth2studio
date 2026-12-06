@@ -16,13 +16,13 @@
 
 # %%
 """
-AIDA and WeatherMesh-5c
+WeatherMesh5CDA and WeatherMesh-5c
 =======================
 
-Observation-initialized global ensemble forecasts with WindBorne's AIDA data
+Observation-initialized global ensemble forecasts with WindBorne's WeatherMesh5CDA data
 assimilation and WeatherMesh-5c forecast models.
 
-AIDA is WindBorne's AI data assimilation model: starting from an IFS ensemble
+WeatherMesh5CDA is WindBorne's AI data assimilation model: starting from an IFS ensemble
 background, it applies a sequence of three-hourly updates using public satellite
 and conventional observations to produce an analysis. WeatherMesh-5c then
 forecasts forward from that analysis, returning global surface and
@@ -30,7 +30,7 @@ pressure-level fields every three hours.
 
 In this example you will learn:
 
-- How AIDA and WeatherMesh-5c fit together in time.
+- How WeatherMesh5CDA and WeatherMesh-5c fit together in time.
 - How to run the combined model with
   [`CoupledRunner`][earth2studio.coupling.CoupledRunner] and
   [`Pipeline`][earth2studio.run.Pipeline].
@@ -39,10 +39,10 @@ In this example you will learn:
   branches.
 
 The two models can also be used on their own:
-[`AIDA`][earth2studio.models.da.AIDA] returns just the analysis, and
+[`WeatherMesh5CDA`][earth2studio.models.da.WeatherMesh5CDA] returns just the analysis, and
 [`WeatherMesh5C`][earth2studio.models.px.WeatherMesh5C] forecasts directly from
 IFS fields without assimilation. The combined
-[`AIDAWeatherMesh5C`][earth2studio.models.da.AIDAWeatherMesh5C] run through
+[`WeatherMesh5CWithDA`][earth2studio.models.da.WeatherMesh5CWithDA] run through
 `CoupledRunner`, as shown here, is the recommended way to produce
 observation-initialized forecasts.
 
@@ -63,7 +63,7 @@ first run also downloads inputs, so time depends on network and cache speed.
 
 # /// script
 # dependencies = [
-#   "earth2studio[da-aida] @ git+https://github.com/NVIDIA/earth2studio.git",
+#   "earth2studio[da-weathermesh5c] @ git+https://github.com/NVIDIA/earth2studio.git",
 #   "weathermesh-5c[windborne] @ git+https://github.com/windborne/weathermesh-5c.git@b27c315175982f5bb057c644d4bc0e1a16e0f790",
 #   "cartopy",
 #   "matplotlib",
@@ -73,7 +73,7 @@ first run also downloads inputs, so time depends on network and cache speed.
 # %%
 # Set Up
 # ------
-# - Model: [`AIDAWeatherMesh5C`][earth2studio.models.da.AIDAWeatherMesh5C].
+# - Model: [`WeatherMesh5CWithDA`][earth2studio.models.da.WeatherMesh5CWithDA].
 # - Background: [`IFS_ENS`][earth2studio.data.IFS_ENS] and [`OISST`][earth2studio.data.OISST].
 # - Observations: [`NNJAObsConv`][earth2studio.data.NNJAObsConv],
 #   [`NNJAObsSat`][earth2studio.data.NNJAObsSat], and
@@ -91,7 +91,7 @@ from dotenv import load_dotenv
 
 from earth2studio.coupling import CoupledRunner
 from earth2studio.io import ZarrBackend
-from earth2studio.models.da import AIDAWeatherMesh5C
+from earth2studio.models.da import WeatherMesh5CWithDA
 from earth2studio.run import Pipeline, work_items
 
 load_dotenv()
@@ -105,7 +105,7 @@ os.makedirs("outputs", exist_ok=True)
 #
 # - **00 UTC**: the IFS ensemble background is valid (nine hours before the
 #   analysis). OISST supplies sea surface temperatures.
-# - **03, 06 and 09 UTC**: AIDA applies three updates, each using public
+# - **03, 06 and 09 UTC**: WeatherMesh5CDA applies three updates, each using public
 #   observations within ±1.5 hours of the update time. The 09 UTC update yields
 #   the analysis.
 # - **12 UTC onward**: WeatherMesh-5c forecasts from the 09 UTC analysis in
@@ -117,8 +117,8 @@ os.makedirs("outputs", exist_ok=True)
 # 03 and 06 UTC. The update count is explicit, not based on the current clock.
 
 # %%
-model = AIDAWeatherMesh5C.load_model(
-    AIDAWeatherMesh5C.load_default_package(),
+model = WeatherMesh5CWithDA.load_model(
+    WeatherMesh5CWithDA.load_default_package(),
     assimilation_steps=3,
     variables=("t2m",),
     fork_hour=72,
@@ -131,7 +131,7 @@ model = AIDAWeatherMesh5C.load_model(
 # to IFS ENS member 2. Each pair shares a background until a learned
 # perturbation at +72h gives the branches different forecasts.
 # `member_batch=2` puts each pair in the same work item so its branches reuse
-# observation preparation. Each branch still runs its own AIDA analysis and
+# observation preparation. Each branch still runs its own WeatherMesh5CDA analysis and
 # pre-fork forecast.
 
 # %%
@@ -146,7 +146,7 @@ items = work_items(
     members=range(4),
     member_batch=2,
 )
-store = ZarrBackend("outputs/aida-weathermesh.zarr", backend_kwargs={"overwrite": True})
+store = ZarrBackend("outputs/weathermesh5c-da.zarr", backend_kwargs={"overwrite": True})
 Pipeline(runner, output={"forecast": store}, device="cuda:0").run(items)
 
 # %%
@@ -177,4 +177,4 @@ for axis, (field, cmap, label, title) in zip(axes, panels):
     axis.coastlines()
     axis.set_title(f"WeatherMesh-5c +96h: {title}")
     figure.colorbar(plot, ax=axis, label=label, shrink=0.8)
-figure.savefig("outputs/05_aida_weathermesh.png", bbox_inches="tight")
+figure.savefig("outputs/05_weathermesh5c_da.png", bbox_inches="tight")

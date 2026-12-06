@@ -300,11 +300,11 @@
     {
       "classifiers": [],
       "signature": "",
-      "source": "examples/05_data_assimilation/05_aida_weathermesh.md",
-      "summary": "AIDA is WindBorne's AI data assimilation model: starting from an IFS ensemble background, it applies a sequence of three-hourly updates using public satellite and conventional observations to produce an analysis.",
+      "source": "examples/05_data_assimilation/05_weathermesh5c_da.md",
+      "summary": "WeatherMesh5CDA is WindBorne's AI data assimilation model: starting from an IFS ensemble background, it applies a sequence of three-hourly updates using public satellite and conventional observations to produce an analysis.",
       "symbol": "",
-      "title": "AIDA and WeatherMesh-5c",
-      "url": "examples/05_data_assimilation/05_aida_weathermesh/"
+      "title": "WeatherMesh5CDA and WeatherMesh-5c",
+      "url": "examples/05_data_assimilation/05_weathermesh5c_da/"
     },
     {
       "classifiers": [],
@@ -2136,38 +2136,6 @@
       "classifiers": [
         "region:global",
         "class:data-assimilation",
-        "product:atmos",
-        "provider:windborne",
-        "backend:pytorch",
-        "gpu:40gb"
-      ],
-      "signature": "AIDA(core_model: torch.nn.Module, assimilation_steps: int = 3, max_observations: int | None = None, variables: tuple[str, ...] | None = None)",
-      "source": "modules/generated/models/da/AIDA.md",
-      "summary": "WindBorne's AI data assimilation model.",
-      "symbol": "earth2studio.models.da.AIDA",
-      "title": "AIDA",
-      "url": "modules/generated/models/da/AIDA/"
-    },
-    {
-      "classifiers": [
-        "region:global",
-        "class:medium-range",
-        "product:atmos",
-        "provider:windborne",
-        "backend:pytorch",
-        "gpu:40gb"
-      ],
-      "signature": "AIDAWeatherMesh5C(core_model: torch.nn.Module, assimilation_steps: int = 3, max_observations: int | None = None, fork_hour: int | None = 72, variables: tuple[str, ...] | None = None)",
-      "source": "modules/generated/models/da/AIDAWeatherMesh5C.md",
-      "summary": "Global WeatherMesh-5c forecasts initialized by AIDA.",
-      "symbol": "earth2studio.models.da.AIDAWeatherMesh5C",
-      "title": "AIDAWeatherMesh5C",
-      "url": "modules/generated/models/da/AIDAWeatherMesh5C/"
-    },
-    {
-      "classifiers": [
-        "region:global",
-        "class:data-assimilation",
         "class:downscaling",
         "product:wind",
         "product:temp",
@@ -2284,6 +2252,38 @@
       "symbol": "earth2studio.models.da.StormCastSDA",
       "title": "StormCastSDA",
       "url": "modules/generated/models/da/StormCastSDA/"
+    },
+    {
+      "classifiers": [
+        "region:global",
+        "class:data-assimilation",
+        "product:atmos",
+        "provider:windborne",
+        "backend:pytorch",
+        "gpu:40gb"
+      ],
+      "signature": "WeatherMesh5CDA(core_model: torch.nn.Module, assimilation_steps: int = 3, max_observations: int | None = None, variables: tuple[str, ...] | None = None)",
+      "source": "modules/generated/models/da/WeatherMesh5CDA.md",
+      "summary": "WindBorne's AI data assimilation model.",
+      "symbol": "earth2studio.models.da.WeatherMesh5CDA",
+      "title": "WeatherMesh5CDA",
+      "url": "modules/generated/models/da/WeatherMesh5CDA/"
+    },
+    {
+      "classifiers": [
+        "region:global",
+        "class:medium-range",
+        "product:atmos",
+        "provider:windborne",
+        "backend:pytorch",
+        "gpu:40gb"
+      ],
+      "signature": "WeatherMesh5CWithDA(core_model: torch.nn.Module, assimilation_steps: int = 3, max_observations: int | None = None, fork_hour: int | None = 72, variables: tuple[str, ...] | None = None)",
+      "source": "modules/generated/models/da/WeatherMesh5CWithDA.md",
+      "summary": "Global WeatherMesh-5c forecasts initialized by WeatherMesh5CDA.",
+      "symbol": "earth2studio.models.da.WeatherMesh5CWithDA",
+      "title": "WeatherMesh5CWithDA",
+      "url": "modules/generated/models/da/WeatherMesh5CWithDA/"
     },
     {
       "classifiers": [
