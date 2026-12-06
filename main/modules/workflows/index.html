@@ -3828,6 +3828,18 @@ output: generated/workflows
 
 <table class="mkdocs-badges-autosummary"><tbody><tr data-page-src="modules/generated/workflows/Pipeline.md" data-page-url="modules/generated/workflows/Pipeline/" data-render-badges="true" data-badge-ids=""><td><a href="../generated/workflows/Pipeline/"><code>Pipeline</code></a></td><td>Run work items through a runner on every rank, writing one store per stream.</td></tr><tr data-page-src="modules/generated/workflows/Scorer.md" data-page-url="modules/generated/workflows/Scorer/" data-render-badges="true" data-badge-ids=""><td><a href="../generated/workflows/Scorer/"><code>Scorer</code></a></td><td>Online scoring hook, called with every field before it is written.</td></tr></tbody></table>
 
+<p><code>stored_coords</code> returns the coordinates a <code>Pipeline</code> will store for each stream,
+given the runner's signatures and the same <code>output_variables</code>, <code>reduction</code> and
+<code>regridder</code> settings. Use it to set up anything that needs those coordinates before
+the pipeline runs, such as a scorer or a verification store.</p>
+<!-- e2s-autosummary
+currentmodule: earth2studio.run
+template: function
+output: generated/workflows
+-->
+
+<table class="mkdocs-badges-autosummary"><tbody><tr data-page-src="modules/generated/workflows/stored_coords.md" data-page-url="modules/generated/workflows/stored_coords/" data-render-badges="true" data-badge-ids=""><td><a href="../generated/workflows/stored_coords/"><code>stored_coords</code></a></td><td>Plan what [`Pipeline`][Pipeline] stores per stream, without running anything.</td></tr></tbody></table>
+
 <h2 id="lead-time-reductions">Lead Time Reductions<a class="headerlink" href="#lead-time-reductions" title="Permanent link">&para;</a></h2>
 <!-- e2s-autosummary
 currentmodule: earth2studio.run

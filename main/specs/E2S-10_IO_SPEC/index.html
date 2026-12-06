@@ -3878,7 +3878,10 @@ raises <code>ValueError</code>; writes never create arrays implicitly.</li>
 written again. <code>add_array</code> wrote them once.</li>
 <li>Backends may restrict which subsets they accept and must document it, raising
 <code>ValueError</code> for unsupported writes. <code>AsyncZarrBackend</code>, for example, requires
-dimensions outside its parallel dimensions to be written in full.</li>
+dimensions outside its parallel dimensions to be written in full. It takes only
+the names of those dimensions at construction (<code>parallel_dims</code>, by default
+<code>ensemble</code>, <code>time</code> and <code>lead_time</code>); their labels come from the <code>add_array</code>
+template like any other dimension's.</li>
 </ul>
 <h4 id="payloads-and-ownership">Payloads and ownership<a class="headerlink" href="#payloads-and-ownership" title="Permanent link">&para;</a></h4>
 <p><code>x</code> may be NumPy-, CuPy- or Torch-adapter-backed on any device. Moving data to the
@@ -4064,8 +4067,6 @@ latitude/longitude as auxiliary coordinates, so readers of existing stores chang
 <li>Should stores grow along a dimension (<code>time</code> for operational cycling, or runs
 whose extent is discovered rather than declared)? Zarr supports resizing, but
 growing a store from several ranks needs coordinated position assignment.</li>
-<li><code>AsyncZarrBackend</code> takes its parallel dimensions and their full values at
-construction. Should it derive them from the first <code>add_array</code> template instead?</li>
 <li>Chunking options differ by backend (<code>chunks</code>, <code>chunked_coords</code>, <code>shard_coords</code>).
 Should they share one name and meaning?</li>
 <li>Should backends export statistics as CF <code>cell_methods</code> and time bounds, alongside

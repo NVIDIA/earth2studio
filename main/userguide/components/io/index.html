@@ -3871,7 +3871,7 @@ in <code>x</code>, and <code>lead_times</code> contains all forecast leads you w
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="n">io</span> <span class="o">=</span> <span class="n">AsyncZarrBackend</span><span class="p">(</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="s2">&quot;forecast.zarr&quot;</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">parallel_coords</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;time&quot;</span><span class="p">:</span> <span class="n">times</span><span class="p">,</span> <span class="s2">&quot;lead_time&quot;</span><span class="p">:</span> <span class="n">lead_times</span><span class="p">},</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">parallel_dims</span><span class="o">=</span><span class="p">(</span><span class="s2">&quot;time&quot;</span><span class="p">,</span> <span class="s2">&quot;lead_time&quot;</span><span class="p">),</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">)</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="n">signature</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">output_coords</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">input_coords</span><span class="p">())</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="n">template</span> <span class="o">=</span> <span class="n">output_template</span><span class="p">(</span>
@@ -3892,10 +3892,11 @@ in <code>x</code>, and <code>lead_times</code> contains all forecast leads you w
 <p>The iterator writes forecasts only. If you also store the initial condition, include
 its lead time in the template and write the appropriately selected field separately.
 For chunk-producing models, each write may contain multiple forecast leads.</p>
-<p><code>parallel_coords</code> declares the labels along axes that can be written independently.
-Here, writes can select initialization times and forecast leads; each write covers
-the full extent of other dimensions. Add any other independently written axes,
-such as <code>ensemble</code>, to <code>parallel_coords</code>.</p>
+<p><code>parallel_dims</code> names the axes that can be written independently; their labels
+come from the template like those of any other axis. Here, writes can select
+initialization times and forecast leads; each write covers the full extent of other
+dimensions. The default, <code>("ensemble", "time", "lead_time")</code>, also lets writes
+select ensemble members.</p>
 <p>Close the backend when the workflow finishes; <code>earth2studio.run</code> does not close it
 for you. With Icechunk, <code>flush</code> exposes pending writes within the open transaction,
 while <code>close</code> commits the output.</p>

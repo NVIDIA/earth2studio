@@ -3714,6 +3714,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#planning-ahead" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Planning ahead
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#run-loop" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4158,6 +4169,14 @@ lacks makes its window NaN. Variables always take the composed label of
 (<code>t2m</code> becomes <code>t2m:mean:168h</code>), so stored fields say what they hold and
 verification can be fetched under the same labels; a stream whose labels do
 not compose cannot be reduced.</p>
+<h4 id="planning-ahead">Planning ahead<a class="headerlink" href="#planning-ahead" title="Permanent link">&para;</a></h4>
+<p><code>stored_coords(signatures, output_variables=, reduction=, regridder=)</code> returns
+what <code>run</code> stores per stream for the given runner signatures: selected variables,
+then the reduction's lead axis and labels, then the regridder's target grid.
+Frames pass through. It is the planning <code>run</code> itself uses and raises the same
+errors. It plans with copies of the reductions, so the instances passed are left
+unchanged. Callers use it to set up anything that needs the stored coordinates
+before the pipeline runs, such as a scorer or a verification store.</p>
 <h4 id="run-loop">Run loop<a class="headerlink" href="#run-loop" title="Permanent link">&para;</a></h4>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">def</span><span class="w"> </span><span class="nf">run</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">items</span><span class="p">):</span>
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>    <span class="n">rank</span><span class="p">,</span> <span class="n">world_size</span> <span class="o">=</span> <span class="n">rank_info</span><span class="p">()</span>
@@ -4257,8 +4276,8 @@ every rank in the same round. Items are marked done only after their round's
 <a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>    <span class="k">lambda</span><span class="p">:</span> <span class="p">{</span><span class="s2">&quot;forecast&quot;</span><span class="p">:</span> <span class="n">ZarrBackend</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">backend_kwargs</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;overwrite&quot;</span><span class="p">:</span> <span class="n">rank</span> <span class="o">==</span> <span class="mi">0</span><span class="p">})}</span>
 <a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="p">)</span>
 </code></pre></div>
-<p><code>AsyncZarrBackend</code> needs its parallel labels at construction, so its caller
-supplies the item times.</p>
+<p><code>AsyncZarrBackend</code> names its parallel dimensions at construction; <code>prepare</code> hands
+it the labels of every item through the template, like any other backend.</p>
 <h4 id="distributed-writes">Distributed writes<a class="headerlink" href="#distributed-writes" title="Permanent link">&para;</a></h4>
 <p>Ranks write different <code>time</code> and <code>ensemble</code> positions, so with <code>world_size &gt; 1</code>
 every store must use blocks of 1 along both. After <code>prepare</code>,
@@ -4467,6 +4486,10 @@ cadences, and yields component-named streams.</p>
 <tr>
 <td><code>X25</code></td>
 <td>Frames hold their schema columns; <code>Pipeline</code> adds <code>time</code>, and <code>ensemble</code> for one member</td>
+</tr>
+<tr>
+<td><code>X26</code></td>
+<td><code>stored_coords</code> plans the variables, lead axis and grid <code>run</code> stores per stream</td>
 </tr>
 </tbody>
 </table>

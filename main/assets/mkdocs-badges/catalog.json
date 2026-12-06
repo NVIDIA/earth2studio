@@ -2053,7 +2053,7 @@
     },
     {
       "classifiers": [],
-      "signature": "AsyncZarrBackend(file_name: str | None, parallel_coords: CoordSystem, fs_factory: Callable[..., fsspec.spec.AbstractFileSystem] | None = None, blocking: bool = True, pool_size: int = 8, async_timeout: int = 600, zarr_kwargs: dict[str, Any] = {'mode': 'a'}, zarr_codecs: CompressorsLike = None, chunked_coords: dict[str, int] = {}, shard_coords: dict[str, int] = {}, max_inflight_shards: int = 4, store: 'str | zarr.abc.store.Store | obstore.store.ObjectStore | None' = None, store_kwargs: dict[str, Any] = {})",
+      "signature": "AsyncZarrBackend(file_name: str | None, parallel_dims: Sequence[str] | CoordSystem | Literal['auto'] = 'auto', fs_factory: Callable[..., fsspec.spec.AbstractFileSystem] | None = None, blocking: bool = True, pool_size: int = 8, async_timeout: int = 600, zarr_kwargs: dict[str, Any] = {'mode': 'a'}, zarr_codecs: CompressorsLike = None, chunked_coords: dict[str, int] = {}, shard_coords: dict[str, int] = {}, max_inflight_shards: int = 4, store: 'str | zarr.abc.store.Store | obstore.store.ObjectStore | None' = None, store_kwargs: dict[str, Any] = {}, parallel_coords: CoordSystem | None = None)",
       "source": "modules/generated/io/AsyncZarrBackend.md",
       "summary": "Async Zarr v3 IO Backend",
       "symbol": "earth2studio.io.AsyncZarrBackend",
@@ -4148,6 +4148,15 @@
       "symbol": "earth2studio.run.map_field",
       "title": "map_field",
       "url": "modules/generated/workflows/map_field/"
+    },
+    {
+      "classifiers": [],
+      "signature": "stored_coords(signatures: Mapping[str, CoordinateSystem | FrameSchema], output_variables: Mapping[str, Sequence[str]] | None = None, reduction: Mapping[str, LeadReduction] | None = None, regridder: Mapping[str, Regridder] | None = None) -> dict[str, CoordinateSystem | FrameSchema]",
+      "source": "modules/generated/workflows/stored_coords.md",
+      "summary": "Plan what [`Pipeline`][Pipeline] stores per stream, without running anything.",
+      "symbol": "earth2studio.run.stored_coords",
+      "title": "stored_coords",
+      "url": "modules/generated/workflows/stored_coords/"
     },
     {
       "classifiers": [],

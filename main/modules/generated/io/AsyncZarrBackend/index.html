@@ -3657,7 +3657,7 @@
 <h1 id="asynczarrbackend"><code>AsyncZarrBackend</code><a class="headerlink" href="#asynczarrbackend" title="Permanent link">&para;</a></h1>
 <p><strong>Import path:</strong> <code>earth2studio.io.AsyncZarrBackend</code></p>
 <p><a href="" id="earth2studio.io.AsyncZarrBackend"></a></p>
-<p><a class="e2s-source-link" href="https://github.com/NVIDIA/earth2studio/blob/main/earth2studio/io/async_zarr.py#L210-L1733" title="earth2studio/io/async_zarr.py:210">View source on GitHub</a></p>
+<p><a class="e2s-source-link" href="https://github.com/NVIDIA/earth2studio/blob/main/earth2studio/io/async_zarr.py#L208-L1680" title="earth2studio/io/async_zarr.py:208">View source on GitHub</a></p>
 <h2 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">&para;</a></h2>
 
 
@@ -3673,8 +3673,9 @@
         <p>Async Zarr v3 IO Backend</p>
 <p>An asynchronous Zarr backend for inference pipelines that produce
 data faster than a store can absorb it synchronously. Iteratively generated dimensions
-(time, lead_time, ensemble) go into <code>parallel_coords</code> with their complete value sets,
-each inference step writes one slice along them, and <code>close()</code> is called at the end
+(ensemble, time, lead_time) are named in <code>parallel_dims</code>, <code>add_array</code> takes their
+complete labels from its template, each inference step writes one slice along them,
+and <code>close()</code> is called at the end
 to drain pending writes and write out any incomplete shard. Remote stores are supported
 through <code>store</code>, and Zarr v3 sharding via <code>shard_coords</code> keeps the file count of
 large campaigns low.</p>
@@ -3683,7 +3684,7 @@ large campaigns low.</p>
 <details class="warning" open>
   <summary>Warning</summary>
   <p>Write restriction: a field may hold any subset of the store's labels
-along a dimension of <code>parallel_coords</code>, but every other dimension must be written
+along a dimension of <code>parallel_dims</code>, but every other dimension must be written
 in full. Those dimensions are a single chunk, so a partial write would make two
 writes share a chunk and race. A narrower write raises <code>ValueError</code>. The
 <code>variable</code> dimension is exempt: each label is a separate array, so any subset of
@@ -3733,17 +3734,18 @@ and may be None.</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
-            <b><code>parallel_coords</code></b>
-              (<code><span title="earth2studio.utils.type.CoordSystem">CoordSystem</span></code>)
+            <b><code>parallel_dims</code></b>
+              (<code><a class="autorefs autorefs-external" title="collections.abc.Sequence" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Sequence">Sequence</a>[<a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>] | <a class="autorefs autorefs-external" title="typing.Literal" href="https://docs.python.org/3/library/typing.html#typing.Literal">Literal</a>[&#39;auto&#39;]</code>, default:
+                  <code>&#39;auto&#39;</code>
+)
           –
           <div class="doc-md-description">
-            <p>Coordinates that enable parallel writes during inference. These coordinates
-specify which dimensions will be written in parallel via async operations,
-typically representing dimensions that are iteratively generated (such as time
-or lead_time). The chunk size for each of these dimensions will be set to 1.
-These coordinates should contain the complete set of values needed for the
-entire  inference pipeline. The remaining coordinates of a given array will be
-populated upon the first write to the respective array.</p>
+            <p>Dimensions written one slice at a time, possibly concurrently, typically the
+iteratively generated ones. Each is chunked with a size of 1, and a write may
+hold any subset of its labels; every other dimension is written in full. Their
+labels come from the <code>add_array</code> template like any other coordinate. Names an
+array lacks are ignored. "auto" names ("ensemble", "time", "lead_time"),
+by default "auto"</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -3826,9 +3828,9 @@ compressor, by default None</p>
 )
           –
           <div class="doc-md-description">
-            <p>Chunk sizes for coordinates that are not in <code>parallel_coords</code>. By default any
+            <p>Chunk sizes for coordinates that are not in <code>parallel_dims</code>. By default any
 such coordinate is stored as a single chunk spanning its full length. Keys not
-present in a given array are ignored. A coordinate in <code>parallel_coords</code> is
+present in a given array are ignored. A coordinate in <code>parallel_dims</code> is
 always chunked with a size of 1 and raises a ValueError here unless the
 requested size is 1; use <code>shard_coords</code> to group such coordinates into larger
 shards, by default {}</p>
@@ -3889,6 +3891,17 @@ from the environment by obstore unless passed via <code>store_kwargs</code>. Whe
 by default {}</p>
           </div>
         </li>
+        <li class="doc-section-item field-body">
+            <b><code>parallel_coords</code></b>
+              (<code><span title="earth2studio.utils.type.CoordSystem">CoordSystem</span> | None</code>, default:
+                  <code>None</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>Deprecated, use <code>parallel_dims</code>. Only its keys are used; the labels come from
+the <code>add_array</code> template, by default None</p>
+          </div>
+        </li>
     </ul>
 
 
@@ -3905,7 +3918,8 @@ by default {}</p>
               <code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/exceptions.html#TypeError">TypeError</a></code>
             –
           <div class="doc-md-description">
-            <p>If a provided fs_factory is not a callable when no <code>store</code> is given</p>
+            <p>If a provided fs_factory is not a callable when no <code>store</code> is given, or
+<code>parallel_dims</code> is not a sequence of dimension names</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -3913,7 +3927,8 @@ by default {}</p>
             –
           <div class="doc-md-description">
             <p>If a <code>shard_coords</code> value is not positive, if neither <code>file_name</code> nor
-<code>store</code> is provided, or if <code>store_kwargs</code> is passed with a non-URL store</p>
+<code>store</code> is provided, if <code>store_kwargs</code> is passed with a non-URL store, or if
+both <code>parallel_dims</code> and <code>parallel_coords</code> are given</p>
           </div>
         </li>
     </ul>
@@ -3926,6 +3941,13 @@ by default {}</p>
             –
           <div class="doc-md-description">
             <p>If <code>fs_factory</code> is provided; pass the output location via <code>store</code></p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+              <code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/exceptions.html#FutureWarning">FutureWarning</a></code>
+            –
+          <div class="doc-md-description">
+            <p>If <code>parallel_coords</code> is provided; name the dimensions with <code>parallel_dims</code></p>
           </div>
         </li>
     </ul>
@@ -3950,7 +3972,7 @@ replacement, with a few behavioral differences:</p>
   pipeline if desired, e.g. <code>zarr.consolidate_metadata(io.store)</code>.</li>
 </ul>
 <p>Sharding</p>
-<p>Because every coordinate in <code>parallel_coords</code> is chunked with a size of 1, a large
+<p>Because every dimension in <code>parallel_dims</code> is chunked with a size of 1, a large
 inference campaign can produce an enormous number of small files, which is a common
 way to exhaust an inode quota on a parallel filesystem. Sharding packs many chunks
 into a single storage object to avoid that. The chunk layout is unchanged, so
@@ -3969,7 +3991,7 @@ incomplete shards, so aligning restart boundaries with the shard size keeps writ
 on the fast path.</p>
 <p>Sharding composes with <code>zarr_codecs</code>, which compresses the inner chunks within a
 shard, and with <code>chunked_coords</code>, which sets the chunk size of coordinates outside
-<code>parallel_coords</code>.</p>
+<code>parallel_dims</code>.</p>
 </details>
 
 <p><span class="doc-section-title">Examples:</span></p>
@@ -3981,7 +4003,7 @@ shard, and with <code>chunked_coords</code>, which sets the chunk size of coordi
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="gp">&gt;&gt;&gt; </span><span class="n">lead_times</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">np</span><span class="o">.</span><span class="n">timedelta64</span><span class="p">(</span><span class="mi">6</span> <span class="o">*</span> <span class="n">i</span><span class="p">,</span> <span class="s2">&quot;h&quot;</span><span class="p">)</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">4</span><span class="p">)])</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="gp">&gt;&gt;&gt; </span><span class="n">io</span> <span class="o">=</span> <span class="n">AsyncZarrBackend</span><span class="p">(</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="gp">... </span>    <span class="s2">&quot;forecast.zarr&quot;</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="gp">... </span>    <span class="n">parallel_coords</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;time&quot;</span><span class="p">:</span> <span class="n">times</span><span class="p">,</span> <span class="s2">&quot;lead_time&quot;</span><span class="p">:</span> <span class="n">lead_times</span><span class="p">},</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="gp">... </span>    <span class="n">parallel_dims</span><span class="o">=</span><span class="p">(</span><span class="s2">&quot;time&quot;</span><span class="p">,</span> <span class="s2">&quot;lead_time&quot;</span><span class="p">),</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="gp">... </span>    <span class="n">blocking</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="gp">... </span>    <span class="n">shard_coords</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;lead_time&quot;</span><span class="p">:</span> <span class="mi">4</span><span class="p">},</span>  <span class="c1"># optional: 4 chunks per storage object</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="gp">... </span><span class="p">)</span>
@@ -4057,9 +4079,9 @@ a distributed job can call this unconditionally.</p>
               (<code><a class="autorefs autorefs-external" title="xarray.DataArray" href="https://docs.xarray.dev/en/stable/generated/xarray.DataArray.html#xarray.DataArray">DataArray</a></code>)
           –
           <div class="doc-md-description">
-            <p>Concrete coordinate signature; field values are never read. Along a
-dimension of <code>parallel_coords</code> the template must hold exactly the values
-given at construction, in order, since those size the stored arrays.</p>
+            <p>Concrete coordinate signature; field values are never read. It holds
+the complete labels of every dimension, including those in
+<code>parallel_dims</code>, since they size the stored arrays.</p>
           </div>
         </li>
     </ul>
@@ -4072,8 +4094,7 @@ given at construction, in order, since those size the stored arrays.</p>
             –
           <div class="doc-md-description">
             <p>If the template is not concrete, names no array, collides with a
-coordinate, disagrees with a stored coordinate or dimension, or holds
-different labels than <code>parallel_coords</code> along a parallel dimension</p>
+coordinate, or disagrees with a stored coordinate or dimension</p>
           </div>
         </li>
     </ul>
@@ -4102,7 +4123,7 @@ different labels than <code>parallel_coords</code> along a parallel dimension</p
     <div class="doc doc-contents ">
 
         <p>Write a field at the positions its coordinate labels identify</p>
-<p>Along a dimension of <code>parallel_coords</code> the field may hold any subset of the
+<p>Along a dimension of <code>parallel_dims</code> the field may hold any subset of the
 store's labels; every other dimension must be written in full (see the write
 restriction in the class docstring). Writes are chunk aligned, so parallel
 steps never share a chunk.</p>
