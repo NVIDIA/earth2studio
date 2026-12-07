@@ -17,7 +17,7 @@ ci:
 
 repos:
 -   repo: https://github.com/psf/black-pre-commit-mirror
-    rev: 26.10.1
+    rev: 26.12.0
     hooks:
     - id: black
       exclude: ^\.claude/
@@ -94,12 +94,12 @@ repos:
         additional_dependencies: ['types-requests']
 
 -   repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: c92afdf2c6ca336aaa8f39e2bd8d48f62dbd8e1f  # v1.31.1
+    rev: v1.33.1  # v1.31.1
     hooks:
     -   id: zizmor
 
 -   repo: https://github.com/astral-sh/uv-pre-commit
     # uv version.
-    rev: 0.13.9
+    rev: 0.13.13
     hooks:
     -   id: uv-lock
