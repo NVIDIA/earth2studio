@@ -856,6 +856,7 @@ group members alike: `members_per_rank` equal to `member_batch`, or both 1.
 | `scoring.online.ensemble_group_size` | Ranks per group `G`; `null` → `G = ensemble_size / K` |
 | `scoring.online.members_per_rank` | Members per rank `K`; `> 1` batches `K` members per item (every runner but `assimilation`) |
 | `scoring.online.stats_store` | The durable artifact (default `stats.zarr`) |
+| `scoring.online.stats_write_workers` | Threads writing each initial condition's statistics on the root (default 16; `1` writes serially) |
 | `scoring.online.climatology` | A `DataSource` on the verification grid; required for ACC |
 <!-- markdownlint-enable MD013 -->
 
@@ -940,14 +941,19 @@ Four levers, roughly in order of leverage:
 | --- | --- |
 | `defer_pairwise_one_step: true` (default) | Issues the exchange for step *n* asynchronously and finalizes it during step *n+1*'s model forward.  Nearly free; hides most of the cost. |
 | `members_per_rank: K` | A smaller group fits inside a node → NVLink instead of IB (~10× cheaper).  See above. |
-| `pairwise_comm_dtype: bfloat16` (default) | Halves the bytes.  Arithmetic upcasts to float64 on arrival, so the precision loss is far below ensemble sampling noise. |
+| `pairwise_comm_dtype: bfloat16` (default) | Halves the bytes.  Arithmetic upcasts on arrival (float32 for the sorted kernel, float64 for all-pairs), so the precision loss is far below ensemble sampling noise; `float32` removes it. |
 | `pairwise_variables: [z500, t2m]` | Restrict CRPS to the variables you actually report on; the moment-based metrics stay on the full set. |
 | `crps: false` | Drop it entirely — the run then needs no field-sized communication at all. |
 <!-- markdownlint-enable MD013 -->
 
 Members meet via a single all-gather per variable chunk, which is what
-makes the exchange deferrable; `variable_chunk` bounds both the payload
-and the float64 working set.
+makes the exchange deferrable; `variable_chunk` bounds the payload, and
+with `pairwise_member_tile` the kernel's working set.  The kernel that
+turns the gathered members into the pairwise term is `crps_kernel`:
+`pairwise` sums every pair on every rank (`O(M^2)` per point), `sorted`
+sorts the members at each gridpoint and weights them by rank
+(`O(M log M)`), with each rank of the group taking a share of the
+gridpoints; `auto` (default) sorts from 8 members up.
 
 **Re-deriving scores.**  `stats.zarr` holds *sums*, not scores, so
 re-deriving scores from the already-stored sums -- e.g. recomputing rank
