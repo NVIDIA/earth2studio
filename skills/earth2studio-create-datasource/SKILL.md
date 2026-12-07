@@ -71,15 +71,15 @@ Use the user's project root. For contributor Harbor tasks only, write to
 > Never use the system Python directly.
 
 Follow Steps 0-7 in order, adapting paths to the user's project. Step 7b applies
-to eligible sources in either scope. Steps 8-14 are contributor only.
+to eligible sources in either scope. Steps 8-13 are contributor only.
 
-> **[CONFIRM] gates:** Step 1 (Source Type), Step 12 (Sanity-Check Plots),
-> and Step 13 (Ready to Submit) require explicit user approval when those steps
+> **[CONFIRM] gates:** Step 1 (Source Type), Step 11 (Sanity-Check Plots),
+> and Step 12 (Ready to Submit) require explicit user approval when those steps
 > apply. All other `[CONFIRM]` markers are advisory; present
 > decisions inline and proceed without blocking.
 >
 > **Deliverables first:** Write the source file and relevant tests (Steps 6-7)
-> before extended exploration, documentation, registration, CHANGELOG, or PR
+> before extended exploration, documentation, registration, or PR
 > work. Local wrappers stop after Step 7b and lightweight verification. Contributors
 > may skip integration/PR steps when the user asks for implementation only. Step 7b
 > (temporal statistics) is included by default for regular-cadence gridded sources.
@@ -119,11 +119,11 @@ Load these on demand during the relevant steps:
 
 | File | Content | Load at |
 |---|---|---|
-| `references/reference-implementation.py` | Obstore-backed source skeleton with FILL comments | Steps 6–10 |
+| `references/reference-implementation.py` | Obstore-backed source skeleton with FILL comments | Steps 6–9 |
 | `references/reference-lexicon.py` | Lexicon skeleton with FILL comments | Step 4 |
-| `references/testing-guide.py` | Local smoke checks and contributor test skeleton | Steps 7 and 11 |
+| `references/testing-guide.py` | Local smoke checks and contributor test skeleton | Steps 7 and 10 |
 | `references/temporal-statistics.py` | Statistics skeleton, supported methods, mock test sample | Step 7b |
-| `references/validation-guide.md` | Plot templates, PR body template, Greptile handling | Steps 12–14 (optional, for templates) |
+| `references/validation-guide.md` | Plot templates, PR body template, Greptile handling | Steps 11–13 (optional, for templates) |
 
 ---
 
@@ -135,9 +135,9 @@ Step 0: Obtain reference → Step 1: Determine type → Step 2: Dependencies
 → Step 6: Create skeleton → Step 7: Implement source
 → Step 7b: eligible temporal statistics → Local: lightweight verification, done
 Contributor only: Step 8: Register
-→ Step 9: Documentation → Step 10: CHANGELOG → Step 11: Tests
-→ Step 12: Validate & plots (user confirms) → Step 13: PR + sanity comment
-→ Step 14: Greptile review
+→ Step 9: Documentation → Step 10: Tests
+→ Step 11: Validate & plots (user confirms) → Step 12: PR + sanity comment
+→ Step 13: Greptile review
 ```
 
 ---
@@ -216,7 +216,7 @@ Present: backend, obstore helper/store URL, new packages (with license), auth me
 
 ### Step 3 - Set Up Dependencies
 
-> **Load `references/reference-implementation.py` from Step 6 through Step 10.**
+> **Load `references/reference-implementation.py` from Step 6 through Step 9.**
 > Load `references/reference-lexicon.py` during Step 4.
 
 If new packages needed:
@@ -407,16 +407,7 @@ sample with their own fixtures and imports.
 
 ---
 
-### Step 10 - Update CHANGELOG.md (contributor only)
-
-Add entry under the current unreleased version. See
-`references/reference-implementation.py` REGISTRATION CHECKLIST for the format.
-
-One line per source. Do NOT add separate lexicon entries.
-
----
-
-### Step 11 - Verify Style & Expand Tests (contributor only)
+### Step 10 - Verify Style & Expand Tests (contributor only)
 
 Run `make format && make lint && make license`. Load `references/testing-guide.py`
 for test skeletons. Required tests: `test_<source>_fetch` (slow), `_cache` (slow),
@@ -429,7 +420,7 @@ Present test file, functions, coverage.
 
 ---
 
-### Step 12 - Validate Variables & Sanity-Check (contributor only)
+### Step 11 - Validate Variables & Sanity-Check (contributor only)
 
 1. Validate all lexicon vars against real data (run script, do NOT commit)
 2. Remove variables with < 10% valid data
@@ -442,7 +433,7 @@ User MUST visually inspect plots. Do not proceed without confirmation.
 
 ---
 
-### Step 13 - Branch, Commit & Open PR (contributor only, when requested)
+### Step 12 - Branch, Commit & Open PR (contributor only, when requested)
 
 > **⚠️ WARNING: This step performs irreversible git operations (push, PR
 > creation). Do NOT proceed without explicit user confirmation. Present all
@@ -474,7 +465,7 @@ Do NOT push or create PRs until the user explicitly confirms.
 
 ---
 
-### Step 14 - Automated Code Review (contributor only)
+### Step 13 - Automated Code Review (contributor only)
 
 1. Poll for Greptile review (5 min timeout)
 2. Categorize feedback (bug/style/perf/docs/suggestion/false-positive)
@@ -505,7 +496,7 @@ Agent: [uses contributor paths and checks; submission requires an explicit reque
 ## Limitations
 
 - One source type per invocation
-- Requires network access for validation (Step 12)
+- Requires network access for validation (Step 11)
 - Contributors add SPDX headers to newly authored repository code; preserve copied licenses
 
 ---
@@ -513,7 +504,7 @@ Agent: [uses contributor paths and checks; submission requires an explicit reque
 ## Reminders
 
 **DO:** use the project environment and conventions; contributors use `loguru.logger`
-and alphabetical order in `__init__.py`/docs autosummary/CHANGELOG. Use
+and alphabetical order in `__init__.py`/docs autosummary. Use
 optional `device` per the protocol guidance, obstore helpers,
 `gather_with_concurrency`, `async_retry`,
 reference URLs in docstrings, `try/finally` cleanup.
@@ -531,9 +522,9 @@ xarray for loading, full file downloads.
 Only for confirmed contributions, follow [CONTRIBUTING.md](../../CONTRIBUTING.md)
 and the [developer guide](../../docs/userguide/developer/overview.md):
 
-- Register approved dependencies, exports, vocabulary/schema, catalog and changelog updates.
+- Register approved dependencies, exports, vocabulary/schema and catalog entries.
 - Apply repository style and SPDX requirements; preserve copied licenses.
 - Add and run source tests and relevant regressions, plus `make format`, `make lint`,
   `make license`; report unavailable dependencies and skipped coverage.
-- Use Steps 12-14 and the validation guide for contribution review. Commit, push
+- Use Steps 11-13 and the validation guide for contribution review. Commit, push
   and open a PR only when explicitly requested.
