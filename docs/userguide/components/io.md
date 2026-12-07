@@ -44,7 +44,7 @@ from earth2studio.io.utils import output_template
 
 io = AsyncZarrBackend(
     "forecast.zarr",
-    parallel_coords={"time": times, "lead_time": lead_times},
+    parallel_dims=("time", "lead_time"),
 )
 signature = model.output_coords(model.input_coords())
 template = output_template(
@@ -67,10 +67,11 @@ The iterator writes forecasts only. If you also store the initial condition, inc
 its lead time in the template and write the appropriately selected field separately.
 For chunk-producing models, each write may contain multiple forecast leads.
 
-`parallel_coords` declares the labels along axes that can be written independently.
-Here, writes can select initialization times and forecast leads; each write covers
-the full extent of other dimensions. Add any other independently written axes,
-such as `ensemble`, to `parallel_coords`.
+`parallel_dims` names the axes that can be written independently; their labels
+come from the template like those of any other axis. Here, writes can select
+initialization times and forecast leads; each write covers the full extent of other
+dimensions. The default, `("ensemble", "time", "lead_time")`, also lets writes
+select ensemble members.
 
 Close the backend when the workflow finishes; `earth2studio.run` does not close it
 for you. With Icechunk, `flush` exposes pending writes within the open transaction,
