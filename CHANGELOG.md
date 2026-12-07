@@ -77,6 +77,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the same weighted denominator as the non-batched statistic.
 - Fixed asymmetric cyclic coordinate reorderings in map_coords bypassing the torch.roll
   path.
+- `GHCNDaily` returns `sde` from snow depth (`SNWD`) and `sd` from the water
+  equivalent of snow on the ground (`WESD`). `sde` returned the day's snowfall
+  (`SNOW`) and `sd` the snow depth, which is not a water equivalent.
 
 ### Security
 
