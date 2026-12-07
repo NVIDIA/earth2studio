@@ -125,18 +125,24 @@ def violations(root: Path, config_path: Path = CONFIG) -> list[str]:
         raise ValueError(
             "Expected source directories for every configured boundary root"
         )
+    packages = set(modules) | {
+        module.rsplit(".", depth)[0]
+        for module in modules
+        for depth in range(1, module.count(".") + 1)
+    }
 
     def resolve(base: str, name: str | None, seen: frozenset = frozenset()) -> set[str]:
         key = (base, name)
         if key in seen:
             return {base}
         seen = seen | {key}
-        if name and f"{base}.{name}" in modules:
+        if name and f"{base}.{name}" in packages:
             return {f"{base}.{name}"}
         if name and base in modules:
             targets = set()
             for _, target, imported, exposed in modules[base][2]:
                 if exposed == name or name == "*" or imported == "*":
+                    targets.add(target)
                     targets.update(
                         resolve(
                             target,

@@ -109,6 +109,26 @@ class ImportBoundariesTest(unittest.TestCase):
                     )
                     source(module)
 
+            source("earth2studio.data.one", "from .utils import Helper")
+            source("earth2studio.data.__init__", "from .one import Helper")
+            source("earth2studio.data.two", "from earth2studio.data import Helper")
+            self.assertTrue(
+                any(
+                    "earth2studio.data.two -> earth2studio.data.one" in item
+                    for item in violations(root)
+                )
+            )
+            source("earth2studio.data.two")
+
+            source("earth2studio.data.provider.client", "class Client: pass")
+            source("earth2studio.data.two", "from . import provider")
+            self.assertTrue(
+                any(
+                    "earth2studio.data.two -> earth2studio.data.provider" in item
+                    for item in violations(root)
+                )
+            )
+
     def test_incomplete_source_fails(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(ValueError):
