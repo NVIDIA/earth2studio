@@ -59,7 +59,7 @@ are in [E2S-06: Model Contract][model-spec].
    Extend native model tests, consolidate overlapping cases, and retain numerical observation checks.
    Do not create a separate base-protocol test file or a bespoke conformance framework.
 7. Contributor only: export the wrapper in `earth2studio/models/da/__init__.py`,
-   add it to `docs/modules/models_da.md` alphabetically and update `CHANGELOG.md`.
+   add it to `docs/modules/models_da.md` alphabetically.
    For optional extras, update `docs/userguide/about/install_options.yml`. Verify with
    `uv run` or the project virtualenv; report dependency skips and untested real weights.
 
@@ -76,7 +76,7 @@ make format && make lint && make license
 Only for confirmed contributions, follow [CONTRIBUTING.md](../../CONTRIBUTING.md)
 and the [developer guide](../../docs/userguide/developer/overview.md):
 
-- Register approved extras, exports, API/catalog entries and changelog updates.
+- Register approved extras, exports and API/catalog entries.
 - Apply repository style and SPDX requirements; preserve copied licenses.
 - Add and run component tests and relevant regressions, plus `make format`, `make lint`,
   `make license`; report unavailable dependencies and skipped coverage.

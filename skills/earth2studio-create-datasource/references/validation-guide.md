@@ -221,8 +221,7 @@ git add earth2studio/data/<filename>.py \
         earth2studio/lexicon/base.py \
         test/data/test_<filename>.py \
         docs/modules/datasources_*.md \
-        pyproject.toml \
-        CHANGELOG.md
+        pyproject.toml
 git commit -m "feat: add <SourceName> data source
 
 Add <SourceName> <source_type> for <brief description>.
@@ -298,7 +297,6 @@ Otherwise, fill in this table:
 
 - [x] New or existing tests cover these changes.
 - [x] The documentation is up to date.
-- [x] The CHANGELOG.md is up to date.
 - [ ] Assess and address Greptile feedback.
 ````
 
