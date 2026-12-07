@@ -52,8 +52,7 @@ from src.output import (
     build_regridders,
     check_scored_labels,
     check_shared_layout,
-    parallel_coords,
-    plan_streams,
+    output_settings,
     prepare_store,
     progress_path,
     progress_tags,
@@ -61,6 +60,8 @@ from src.output import (
     retain_raw_output,
     sentinel_path,
     store_path,
+    stored_streams,
+    stored_variables,
 )
 from src.runners import build_runner
 
@@ -143,9 +144,10 @@ def run(cfg: DictConfig, device: torch.device | str = "cpu") -> None:
     regridders = build_regridders(cfg, schemas)
     # Stores, online scoring and verification see each stream as written:
     # its kept variables, reduced over output.lead_window when set.
-    plan = plan_streams(cfg, schemas)
-    variables = plan.stored_variables
-    check_shared_layout(plan.schemas, regridders, list(variables))
+    output_variables, reduction = output_settings(cfg, schemas)
+    stored = stored_streams(schemas, output_variables, reduction)
+    variables = stored_variables(stored)
+    check_shared_layout(stored, regridders, list(variables))
 
     # Online scoring reduces each forecast to summary statistics in the
     # inference loop; it may also reorder the items so the ranks of an
@@ -155,10 +157,10 @@ def run(cfg: DictConfig, device: torch.device | str = "cpu") -> None:
     if online:
         from src.online import OnlineRun, parse_online_settings
 
-        check_scored_labels(cfg, plan)
+        check_scored_labels(cfg, output_variables, stored)
         settings = parse_online_settings(cfg)
         online_run = OnlineRun.build(
-            cfg, settings, runner, items, plan.schemas, regridders, variables, device
+            cfg, settings, runner, items, stored, regridders, variables, device
         )
         items = online_run.items
         scorer, sync = online_run.scorer, online_run.sync
@@ -173,8 +175,6 @@ def run(cfg: DictConfig, device: torch.device | str = "cpu") -> None:
 
     output = None
     if retain_raw_output(cfg):
-        lead_time = plan.schemas[next(iter(variables))].coords["lead_time"].values
-        parallel = parallel_coords(items, lead_time)
         overwrite = bool(cfg.output.get("overwrite", False))
         # A resume whose raw store has gone missing while the progress store
         # still records finished items would skip them and leave the new
@@ -190,9 +190,7 @@ def run(cfg: DictConfig, device: torch.device | str = "cpu") -> None:
             recorded = 0
         prepare_store(store_path(cfg), resume, overwrite, rank, recorded)
         backend = rank0_first_checked(
-            lambda: build_backend(
-                cfg, store_path(cfg), parallel, overwrite and not resume, rank
-            )
+            lambda: build_backend(cfg, store_path(cfg), overwrite and not resume, rank)
         )
         output = {stream: backend for stream in variables}
     elif not online:
@@ -207,8 +205,8 @@ def run(cfg: DictConfig, device: torch.device | str = "cpu") -> None:
         runner,
         output=output,
         scorer=scorer,
-        output_variables=plan.variables,
-        reduction=plan.reduction,
+        output_variables=output_variables,
+        reduction=reduction,
         regridder=regridders,
         progress=progress,
         device=device,

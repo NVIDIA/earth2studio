@@ -35,7 +35,7 @@ from omegaconf import OmegaConf, open_dict
 from score import run as run_score
 from src.data import PredownloadedSource
 from src.metrics import ensemble_variance, mse
-from src.output import build_backend, parallel_coords, store_path
+from src.output import build_backend, store_path
 from src.scoring import (
     RegionalMetric,
     _apply_valid_ranges,
@@ -103,11 +103,8 @@ def _t2m_truth(valid: np.ndarray) -> np.ndarray:
 def write_forecast_store(cfg, fields: dict[str, np.ndarray], ensemble=None) -> str:
     """Write ``forecast.zarr`` with ``fields[var]`` of shape
     ``(ensemble?, time, lead_time, lat, lon)`` through ``src.output``."""
-    members = None if ensemble is None else list(ensemble)
-    items = work_items(list(TIMES), LEAD_TIMES[-1], members=members)
-    parallel = parallel_coords(items, LEAD_TIMES)
     path = store_path(cfg)
-    io = build_backend(cfg, path, parallel, overwrite=True, rank=0)
+    io = build_backend(cfg, path, overwrite=True, rank=0)
     dims = (["ensemble"] if ensemble is not None else []) + [
         "time",
         "lead_time",

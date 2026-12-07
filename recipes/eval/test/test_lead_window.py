@@ -36,7 +36,13 @@ from predownload import plan_verification_store
 from predownload import run as predownload_run
 from score import run as run_score
 from src.campaign import build_items
-from src.output import lead_window, plan_streams, store_path
+from src.output import (
+    lead_window,
+    output_settings,
+    store_path,
+    stored_streams,
+    stored_variables,
+)
 from src.runners import build_runner
 
 from earth2studio.models.px import Persistence
@@ -104,25 +110,30 @@ def test_plan_reduces_and_relabels_every_written_stream(
         data_source,
         diagnostics={"diag": fake_diagnostic},
     )
-    plan = plan_streams(cfg, runner.output_coords(4 * H6))
-    assert plan.variables == {"forecast": VARIABLES, "diag": ["diag_a"]}
-    assert plan.stored_variables == {"forecast": LABELS, "diag": ["diag_a:mean:12h"]}
-    assert set(plan.reduction) == {"forecast", "diag"}
-    for schema in plan.schemas.values():
+    schemas = runner.output_coords(4 * H6)
+    variables, reduction = output_settings(cfg, schemas)
+    assert variables == {"forecast": VARIABLES, "diag": ["diag_a"]}
+    assert set(reduction) == {"forecast", "diag"}
+    stored = stored_streams(schemas, variables, reduction)
+    assert stored_variables(stored) == {
+        "forecast": LABELS,
+        "diag": ["diag_a:mean:12h"],
+    }
+    for schema in stored.values():
         np.testing.assert_array_equal(schema["lead_time"].values, ENDS)
 
     with open_dict(cfg):
         cfg.output.lead_window = None
-    plan = plan_streams(cfg, runner.output_coords(4 * H6))
-    assert plan.reduction == {}
-    assert plan.stored_variables == plan.variables
+    variables, reduction = output_settings(cfg, schemas)
+    assert reduction == {}
+    assert stored_variables(stored_streams(schemas, variables, reduction)) == variables
 
 
 def test_plan_rejects_partial_windows(base_cfg) -> None:
     cfg = _window_cfg(base_cfg, nsteps=3)
-    runner = build_runner(cfg)
-    with pytest.raises(ValueError, match="cannot reduce stream 'forecast'"):
-        plan_streams(cfg, runner.output_coords(3 * H6))
+    schemas = build_runner(cfg).output_coords(3 * H6)
+    with pytest.raises(ValueError, match="reduce stream 'forecast'"):
+        stored_streams(schemas, *output_settings(cfg, schemas))
 
 
 def test_main_run_stores_window_means_on_the_output_grid(base_cfg) -> None:

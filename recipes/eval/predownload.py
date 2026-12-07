@@ -102,10 +102,12 @@ from src.logs import (
 from src.output import (
     OutputRegridder,
     check_scored_labels,
-    plan_streams,
+    output_settings,
     progress_path,
     sentinel_path,
     store_path,
+    stored_streams,
+    stored_variables,
     verification_regridder,
 )
 from src.runners import build_runner
@@ -391,13 +393,15 @@ def plan_verification_store(
     if not items:
         return None
     final_lead_time = max(item.final_lead_time for item in items)
-    plan = plan_streams(cfg, runner.output_coords(final_lead_time))
-    check_scored_labels(cfg, plan)
+    schemas = runner.output_coords(final_lead_time)
+    output_variables, reduction = output_settings(cfg, schemas)
+    stored = stored_streams(schemas, output_variables, reduction)
+    check_scored_labels(cfg, output_variables, stored)
     scoring = cfg.get("scoring", None) or {}
     variables = [str(v) for v in scoring.get("variables", None) or []] or [
-        v for names in plan.stored_variables.values() for v in names
+        v for names in stored_variables(stored).values() for v in names
     ]
-    schema = _forecast_schema(plan.schemas)
+    schema = _forecast_schema(stored)
     leads = np.asarray(schema.coords["lead_time"].values, dtype="timedelta64[ns]")
     initial = _as_times(item.time for item in items)
     times = _as_times((initial[:, None] + leads[None, :]).reshape(-1))

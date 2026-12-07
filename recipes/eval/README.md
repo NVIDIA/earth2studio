@@ -1236,7 +1236,7 @@ Each recipe module has a scoped responsibility:
 | `runners/` | `build_runner` from `cfg.runner`; built-in runners and their `source_roles` |
 | `data.py` | `resolve_source` (BYO, then pre-downloaded, then live); `PredownloadedSource` / `PredownloadedFrameSource` serving the pre-downloaded zarr / parquet stores |
 | `models.py` | Load prognostic, diagnostic, and assimilation models from config nodes |
-| `output.py` | Store paths; `build_backend` (ZarrBackend / AsyncZarrBackend); `build_regridders` from `output.regrid`; `stream_variables`; `plan_streams` with `output.lead_window` |
+| `output.py` | Store paths; `build_backend` (ZarrBackend / AsyncZarrBackend); `build_regridders` from `output.regrid`; `output_settings` (`output.variables`, `output.lead_window`) and `stored_streams` via `earth2studio.run.stored_coords` |
 | `scoring.py` | Metric instantiation, data loading/alignment, offline scoring loop |
 | `online.py` | In-loop scoring — ensemble-group comms, sufficient-statistic accumulators, `stats.zarr` → `scores.zarr` finalize |
 | `metrics.py`, `regions.py` | Recipe-specific statistics and regional masks |
