@@ -288,6 +288,24 @@ def test_energy_score_accuracy(
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+@pytest.mark.parametrize("ensemble_size", [25, 26, 50])
+def test_energy_score_large_mean(device: str, ensemble_size: int) -> None:
+    """Small spread around a large mean, e.g. mean sea level pressure in Pa."""
+    torch.manual_seed(42)
+    x = 101325 + 10 * torch.randn((ensemble_size, 32, 64), device=device)
+    y = 101325 + 10 * torch.randn((32, 64), device=device)
+
+    x64, y64 = x.double().flatten(1), y.double().flatten()
+    term1 = torch.norm(x64 - y64, dim=1).mean()
+    term2 = torch.norm(x64[:, None] - x64[None], dim=-1).mean() / 2
+
+    es = _energy_score_compute(
+        x, y, ["ensemble", "lat", "lon"], "ensemble", ["lat", "lon"]
+    )
+    torch.testing.assert_close(es.double(), term1 - term2, rtol=1e-4, atol=0)
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
 def test_energy_score_nonnegativity(device: str) -> None:
     """Energy Score should always be non-negative."""
     torch.manual_seed(123)
