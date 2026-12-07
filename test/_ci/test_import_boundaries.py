@@ -54,7 +54,9 @@ class ImportBoundariesTest(unittest.TestCase):
             )
             source(
                 "earth2studio.models.px.two",
-                "from .base import Model\nfrom .utils import Mixin\nfrom earth2studio.data import Exported",
+                "from .base import Model\nfrom .utils import Mixin\n"
+                "from earth2studio.data import Exported\n"
+                "import earth2studio.data as sources\nfrom earth2studio import data",
             )
             source(
                 "earth2studio.data.two",
@@ -109,15 +111,19 @@ class ImportBoundariesTest(unittest.TestCase):
                     )
                     source(module)
 
-            source("earth2studio.data.one", "from .utils import Helper")
-            source("earth2studio.data.__init__", "from .one import Helper")
-            source("earth2studio.data.two", "from earth2studio.data import Helper")
-            self.assertTrue(
-                any(
-                    "earth2studio.data.two -> earth2studio.data.one" in item
-                    for item in violations(root)
-                )
-            )
+            for name in ("Helper", "utils"):
+                with self.subTest(reexport=name):
+                    source(
+                        "earth2studio.data.one", f"from .utils import Helper as {name}"
+                    )
+                    source("earth2studio.data.__init__", f"from .one import {name}")
+                    source("earth2studio.data.two", f"from . import {name}")
+                    self.assertTrue(
+                        any(
+                            "earth2studio.data.two -> earth2studio.data.one" in item
+                            for item in violations(root)
+                        )
+                    )
             source("earth2studio.data.two")
 
             source("earth2studio.data.provider.client", "class Client: pass")

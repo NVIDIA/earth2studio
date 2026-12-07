@@ -136,8 +136,6 @@ def violations(root: Path, config_path: Path = CONFIG) -> list[str]:
         if key in seen:
             return {base}
         seen = seen | {key}
-        if name and f"{base}.{name}" in packages:
-            return {f"{base}.{name}"}
         if name and base in modules:
             targets = set()
             for _, target, imported, exposed in modules[base][2]:
@@ -156,6 +154,8 @@ def violations(root: Path, config_path: Path = CONFIG) -> list[str]:
                     )
             if targets:
                 return targets
+        if name and f"{base}.{name}" in packages:
+            return {f"{base}.{name}"}
         return {base}
 
     found = set()
@@ -171,7 +171,9 @@ def violations(root: Path, config_path: Path = CONFIG) -> list[str]:
             for target in targets:
                 if (module, target) in exceptions:
                     continue
-                if target in roots and (name is None or f"{base}.{name}" == target):
+                if target in groups[source[0]] and (
+                    name is None or f"{base}.{name}" == target
+                ):
                     found.add(
                         f"{path.relative_to(root)}:{line}: import shared helpers directly, not {target}"
                     )
