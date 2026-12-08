@@ -453,6 +453,7 @@ categories:
         extra: derived
         summary: Derived diagnostic model dependencies.
         api_refs:
+          - earth2studio.models.dx.DerivedHDW
           - earth2studio.models.dx.DerivedRHDewpoint
           - earth2studio.models.dx.DerivedRH
           - earth2studio.models.dx.DerivedSurfacePressure
@@ -500,13 +501,13 @@ categories:
       - Data assimilation APIs are currently in beta and may change in future releases.
       - Data assimilation extras install CUDA-dependent CuPy and cuDF packages.
     items:
-      - id: da-aida
-        label: AIDA
-        extra: da-aida
-        summary: AIDA observation-based analysis, alone or with WeatherMesh-5c forecasts.
+      - id: da-weathermesh5c
+        label: WeatherMesh5CDA
+        extra: da-weathermesh5c
+        summary: WeatherMesh5CDA observation-based analysis, alone or with WeatherMesh-5c forecasts.
         api_refs:
-          - earth2studio.models.da.AIDA
-          - earth2studio.models.da.AIDAWeatherMesh5C
+          - earth2studio.models.da.WeatherMesh5CDA
+          - earth2studio.models.da.WeatherMesh5CWithDA
         preinstall: *weathermesh5c_preinstall
       - id: da-cosmo
         label: CorrDiff COSMO SDA

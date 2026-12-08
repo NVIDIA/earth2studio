@@ -30,10 +30,10 @@ import xarray as xr
 from earth2studio.coupling import CoupledRunner
 from earth2studio.data import fetch_dataframe
 from earth2studio.io import ZarrBackend
-from earth2studio.models.da.aida import (
-    AIDA,
+from earth2studio.models.da.weathermesh5c_da import (
     IASI_CHANNELS,
-    AIDAWeatherMesh5C,
+    WeatherMesh5CDA,
+    WeatherMesh5CWithDA,
     _pack,
     _reports,
     _schema,
@@ -154,14 +154,16 @@ def standard_atmosphere(signature, time="2026-01-01T00", device="cpu"):
 
 
 def test_missing_runtime_reports_installation_extra(monkeypatch):
-    from earth2studio.models.da import aida
+    from earth2studio.models.da import weathermesh5c_da
 
     monkeypatch.setattr(OptionalDependencyFailure, "failures", {})
     monkeypatch.setitem(sys.modules, "weathermesh5c.inference", None)
-    spec = spec_from_file_location("_aida_without_runtime", aida.__file__)
+    spec = spec_from_file_location(
+        "_weathermesh5c_da_without_runtime", weathermesh5c_da.__file__
+    )
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
-    for model_type in (module.AIDA, module.AIDAWeatherMesh5C):
+    for model_type in (module.WeatherMesh5CDA, module.WeatherMesh5CWithDA):
         with pytest.raises(OptionalDependencyError):
             model_type(torch.nn.Identity())
         with pytest.raises(OptionalDependencyError):
@@ -194,46 +196,56 @@ def observations():
     )
 
 
-def test_aida_analysis_and_observation_effect(core_model, fields):
-    aida = AIDA(core_model, variables=("t2m",))
+def test_weathermesh5c_da_analysis_and_observation_effect(core_model, fields):
+    weathermesh5c_da = WeatherMesh5CDA(core_model, variables=("t2m",))
     x, sst = inputs(fields)
     frame = observations()
     before = frame.copy(deep=True)
     np.testing.assert_array_equal(_reports("adpsfc", frame)["lon"], [-1.0] * 3)
-    y = aida(x, sst, surface=frame)
+    y = weathermesh5c_da(x, sst, surface=frame)
     assert y.lead_time.values[0] == np.timedelta64(0, "h")
     assert np.isfinite(y.values).all()
     changed = frame.copy()
     changed["observation_t"] += 5
-    assert not np.array_equal(y, aida(x, sst, surface=changed))
+    assert not np.array_equal(y, weathermesh5c_da(x, sst, surface=changed))
     pd.testing.assert_frame_equal(frame, before)
-    assert not np.array_equal(y, aida(x, sst))
+    assert not np.array_equal(y, weathermesh5c_da(x, sst))
 
 
 @pytest.mark.parametrize(
     "model_type, steps",
-    [(AIDA, 2), (AIDA, 3), (AIDAWeatherMesh5C, 2), (AIDAWeatherMesh5C, 3)],
+    [
+        (WeatherMesh5CDA, 2),
+        (WeatherMesh5CDA, 3),
+        (WeatherMesh5CWithDA, 2),
+        (WeatherMesh5CWithDA, 3),
+    ],
 )
-def test_aida_requires_backgrounds_at_declared_offset(
+def test_weathermesh5c_da_requires_backgrounds_at_declared_offset(
     core_model, fields, model_type, steps
 ):
-    aida = model_type(core_model, assimilation_steps=steps, variables=("t2m",))
+    weathermesh5c_da = model_type(
+        core_model, assimilation_steps=steps, variables=("t2m",)
+    )
     valid = inputs(fields, steps)
-    expected_lead = np.timedelta64(0 if model_type is AIDA else 3, "h")
-    assert aida.output_coords(*valid).lead_time.values[0] == expected_lead
-    assert aida(*valid, surface=observations()).lead_time.values[0] == expected_lead
+    expected_lead = np.timedelta64(0 if model_type is WeatherMesh5CDA else 3, "h")
+    assert weathermesh5c_da.output_coords(*valid).lead_time.values[0] == expected_lead
+    assert (
+        weathermesh5c_da(*valid, surface=observations()).lead_time.values[0]
+        == expected_lead
+    )
     for slot in range(2):
         wrong = list(valid)
         wrong[slot] = wrong[slot].assign_coords(lead_time=[np.timedelta64(0, "h")])
         with pytest.raises(ValueError, match="lead_time"):
-            aida.output_coords(*wrong)
+            weathermesh5c_da.output_coords(*wrong)
         with pytest.raises(ValueError, match="lead_time"):
-            aida(*wrong, surface=observations())
+            weathermesh5c_da(*wrong, surface=observations())
 
 
 def test_coupled_fork_and_replay(core_model, fields):
-    coupled = AIDAWeatherMesh5C(core_model, fork_hour=12, variables=("t2m",))
-    assert not isinstance(coupled, AIDA)
+    coupled = WeatherMesh5CWithDA(core_model, fork_hour=12, variables=("t2m",))
+    assert not isinstance(coupled, WeatherMesh5CDA)
     x, sst = inputs(fields)
     frame = observations()
     coupled.set_rng(123)
@@ -335,7 +347,7 @@ def test_gpsro_pairs_report_levels_not_height_coordinates():
 
 
 def test_default_sources_request_all_assimilation_windows(core_model):
-    sources = AIDA(core_model).default_sources()
+    sources = WeatherMesh5CDA(core_model).default_sources()
     analysis_time = datetime(2026, 9, 21, 9)
     tasks = sources[2]._create_tasks([analysis_time], ["mhs"])
     assert [task.datetime_file for task in tasks] == [
@@ -350,12 +362,12 @@ def test_default_sources_request_all_assimilation_windows(core_model):
     assert sources[8] is None
 
 
-@pytest.mark.parametrize("model_type", [AIDA, AIDAWeatherMesh5C])
+@pytest.mark.parametrize("model_type", [WeatherMesh5CDA, WeatherMesh5CWithDA])
 def test_load_model_forwards_options(monkeypatch, core_model, model_type):
-    from earth2studio.models.da import aida
+    from earth2studio.models.da import weathermesh5c_da
 
-    monkeypatch.setattr(aida, "_load_core", lambda package: core_model)
-    options = {"fork_hour": None} if model_type is AIDAWeatherMesh5C else {}
+    monkeypatch.setattr(weathermesh5c_da, "_load_core", lambda package: core_model)
+    options = {"fork_hour": None} if model_type is WeatherMesh5CWithDA else {}
     model = model_type.load_model(
         None, ("t2m",), assimilation_steps=2, max_observations=17, **options
     )
@@ -399,7 +411,7 @@ def test_coupled_runner_batches_two_branches_per_background(
             return observations()
 
     weather = Background()
-    coupled = AIDAWeatherMesh5C(core_model, fork_hour=12, variables=("t2m",))
+    coupled = WeatherMesh5CWithDA(core_model, fork_hour=12, variables=("t2m",))
     monkeypatch.setattr(coupled, "default_sources", lambda: (None,) * 11)
     runner = CoupledRunner(
         {"weather": coupled},
@@ -430,7 +442,7 @@ def test_coupled_runner_batches_two_branches_per_background(
     assert np.all(abs(at_fork.sel(ensemble=0) - at_fork.sel(ensemble=1)) > 0)
 
 
-class _GriddedAIDAWeatherMesh5C(AIDAWeatherMesh5C):
+class _GriddedWeatherMesh5CWithDA(WeatherMesh5CWithDA):
     """Expose only the IFS and SST slots; every observation slot stays empty.
 
     The prognostic contract harness accepts DataArray slots only.
@@ -456,16 +468,16 @@ class _GriddedAIDAWeatherMesh5C(AIDAWeatherMesh5C):
 
 
 @pytest.mark.parametrize("fork_hour", [None, 12])
-def test_aida_weathermesh_conformance(core_model, fork_hour):
+def test_weathermesh5c_da_weathermesh_conformance(core_model, fork_hour):
     from earth2studio.models.conformance import _evaluate_prognostic
 
-    model = _GriddedAIDAWeatherMesh5C(
+    model = _GriddedWeatherMesh5CWithDA(
         core_model, fork_hour=fork_hour, variables=("t2m",)
     )
     assert model.stochastic is (fork_hour is not None)
     report = _evaluate_prognostic(model, nsteps=4)
     # P10: hook edits cannot update the native latent and raise (as WeatherMesh5C).
-    # P6: AIDA requires backgrounds at exactly -3 * assimilation_steps hours and
+    # P6: WeatherMesh5CDA requires backgrounds at exactly -3 * assimilation_steps hours and
     # rejects rebased lead times. The harness plans later steps by rebasing the
     # inputs, so the rollout, seeding and replay checks (P9, P13, P19, and P14
     # when stochastic) fail at planning rather than in the model.
@@ -477,12 +489,12 @@ def test_aida_weathermesh_conformance(core_model, fork_hour):
 
 @pytest.mark.package
 @pytest.mark.timeout(900)
-def test_aida_weathermesh_package():
+def test_weathermesh5c_da_weathermesh_package():
     if not torch.cuda.is_available():
-        pytest.skip("AIDA package test requires CUDA")
+        pytest.skip("WeatherMesh5CDA package test requires CUDA")
 
-    model = AIDAWeatherMesh5C.load_model(
-        AIDAWeatherMesh5C.load_default_package(),
+    model = WeatherMesh5CWithDA.load_model(
+        WeatherMesh5CWithDA.load_default_package(),
         variables=("t2m", "z500"),
         fork_hour=12,
     ).to("cuda:0")

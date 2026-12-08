@@ -183,6 +183,8 @@ Target: [IOBackend](earth2studio/io/base.py).
   Creation reads metadata only, never field values; stores do not grow automatically.
 - Writes select positions by coordinate label. Keep dimension order and native spatial axes;
   preserve auxiliary coordinates/CRS in the template. Pass device-backed fields directly.
+- `AsyncZarrBackend(parallel_coords={...})` → `AsyncZarrBackend(parallel_dims=(...))`:
+  name the dimensions only; their labels come from the `add_array` template.
 - Custom backends must add `flush()` and `close()`. Flush before readback; close to finalize
   and release resources, including committing transactional stores.
 

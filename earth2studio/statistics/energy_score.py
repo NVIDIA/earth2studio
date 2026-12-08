@@ -261,7 +261,10 @@ def _energy_score_compute(
         batch_size *= s
     x_flat = x_perm.reshape(batch_size, M, mv_size)
 
-    pairwise_dists = torch.cdist(x_flat, x_flat, p=2)
+    # The matrix multiplication path loses precision for fields with a large mean
+    pairwise_dists = torch.cdist(
+        x_flat, x_flat, p=2, compute_mode="donot_use_mm_for_euclid_dist"
+    )
 
     if fair:
         if M < 2:
