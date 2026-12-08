@@ -483,8 +483,11 @@ class IBTrACS:
                     if np.ma.is_masked(t) or np.isnan(t):
                         continue
 
-                    # Convert time from days since epoch
-                    obs_time = IBTRACS_TIME_EPOCH + timedelta(days=float(t))
+                    # Convert time from days since epoch, stored times are off by
+                    # microseconds
+                    obs_time = IBTRACS_TIME_EPOCH + timedelta(
+                        seconds=round(float(t) * 86400)
+                    )
 
                     # Filter by time range
                     if obs_time < tmin or obs_time > tmax:
