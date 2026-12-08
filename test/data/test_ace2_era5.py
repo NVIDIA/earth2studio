@@ -253,7 +253,7 @@ def test_ace2era5_co2_fn_override(ace2_download):
 )
 def test_ace2era5_live_fetch(mode, time, variable, monkeypatch, tmp_path):
     monkeypatch.setattr(ace2_module, "datasource_cache_root", lambda: str(tmp_path))
-    ds = ACE2ERA5Data(mode=mode, cache=True)
+    ds = ACE2ERA5Data(mode=mode, cache=False)
     da = ds(time, variable)
 
     assert da.dims == ("time", "variable", "lat", "lon")
