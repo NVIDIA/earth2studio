@@ -20,7 +20,7 @@ import numpy as np
 from .base import LexiconType
 
 
-class DWDSynopReportsLexicon(metaclass=LexiconType):
+class DWDSynopLexicon(metaclass=LexiconType):
     """DWD SYNOP (``weather_reports``) BUFR product lexicon.
 
     Maps Earth2Studio variable ids to the WMO BUFR element short names in DWD

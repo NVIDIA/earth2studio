@@ -40,7 +40,7 @@ from earth2studio.data.utils import (
     prep_data_inputs,
 )
 from earth2studio.lexicon.base import E2STUDIO_SCHEMA
-from earth2studio.lexicon.dwd_synop_reports import DWDSynopReportsLexicon
+from earth2studio.lexicon.dwd_synop import DWDSynopLexicon
 from earth2studio.utils.imports import (
     OptionalDependencyFailure,
     check_optional_dependencies,
@@ -262,42 +262,24 @@ class _DWDAsyncTask:
 
 
 @check_optional_dependencies()
-class DWDSynopReports:
+class DWDSynop:
     """DWD live SYNOP surface observations from the DWD Open Data server.
 
-    Provides near-real-time surface observations decoded from WMO SYNOP BUFR. The
-    ``germany`` feed is pure BUFR and primarily covers Germany. The
-    ``international`` feed is GTS-derived and can include land stations worldwide;
-    only its BUFR bulletins are decoded. That feed may contain reports in traditional
-    alphanumeric (TAC) form instead of BUFR; those bulletins are not decoded here
-    -- they are detected, counted, and skipped (with a warning), so those
-    bulletins are omitted from the international results. Returned longitudes are
-    normalized to ``[0, 360)`` to match the Earth2Studio convention.
-
-    This endpoint is a rolling live feed, not a historical archive: files are
-    posted every few minutes and the server retains only a short window
-    (approximately 2 days). Reports are published in receipt batches that may
-    lag the observation time; file discovery checks bulletins shortly before
-    and up to ~90 minutes after each requested observation window, so more
-    delayed reports may be omitted.
+    Decodes BUFR bulletins from the German or international feed; non-BUFR (TAC)
+    bulletins are skipped. Data is retained for approximately two days, and reports
+    arriving over 90 minutes late may be omitted. Longitudes use ``[0, 360)``.
 
     Parameters
     ----------
     feed : Literal["germany", "international"], optional
-        Which DWD BUFR feed to read, by default ``"germany"``.
-        ``"international"`` broadens coverage to worldwide land BUFR stations (its
-        non-BUFR/TAC bulletins are skipped).
+        Station coverage, by default ``"germany"``.
     time_tolerance : TimeTolerance, optional
-        Time tolerance window for filtering observations. Accepts a single
-        value (symmetric ± window) or a tuple ``(lower, upper)`` for asymmetric
-        windows, by default ``np.timedelta64(30, "m")``.
+        Symmetric tolerance or asymmetric ``(lower, upper)`` window around each
+        requested time, by default ``np.timedelta64(30, "m")``.
     lat_lon_bbox : tuple[float, float, float, float] | None, optional
-        Bounding box ``(lat_min, lon_min, lat_max, lon_max)`` restricting the
-        returned stations. Longitudes may be given in ``[-180, 180]`` or
-        ``[0, 360]``; a box with a negative western edge (``lon_min < 0``) is
-        interpreted as ``[-180, 180]``. Endpoints are inclusive; boxes that cross
-        the selected convention's seam (0/360, or -180/180) are not supported. By
-        default None (all stations in the selected feed).
+        Inclusive ``(lat_min, lon_min, lat_max, lon_max)`` bounds, by default None.
+        A negative ``lon_min`` selects ``[-180, 180]``; otherwise ``[0, 360]``.
+        Seam-crossing boxes are unsupported.
     cache : bool, optional
         Cache downloaded bulletin files locally, by default True.
     verbose : bool, optional
@@ -307,55 +289,19 @@ class DWDSynopReports:
     async_workers : int, optional
         Max concurrent async fetch tasks, by default 16.
     retries : int, optional
-        Number of retry attempts per retriable connection or I/O failure with
-        exponential backoff, by default 3.
-
-    Raises
-    ------
-    ValueError
-        If ``feed`` is not one of the supported feeds, if ``lat_lon_bbox`` is
-        malformed (wrong length, out-of-range or mixed longitude conventions,
-        inverted or seam-crossing box), if ``time_tolerance`` is a tuple with
-        the wrong length or ordering, or if ``async_workers`` < 1,
-        ``retries`` < 0, or ``async_timeout`` <= 0.
-    TypeError
-        If ``time_tolerance`` has an unsupported type.
-
-    Warning
-    -------
-    This is a remote data source and can potentially download a large amount of
-    data to your local machine for large requests.
+        Retries per transient connection or I/O failure, by default 3.
 
     Note
     ----
-    Users should review DWD's terms for their use case:
-
     - https://opendata.dwd.de/weather/weather_reports/synoptic/
     - https://www.dwd.de/EN/service/legal_notice/legal_notice_node.html
-
-    Example
-    -------
-    .. highlight:: python
-    .. code-block:: python
-
-        from datetime import datetime, timezone, timedelta
-
-        now = datetime.now(timezone.utc).replace(
-            tzinfo=None, minute=0, second=0, microsecond=0
-        )
-        # All reporting stations in the German feed near a recent synoptic hour
-        ds = DWDSynopReports(time_tolerance=timedelta(minutes=30))
-        df = ds(now, ["t2m", "u10m", "v10m"])
-        # Restrict to a lat/lon box (lat_min, lon_min, lat_max, lon_max)
-        ds = DWDSynopReports(lat_lon_bbox=(47, 5.8, 55.1, 15.1))
-        df = ds(now, ["t2m"])
 
     Badges
     ------
     region:eu region:global dataclass:observation product:wind product:temp product:atmos product:insitu
     """
 
-    SOURCE_ID = "earth2studio.data.dwd_synop_reports"
+    SOURCE_ID = "earth2studio.data.dwd_synop"
 
     SCHEMA = pa.schema(
         [
@@ -450,7 +396,7 @@ class DWDSynopReports:
             Timestamps to return data for (UTC). Observations within
             ``time_tolerance`` of any requested time are returned.
         variable : str | list[str] | VariableArray
-            Variables to return. Must be in :class:`DWDSynopReportsLexicon`.
+            Variables to return. Must be in :class:`DWDSynopLexicon`.
         fields : str | list[str] | pa.Schema | None, optional
             Schema fields to include in output. None returns all fields.
 
@@ -534,10 +480,10 @@ class DWDSynopReports:
         time_list, variable_list = prep_data_inputs(time, variable)
         output_fields = self.resolve_fields(fields)
         for v in variable_list:
-            if v not in DWDSynopReportsLexicon.VOCAB:
+            if v not in DWDSynopLexicon.VOCAB:
                 raise KeyError(
-                    f"Variable '{v}' not found in DWDSynopReportsLexicon. "
-                    f"Available: {list(DWDSynopReportsLexicon.VOCAB.keys())}"
+                    f"Variable '{v}' not found in DWDSynopLexicon. "
+                    f"Available: {list(DWDSynopLexicon.VOCAB.keys())}"
                 )
 
         self._validate_time(time_list)
@@ -904,7 +850,7 @@ class DWDSynopReports:
         for v in variables:
             if v in ("u10m", "v10m"):
                 continue
-            key, modifier = DWDSynopReportsLexicon.get_item(v)
+            key, modifier = DWDSynopLexicon.get_item(v)
             if key in df.columns:
                 df[v] = modifier(df[key])
             else:
@@ -1063,7 +1009,7 @@ class DWDSynopReports:
     def _cache_path(self, url: str) -> str:
         """Local cache path for a remote file URL."""
         sha = hashlib.sha256(url.encode()).hexdigest()[:24]
-        return os.path.join(self.cache, f"dwd_synop_reports_{sha}.bin")
+        return os.path.join(self.cache, f"dwd_synop_{sha}.bin")
 
     def _prune_cache(self) -> None:
         """Delete stale cache files and orphaned temp artifacts to bound growth.
@@ -1086,8 +1032,8 @@ class DWDSynopReports:
             # Stale cache files and any .tmp files orphaned by a write that was
             # hard-killed before its atomic rename (the finally-cleanup only runs
             # on normal exceptions).
-            for f in list(root.glob("dwd_synop_reports_*.bin")) + list(
-                root.glob("dwd_synop_reports_*.tmp")
+            for f in list(root.glob("dwd_synop_*.bin")) + list(
+                root.glob("dwd_synop_*.tmp")
             ):
                 try:
                     if f.stat().st_mtime < cutoff:
@@ -1109,7 +1055,7 @@ class DWDSynopReports:
     @property
     def cache(self) -> str:
         """Local cache directory for downloaded data."""
-        cache_location = os.path.join(datasource_cache_root(), "dwd_synop_reports")
+        cache_location = os.path.join(datasource_cache_root(), "dwd_synop")
         if not self._cache:
             if self._tmp_cache_hash is None:
                 self._tmp_cache_hash = uuid.uuid4().hex[:8]

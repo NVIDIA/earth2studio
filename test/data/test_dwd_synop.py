@@ -28,9 +28,9 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
-from earth2studio.data import DWDSynopReports
-from earth2studio.data import dwd_synop_reports as mod
-from earth2studio.lexicon import DWDSynopReportsLexicon
+from earth2studio.data import DWDSynop
+from earth2studio.data import dwd_synop as mod
+from earth2studio.lexicon import DWDSynopLexicon
 
 
 def _bufr_batches(raw: pd.DataFrame) -> list[pa.RecordBatch]:
@@ -64,10 +64,8 @@ def _wide_frame() -> pd.DataFrame:
 @pytest.mark.slow
 @pytest.mark.xfail
 @pytest.mark.timeout(120)
-def test_dwd_synop_reports_fetch():
-    ds = DWDSynopReports(
-        time_tolerance=timedelta(minutes=45), cache=False, verbose=False
-    )
+def test_dwd_synop_fetch():
+    ds = DWDSynop(time_tolerance=timedelta(minutes=45), cache=False, verbose=False)
     # Query a recent synoptic hour within the retention window.
     t = datetime.now(timezone.utc).replace(
         tzinfo=None, minute=0, second=0, microsecond=0
@@ -99,14 +97,14 @@ def test_dwd_synop_reports_fetch():
 @pytest.mark.xfail
 @pytest.mark.timeout(120)
 @pytest.mark.parametrize("cache", [True, False])
-def test_dwd_synop_reports_cache(cache, tmp_path, monkeypatch):
+def test_dwd_synop_cache(cache, tmp_path, monkeypatch):
 
     # Isolate to a temp cache root so the test never removes a developer's cache.
     monkeypatch.setattr(
-        "earth2studio.data.dwd_synop_reports.datasource_cache_root",
+        "earth2studio.data.dwd_synop.datasource_cache_root",
         lambda: str(tmp_path),
     )
-    ds = DWDSynopReports(cache=cache, verbose=False)
+    ds = DWDSynop(cache=cache, verbose=False)
     t = datetime.now(timezone.utc).replace(
         tzinfo=None, minute=0, second=0, microsecond=0
     ) - timedelta(hours=2)
@@ -117,12 +115,12 @@ def test_dwd_synop_reports_cache(cache, tmp_path, monkeypatch):
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_cache_hit_skips_download(tmp_path, monkeypatch):
+def test_dwd_synop_cache_hit_skips_download(tmp_path, monkeypatch):
     # A second fetch of the same URL must reuse the cached file rather than
     # download it again: _cat_file is called only once.
 
     monkeypatch.setattr(
-        "earth2studio.data.dwd_synop_reports.datasource_cache_root",
+        "earth2studio.data.dwd_synop.datasource_cache_root",
         lambda: str(tmp_path),
     )
     calls = {"n": 0}
@@ -132,7 +130,7 @@ def test_dwd_synop_reports_cache_hit_skips_download(tmp_path, monkeypatch):
             calls["n"] += 1
             return b"BUFR"
 
-    ds = DWDSynopReports(verbose=False)
+    ds = DWDSynop(verbose=False)
     pathlib.Path(ds.cache).mkdir(parents=True, exist_ok=True)
     ds.fs = _FS()
 
@@ -144,15 +142,15 @@ def test_dwd_synop_reports_cache_hit_skips_download(tmp_path, monkeypatch):
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_prune_cache(tmp_path, monkeypatch):
+def test_dwd_synop_prune_cache(tmp_path, monkeypatch):
     # _prune_cache removes cache files older than the retention window (their
     # bulletin URLs are permanently gone) while keeping fresh ones.
 
     monkeypatch.setattr(
-        "earth2studio.data.dwd_synop_reports.datasource_cache_root",
+        "earth2studio.data.dwd_synop.datasource_cache_root",
         lambda: str(tmp_path),
     )
-    ds = DWDSynopReports(verbose=False)
+    ds = DWDSynop(verbose=False)
     cache = pathlib.Path(ds.cache)
     cache.mkdir(parents=True, exist_ok=True)
     old = (datetime.now(timezone.utc) - timedelta(days=10)).timestamp()
@@ -160,16 +158,16 @@ def test_dwd_synop_reports_prune_cache(tmp_path, monkeypatch):
     # Stale/fresh cache files, an orphaned atomic-write .tmp file, and per-instance
     # tmp_* dirs left by crashed cache=False runs: stale artifacts must be swept,
     # fresh ones kept.
-    stale = cache / "dwd_synop_reports_stale.bin"
-    fresh = cache / "dwd_synop_reports_fresh.bin"
-    stale_tmp = cache / "dwd_synop_reports_x.bin.abcd1234.tmp"
+    stale = cache / "dwd_synop_stale.bin"
+    fresh = cache / "dwd_synop_fresh.bin"
+    stale_tmp = cache / "dwd_synop_x.bin.abcd1234.tmp"
     stale_dir = cache / "tmp_deadbeef"
     fresh_dir = cache / "tmp_cafebabe"
     for f in (stale, fresh, stale_tmp):
         f.write_bytes(b"BUFR")
     for d in (stale_dir, fresh_dir):
         d.mkdir()
-        (d / "dwd_synop_reports_inner.bin").write_bytes(b"BUFR")
+        (d / "dwd_synop_inner.bin").write_bytes(b"BUFR")
     for p in (stale, stale_tmp, stale_dir):
         os.utime(p, (old, old))
 
@@ -187,8 +185,8 @@ def test_dwd_synop_reports_prune_cache(tmp_path, monkeypatch):
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_compile():
-    ds = DWDSynopReports(cache=False, verbose=False)
+def test_dwd_synop_compile():
+    ds = DWDSynop(cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
     df = ds._compile_dataframe(
         _wide_frame(), ["t2m", "u10m", "v10m", "msl"], windows, None
@@ -209,8 +207,8 @@ def test_dwd_synop_reports_compile():
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_compile_bbox_and_window():
-    ds = DWDSynopReports(cache=False, verbose=False)
+def test_dwd_synop_compile_bbox_and_window():
+    ds = DWDSynop(cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
     # bbox excludes Berlin (lat 52.5), keeps station 10015 (lat 54.0).
     df = ds._compile_dataframe(_wide_frame(), ["t2m"], windows, (53.0, 5.0, 56.0, 10.0))
@@ -245,8 +243,8 @@ def _wide_pair(stations, at_values, msl_values):
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_compile_coalesces_retransmission():
-    ds = DWDSynopReports(cache=False, verbose=False)
+def test_dwd_synop_compile_coalesces_retransmission():
+    ds = DWDSynop(cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
     # Same station and time twice with complementary fields (t2m vs msl).
     wide = _wide_pair(["10015", "10015"], [288.0, np.nan], [np.nan, 101300.0])
@@ -258,8 +256,8 @@ def test_dwd_synop_reports_compile_coalesces_retransmission():
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_compile_keeps_colocated_stations():
-    ds = DWDSynopReports(cache=False, verbose=False)
+def test_dwd_synop_compile_keeps_colocated_stations():
+    ds = DWDSynop(cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
     # Two different station ids at identical coordinates/time stay separate.
     wide = _wide_pair(["A", "B"], [288.0, 289.0], [np.nan, np.nan])
@@ -269,8 +267,8 @@ def test_dwd_synop_reports_compile_keeps_colocated_stations():
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_compile_newest_bulletin_wins():
-    ds = DWDSynopReports(cache=False, verbose=False)
+def test_dwd_synop_compile_newest_bulletin_wins():
+    ds = DWDSynop(cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
     # Same station and time, conflicting t2m; the later bulletin holds the
     # corrected value and must win.
@@ -282,8 +280,8 @@ def test_dwd_synop_reports_compile_newest_bulletin_wins():
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_compile_calm_wind_zero_components():
-    ds = DWDSynopReports(cache=False, verbose=False)
+def test_dwd_synop_compile_calm_wind_zero_components():
+    ds = DWDSynop(cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
     # Calm wind: zero speed with a missing direction (SYNOP omits direction when
     # calm) must still yield u10m = v10m = 0, not be dropped as undefined.
@@ -297,8 +295,8 @@ def test_dwd_synop_reports_compile_calm_wind_zero_components():
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_compile_coalesces_null_id_stations():
-    ds = DWDSynopReports(cache=False, verbose=False)
+def test_dwd_synop_compile_coalesces_null_id_stations():
+    ds = DWDSynop(cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
     # Null-id (unnamed) stations coalesce by (lat, lon, time): two rows at the
     # same coordinates with complementary fields merge to one; a third null-id
@@ -327,8 +325,8 @@ def test_dwd_synop_reports_compile_coalesces_null_id_stations():
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_compile_name_fallback_needs_coordinates():
-    ds = DWDSynopReports(cache=False, verbose=False)
+def test_dwd_synop_compile_name_fallback_needs_coordinates():
+    ds = DWDSynop(cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
     # Two distinct stations share a generic fallback name (non-WMO id) but sit
     # at different coordinates; they must not be merged into one.
@@ -352,8 +350,8 @@ def test_dwd_synop_reports_compile_name_fallback_needs_coordinates():
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_compile_numeric_fallback_name_not_merged():
-    ds = DWDSynopReports(cache=False, verbose=False)
+def test_dwd_synop_compile_numeric_fallback_name_not_merged():
+    ds = DWDSynop(cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
     # Two distinct non-WMO stations share a 5-digit fallback name. The decode-time
     # _is_wmo=False flag must keep them keyed on coordinates so they stay separate;
@@ -379,8 +377,8 @@ def test_dwd_synop_reports_compile_numeric_fallback_name_not_merged():
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_compile_normalizes_negative_longitude():
-    ds = DWDSynopReports(cache=False, verbose=False)
+def test_dwd_synop_compile_normalizes_negative_longitude():
+    ds = DWDSynop(cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
     # A western-hemisphere raw BUFR longitude (-100) must normalize to [0, 360).
     wide = _wide_frame().iloc[[0]].copy()
@@ -390,8 +388,8 @@ def test_dwd_synop_reports_compile_normalizes_negative_longitude():
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_compile_bbox_uses_corrected_coordinates():
-    ds = DWDSynopReports(cache=False, verbose=False)
+def test_dwd_synop_compile_bbox_uses_corrected_coordinates():
+    ds = DWDSynop(cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
     # Same WMO station, two bulletins: the older places it inside the bbox, the
     # newer corrects it outside. Because bbox filtering runs after coalescing
@@ -417,8 +415,8 @@ def test_dwd_synop_reports_compile_bbox_uses_corrected_coordinates():
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_compile_rejects_invalid_coordinates():
-    ds = DWDSynopReports(cache=False, verbose=False)
+def test_dwd_synop_compile_rejects_invalid_coordinates():
+    ds = DWDSynop(cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
     # Out-of-range and non-finite coordinates must be dropped before longitude
     # normalization so a malformed BUFR value cannot become a plausible location.
@@ -443,7 +441,7 @@ def test_dwd_synop_reports_compile_rejects_invalid_coordinates():
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_call_mock(tmp_path, monkeypatch):
+def test_dwd_synop_call_mock(tmp_path, monkeypatch):
     # No-network mock test of the full public call path. Only the filesystem
     # (_ls/_cat_file) and earth2bufr are stubbed; every DWD transform runs for real,
     # exercising the wiring seam: fetch -> _create_tasks -> _fetch_wrapper
@@ -451,7 +449,7 @@ def test_dwd_synop_reports_call_mock(tmp_path, monkeypatch):
     # _compile_dataframe.
 
     monkeypatch.setattr(
-        "earth2studio.data.dwd_synop_reports.datasource_cache_root",
+        "earth2studio.data.dwd_synop.datasource_cache_root",
         lambda: str(tmp_path),
     )
     # A recent synoptic hour within the retention window; bulletin published a
@@ -491,7 +489,7 @@ def test_dwd_synop_reports_call_mock(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(mod.earth2bufr, "read_bufr", lambda *a, **k: _bufr_batches(raw))
 
-    ds = DWDSynopReports(time_tolerance=timedelta(minutes=30), verbose=False)
+    ds = DWDSynop(time_tolerance=timedelta(minutes=30), verbose=False)
     ds.fs = _FS()  # set before fetch so _async_init is skipped
 
     df = ds(t, ["t2m", "d2m", "ws10m", "u10m", "v10m", "msl"])
@@ -522,7 +520,7 @@ def test_dwd_synop_reports_call_mock(tmp_path, monkeypatch):
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_decode_bufr_transform(tmp_path, monkeypatch):
+def test_dwd_synop_decode_bufr_transform(tmp_path, monkeypatch):
 
     # earth2bufr.read_bufr returns Arrow batches; stub it to exercise
     # the station-id / time / missing-value transform in _decode.
@@ -573,7 +571,7 @@ def test_dwd_synop_reports_decode_bufr_transform(tmp_path, monkeypatch):
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_decode_bufr_empty(tmp_path, monkeypatch):
+def test_dwd_synop_decode_bufr_empty(tmp_path, monkeypatch):
 
     monkeypatch.setattr(mod.earth2bufr, "read_bufr", lambda *a, **k: [])
     path = tmp_path / "synop.bin"
@@ -586,7 +584,7 @@ def test_dwd_synop_reports_decode_bufr_empty(tmp_path, monkeypatch):
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_decode_bufr_raises_returns_none(tmp_path, monkeypatch):
+def test_dwd_synop_decode_bufr_raises_returns_none(tmp_path, monkeypatch):
 
     # A decode error (unsupported edition, corrupt content) must be
     # swallowed as None so the caller can classify it as a failed file.
@@ -600,9 +598,7 @@ def test_dwd_synop_reports_decode_bufr_raises_returns_none(tmp_path, monkeypatch
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_decode_transform_tolerates_absent_column(
-    tmp_path, monkeypatch
-):
+def test_dwd_synop_decode_transform_tolerates_absent_column(tmp_path, monkeypatch):
 
     # Templates can omit optional elements without losing the station report.
     raw = pd.DataFrame(
@@ -642,7 +638,7 @@ def test_dwd_synop_reports_decode_transform_tolerates_absent_column(
 
 
 @pytest.mark.timeout(10)
-def test_dwd_synop_reports_create_tasks_selection():
+def test_dwd_synop_create_tasks_selection():
 
     base = "https://opendata.dwd.de/weather/weather_reports/synoptic/germany/"
 
@@ -659,7 +655,7 @@ def test_dwd_synop_reports_create_tasks_selection():
         base + "Z__C_EDZW_latest_bda01,synop_bufr_GER__MW_1.bin",  # 'latest' skip
         base + "readme.txt",  # non-.bin skip
     ]
-    ds = DWDSynopReports(cache=False, verbose=False)
+    ds = DWDSynop(cache=False, verbose=False)
     ds.fs = MagicMock()
     ds.fs._ls = AsyncMock(return_value=names)
 
@@ -677,10 +673,10 @@ def test_dwd_synop_reports_create_tasks_selection():
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_feed_listing_failure_raises():
+def test_dwd_synop_feed_listing_failure_raises():
     # A listing error must surface as RuntimeError (an outage), not be swallowed
     # into an empty task list that would mask the outage as "no observations".
-    ds = DWDSynopReports(cache=False, verbose=False)
+    ds = DWDSynop(cache=False, verbose=False)
     ds.fs = MagicMock()
     ds.fs._ls = AsyncMock(side_effect=OSError("boom"))
     windows = [(datetime(2024, 6, 1, 12, 0), datetime(2024, 6, 1, 12, 0))]
@@ -689,8 +685,8 @@ def test_dwd_synop_reports_feed_listing_failure_raises():
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_empty_when_no_files(monkeypatch):
-    ds = DWDSynopReports(cache=False, verbose=False)
+def test_dwd_synop_empty_when_no_files(monkeypatch):
+    ds = DWDSynop(cache=False, verbose=False)
 
     async def _no_tasks(*args, **kwargs):
         return []
@@ -712,20 +708,20 @@ def test_dwd_synop_reports_empty_when_no_files(monkeypatch):
 
 
 @pytest.mark.timeout(10)
-def test_dwd_synop_reports_exceptions():
+def test_dwd_synop_exceptions():
     # Invalid variable in lexicon.
     with pytest.raises(KeyError):
-        DWDSynopReportsLexicon["nonexistent_variable"]
+        DWDSynopLexicon["nonexistent_variable"]
 
     # Unsupported feed and out-of-range execution parameters are rejected.
     with pytest.raises(ValueError):
-        DWDSynopReports(feed="mars")
+        DWDSynop(feed="mars")
     for bad in [{"async_workers": 0}, {"retries": -1}, {"async_timeout": 0}]:
         with pytest.raises(ValueError):
-            DWDSynopReports(**bad)
+            DWDSynop(**bad)
 
     # Time older than the retention window.
-    ds = DWDSynopReports(cache=False, verbose=False)
+    ds = DWDSynop(cache=False, verbose=False)
     with pytest.raises(ValueError):
         ds._validate_time([datetime(2000, 1, 1, 0)])
     # Time in the future.
@@ -739,32 +735,32 @@ def test_dwd_synop_reports_exceptions():
 
 
 @pytest.mark.timeout(5)
-def test_dwd_synop_reports_available():
+def test_dwd_synop_available():
     now = datetime.now(timezone.utc).replace(
         tzinfo=None, minute=0, second=0, microsecond=0
     )
-    assert DWDSynopReports.available(now - timedelta(hours=1)) is True
-    assert DWDSynopReports.available(datetime(2000, 1, 1, 0)) is False
-    assert DWDSynopReports.available(np.datetime64("2000-01-01T00:00")) is False
+    assert DWDSynop.available(now - timedelta(hours=1)) is True
+    assert DWDSynop.available(datetime(2000, 1, 1, 0)) is False
+    assert DWDSynop.available(np.datetime64("2000-01-01T00:00")) is False
     # A timezone-aware datetime must not raise and is normalized to UTC.
-    assert DWDSynopReports.available(datetime.now(timezone.utc)) is True
+    assert DWDSynop.available(datetime.now(timezone.utc)) is True
     # A missing time (NaT) must return False, not raise.
-    assert DWDSynopReports.available(np.datetime64("NaT")) is False
+    assert DWDSynop.available(np.datetime64("NaT")) is False
     # A far-future date outside the datetime64[ns] range must not wrap into the
     # window (it would with a datetime64[ns] intermediate) and report available.
-    assert DWDSynopReports.available(np.datetime64("2611-02-14")) is False
+    assert DWDSynop.available(np.datetime64("2611-02-14")) is False
     # Beyond Python's datetime range (year > 9999) .item() yields an int, not a
     # datetime; the guard must reject it rather than raise on comparison.
-    assert DWDSynopReports.available(np.datetime64("12000-01-01")) is False
+    assert DWDSynop.available(np.datetime64("12000-01-01")) is False
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_timezone_aware_request(tmp_path, monkeypatch):
+def test_dwd_synop_timezone_aware_request(tmp_path, monkeypatch):
     # A tz-aware request time must fetch like the equivalent naive UTC time
     # (prep_data_inputs normalizes it to naive UTC), and must not raise on the
     # aware-vs-naive comparison against bulletin/observation times.
     monkeypatch.setattr(
-        "earth2studio.data.dwd_synop_reports.datasource_cache_root",
+        "earth2studio.data.dwd_synop.datasource_cache_root",
         lambda: str(tmp_path),
     )
     t_utc = datetime.now(timezone.utc).replace(
@@ -806,7 +802,7 @@ def test_dwd_synop_reports_timezone_aware_request(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(mod.earth2bufr, "read_bufr", lambda *a, **k: _bufr_batches(raw))
 
-    ds = DWDSynopReports(time_tolerance=timedelta(minutes=45), verbose=False)
+    ds = DWDSynop(time_tolerance=timedelta(minutes=45), verbose=False)
     ds.fs = _FS()
     df = ds(t_aware, "t2m")  # non-UTC tz-aware input must normalize to naive UTC
     assert set(df["station"]) == {"10385"}
@@ -819,28 +815,28 @@ def test_dwd_synop_reports_timezone_aware_request(tmp_path, monkeypatch):
 
 
 @pytest.mark.timeout(5)
-def test_dwd_synop_reports_resolve_fields():
+def test_dwd_synop_resolve_fields():
 
-    schema = DWDSynopReports.SCHEMA
-    assert DWDSynopReports.resolve_fields(None) == schema
-    assert DWDSynopReports.resolve_fields("time").names == ["time"]
-    assert DWDSynopReports.resolve_fields(["time", "lat", "observation"]).names == [
+    schema = DWDSynop.SCHEMA
+    assert DWDSynop.resolve_fields(None) == schema
+    assert DWDSynop.resolve_fields("time").names == ["time"]
+    assert DWDSynop.resolve_fields(["time", "lat", "observation"]).names == [
         "time",
         "lat",
         "observation",
     ]
     sub = pa.schema([schema.field("observation"), schema.field("variable")])
-    assert DWDSynopReports.resolve_fields(sub) == sub
+    assert DWDSynop.resolve_fields(sub) == sub
     with pytest.raises(KeyError):
-        DWDSynopReports.resolve_fields(["nonexistent_field"])
+        DWDSynop.resolve_fields(["nonexistent_field"])
     with pytest.raises(TypeError):
-        DWDSynopReports.resolve_fields(pa.schema([pa.field("time", pa.string())]))
+        DWDSynop.resolve_fields(pa.schema([pa.field("time", pa.string())]))
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_all_downloads_failed(monkeypatch):
+def test_dwd_synop_all_downloads_failed(monkeypatch):
 
-    ds = DWDSynopReports(cache=False, verbose=False)
+    ds = DWDSynop(cache=False, verbose=False)
 
     async def _one_task(*args, **kwargs):
         return [
@@ -860,11 +856,11 @@ def test_dwd_synop_reports_all_downloads_failed(monkeypatch):
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_mixed_prune_and_failure_raises(monkeypatch):
+def test_dwd_synop_mixed_prune_and_failure_raises(monkeypatch):
     # Nothing fetched because one file failed and one was pruned. The raise must
     # report both counts, not just the failure count.
 
-    ds = DWDSynopReports(cache=False, verbose=False)
+    ds = DWDSynop(cache=False, verbose=False)
 
     async def _two_tasks(*args, **kwargs):
         return [
@@ -889,14 +885,14 @@ def test_dwd_synop_reports_mixed_prune_and_failure_raises(monkeypatch):
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_all_pruned_returns_empty(tmp_path, monkeypatch):
+def test_dwd_synop_all_pruned_returns_empty(tmp_path, monkeypatch):
     # A file present in the listing is pruned from the live feed before download
     # (its _cat_file raises FileNotFoundError). This must be classified as an
     # expected miss -> empty frame, not a "feed unavailable" RuntimeError. Drives
     # the real _create_tasks -> _fetch_wrapper -> _fetch_remote_file path.
 
     monkeypatch.setattr(
-        "earth2studio.data.dwd_synop_reports.datasource_cache_root",
+        "earth2studio.data.dwd_synop.datasource_cache_root",
         lambda: str(tmp_path),
     )
     t = datetime.now(timezone.utc).replace(
@@ -912,7 +908,7 @@ def test_dwd_synop_reports_all_pruned_returns_empty(tmp_path, monkeypatch):
         async def _cat_file(self, url):
             raise FileNotFoundError(url)
 
-    ds = DWDSynopReports(time_tolerance=timedelta(minutes=30), verbose=False)
+    ds = DWDSynop(time_tolerance=timedelta(minutes=30), verbose=False)
     ds.fs = _FS()
 
     df = ds(t, ["t2m"])
@@ -928,8 +924,8 @@ def test_dwd_synop_reports_all_pruned_returns_empty(tmp_path, monkeypatch):
         (30.0, 270.0, 40.0, 285.0),  # [0, 360] box
     ],
 )
-def test_dwd_synop_reports_valid_bbox(bbox):
-    DWDSynopReports(lat_lon_bbox=bbox)  # does not raise
+def test_dwd_synop_valid_bbox(bbox):
+    DWDSynop(lat_lon_bbox=bbox)  # does not raise
 
 
 @pytest.mark.timeout(5)
@@ -945,13 +941,13 @@ def test_dwd_synop_reports_valid_bbox(bbox):
         (47.0, 5.8, 55.1),  # wrong length
     ],
 )
-def test_dwd_synop_reports_invalid_bbox(bbox):
+def test_dwd_synop_invalid_bbox(bbox):
     with pytest.raises(ValueError):
-        DWDSynopReports(lat_lon_bbox=bbox)
+        DWDSynop(lat_lon_bbox=bbox)
 
 
 @pytest.mark.timeout(5)
-def test_dwd_synop_reports_filter_bbox_seam_endpoints():
+def test_dwd_synop_filter_bbox_seam_endpoints():
     # Stations across the [0, 360) seam and both antimeridian representations.
     # lon is stored in [0, 360); a station at 0/360 is canonicalized to 0.0.
     df = pd.DataFrame(
@@ -962,7 +958,7 @@ def test_dwd_synop_reports_filter_bbox_seam_endpoints():
     )
 
     def lons(bbox):
-        return sorted(DWDSynopReports._filter_bbox(df, bbox)["lon"].tolist())
+        return sorted(DWDSynop._filter_bbox(df, bbox)["lon"].tolist())
 
     # Box ending on the seam (lon_max == 360) includes the canonical 0.0 but not
     # a nearby eastern longitude (5.0).
@@ -980,9 +976,9 @@ def test_dwd_synop_reports_filter_bbox_seam_endpoints():
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_all_decodes_failed(monkeypatch):
+def test_dwd_synop_all_decodes_failed(monkeypatch):
 
-    ds = DWDSynopReports(cache=False, verbose=False)
+    ds = DWDSynop(cache=False, verbose=False)
 
     async def _one_task(*args, **kwargs):
         return [
@@ -1005,9 +1001,9 @@ def test_dwd_synop_reports_all_decodes_failed(monkeypatch):
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_partial_decode(monkeypatch):
+def test_dwd_synop_partial_decode(monkeypatch):
 
-    ds = DWDSynopReports(cache=False, verbose=False)
+    ds = DWDSynop(cache=False, verbose=False)
     t = datetime.now(timezone.utc).replace(
         tzinfo=None, minute=0, second=0, microsecond=0
     ) - timedelta(hours=1)
@@ -1041,13 +1037,13 @@ def test_dwd_synop_reports_partial_decode(monkeypatch):
 
 
 @pytest.mark.timeout(10)
-def test_dwd_synop_reports_atomic_write_cleanup(tmp_path, monkeypatch):
+def test_dwd_synop_atomic_write_cleanup(tmp_path, monkeypatch):
 
     monkeypatch.setattr(
-        "earth2studio.data.dwd_synop_reports.datasource_cache_root",
+        "earth2studio.data.dwd_synop.datasource_cache_root",
         lambda: str(tmp_path),
     )
-    ds = DWDSynopReports(verbose=False)
+    ds = DWDSynop(verbose=False)
     pathlib.Path(ds.cache).mkdir(parents=True, exist_ok=True)
 
     class _FS:
@@ -1072,11 +1068,11 @@ def test_dwd_synop_reports_atomic_write_cleanup(tmp_path, monkeypatch):
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_international_bufr_call(tmp_path, monkeypatch):
+def test_dwd_synop_international_bufr_call(tmp_path, monkeypatch):
     # End-to-end international fetch: a BUFR file is decoded like the germany feed.
 
     monkeypatch.setattr(
-        "earth2studio.data.dwd_synop_reports.datasource_cache_root",
+        "earth2studio.data.dwd_synop.datasource_cache_root",
         lambda: str(tmp_path),
     )
     t = datetime.now(timezone.utc).replace(
@@ -1114,7 +1110,7 @@ def test_dwd_synop_reports_international_bufr_call(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(mod.earth2bufr, "read_bufr", lambda *a, **k: _bufr_batches(raw))
 
-    ds = DWDSynopReports(
+    ds = DWDSynop(
         feed="international", time_tolerance=timedelta(minutes=30), verbose=False
     )
     ds.fs = _FS()
@@ -1127,7 +1123,7 @@ def test_dwd_synop_reports_international_bufr_call(tmp_path, monkeypatch):
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_decode_paths_skips_tac(tmp_path, monkeypatch):
+def test_dwd_synop_decode_paths_skips_tac(tmp_path, monkeypatch):
     # On the international feed: BUFR is decoded, a recognised TAC (AAXX/BBXX)
     # file is skipped+counted, and an unknown non-BUFR payload is a decode
     # failure -- none are silently treated as empty.
@@ -1146,7 +1142,7 @@ def test_dwd_synop_reports_decode_paths_skips_tac(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(mod, "_decode_synop_bufr", lambda p: good.copy())
 
-    ds = DWDSynopReports(feed="international", cache=False, verbose=False)
+    ds = DWDSynop(feed="international", cache=False, verbose=False)
     wide, n_failed, n_tac_skipped = ds._decode_paths(
         [(t, str(bufr_path)), (t, str(tac_path)), (t, str(junk_path))]
     )
@@ -1156,11 +1152,11 @@ def test_dwd_synop_reports_decode_paths_skips_tac(tmp_path, monkeypatch):
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_reports_international_all_tac_raises(tmp_path, monkeypatch):
+def test_dwd_synop_international_all_tac_raises(tmp_path, monkeypatch):
     # A window whose only file is TAC (no BUFR) must raise, not return empty.
 
     monkeypatch.setattr(
-        "earth2studio.data.dwd_synop_reports.datasource_cache_root",
+        "earth2studio.data.dwd_synop.datasource_cache_root",
         lambda: str(tmp_path),
     )
     t = datetime.now(timezone.utc).replace(
@@ -1176,7 +1172,7 @@ def test_dwd_synop_reports_international_all_tac_raises(tmp_path, monkeypatch):
         async def _cat_file(self, url):
             return b"\r\r\nSIRA20 RUHB 000000\r\r\nAAXX 25001\r\r\n72219 ...="  # TAC
 
-    ds = DWDSynopReports(
+    ds = DWDSynop(
         feed="international", time_tolerance=timedelta(minutes=30), verbose=False
     )
     ds.fs = _FS()

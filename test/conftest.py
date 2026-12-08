@@ -55,7 +55,7 @@ _TEST_DEPENDENCIES: dict[str, list[str]] = {
     "test/data/test_cams.py": ["data"],
     "test/data/test_cmip6.py": ["data"],
     "test/data/test_dynamical.py": ["data"],
-    "test/data/test_dwd_synop_reports.py": ["data"],
+    "test/data/test_dwd_synop.py": ["data"],
     "test/data/test_gdas.py": ["data"],
     "test/data/test_planetary_computer.py": ["data"],
     "test/data/test_stac.py": ["data"],
