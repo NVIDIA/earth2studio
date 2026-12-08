@@ -30,9 +30,10 @@ import json
 import os
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping, Sequence, Sized
-from typing import Any, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
 import numpy as np
+import pandas as pd
 import torch
 import xarray as xr
 from loguru import logger
@@ -40,7 +41,7 @@ from loguru import logger
 from earth2studio.data import DataSource, ForecastSource
 from earth2studio.grids import infer_grid, same_geometry
 from earth2studio.grids.base import E2S_GRID_ID, Regridder
-from earth2studio.io.base import IOBackend
+from earth2studio.io.base import FrameIOBackend, IOBackend
 from earth2studio.models.dx import DiagnosticModel
 from earth2studio.models.px import PrognosticModel
 from earth2studio.run._fields import map_field
@@ -58,7 +59,10 @@ from earth2studio.run.work import (
     rank_info,
 )
 from earth2studio.utils.coords import E2S_DYNAMIC_DIMS, coord_array
-from earth2studio.utils.type import CoordinateSystem
+from earth2studio.utils.type import CoordinateSystem, FrameSchema
+
+if TYPE_CHECKING:
+    import cudf
 
 T = TypeVar("T")
 
@@ -84,8 +88,17 @@ class Scorer(Protocol):
         """Start scoring ``item``."""
         ...
 
-    def update(self, item: WorkItem, stream: str, x: xr.DataArray) -> None:
-        """Score one field: filtered and regridded, before ``ensemble`` is added."""
+    def update(
+        self,
+        item: WorkItem,
+        stream: str,
+        x: xr.DataArray | pd.DataFrame | cudf.DataFrame,
+    ) -> None:
+        """Score one output as written, before ``ensemble`` is added.
+
+        Fields are filtered, reduced and regridded; frames hold their stream's
+        columns and ``time``.
+        """
         ...
 
     def finish_item(self, item: WorkItem) -> None:
@@ -106,8 +119,10 @@ class Pipeline:
     ----------
     runner : Runner
         Executes one work item at a time, yielding outputs keyed by stream.
-    output : Mapping[str, IOBackend] | None, optional
-        Backend per stream. Streams left out are not written. ``None`` writes
+    output : Mapping[str, IOBackend | FrameIOBackend] | None, optional
+        Backend per stream: a :class:`~earth2studio.io.base.FrameIOBackend` for
+        streams yielding DataFrames, an :class:`~earth2studio.io.base.IOBackend`
+        for the rest. Streams left out are not written. ``None`` writes
         nothing, for scorer-only runs, by default None
     scorer : Scorer | None, optional
         Online scoring hook, by default None. At least one of ``output`` and
@@ -157,7 +172,7 @@ class Pipeline:
     def __init__(
         self,
         runner: Runner,
-        output: Mapping[str, IOBackend] | None = None,
+        output: Mapping[str, IOBackend | FrameIOBackend] | None = None,
         scorer: Scorer | None = None,
         output_variables: Mapping[str, Sequence[str]] | None = None,
         reduction: Mapping[str, LeadReduction] | None = None,
@@ -171,12 +186,7 @@ class Pipeline:
         self.runner = runner
         self.output = None if output is None else dict(output)
         self.scorer = scorer
-        self.output_variables: dict[str, tuple[str, ...]] = {}
-        for stream, variables in (output_variables or {}).items():
-            names = (variables,) if isinstance(variables, str) else tuple(variables)
-            if not names:
-                raise ValueError(f"output_variables names no variables for {stream!r}")
-            self.output_variables[stream] = names
+        self.output_variables = _output_variables(output_variables)
         self.regridder = dict(regridder or {})
         # A copy per stream: a reduction holds the current item's state.
         self.reduction = {
@@ -192,6 +202,8 @@ class Pipeline:
         # the current item.
         self._reduced: dict[str, CoordinateSystem] = {}
         self._reducing: set[str] = set()
+        # Schemas of the streams yielding DataFrames.
+        self._frames: dict[str, FrameSchema] = {}
 
     @classmethod
     def from_model(
@@ -367,7 +379,10 @@ class Pipeline:
             )
         for step in self.runner.run_item(item):
             for stream, x in step.items():
-                self._emit(item, stream, x)
+                if stream in self._frames:
+                    self._emit_frame(item, stream, x)
+                else:
+                    self._emit(item, stream, x)
         for stream in self._reducing:
             self.reduction[stream].finish_item()
         self._reducing = set()
@@ -442,12 +457,28 @@ class Pipeline:
         if not written:
             return
         if self._ensemble and "ensemble" not in x.dims:
-            if len(item.member_ids) != 1:
-                raise ValueError(
-                    f"Stream {stream!r} output lacks an 'ensemble' dimension for "
-                    f"an item with members {item.member_ids}"
-                )
-            x = x.expand_dims(ensemble=list(item.member_ids), axis=0)
+            x = x.expand_dims(ensemble=[_sole_member(item, stream)], axis=0)
+        outputs.write(stream, x)
+
+    def _emit_frame(
+        self, item: WorkItem, stream: str, x: pd.DataFrame | cudf.DataFrame
+    ) -> None:
+        """Keep a frame's schema columns and add ``time``, then score and write."""
+        outputs = self._outputs
+        assert outputs is not None  # noqa: S101 - set by run()
+        columns = list(self._frames[stream])
+        missing = [name for name in columns if name not in x.columns]
+        if missing:
+            raise ValueError(f"Stream {stream!r} output lacks columns {missing}")
+        if self._ensemble and "ensemble" in x.columns:
+            columns.append("ensemble")
+        x = x[columns].assign(time=item.time.astype("datetime64[ns]"))
+        if self.scorer is not None:
+            self.scorer.update(item, stream, x)
+        if stream not in outputs.backends:
+            return
+        if self._ensemble and "ensemble" not in x.columns:
+            x = x.assign(ensemble=np.int64(_sole_member(item, stream)))
         outputs.write(stream, x)
 
     # -- validation and planning ------------------------------------------
@@ -471,7 +502,9 @@ class Pipeline:
             _all_agree(check)
         return items
 
-    def _setup(self, items: list[WorkItem]) -> dict[str, CoordinateSystem]:
+    def _setup(
+        self, items: list[WorkItem]
+    ) -> dict[str, CoordinateSystem | FrameSchema]:
         """Validate items, place the runner and plan stored schemas. Rank-local."""
         self._validate(items)
         self.runner.to(self.device)
@@ -506,65 +539,38 @@ class Pipeline:
             self.runner.output_coords(final_lead_time)
 
     def _stored_schemas(
-        self, signatures: Mapping[str, CoordinateSystem]
-    ) -> dict[str, CoordinateSystem]:
-        """Apply per-stream variable filters, reductions and regridders to signatures."""
-        for setting, keys in (
-            ("output", self.output or {}),
-            ("output_variables", self.output_variables),
-            ("reduction", self.reduction),
-            ("regridder", self.regridder),
-        ):
-            unknown = sorted(set(keys).difference(signatures))
-            if unknown:
-                raise ValueError(
-                    f"{setting} names unknown streams {unknown}; the runner "
-                    f"yields {sorted(signatures)}"
-                )
+        self, signatures: Mapping[str, CoordinateSystem | FrameSchema]
+    ) -> dict[str, CoordinateSystem | FrameSchema]:
+        """Plan the stored schemas and record the streams to reduce and tabulate."""
+        unknown = sorted(set(self.output or {}).difference(signatures))
+        if unknown:
+            raise ValueError(
+                f"output names unknown streams {unknown}; the runner "
+                f"yields {sorted(signatures)}"
+            )
         if self.output is not None:
             for stream in sorted(set(signatures).difference(self.output)):
                 logger.info(f"Stream {stream!r} has no output backend; not writing it")
-
-        schemas: dict[str, CoordinateSystem] = {}
-        self._reduced = {}
-        for stream, signature in signatures.items():
-            variables = self.output_variables.get(stream)
-            if variables is not None:
-                if "variable" not in signature.dims:
-                    raise ValueError(f"Stream {stream!r} has no variable dimension")
-                known = set(np.asarray(signature["variable"].values).astype(str))
-                missing = [name for name in variables if name not in known]
-                if missing:
-                    raise ValueError(
-                        f"output_variables for stream {stream!r} names unknown "
-                        f"variables {missing}; it has {sorted(known)}"
-                    )
-                signature = _select_variables(signature, variables)
-            reduction = self.reduction.get(stream)
-            if reduction is not None:
-                self._reduced[stream] = signature
-                try:
-                    signature = reduction.output_coords(signature)
-                except ValueError as error:
-                    raise ValueError(
-                        f"Cannot reduce stream {stream!r} with {reduction!r}: {error}"
-                    ) from error
-            regridder = self.regridder.get(stream)
-            if regridder is not None:
-                signature = _regridded_signature(stream, signature, regridder)
-            schemas[stream] = signature
+        schemas, self._reduced, self._frames = _plan_streams(
+            signatures, self.output_variables, self.reduction, self.regridder
+        )
         return schemas
 
     # -- progress ------------------------------------------------------------
 
     def _manifest(
-        self, schemas: Mapping[str, CoordinateSystem], items: Sequence[WorkItem]
+        self,
+        schemas: Mapping[str, CoordinateSystem | FrameSchema],
+        items: Sequence[WorkItem],
     ) -> dict[str, Any]:
         written = set(self.output or {})
+        # A frame store keeps one file per time and member, so a rerun at another
+        # horizon would replace rows a finished item wrote.
+        horizons = sorted({str(item.final_lead_time) for item in items})
         return {
             "version": MANIFEST_VERSION,
             "streams": {
-                stream: _stream_manifest(schema, stream in written)
+                stream: _stream_manifest(schema, stream in written, horizons)
                 for stream, schema in sorted(schemas.items())
             },
             "seed": getattr(self.runner, "seed", None),
@@ -578,7 +584,7 @@ class Pipeline:
 
     def _open_progress(
         self,
-        schemas: Mapping[str, CoordinateSystem],
+        schemas: Mapping[str, CoordinateSystem | FrameSchema],
         items: Sequence[WorkItem],
         rank: int,
     ) -> None:
@@ -595,6 +601,170 @@ class Pipeline:
         if progress is None:
             return items
         return broadcast(_all_agree(lambda: progress.remaining(items), rank == 0))
+
+
+def stored_coords(
+    signatures: Mapping[str, CoordinateSystem | FrameSchema],
+    output_variables: Mapping[str, Sequence[str]] | None = None,
+    reduction: Mapping[str, LeadReduction] | None = None,
+    regridder: Mapping[str, Regridder] | None = None,
+) -> dict[str, CoordinateSystem | FrameSchema]:
+    """Plan what :class:`Pipeline` stores per stream, without running anything.
+
+    Applies the per-stream settings a :class:`Pipeline` is built with to a
+    runner's stream signatures, as ``Pipeline.run`` does before it prepares the
+    stores: variable selection, then lead-time reduction, then regridding.
+    Tabular streams pass through unchanged. Use it to size what must exist
+    before the pipeline, such as a scorer's accumulators or a verification
+    store, from the same settings.
+
+    Parameters
+    ----------
+    signatures : Mapping[str, CoordinateSystem | FrameSchema]
+        Stream signatures, usually ``runner.output_coords(final_lead_time)``
+        for the longest item.
+    output_variables : Mapping[str, Sequence[str]] | None, optional
+        Variables kept per stream, as for :class:`Pipeline`, by default None
+    reduction : Mapping[str, LeadReduction] | None, optional
+        Lead-time reduction per stream, as for :class:`Pipeline`. Planning uses
+        a copy of each, as :class:`Pipeline` does, so the instances passed are
+        left unchanged, by default None
+    regridder : Mapping[str, Regridder] | None, optional
+        Regridder per stream, as for :class:`Pipeline`, by default None
+
+    Returns
+    -------
+    dict[str, CoordinateSystem | FrameSchema]
+        Stored signature per stream: the store's lead axis, variable labels
+        (relabelled by a reduction) and grid. ``time`` and ``ensemble`` stay
+        dynamic; the stores span every item's.
+
+    Raises
+    ------
+    ValueError
+        If a setting names an unknown stream or variable, applies to a tabular
+        stream, a tabular schema is malformed, a reduction does not fit its
+        stream, or a regridder does not match its stream's grid.
+
+    Examples
+    --------
+    >>> stored = stored_coords(
+    ...     runner.output_coords(np.timedelta64(42, "D")),
+    ...     output_variables={"forecast": ["t2m"]},
+    ...     reduction={"forecast": LeadWindow("7d")},
+    ... )
+    >>> list(stored["forecast"]["variable"].values)  # relabelled by the reduction
+    ['t2m:mean:168h']
+    """
+    schemas, _, _ = _plan_streams(
+        signatures,
+        _output_variables(output_variables),
+        {stream: copy.deepcopy(r) for stream, r in (reduction or {}).items()},
+        dict(regridder or {}),
+    )
+    return schemas
+
+
+def _output_variables(
+    output_variables: Mapping[str, Sequence[str]] | None,
+) -> dict[str, tuple[str, ...]]:
+    """Normalize ``output_variables`` to tuples, rejecting empty selections."""
+    normalized: dict[str, tuple[str, ...]] = {}
+    for stream, variables in (output_variables or {}).items():
+        names = (variables,) if isinstance(variables, str) else tuple(variables)
+        if not names:
+            raise ValueError(f"output_variables names no variables for {stream!r}")
+        normalized[stream] = names
+    return normalized
+
+
+def _plan_streams(
+    signatures: Mapping[str, CoordinateSystem | FrameSchema],
+    output_variables: Mapping[str, tuple[str, ...]],
+    reduction: Mapping[str, LeadReduction],
+    regridder: Mapping[str, Regridder],
+) -> tuple[
+    dict[str, CoordinateSystem | FrameSchema],
+    dict[str, CoordinateSystem],
+    dict[str, FrameSchema],
+]:
+    """Stored schemas, the signatures reductions are planned from, and frame schemas."""
+    for setting, keys in (
+        ("output_variables", output_variables),
+        ("reduction", reduction),
+        ("regridder", regridder),
+    ):
+        unknown = sorted(set(keys).difference(signatures))
+        if unknown:
+            raise ValueError(
+                f"{setting} names unknown streams {unknown}; the runner "
+                f"yields {sorted(signatures)}"
+            )
+
+    schemas: dict[str, CoordinateSystem | FrameSchema] = {}
+    reduced: dict[str, CoordinateSystem] = {}
+    frames: dict[str, FrameSchema] = {}
+    for stream, signature in signatures.items():
+        if not isinstance(signature, xr.DataArray):
+            _check_frame_stream(
+                stream, signature, output_variables, reduction, regridder
+            )
+            schemas[stream] = frames[stream] = signature
+            continue
+        variables = output_variables.get(stream)
+        if variables is not None:
+            if "variable" not in signature.dims:
+                raise ValueError(f"Stream {stream!r} has no variable dimension")
+            known = set(np.asarray(signature["variable"].values).astype(str))
+            missing = [name for name in variables if name not in known]
+            if missing:
+                raise ValueError(
+                    f"output_variables for stream {stream!r} names unknown "
+                    f"variables {missing}; it has {sorted(known)}"
+                )
+            signature = _select_variables(signature, variables)
+        stream_reduction = reduction.get(stream)
+        if stream_reduction is not None:
+            reduced[stream] = signature
+            try:
+                signature = stream_reduction.output_coords(signature)
+            except ValueError as error:
+                raise ValueError(
+                    f"Cannot reduce stream {stream!r} with {stream_reduction!r}: "
+                    f"{error}"
+                ) from error
+        stream_regridder = regridder.get(stream)
+        if stream_regridder is not None:
+            signature = _regridded_signature(stream, signature, stream_regridder)
+        schemas[stream] = signature
+    return schemas, reduced, frames
+
+
+def _check_frame_stream(
+    stream: str,
+    schema: FrameSchema,
+    output_variables: Mapping[str, Any],
+    reduction: Mapping[str, Any],
+    regridder: Mapping[str, Any],
+) -> None:
+    """Check a tabular stream's schema and that only ``output`` names it."""
+    for setting, keys in (
+        ("output_variables", output_variables),
+        ("reduction", reduction),
+        ("regridder", regridder),
+    ):
+        if stream in keys:
+            raise ValueError(
+                f"{setting} does not apply to stream {stream!r}, which "
+                "yields DataFrames"
+            )
+    if "lead_time" not in schema:
+        raise ValueError(f"Stream {stream!r} schema has no 'lead_time' column")
+    reserved = sorted({"time", "ensemble"}.intersection(schema))
+    if reserved:
+        raise ValueError(
+            f"Stream {stream!r} schema declares {reserved}; Pipeline adds them"
+        )
 
 
 def _default_device() -> torch.device:
@@ -645,6 +815,16 @@ def _log_finished(rank: int, index: int, item: WorkItem, total: int | None) -> N
         f"Rank {rank}: finished work item {count} "
         f"(time {item.time}, final_lead_time {item.final_lead_time}{members})"
     )
+
+
+def _sole_member(item: WorkItem, stream: str) -> int:
+    """The member of a one-member item, whose outputs carry no ``ensemble``."""
+    if len(item.member_ids) != 1:
+        raise ValueError(
+            f"Stream {stream!r} output lacks an 'ensemble' dimension or column "
+            f"for an item with members {item.member_ids}"
+        )
+    return item.member_ids[0]
 
 
 def _select_variables(x: xr.DataArray, variables: Sequence[str]) -> xr.DataArray:
@@ -708,12 +888,18 @@ def _regridded_signature(
     )
 
 
-def _stream_manifest(schema: CoordinateSystem, written: bool) -> dict[str, Any]:
+def _stream_manifest(
+    schema: CoordinateSystem | FrameSchema, written: bool, horizons: list[str]
+) -> dict[str, Any]:
     """Describe a stored schema for the progress manifest.
 
-    Records dimensions, non-spatial labels, grid identity and dtype; item times
-    and members are left out, since a resume may change them.
+    Records dimensions, non-spatial labels, grid identity and dtype, or a
+    frame's column dtypes and the items' final lead times ``horizons``; item
+    times and members are left out, since a resume may change them.
     """
+    if not isinstance(schema, xr.DataArray):
+        columns = {name: str(np.asarray(v).dtype) for name, v in schema.items()}
+        return {"columns": columns, "final_lead_times": horizons, "written": written}
     spatial = set(schema.attrs.get("dims", ()))
     dynamic = set(schema.attrs.get(E2S_DYNAMIC_DIMS, ()))
     labels = {

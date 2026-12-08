@@ -67,7 +67,7 @@ if TYPE_CHECKING:
 try:
     from weathermesh5c.inference import IASI_CHANNELS
 except ImportError:
-    OptionalDependencyFailure("da-aida")
+    OptionalDependencyFailure("da-weathermesh5c")
     IASI_CHANNELS = ()
 
 ObservationInput: TypeAlias = Union[pd.DataFrame, "cudf.DataFrame", None]
@@ -275,10 +275,10 @@ def _prepare_packed(
 
 
 @check_optional_dependencies()
-class AIDA(torch.nn.Module, AutoModelMixin):
+class WeatherMesh5CDA(torch.nn.Module, AutoModelMixin):
     """WindBorne's AI data assimilation model.
 
-    AIDA updates an ECMWF IFS ensemble background and NOAA OISST sea surface
+    WeatherMesh5CDA updates an ECMWF IFS ensemble background and NOAA OISST sea surface
     temperature every three hours using satellite radiances and winds, GPS radio
     occultation, radiosondes, and surface reports. WindBorne soundings are optional.
     The input time is the analysis valid time: the background precedes it by nine
@@ -289,7 +289,7 @@ class AIDA(torch.nn.Module, AutoModelMixin):
     Parameters
     ----------
     core_model : torch.nn.Module
-        WeatherMesh-5c network with AIDA.
+        WeatherMesh-5c network with WeatherMesh5CDA.
     assimilation_steps : int, optional
         Two or three three-hour updates, by default 3
     max_observations : int | None, optional
@@ -300,7 +300,7 @@ class AIDA(torch.nn.Module, AutoModelMixin):
     Note
     ----
     For forecasts and learned ensemble branching, use
-    [`AIDAWeatherMesh5C`][earth2studio.models.da.AIDAWeatherMesh5C] with
+    [`WeatherMesh5CWithDA`][earth2studio.models.da.WeatherMesh5CWithDA] with
     [`CoupledRunner`][earth2studio.coupling.CoupledRunner] and set `source_member`
     to choose the IFS background for each member. See the [WindBorne AI DA article](
     https://windbornesystems.com/blog/windborne-ai-da), the
@@ -322,7 +322,7 @@ class AIDA(torch.nn.Module, AutoModelMixin):
     ) -> None:
         super().__init__()
         if assimilation_steps not in (2, 3):
-            raise ValueError("AIDA requires two or three updates")
+            raise ValueError("WeatherMesh5CDA requires two or three updates")
         if max_observations is not None and max_observations < 1:
             raise ValueError("max_observations must be positive")
         self._runtime = Inference(core_model)
@@ -533,7 +533,7 @@ class AIDA(torch.nn.Module, AutoModelMixin):
 
     @classmethod
     def load_default_package(cls) -> Package:
-        """Load the default WeatherMesh-5c/AIDA package."""
+        """Load the default WeatherMesh-5c DA package."""
         return WeatherMesh5C.load_default_package()
 
     @classmethod
@@ -545,8 +545,8 @@ class AIDA(torch.nn.Module, AutoModelMixin):
         *,
         assimilation_steps: int = 3,
         max_observations: int | None = None,
-    ) -> AIDA:
-        """Load AIDA on CPU in evaluation mode.
+    ) -> WeatherMesh5CDA:
+        """Load WeatherMesh5CDA on CPU in evaluation mode.
 
         Parameters
         ----------
@@ -555,13 +555,13 @@ class AIDA(torch.nn.Module, AutoModelMixin):
         variables : tuple[str, ...] | None, optional
             Output fields, by default all supported fields for this model
         assimilation_steps : int, optional
-            Number of three-hour AIDA updates, by default 3
+            Number of three-hour WeatherMesh5CDA updates, by default 3
         max_observations : int | None, optional
             Maximum reports per source per update, by default None
 
         Returns
         -------
-        AIDA
+        WeatherMesh5CDA
             Loaded analysis model in evaluation mode.
         """
         return cls(
@@ -573,10 +573,10 @@ class AIDA(torch.nn.Module, AutoModelMixin):
 
 
 @check_optional_dependencies()
-class AIDAWeatherMesh5C(torch.nn.Module, AutoModelMixin, PrognosticMixin):
-    """Global WeatherMesh-5c forecasts initialized by AIDA.
+class WeatherMesh5CWithDA(torch.nn.Module, AutoModelMixin, PrognosticMixin):
+    """Global WeatherMesh-5c forecasts initialized by WeatherMesh5CDA.
 
-    AIDA uses an ECMWF IFS ensemble background, NOAA OISST, and satellite and
+    WeatherMesh5CDA uses an ECMWF IFS ensemble background, NOAA OISST, and satellite and
     conventional observations to initialize the forecast. The input time is the
     analysis valid time, nine hours after the background by default. Forecasts
     begin at +3h and provide surface and pressure-level fields every three hours
@@ -586,9 +586,9 @@ class AIDAWeatherMesh5C(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     Parameters
     ----------
     core_model : torch.nn.Module
-        WeatherMesh-5c network with AIDA.
+        WeatherMesh-5c network with WeatherMesh5CDA.
     assimilation_steps : int, optional
-        Initial AIDA updates, by default 3
+        Initial WeatherMesh5CDA updates, by default 3
     max_observations : int | None, optional
         Maximum reports per source per update, by default None
     fork_hour : int | None, optional
@@ -603,7 +603,7 @@ class AIDAWeatherMesh5C(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     members together: use `member_batch` at least as large as the number of fork
     branches per IFS member to reuse observation preparation. With
     `member_batch=1`, preparation repeats for every member. Each branch still
-    repeats AIDA and the pre-fork forecast. Decoded fields are converted to physical units on the CPU
+    repeats WeatherMesh5CDA and the pre-fork forecast. Decoded fields are converted to physical units on the CPU
     at every output step. See the [WeatherMesh-5c
     release notes](https://windbornesystems.com/blog/weathermesh-5c-release-notes),
     the [model card](https://huggingface.co/windborne/weathermesh-5c), and the
@@ -624,7 +624,9 @@ class AIDAWeatherMesh5C(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         variables: tuple[str, ...] | None = None,
     ) -> None:
         super().__init__()
-        self.analysis = AIDA(core_model, assimilation_steps, max_observations)
+        self.analysis = WeatherMesh5CDA(
+            core_model, assimilation_steps, max_observations
+        )
         if fork_hour is not None and (fork_hour < 12 or fork_hour % 12):
             raise ValueError("fork_hour must be a positive multiple of twelve hours")
         self.fork_hour = fork_hour
@@ -674,7 +676,7 @@ class AIDAWeatherMesh5C(torch.nn.Module, AutoModelMixin, PrognosticMixin):
 
         See Also
         --------
-        AIDA.output_coords : Shared physical and observation input signatures.
+        WeatherMesh5CDA.output_coords : Shared physical and observation input signatures.
 
         Returns
         -------
@@ -716,7 +718,7 @@ class AIDAWeatherMesh5C(torch.nn.Module, AutoModelMixin, PrognosticMixin):
 
         See Also
         --------
-        AIDA.__call__ : Shared physical and raw-observation inputs.
+        WeatherMesh5CDA.__call__ : Shared physical and raw-observation inputs.
 
         Returns
         -------
@@ -756,7 +758,7 @@ class AIDAWeatherMesh5C(torch.nn.Module, AutoModelMixin, PrognosticMixin):
 
         See Also
         --------
-        AIDA.__call__ : Shared physical and raw-observation inputs.
+        WeatherMesh5CDA.__call__ : Shared physical and raw-observation inputs.
 
         Returns
         -------
@@ -805,7 +807,7 @@ class AIDAWeatherMesh5C(torch.nn.Module, AutoModelMixin, PrognosticMixin):
 
         See Also
         --------
-        AIDA.__call__ : Shared physical and raw-observation inputs.
+        WeatherMesh5CDA.__call__ : Shared physical and raw-observation inputs.
 
         Yields
         ------
@@ -829,7 +831,7 @@ class AIDAWeatherMesh5C(torch.nn.Module, AutoModelMixin, PrognosticMixin):
 
     @classmethod
     def load_default_package(cls) -> Package:
-        """Load the default WeatherMesh-5c/AIDA package."""
+        """Load the default WeatherMesh-5c DA package."""
         return WeatherMesh5C.load_default_package()
 
     @classmethod
@@ -842,7 +844,7 @@ class AIDAWeatherMesh5C(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         assimilation_steps: int = 3,
         max_observations: int | None = None,
         fork_hour: int | None = 72,
-    ) -> AIDAWeatherMesh5C:
+    ) -> WeatherMesh5CWithDA:
         """Load the coupled model on CPU in evaluation mode.
 
         Parameters
@@ -852,7 +854,7 @@ class AIDAWeatherMesh5C(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         variables : tuple[str, ...] | None, optional
             Forecast fields, by default all supported fields
         assimilation_steps : int, optional
-            Number of three-hour AIDA updates, by default 3
+            Number of three-hour WeatherMesh5CDA updates, by default 3
         max_observations : int | None, optional
             Maximum reports per source per update, by default None
         fork_hour : int | None, optional
@@ -860,7 +862,7 @@ class AIDAWeatherMesh5C(torch.nn.Module, AutoModelMixin, PrognosticMixin):
 
         Returns
         -------
-        AIDAWeatherMesh5C
+        WeatherMesh5CWithDA
             Loaded forecast model.
         """
         return cls(

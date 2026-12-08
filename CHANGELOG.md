@@ -12,14 +12,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `Pipeline` lead-time reductions per stream, such as weekly means with `LeadWindow`.
+- `earth2studio.run.stored_coords` returns the coordinates a `Pipeline` will store
+  for each stream, so a scorer or verification store can be set up before the
+  pipeline runs.
+- DataFrame output streams: runners may declare a `FrameSchema` stream and yield
+  `pd.DataFrame` outputs, which `Pipeline` scores and writes through the new
+  `FrameIOBackend` protocol. `ParquetBackend` stores one Parquet file per time and
+  member.
+- `CDS_ERA5` serves ERA5 on the 137 model levels from the
+  `reanalysis-era5-complete` dataset: `u`, `v`, `w`, `t`, `q`, `clwc`, `ciwc`,
+  `crwc` and `cswc` with the suffix `k` (e.g. `t137k`), as in `ARCO_ERA5`.
 - `Pipeline.run_items`, which runs a rank's work items and can be overridden to run
   items that become known during the run.
+- `DerivedHDW` diagnostic for the Hot-Dry-Windy Index, a fire weather index from
+  near-surface wind speed and vapor pressure deficit.
 - TC tracking recipe: unstable batches are retried by whichever rank is free, as soon
   as the unstable attempt is written, instead of on the same rank.
+- TC tracking recipe: WeatherNext 2 Cyclones with its built-in cyclone tracker,
+  and a notebook comparing its intensities with those of TempestExtremes.
+- TC tracking recipe: analysis notebooks and their helpers in `analysis/`, with a
+  lightweight environment of their own; all units metric.
+- `NomadsGDASObsConv(dump="gfs")` reads the early-cutoff GFS observation dump, posted
+  about 3 h after the cycle time instead of about 6 h for the GDAS dump.
 
 ### Changed
 
+- Renamed the AIDA assimilation models to `WeatherMesh5CDA` (analysis only) and
+  `WeatherMesh5CWithDA` (analysis plus forecast), and the `da-aida` extra to
+  `da-weathermesh5c`, to avoid a naming conflict with another product.
+- Eval recipe online scoring writes statistics on a thread pool for faster writes.
+- HealDA v2 model refresh: `HealDAv2` now loads the new Muon-trained checkpoint by
+  default, with improved forecast skill. Hugging Face pinned to a commit; healda moved
+  to 0.2.0.
+- Eval recipe online fair CRPS uses a faster sort-based kernel from 8 members up.
+
 ### Deprecated
+
+- `AsyncZarrBackend(parallel_coords=...)`: name the dimensions with `parallel_dims`
+  (default `("ensemble", "time", "lead_time")`). Their labels now come from the
+  `add_array` template; `parallel_coords` still works by its keys and warns.
 
 ### Removed
 
@@ -48,6 +79,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the same weighted denominator as the non-batched statistic.
 - Fixed asymmetric cyclic coordinate reorderings in map_coords bypassing the torch.roll
   path.
+- `GHCNDaily` returns `sde` from snow depth (`SNWD`) and `sd` from the water
+  equivalent of snow on the ground (`WESD`). `sde` returned the day's snowfall
+  (`SNOW`) and `sd` the snow depth, which is not a water equivalent.
 
 ### Security
 
