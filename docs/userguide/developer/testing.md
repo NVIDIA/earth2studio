@@ -26,13 +26,13 @@ were **xfail** (expected failure).
 Earth2Studio organizes tests into separate tox environments based on functionality:
 
 - **`test`** - Core tests that need no extra dependencies (IO, utilities, auto-models, batch)
+- **`test-ci`** - CPU-only CI helper tests; installs only pytest and its required plugins
 - **`test-data`** - Data source and lexicon tests (requires `data` and `cbottle` extras)
 - **`test-perturb`** - Perturbation method tests (requires `perturbation` extra)
 - **`test-stats`** - Statistical method tests (requires `statistics` and `utils` extras)
 - **`test-px-models`** - Prognostic model tests (requires `all` extra)
 - **`test-dx-models`** - Diagnostic model tests (requires `all` extra)
 - **`test-da-models`** - Data assimilation model tests (requires `all` extra)
-- **`test-serve`** - Serve/API tests (requires `serve` extra)
 
 ### Automatic Test Skipping
 
@@ -99,20 +99,80 @@ uvx tox -c tox.ini run -e test-data
 uvx tox -c tox.ini run -e test-data -- -v
 ```
 
-### Running Tests Directly with pytest
+### Test results
 
-For rapid iteration during development, you can run pytest directly:
+Run CI helper tests with `uvx --with tox-uv tox -e test-ci`.
+
+Tox writes JUnit reports to `.cache/test-results/<tox-env>/`. CI includes full console
+logs and uploads `test-results-<tox-env>` artifacts even on failure, retained for **3 days**.
+
+### Bounded data-source tests
+
+`test-data` runs lexicon and Icechunk tests, then isolated data-test processes
+with **8 workers**, **300s per file**, and **1,200s total**, plus termination grace.
+Override these with `DATA_TEST_WORKERS`, `DATA_TEST_FILE_TIMEOUT`, and `DATA_TEST_TIMEOUT`.
+File budgets include startup, shutdown, and restarts; exceeding a budget fails the run.
+Logs and partial results: `.cache/test-results/test-data/data/`.
+Once pytest finalization finishes, lingering processes are terminated after the shutdown
+grace period and the recorded test outcome is preserved. Forced cleanup is logged explicitly.
+
+Mark network tests with `@pytest.mark.live(timeout=60)` (default: 60s). This also
+marks them `slow`, so they require `--slow`. Live selection provides an additional filter:
+
+- `--live=none`: skip live tests for offline checks.
+- `--live=changed`: run affected sources (CI default); shared changes enable all sources.
+  CI compares against the PR merge base or the pushed branch's previous tip.
+  Manual dispatch defaults to `all`, with an explicit live-mode selector.
+  Locally, `DATA_TEST_BASE` defaults to `HEAD`, including uncommitted changes.
+- `--live=all`: select all live tests (default; still requires `--slow`).
+- `--live=sampled --live-download-percent=10`: sample 10% of live tests.
+
+Under supervision, live-call timeouts become XFAIL; the process is killed and remaining
+tests resume in a fresh process. Other errors fail normally. File summaries show
+`PASSED (XFAIL)` when expected failures occurred. Selected live files bypass testmon.
+Use `--live-timeout` to override marker deadlines.
 
 ```bash
-# Quick test suite (skips slow tests)
+# Run changed sources.
+DATA_TEST_BASE=upstream/1.0.0-rc uvx tox -e test-data -- --slow --live=changed --testmon
+
+# Run one source with longer budgets.
+DATA_TEST_PATHS=test/data/test_gfs.py \
+DATA_TEST_FILE_TIMEOUT=3600 DATA_TEST_TIMEOUT=7200 \
+    uvx tox -e test-data -- --slow --live=all --live-timeout=600 --package
+```
+
+Arguments after `--` apply to data-source, lexicon, and Icechunk tests and replace their
+Tox defaults; include `--testmon` and `--cov` as needed.
+
+### Running Tests Directly with pytest
+
+For local development, plain pytest skips slow and live tests. Add `--slow` to
+enable both, or combine it with `--live=none` to run only non-live slow tests.
+
+Use `--package --model-package-percent=10` to sample 10% of package tests before fixtures run.
+Package network timeouts are XFAIL; other errors still fail.
+
+```bash
+# Run the test suite (skips tests marked slow)
 uv run pytest test/
 
 # Standard test suite (includes slow tests)
 uv run pytest --slow test/
 
-# Run specific test module
-uv run pytest test/data/test_gfs.py
+# Include slow tests but skip live requests
+uv run pytest --slow --live=none test/
+
+# Run a specific test module, including live requests
+uv run pytest --slow test/data/test_gfs.py
+
+# Filter tests within a module
+uv run pytest --slow test/data/test_gfs.py -k cache
 ```
+
+Direct pytest uses `pytest-timeout` for live deadlines (including `--live-timeout`
+overrides). These timeouts are failures, without process cleanup or restart;
+the supervised Tox workflow records live-call timeouts as XFAIL and restarts.
 
 !!! note
     When running pytest directly, ensure you have the appropriate dependencies installed
@@ -130,16 +190,16 @@ debugging and allows parallel execution. Each job only runs when relevant files 
 - **`test-px-models`** - Runs when prognostic model code or tests change
 - **`test-dx-models`** - Runs when diagnostic model code or tests change
 - **`test-da-models`** - Runs when data assimilation model code or tests change
-- **`test-serve`** - Runs when serve, API code, or tests change
 
 To force all tests to run regardless of changes, set the `CI_PYTEST_ALL` environment variable
-to `1`, `true`, `yes`, or `on`.
+to `1`, `true`, `yes`, or `on`. In CI, also set `DATA_TEST_LIVE=all` to bypass
+change-based live selection. Supervised runs retain finite process budgets.
 
 ## Coverage
 
 Coverage is calculated using the [coverage.py](https://coverage.readthedocs.io/en/7.5.3/)
 package configured in the [pyproject.toml](https://github.com/NVIDIA/earth2studio/blob/main/pyproject.toml).
-Presently the CI pipeline will fail if unit test coverage drops below 90%.
+The `make coverage` target reports the 90% goal without enforcing it.
 
 The CI pipeline runs tests using tox environments which automatically collect coverage data.
 After all test jobs complete, coverage is combined and reported:
@@ -154,6 +214,16 @@ make coverage
 
 The `make coverage` command combines coverage data from all test environments and generates
 a report. The CI pipeline runs this automatically after all test jobs complete.
+
+### Percentage sampling
+
+- Package tests: `--package --model-package-percent=10` gives each package test a 10% chance of running.
+- Live tests: `--slow --live=sampled --live-download-percent=10` gives each live test
+  a 10% chance of running.
+
+Percentages range from 0 (skip all) to 100 (select all) and apply before fixtures run;
+the actual fraction varies per run. Environment equivalents are `EARTH2STUDIO_PACKAGE_PERCENT`
+and `EARTH2STUDIO_LIVE_DOWNLOAD_PERCENT`. Live percentages apply only to `--live=sampled`.
 
 ## Contributing Tests
 

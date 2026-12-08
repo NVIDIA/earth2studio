@@ -27,8 +27,14 @@ inputs:
   before-sha:
     description: Commit before the current main push.
     default: ""
+  base-branch:
+    description: Target branch for copied PR change detection.
+    default: main
 
 outputs:
+  ci:
+    description: Whether CI helper files changed.
+    value: ${{ steps.filter.outputs.ci }}
   data:
     description: Whether data source tests should run.
     value: ${{ steps.filter.outputs.data }}
@@ -47,9 +53,6 @@ outputs:
   da_models:
     description: Whether data assimilation model tests should run.
     value: ${{ steps.filter.outputs.da_models }}
-  serve:
-    description: Whether serve tests should run.
-    value: ${{ steps.filter.outputs.serve }}
 
 runs:
   using: composite
@@ -61,13 +64,13 @@ runs:
         set -euo pipefail
 
         if [[ "${INPUTS_RUN_ALL}" == "true" ]]; then
+          echo "ci=true" >> "$GITHUB_OUTPUT"
           echo "data=true" >> "$GITHUB_OUTPUT"
           echo "perturb=true" >> "$GITHUB_OUTPUT"
           echo "stats=true" >> "$GITHUB_OUTPUT"
           echo "px_models=true" >> "$GITHUB_OUTPUT"
           echo "dx_models=true" >> "$GITHUB_OUTPUT"
           echo "da_models=true" >> "$GITHUB_OUTPUT"
-          echo "serve=true" >> "$GITHUB_OUTPUT"
           exit 0
         fi
 
@@ -80,8 +83,8 @@ runs:
             git diff --name-only "$base" "$GITHUB_SHA" > changed-files.txt
             ;;
           pr)
-            git fetch origin main
-            git diff --name-only origin/main...HEAD > changed-files.txt
+            git fetch origin "refs/heads/${INPUTS_BASE_BRANCH}"
+            git diff --name-only FETCH_HEAD...HEAD > changed-files.txt
             ;;
           *)
             echo "Unknown change detection mode: ${INPUTS_MODE}"
@@ -90,6 +93,12 @@ runs:
         esac
 
         cat changed-files.txt
+        if grep -qE '^test/_ci/' changed-files.txt; then
+          echo "ci=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "ci=false" >> "$GITHUB_OUTPUT"
+        fi
+
         if grep -qE "^(earth2studio/data/|earth2studio/lexicon/|test/data/|test/lexicon/)" changed-files.txt; then
           echo "data=true" >> "$GITHUB_OUTPUT"
         else
@@ -125,13 +134,8 @@ runs:
         else
           echo "da_models=false" >> "$GITHUB_OUTPUT"
         fi
-
-        if grep -qE "^(earth2studio/serve/|test/serve/|serve/)" changed-files.txt; then
-          echo "serve=true" >> "$GITHUB_OUTPUT"
-        else
-          echo "serve=false" >> "$GITHUB_OUTPUT"
-        fi
       env:
         INPUTS_RUN_ALL: ${{ inputs.run-all }}
         INPUTS_MODE: ${{ inputs.mode }}
         INPUTS_BEFORE_SHA: ${{ inputs.before-sha }}
+        INPUTS_BASE_BRANCH: ${{ inputs.base-branch }}

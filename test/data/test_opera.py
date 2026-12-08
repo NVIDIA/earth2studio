@@ -43,9 +43,7 @@ _CIRRUS_RATE_YX = (2200, 1900)
 # ==========================================================================
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(180)
+@pytest.mark.live(timeout=180)
 @pytest.mark.parametrize(
     "time,variable,expected_yx",
     [
@@ -81,9 +79,7 @@ def test_opera_fetch(time, variable, expected_yx):
     assert np.array_equal(data.coords["variable"].values, np.array(variable))
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(60)
+@pytest.mark.live(timeout=60)
 def test_opera_mixed_grid_raises():
     """CIRRUS era DBZH + RATE/ACRR in one call raises due to differing grids."""
     ds = OPERA(cache=False)
@@ -96,9 +92,7 @@ def test_opera_mixed_grid_raises():
 # ==========================================================================
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(180)
+@pytest.mark.live(timeout=180)
 @pytest.mark.parametrize("cache", [True, False])
 def test_opera_cache(cache, tmp_path, monkeypatch):
     monkeypatch.setenv("EARTH2STUDIO_CACHE", str(tmp_path))
@@ -181,7 +175,9 @@ def test_opera_call_mock(tmp_path, monkeypatch):
     assert "_lat" in data.coords
     assert "_lon" in data.coords
     np.testing.assert_allclose(data.sel(variable="refc").values[0], fake_grid)
-    np.testing.assert_allclose(data.sel(variable="tprate").values[0], fake_grid)
+    np.testing.assert_allclose(
+        data.sel(variable="tprate").values[0], fake_grid / 3600.0
+    )
 
 
 @pytest.mark.timeout(30)
@@ -325,8 +321,11 @@ def test_opera_lexicon():
     quantity, mod = OPERALexicon["refc"]
     assert quantity == "DBZH"
 
-    quantity, mod = OPERALexicon["tprate"]
-    assert quantity == "RATE"
+    for name in ["tprate", "tpf"]:
+        quantity, mod = OPERALexicon[name]
+        assert quantity == "RATE"
+        # mm h-1 -> kg m-2 s-1
+        np.testing.assert_allclose(mod(np.array([3.6, 7.2])), np.array([0.001, 0.002]))
 
     quantity, mod = OPERALexicon["tp01"]
     assert quantity == "ACRR"
