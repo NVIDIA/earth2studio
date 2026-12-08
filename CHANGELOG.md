@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and a notebook comparing its intensities with those of TempestExtremes.
 - TC tracking recipe: analysis notebooks and their helpers in `analysis/`, with a
   lightweight environment of their own; all units metric.
+- `WeatherNext2` prognostic model: the four operational WeatherNext 2 checkpoints,
+  which also take and predict 100 m wind.
 - `NomadsGDASObsConv(dump="gfs")` reads the early-cutoff GFS observation dump, posted
   about 3 h after the cycle time instead of about 6 h for the GDAS dump.
 
