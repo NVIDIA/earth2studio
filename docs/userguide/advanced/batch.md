@@ -1,10 +1,9 @@
-(batch_function_userguide)=
-
-# Batch Dimension
+# Batch Dimension { #batch_function_userguide }
 
 This section of the user guide expands on how batching is handled inside Earth2Studio.
-As discussed in [data movement](data_userguide) section, there is a dedicated coordinate
-axis `batch` which is commonly used in many of the model implementations.
+As discussed in [Data and Metadata](../components/coordinates.md#data_userguide)
+section, there is a dedicated coordinate axis `batch` which is commonly used in
+many of the model implementations.
 `batch` represents a dynamic axis that can be of any size, enabling models to better
 utilize compute resources.
 
@@ -12,11 +11,11 @@ Batch dimensions have the following rules:
 
 - Must be able to support any nonzero size
 - Must be the leading dimensions of the coordinate system
-- Must be set to {py:obj}`np.empty(0)` in objects coordinate property
+- Must be set to `np.empty(0)` in objects coordinate property
 
 ## Good Coordinate Definitions
 
-`batch` is the leading dimension with a value of {py:obj}`np.empty(0)`.
+`batch` is the leading dimension with a value of `np.empty(0)`.
 
 ```python
 coords = OrderedDict(
@@ -30,11 +29,11 @@ coords = OrderedDict(
     )
 ```
 
-Other coordinates can have a value of {py:obj}`np.empty(0)` to denote an additional
+Other coordinates can have a value of `np.empty(0)` to denote an additional
 dynamic axis but imply a required data type.
 In this case, this model supports a batch but the `time` axis must be a
-Numpy array of type {py:obj}`np.datetime64`. See [data movement](coordinates_userguide)
-section for expected types.
+Numpy array of type `np.datetime64`. See
+[Data and Metadata](../components/coordinates.md#data_userguide) page for expected types.
 
 ```python
 coords = OrderedDict(
@@ -82,7 +81,7 @@ While the use of `batch` dimension is useful for communicating a dimension that 
 accept variable input sizes, it's not very convenient to manually manipulate data into a
 form that matches the batch dimension.
 To make using batch supporting models easier, Earth2Studio offers a utility
-decorator {py:class}`earth2studio.models.batch.batch_func` which automates transforming
+decorator `earth2studio.models.batch.batch_func` which automates transforming
 extra leading dimensions into a batch one.
 This utility *must* be used in an object with coordinate properties.
 
@@ -94,7 +93,12 @@ The batch function does the following steps:
 4. Replace output batch coord with the batched input coordinates
 5. Unsqueeze the leading batch coordinate into original input dimensions
 
-Consider the following example:
+Coordinate planners preserve leading dimensions directly; `output_coords` does not
+need a batching decorator. For DataArray coordinate systems, use `coord_array_like`
+to preserve the input's leading dimensions and auxiliary coordinates while updating
+the model's output coordinates.
+
+Consider the following dictionary-coordinate example:
 
 ```python
 from collections import OrderedDict
@@ -102,18 +106,21 @@ from collections import OrderedDict
 import numpy as np
 import torch
 
-from earth2studio.models.batch import batch_func, batch_coords
+from earth2studio.models.batch import batch_func
 
 
 class BatchModel:
-    input_coords = OrderedDict({"batch": np.zeros(0), "dim1": np.arange(2)})
+    def input_coords(self) -> OrderedDict:
+        return OrderedDict({"batch": np.zeros(0), "dim1": np.arange(2)})
 
-    @batch_coords()
     def output_coords(
         self,
         input_coords: OrderedDict
         ) -> OrderedDict:
-        return OrderedDict({"batch": np.zeros(0), "dim2": np.arange(4)})
+        output_coords = input_coords.copy()
+        del output_coords["dim1"]
+        output_coords["dim2"] = np.arange(4)
+        return output_coords
 
     @batch_func()
     def __call__(self, input, coords):
@@ -147,7 +154,7 @@ Output: torch.Size([2, 3, 4]) OrderedDict([('batched_dim0', array([0, 1])), ('ba
 <!-- markdownlint-enable MD013 -->
 
 Note that the leading two dimensions were squeezed into a single batch dimension before
-the execution of the models {py:func}`BatchModel.__call__`.
+the execution of the models `BatchModel.__call__`.
 The leading dimensions were then restored back while preserving the updated domain
 coordinates from the model's output.
 
@@ -182,27 +189,26 @@ Output: torch.Size([4]) OrderedDict([('dim2', array([0, 1, 2, 3]))])
 
 The IO backends require users to pre-define the output coordinate system on which the
 data will be exported.
-Typically, a good way to do this is to review the output coordinate system of the model,
-which will typically include a `batch` dimension.
+Typically, a good way to do this is to review the output coordinates of the model,
+which will typically include a dynamic `batch` dimension.
 But the model won't actually return a batch dimension, thus it's a common pattern to
 replace this batch dimension with whatever leading coordinate the input will have.
 
-For example, refer to the built-in workflows.
-The setup process for the IO backend is handled in a general manner by first getting the
-output coordinates of the model, removing empty dimensions such as `batch` and then
-prepending known leading dimensions like `time`.
+`earth2studio.io.utils.output_template` does this, as the built-in workflows do.
+It replaces the dynamic leading dimensions of the model's output signature with known
+leading dimensions like `time`, and replaces fixed labels such as `lead_time` with the
+full forecast horizon:
 
 ```python
-total_coords = prognostic.output_coords.copy()
-for key, value in prognostic.output_coords.items():
-    if value.shape == (0,):
-        del total_coords[key]
-total_coords["time"] = time
-total_coords["lead_time"] = np.asarray(
-    [prognostic.output_coords["lead_time"] * i for i in range(nsteps + 1)]
-).flatten()
-total_coords.move_to_end("lead_time", last=False)
-total_coords.move_to_end("time", last=False)
-var_names = total_coords.pop("variable")
-io.add_array(total_coords, var_names)
+from earth2studio.io.utils import output_template
+
+# (batch, lead_time, variable, lat, lon)
+signature = prognostic.output_coords(prognostic.input_coords())
+step = signature.coords["lead_time"].values[-1]
+template = output_template(
+    signature,
+    leading={"time": time},  # replaces batch
+    coords={"lead_time": np.arange(nsteps + 1) * step},
+)
+io.add_array(template)  # one (time, lead_time, lat, lon) array per variable
 ```

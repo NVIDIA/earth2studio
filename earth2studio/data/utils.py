@@ -17,24 +17,31 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import random
 import tempfile
+import threading
 import uuid
+import weakref
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from inspect import signature
 from pathlib import Path
-from typing import Any, ClassVar, Literal, TypeVar
+from typing import Any, ClassVar, Literal, Protocol, TypeVar, cast, overload
 
 import fsspec.asyn
 import numpy as np
+import obspec
 import obstore as obs
 import obstore.store
 import pandas as pd
+import pyarrow as pa
 import torch
 import xarray as xr
 import zarr
@@ -51,16 +58,38 @@ from earth2studio.data.base import (
     ForecastFrameSource,
     ForecastSource,
 )
+from earth2studio.grids import (
+    GridDefinition,
+    Regridder,
+    infer_grid,
+    resolve_regridder,
+    same_geometry,
+    select_subset,
+)
+from earth2studio.utils.coords import (
+    E2S_DYNAMIC_DIMS,
+    E2S_KIND,
+    E2S_SCHEMA_VERSION,
+    E2S_STATISTICS,
+)
 from earth2studio.utils.interp import LatLonInterpolation
 from earth2studio.utils.time import (
     leadtimearray_to_timedelta,
+    normalize_time_precision,
     timearray_to_datetime,
     to_time_array,
+)
+from earth2studio.utils.time_statistics import (
+    reduce_samples,
+    source_lead_times,
+    source_times,
+    time_statistic_metadata,
 )
 from earth2studio.utils.type import (
     CoordSystem,
     FieldArray,
     LeadTimeArray,
+    MemberArray,
     TimeArray,
     VariableArray,
 )
@@ -76,20 +105,277 @@ except ImportError:
     cudf = None
 
 
+def _offset_times(time: TimeArray, lead: np.timedelta64) -> TimeArray:
+    """Offset times by a lead time, keeping nanosecond precision when possible.
+
+    Parameters
+    ----------
+    time : TimeArray
+        Timestamps to offset.
+    lead : np.timedelta64
+        Lead time to add to each timestamp.
+
+    Returns
+    -------
+    np.ndarray
+        Offset timestamps, as ``datetime64[ns]`` when representable.
+    """
+    # Avoid promoting climate-calendar dates to overflowing nanoseconds when
+    # the offset can be represented exactly at the timestamps' own precision.
+    unit = np.datetime_data(time.dtype)[0]
+    coarse_lead = lead.astype(f"timedelta64[{unit}]")
+    if coarse_lead == lead:
+        lead = coarse_lead
+    return cast(TimeArray, normalize_time_precision(np.asarray(time) + lead))
+
+
+def _is_forecast_source(source: DataSource | ForecastSource) -> bool:
+    """Return whether a source takes ``(time, lead_time, variable)`` requests.
+
+    Wrappers that forward requests, such as :class:`RegriddedSource`, declare this
+    through an ``is_forecast`` property; other sources by their call signature.
+
+    Parameters
+    ----------
+    source : DataSource | ForecastSource
+        Source to inspect.
+
+    Returns
+    -------
+    bool
+        True for a forecast source.
+    """
+    declared = getattr(source, "is_forecast", None)
+    if isinstance(declared, bool):
+        return declared
+    return "lead_time" in signature(source.__call__).parameters
+
+
+def _select_labels(
+    array: xr.DataArray,
+    dim: str,
+    requested: np.ndarray,
+    source: DataSource | ForecastSource,
+) -> xr.DataArray:
+    """Select requested labels; repeated labels (e.g. samples) are kept in order.
+
+    Sources must return the requested ``time`` and ``lead_time`` labels. A source
+    that returns other labels (for example times truncated to a day, or the
+    nearest stored time) raises here rather than having data relabelled silently.
+    """
+    index = array.indexes[dim]
+    requested = np.asarray(requested)
+    if index.has_duplicates:
+        # xarray cannot ``sel`` labels from a duplicated index; the source returned
+        # one entry per request, so select positionally instead.
+        if len(index) == len(requested) and np.array_equal(index.values, requested):
+            return array
+        missing = requested
+    else:
+        missing = requested[index.get_indexer(requested) < 0]
+        if missing.size == 0:
+            return array.sel({dim: requested})
+    shown = ", ".join(str(value) for value in missing[:5])
+    more = f" and {missing.size - 5} more" if missing.size > 5 else ""
+    raise ValueError(
+        f"{type(source).__name__} returned {dim} labels that do not match the "
+        f"request: {shown}{more} not returned (returned: "
+        f"{', '.join(str(v) for v in index.values[:5])}"
+        f"{', ...' if len(index) > 5 else ''}). Data sources must label their "
+        f"output with the requested {dim} values."
+    )
+
+
+def _is_ensemble_source(source: DataSource | ForecastSource) -> bool:
+    """Return whether a source selects ensemble members through a ``member`` keyword.
+
+    Ensemble sources follow :class:`~earth2studio.data.EnsembleDataSource` or
+    :class:`~earth2studio.data.EnsembleForecastSource`. Wrappers that forward
+    requests, such as :class:`RegriddedSource`, declare this through an
+    ``is_ensemble`` property; other sources by their call signature.
+
+    Parameters
+    ----------
+    source : DataSource | ForecastSource
+        Source to inspect.
+
+    Returns
+    -------
+    bool
+        True for an ensemble source.
+    """
+    declared = getattr(source, "is_ensemble", None)
+    if isinstance(declared, bool):
+        return declared
+    return "member" in signature(source.__call__).parameters
+
+
+def _members(member: np.ndarray | None) -> dict[str, Any]:
+    """Keyword arguments selecting ``member``, or none when it is not given."""
+    return {} if member is None else {"member": member}
+
+
+def _fetch_instantaneous(
+    source: DataSource | ForecastSource,
+    time: TimeArray,
+    lead_time: LeadTimeArray,
+    variable: Sequence[str],
+    member: np.ndarray | None = None,
+) -> xr.DataArray:
+    variables = cast(VariableArray, np.asarray(variable))
+    if _is_forecast_source(source):
+        array = cast(ForecastSource, source)(
+            time, lead_time, variables, **_members(member)
+        )
+        array = _select_labels(array, "time", time, source)
+        array = _select_labels(array, "lead_time", lead_time, source)
+        return array.sel(variable=variables)
+
+    arrays = []
+    for lead in lead_time:
+        valid_time = _offset_times(time, lead)
+        array = cast(DataSource, source)(valid_time, variables, **_members(member))
+        array = _select_labels(array, "time", valid_time, source)
+        array = array.sel(variable=variables)
+        array = array.expand_dims(
+            lead_time=np.array([lead], dtype="timedelta64[ns]"), axis=1
+        )
+        arrays.append(array.assign_coords(time=time))
+    return xr.concat(arrays, "lead_time")
+
+
+def _source_statistics(source: DataSource | ForecastSource) -> tuple[str, ...]:
+    """Discover native reductions from lexicons, including wrapped sources."""
+    # Import locally: composites themselves use the fetching helpers in this module.
+    from earth2studio.data.composite import _Composite
+
+    if isinstance(source, RegriddedSource):
+        return _source_statistics(source.source)
+    if isinstance(source, _Composite):
+        supported = [_source_statistics(s) for s in source.sources.values()]
+        if not supported:
+            return ()
+        return tuple(m for m in supported[0] if all(m in s for s in supported[1:]))
+    return tuple(getattr(getattr(source, "lexicon", None), "TIME_STATISTICS", ()))
+
+
+def _fetch_dataarray(
+    source: DataSource | ForecastSource,
+    time: TimeArray,
+    variable: VariableArray,
+    lead_time: LeadTimeArray,
+    member: np.ndarray | None = None,
+) -> xr.DataArray:
+    native = _source_statistics(source)
+    quantities: set[tuple[str, str | None]] = set()
+    for label in map(str, variable):
+        source_variable, separator, parsed_modifier = label.partition(":")
+        if "::" in label:  # Raw GRIB identifiers are not statistic labels.
+            source_variable, separator = label, ""
+        if not source_variable:
+            raise ValueError("Variable name must not be empty")
+        modifier = (
+            str(time_statistic_metadata(parsed_modifier)["modifier"])
+            if separator
+            else None
+        )
+        quantity = (source_variable, modifier)
+        if quantity in quantities:
+            raise ValueError("Requested variables contain duplicate quantities")
+        quantities.add(quantity)
+
+    for _, modifier in quantities:
+        if modifier is not None and modifier.partition(":")[0] not in native:
+            raise ValueError(
+                f"{type(source).__name__} does not support temporal statistic "
+                f"'{modifier.partition(':')[0]}'"
+            )
+
+    array = _fetch_instantaneous(
+        source, time, lead_time, list(map(str, variable)), member
+    )
+    if member is not None:
+        if "ensemble" not in array.dims:
+            raise ValueError(
+                f"{type(source).__name__} returned no ensemble dimension for "
+                f"members {list(member)}"
+            )
+        array = array.sel(ensemble=member)
+        array = array.transpose("ensemble", "time", "lead_time", "variable", ...)
+    else:
+        array = array.transpose("time", "lead_time", "variable", ...)
+    array.attrs = dict(array.attrs)
+    output_statistics = {
+        name: details
+        for name, details in array.attrs.pop(E2S_STATISTICS, {}).items()
+        if name in variable
+    }
+    if output_statistics:
+        array.attrs[E2S_STATISTICS] = output_statistics
+    return array
+
+
+def _map_to_target(
+    array: xr.DataArray,
+    source: DataSource | ForecastSource,
+    target_grid: GridDefinition | None,
+    regridder: Regridder | None,
+) -> xr.DataArray:
+    """Bring a fetched field onto ``target_grid``, cautiously when inferring."""
+    if regridder is not None:
+        if target_grid is not None and not same_geometry(
+            regridder.target_grid, target_grid
+        ):
+            raise ValueError("regridder.target_grid does not match target_grid")
+        return regridder(array)
+    if target_grid is None:
+        return array
+
+    try:
+        source_grid = infer_grid(array)
+    except ValueError as error:
+        raise ValueError(
+            f"Cannot determine the grid of fields from {type(source).__name__}; "
+            "pass a Regridder built for its grid"
+        ) from error
+    if same_geometry(source_grid, target_grid):
+        return array
+    subset = select_subset(array, source_grid, target_grid)
+    if subset is not None:
+        return subset
+
+    # Never extrapolate automatically: nearest within the source resolution, and
+    # raise rather than fill targets beyond the source.
+    try:
+        built = resolve_regridder(
+            source_grid, target_grid, "nearest", max_dist_km="auto", fill_value=None
+        )
+    except ValueError as error:
+        raise ValueError(
+            f"Cannot regrid {type(source).__name__} fields automatically: {error}; "
+            "pass a Regridder to choose a method and fill"
+        ) from error
+    logger.info(
+        f"Regridding {type(source).__name__} fields from a {source_grid.topology} "
+        f"grid {dict(zip(source_grid.dims, source_grid.shape))} to a "
+        f"{target_grid.topology} grid "
+        f"{dict(zip(target_grid.dims, target_grid.shape))} by nearest neighbor; "
+        "pass a Regridder to choose the method and reuse its weights"
+    )
+    return built(array)
+
+
 def fetch_data(
     source: DataSource | ForecastSource,
     time: TimeArray,
     variable: VariableArray,
-    lead_time: LeadTimeArray = np.array([np.timedelta64(0, "h")]),
-    device: torch.device = "cpu",
-    interp_to: CoordSystem | None = None,
-    interp_method: str = "nearest",
-    legacy: bool = True,
-) -> tuple[torch.Tensor, CoordSystem] | xr.DataArray:
-    """Utility function to fetch data arrays from particular sources and load data on
-    the target device. If desired, xarray interpolation/regridding in the spatial
-    domain can be used by passing a target coordinate system via the optional
-    `interp_to` argument.
+    lead_time: LeadTimeArray = cast(LeadTimeArray, np.array([np.timedelta64(0, "h")])),
+    device: torch.device | str = "cpu",
+    target_grid: GridDefinition | None = None,
+    regridder: Regridder | None = None,
+    member: int | str | Sequence[Any] | MemberArray | None = None,
+) -> xr.DataArray:
+    """Fetch field DataArrays with temporal statistics, optionally regridded.
 
     Parameters
     ----------
@@ -98,71 +384,96 @@ def fetch_data(
     time : TimeArray
         Timestamps to return data for (UTC).
     variable : VariableArray
-        Strings or list of strings that refer to variables to return
+        Variable labels, optionally qualified with a temporal statistic, e.g.
+        ``"t2m:mean:24h"``.
     lead_time : LeadTimeArray, optional
         Lead times to fetch for each provided time, by default
         np.array(np.timedelta64(0, "h"))
-    device : torch.device, optional
-        Torch device to load data tensor to, by default "cpu"
-    interp_to : CoordSystem, optional
-        If provided, the fetched data will be interpolated to the coordinates
-        specified by lat/lon arrays in this CoordSystem
-    interp_method : str
-        Interpolation method to use with xarray (by default 'nearest')
-    legacy : bool, optional
-        If True (default), returns tuple of (torch.Tensor, CoordSystem).
-        If False, returns xr.DataArray with numpy arrays for CPU or cupy arrays for CUDA.
+    device : torch.device | str, optional
+        NumPy CPU or CuPy CUDA destination, by default "cpu"
+    target_grid : GridDefinition, optional
+        Grid to return fields on, such as ``infer_grid(model.input_coords())``, by
+        default None, which keeps the source grid. Without ``regridder``, fields
+        already on it pass through, exact crops are selected, and otherwise fields
+        are regridded by nearest neighbor within the source resolution, raising if
+        the target extends beyond the source.
+    regridder : Regridder, optional
+        Regridder to apply, by default None. It must produce ``target_grid`` when
+        both are given.
+    member : int | str | Sequence | MemberArray, optional
+        Distinct ensemble member label or labels to fetch, in the source's own
+        labeling, by default None, which returns the member the source was built
+        with. Only ensemble sources, those taking a ``member`` keyword (see
+        :class:`~earth2studio.data.EnsembleDataSource`), accept it.
 
     Returns
     -------
-    tuple[torch.Tensor, CoordSystem] | xr.DataArray
-        If legacy=True: Tuple containing output tensor and coordinate OrderedDict.
-        If legacy=False: xr.DataArray with numpy arrays (CPU) or cupy arrays (CUDA).
+    xr.DataArray
+        Field values with dimensions [time, lead_time, variable, ...], auxiliary
+        coordinates, actual grid metadata and normalized temporal statistics. The
+        field is on the source grid unless regridded. With ``member``, a leading
+        ``ensemble`` dimension holds the requested members in order. Floating point
+        fields are always returned as float32, regardless of the source's dtype.
+
+    Note
+    ----
+    Temporal statistics require native source support. The source chooses its
+    sampling and computes the reduction; unsupported methods raise ``ValueError``.
+    Windows exclude their left endpoint and include their right endpoint.
+    Sources may return NumPy- or CuPy-backed fields. Temporal reductions run on
+    that backing; the result then moves to ``device`` only if it is not already
+    there, and regridding runs last, on ``device``. Regridding automatically
+    constructs a regridder on every call; pass a
+    :class:`~earth2studio.grids.Regridder` to choose the method and reuse it.
     """
-    sig = signature(source.__call__)
     device = torch.device(device)
-
-    if "lead_time" in sig.parameters:
-        # Working with a Forecast Data Source
-        da = source(time, lead_time, variable)  # type: ignore
-
-    else:
-        da = []
-        for lead in lead_time:
-            adjust_times = np.array([t + lead for t in time], dtype="datetime64[ns]")
-            da0 = source(adjust_times, variable)  # type: ignore
-            da0 = da0.expand_dims(dim={"lead_time": 1}, axis=1)
-            da0 = da0.assign_coords(lead_time=np.array([lead], dtype="timedelta64[ns]"))
-            da0 = da0.assign_coords(time=time)
-            da.append(da0)
-
-        da = xr.concat(da, "lead_time")
-
-    if legacy:
-        return prep_data_array(
-            da,
-            device=device,
-            interp_to=interp_to,
-            interp_method=interp_method,
-        )
-
-    # Non-legacy path: return xr.DataArray
-    else:
-        if interp_to is not None:
+    if device.type not in {"cpu", "cuda"}:
+        raise ValueError("fetch_data supports only CPU and CUDA devices")
+    time = cast(TimeArray, np.asarray(time))
+    lead_time = cast(LeadTimeArray, np.asarray(lead_time))
+    variable = cast(VariableArray, np.asarray(variable))
+    for name, values, kind in (("time", time, "M"), ("lead_time", lead_time, "m")):
+        if (
+            values.ndim != 1
+            or not values.size
+            or values.dtype.kind != kind
+            or np.isnat(values).any()
+        ):
             raise ValueError(
-                "The interp_to argument is not supported when legacy is False. Set legacy=True to use interpolation."
+                f"{name} must be a nonempty 1D {'datetime' if kind == 'M' else 'timedelta'} array without NaT"
             )
-        # Convert to cupy arrays if CUDA device and cupy is available
-        if device.type == "cuda":
-            if cp is not None:
-                with cp.cuda.Device(device.index or 0):
-                    da = da.copy(data=cp.asarray(da.values))
-            else:
-                raise ImportError(
-                    "cupy is required when using device='cuda' with legacy=False. "
-                    "Install cupy or use legacy=True."
-                )
-        return da
+    if variable.ndim != 1 or not variable.size:
+        raise ValueError("variable must be a nonempty 1D array")
+    members = prep_member_inputs(member)
+    if members is not None:
+        if not members.size:
+            raise ValueError("member must name at least one member")
+        if len(np.unique(members)) != members.size:
+            raise ValueError("member must not repeat members")
+        if not _is_ensemble_source(source):
+            raise ValueError(
+                f"{type(source).__name__} does not select ensemble members; "
+                "only sources taking a member keyword accept member"
+            )
+    lead_time = lead_time.astype("timedelta64[ns]")
+    da = _fetch_dataarray(source, time, variable, lead_time, members)
+    for key in (E2S_KIND, E2S_SCHEMA_VERSION, E2S_DYNAMIC_DIMS):
+        da.attrs.pop(key, None)
+    # Models consume float32 fields; sources may build float64 (e.g. bare np.empty)
+    if da.dtype.kind == "f" and da.dtype != np.float32:
+        da = da.astype(np.float32)
+    if device.type == "cuda":
+        if cp is None:
+            raise ImportError("cupy is required for CUDA DataArrays")
+        with cp.cuda.Device(
+            device.index if device.index is not None else cp.cuda.Device().id
+        ):
+            da = da.copy(data=cp.asarray(da.data))
+    elif cp is not None and isinstance(da.data, cp.ndarray):
+        da = da.copy(data=cp.asnumpy(da.data))
+    else:
+        da = da.copy(data=np.asarray(da.data))
+    return _map_to_target(da, source, target_grid, regridder)
 
 
 def fetch_dataframe(
@@ -208,7 +519,7 @@ def fetch_dataframe(
         unique_times = np.unique(all_times)
         df = source(unique_times, variable, fields=fields)  # type: ignore
     # Add request meta-data
-    df.attrs = {"request_time": time, "request_lead_time": lead_time}
+    df.attrs.update(request_time=time, request_lead_time=lead_time)
 
     # Convert to appropriate format based on device
     device = torch.device(device)
@@ -217,11 +528,186 @@ def fetch_dataframe(
             raise ImportError(
                 "cudf is required for CUDA device. Install with: pip install cudf"
             )
+        # Adapt Arrow extension types that cuDF cannot ingest from pandas.
+        compatible = {}
+        for name, dtype in df.dtypes.items():
+            if not isinstance(dtype, pd.ArrowDtype):
+                continue
+            arrow_dtype = dtype.pyarrow_dtype
+            if pa.types.is_fixed_size_list(arrow_dtype):
+                # Preserve channel order with variable-size list offsets.
+                compatible[name] = df[name].astype(
+                    pd.ArrowDtype(pa.list_(arrow_dtype.value_type))
+                )
+            elif pa.types.is_dictionary(arrow_dtype):
+                # Decode low-cardinality strings before pandas-to-cuDF conversion.
+                compatible[name] = df[name].astype(
+                    pd.ArrowDtype(arrow_dtype.value_type)
+                )
         with cp.cuda.Device(device.index):
-            result = cudf.from_pandas(df)
+            result = cudf.from_pandas(df.assign(**compatible) if compatible else df)
+            result.attrs = df.attrs
         return result
     else:
         return df
+
+
+class RegriddedSource:
+    """Data or forecast source whose fields are regridded onto a target grid.
+
+    Composes a source with a :class:`~earth2studio.grids.Regridder` so the pair
+    stands in for the source wherever a ``DataSource`` or ``ForecastSource`` is
+    accepted, for example as a model's recommended source for a slot on another
+    grid. Requests pass through unchanged; only the spatial dimensions of the
+    result are mapped.
+
+    Parameters
+    ----------
+    source : DataSource | ForecastSource
+        Source to wrap, whose native grid is the regridder's ``source_grid``.
+    regridder : Regridder
+        Regridder applied to fetched fields, on whatever backing and device the
+        source returns them.
+    """
+
+    def __init__(
+        self, source: DataSource | ForecastSource, regridder: Regridder
+    ) -> None:
+        if not isinstance(regridder, Regridder):
+            raise TypeError("regridder must implement the Regridder protocol")
+        self.source = source
+        self.regridder = regridder
+
+    @property
+    def is_forecast(self) -> bool:
+        """Whether the wrapped source is a forecast source."""
+        return _is_forecast_source(self.source)
+
+    @property
+    def is_ensemble(self) -> bool:
+        """Whether the wrapped source selects ensemble members."""
+        return _is_ensemble_source(self.source)
+
+    @property
+    def device(self) -> torch.device:
+        """Device the wrapped source returns fields on."""
+        return torch.device(getattr(self.source, "device", "cpu"))
+
+    # Requests are forwarded as given, so one wrapper serves both source protocols:
+    # ``(time, variable)`` for a DataSource, ``(time, lead_time, variable)`` for a
+    # ForecastSource.
+
+    def __call__(self, *args: Any, **kwargs: Any) -> xr.DataArray:
+        """Fetch from the wrapped source and regrid the result.
+
+        Parameters
+        ----------
+        *args, **kwargs : Any
+            Request arguments of the wrapped source.
+
+        Returns
+        -------
+        xr.DataArray
+            Source field on the regridder's ``target_grid``.
+        """
+        return self.regridder(self.source(*args, **kwargs))
+
+    async def fetch(self, *args: Any, **kwargs: Any) -> xr.DataArray:
+        """Asynchronously fetch from the wrapped source and regrid the result.
+
+        Parameters
+        ----------
+        *args, **kwargs : Any
+            Request arguments of the wrapped source.
+
+        Returns
+        -------
+        xr.DataArray
+            Source field on the regridder's ``target_grid``.
+
+        Raises
+        ------
+        AttributeError
+            If the wrapped source does not support async fetch.
+        """
+        if not hasattr(self.source, "fetch"):
+            raise AttributeError(
+                f"Wrapped source {type(self.source).__name__} does not support "
+                "async fetch"
+            )
+        return self.regridder(await self.source.fetch(*args, **kwargs))
+
+
+_FrameRequest = tuple[DataFrameSource | ForecastFrameSource, Mapping[str, Any]]
+
+
+@overload
+def fetch_dataframes(
+    requests: Mapping[str, _FrameRequest],
+    time: TimeArray,
+    lead_time: LeadTimeArray = ...,
+    device: torch.device = ...,
+) -> dict[str, pd.DataFrame | cudf.DataFrame]: ...
+
+
+@overload
+def fetch_dataframes(
+    requests: Sequence[_FrameRequest],
+    time: TimeArray,
+    lead_time: LeadTimeArray = ...,
+    device: torch.device = ...,
+) -> list[pd.DataFrame | cudf.DataFrame]: ...
+
+
+def fetch_dataframes(
+    requests: Mapping[str, _FrameRequest] | Sequence[_FrameRequest],
+    time: TimeArray,
+    lead_time: LeadTimeArray = np.array([np.timedelta64(0, "h")]),
+    device: torch.device = "cpu",
+) -> dict[str, pd.DataFrame | cudf.DataFrame] | list[pd.DataFrame | cudf.DataFrame]:
+    """Fetch several DataFrame requests concurrently with :func:`fetch_dataframe`
+
+    Each request is a source and a schema such as a model's ``input_coords`` entry:
+    ``schema["variable"]`` lists the variables to request and the schema's other
+    keys are the fields to return.
+
+    Parameters
+    ----------
+    requests : Mapping[str, tuple[source, schema]] | Sequence[tuple[source, schema]]
+        Request name -> (source, schema), or a sequence of (source, schema) pairs,
+        e.g. ``list(zip(sources, model.input_coords()))``
+    time : TimeArray
+        Timestamps to return data for (UTC).
+    lead_time : LeadTimeArray, optional
+        Lead times to fetch for each provided time, by default
+        np.array(np.timedelta64(0, "h"))
+    device : torch.device, optional
+        Torch device to load data to, by default "cpu"
+
+    Returns
+    -------
+    dict[str, pd.DataFrame | cudf.DataFrame] | list[pd.DataFrame | cudf.DataFrame]
+        Request name -> DataFrame for a mapping, or the DataFrames in request order
+        for a sequence, each with ``request_time`` in its ``attrs``
+    """
+    pairs = list(requests.values() if isinstance(requests, Mapping) else requests)
+
+    def fetch(request: _FrameRequest) -> pd.DataFrame | cudf.DataFrame:
+        source, schema = request
+        return fetch_dataframe(
+            source,
+            time,
+            np.array(schema["variable"]),
+            fields=[column for column in schema if column != "variable"],
+            lead_time=lead_time,
+            device=device,
+        )
+
+    with ThreadPoolExecutor(max(1, len(pairs))) as pool:
+        frames = list(pool.map(fetch, pairs))
+    if isinstance(requests, Mapping):
+        return dict(zip(requests, frames))
+    return frames
 
 
 def prep_data_array(
@@ -282,12 +768,9 @@ def prep_data_array(
             data = torch.Tensor(da.values).to(device)
             out = interp(data)
 
-            # HARD CODE FOR STORMCAST
-            # TODO: FIX THIS BY CORRECTING STORMCAST COORDINATES
-            if "hrrr_y" in out_coords:
-                del out_coords["hrrr_y"]
-            if "hrrr_x" in out_coords:
-                del out_coords["hrrr_x"]
+            # The native curvilinear dims are replaced by the target grid
+            for dim in da["_lat"].dims:
+                out_coords.pop(dim, None)
         else:
             if len(interp_to["_lat"].shape) > 1 or len(interp_to["_lon"].shape) > 1:
                 # Target grid uses curvilinear coordinates: define internal dims y, x
@@ -420,6 +903,30 @@ def prep_forecast_inputs(
     return time, lead_time, variable
 
 
+def prep_member_inputs(
+    member: int | str | Sequence[Any] | MemberArray | None,
+) -> MemberArray | None:
+    """Normalize an ensemble source's ``member`` input to a 1D array of labels.
+
+    Parameters
+    ----------
+    member : int | str | Sequence | MemberArray | None
+        Member label, sequence of labels or array of labels, or None.
+
+    Returns
+    -------
+    MemberArray | None
+        1D array of member labels in request order, or None when ``member`` is
+        None.
+    """
+    if member is None:
+        return None
+    members = np.asarray(member)
+    if members.ndim > 1:
+        raise ValueError("member must be a label or a 1D sequence of labels")
+    return np.atleast_1d(members)
+
+
 def datasource_to_file(
     file_name: str,
     source: DataSource,
@@ -469,11 +976,9 @@ def datasource_to_file(
     testfile = tempfile.TemporaryFile(dir=Path(file_name).parent.resolve())
     testfile.close()
 
-    # Compile all times
-    for lead in lead_time:
-        adjust_times = np.array([t + lead for t in time], dtype="datetime64[ns]")
-        time = np.concatenate([time, adjust_times], axis=0)
-    time = np.unique(time)
+    # Compile all times, offsetting only the requested times by each lead
+    adjust_times = [_offset_times(time, lead) for lead in lead_time]
+    time = np.unique(np.concatenate([time, *adjust_times], axis=0))
 
     # Fetch
     da = source(time, variable)
@@ -542,6 +1047,27 @@ def datasource_cache_dir(subdir: str, persistent: bool, tmp_hash: str | None) ->
     return cache_location
 
 
+class _CleanupAfterLastCall:
+    """Context manager around a data source call that runs ``source.cleanup()`` when
+    the last of any overlapping calls exits, so concurrent calls on one source instance
+    never delete files another call still reads."""
+
+    def __init__(self, source: Any) -> None:
+        self._source = source
+        self._lock = threading.Lock()
+        self._active = 0
+
+    def __enter__(self) -> None:
+        with self._lock:
+            self._active += 1
+
+    def __exit__(self, *exc_info: object) -> None:
+        with self._lock:
+            self._active -= 1
+            if self._active == 0:
+                self._source.cleanup()
+
+
 # =============================================================================
 # Async Utilities for Data Sources
 # =============================================================================
@@ -592,6 +1118,7 @@ async def async_retry(
     backoff: float = 1.0,
     task_timeout: float | None = None,
     exceptions: tuple[type[BaseException], ...] = (OSError, TimeoutError),
+    no_retry: tuple[type[BaseException], ...] = (),
     **kwargs: Any,
 ) -> Any:
     """Retry an async callable with exponential backoff and jitter.
@@ -612,6 +1139,11 @@ async def async_retry(
         Exception types to catch and retry on. Should be scoped to transient
         I/O errors (OSError, IOError, TimeoutError, ConnectionError), not
         broad Exception which would mask programming errors.
+    no_retry : tuple, optional
+        Exception types to re-raise immediately even when they subclass an
+        entry in ``exceptions``, for permanent failures that would otherwise
+        be retried uselessly (e.g. FileNotFoundError under OSError), by
+        default ()
     **kwargs : Any
         Keyword arguments for coro_func
 
@@ -641,6 +1173,9 @@ async def async_retry(
             last_exc = asyncio.TimeoutError(
                 f"Attempt {attempt + 1}/{retries + 1} timed out after {task_timeout}s"
             )
+        except no_retry:
+            # Permanent failures: retrying cannot succeed
+            raise
         except exceptions as e:
             last_exc = e
         if attempt < retries:
@@ -673,11 +1208,11 @@ async def managed_session(fs: Any) -> Any:
 
     Example
     -------
-    .. code-block:: python
-
-        async with managed_session(self.fs) as session:
-            # fetch data here - session will be closed even on error
-            await gather_with_concurrency(coros, ...)
+    ```python
+    async with managed_session(self.fs) as session:
+        # fetch data here - session will be closed even on error
+        await gather_with_concurrency(coros, ...)
+    ```
     """
     session = None
     try:
@@ -718,7 +1253,7 @@ async def gather_with_concurrency(
     desc : str, optional
         Progress bar description
     verbose : bool, optional
-        Disable the progress bar
+        Show the progress bar, by default False.
 
     Returns
     -------
@@ -741,7 +1276,7 @@ async def gather_with_concurrency(
             return await coro
 
     bounded = [_bounded(c) for c in coros]
-    return await tqdm.gather(*bounded, desc=desc, disable=verbose)
+    return await tqdm.gather(*bounded, desc=desc, disable=not verbose)
 
 
 async def cancellable_to_thread(
@@ -750,7 +1285,7 @@ async def cancellable_to_thread(
     timeout: float = 30.0,
     **kwargs: Any,
 ) -> T:
-    """Run a blocking function in a thread with timeout support.
+    """Run a blocking function in a thread, limiting how long the caller waits.
 
     WARNING: This should be a LAST RESORT. Pure async operations are ALWAYS
     preferred because:
@@ -834,6 +1369,108 @@ def resolve_async_workers(
     return max(1, min(n_tasks, cap))
 
 
+def decode_grib_message(grib_file: str, message_index: int = 1) -> np.ndarray:
+    """Decode one message from a local grib file into a numpy array.
+
+    Shared by the GRIB byte-range data sources (GFS, HRRR, GEFS, CFS), which
+    cache single-message (or few-submessage) slices to disk. Sync and
+    module-level so callers can dispatch it via ``cancellable_to_thread`` and
+    patch it in offline tests. Uses pygrib, which is faster and lower memory
+    than xarray/cfgrib for single-message slices.
+
+    Parameters
+    ----------
+    grib_file : str
+        Path to local grib file.
+    message_index : int, optional
+        1-based pygrib message index to extract, by default 1. Byte-range
+        slices hold a single message; vector wind packings (e.g. CFS
+        `UGRD`/`VGRD` siblings) hold multiple submessages.
+
+    Returns
+    -------
+    np.ndarray
+        Decoded 2-D field values.
+    """
+    # Local import keeps pygrib (a heavy C extension) out of the import path
+    # of data sources that do not read grib.
+    import pygrib
+
+    try:
+        grbs = pygrib.open(grib_file)
+    except Exception:
+        logger.error(f"Failed to open grib file {grib_file}")
+        raise
+    try:
+        return np.asarray(grbs[message_index].values)
+    except Exception:
+        logger.error(f"Failed to read grib file {grib_file} at message {message_index}")
+        raise
+    finally:
+        grbs.close()
+
+
+class AsyncReadableStore(
+    obspec.GetAsync, obspec.GetRangeAsync, obspec.HeadAsync, Protocol
+):
+    """obspec capabilities required by the async byte-range read helpers.
+
+    Any obspec-conforming store (obstore stores included) satisfies this
+    structurally; tests can pass a plain fake object instead of patching
+    obstore internals.
+    """
+
+
+class AsyncListableStore(AsyncReadableStore, obspec.ListAsync, Protocol):
+    """Read + list obspec capabilities required by listing data sources
+    (e.g. GOES / GOES GLM hour-directory discovery)."""
+
+
+async def obstore_list_prefix(
+    store: AsyncListableStore,
+    prefix: str,
+    cache: dict[str, list[str]] | None = None,
+    cacheable: bool = True,
+) -> list[str]:
+    """Lists object keys under a prefix, optionally memoizing per prefix.
+
+    The list stream is consumed asynchronously so LIST round-trips don't block
+    the event loop while downloads are in flight. Callers with directory-style
+    layouts (e.g. per-hour satellite archives) pass a per-instance ``cache``
+    dict so repeated fetches over the same prefix issue a single LIST request;
+    pass ``cacheable=False`` for prefixes that are still being filled (e.g. the
+    current hour) so the cache is bypassed entirely and they are re-listed on
+    every call.
+
+    Parameters
+    ----------
+    store : AsyncListableStore
+        obspec-conforming store to list (e.g. an obstore store)
+    prefix : str
+        Key prefix to list (bucket-relative)
+    cache : dict[str, list[str]] | None, optional
+        Memoization dict keyed by prefix; by default None (no memoization)
+    cacheable : bool, optional
+        Whether the result may be read from or stored in ``cache``, by
+        default True
+
+    Returns
+    -------
+    list[str]
+        Object keys (bucket-relative paths) under the prefix
+    """
+    if cache is not None and cacheable and prefix in cache:
+        return cache[prefix]
+    paths = [
+        entry["path"]
+        async for chunk in store.list_async(prefix=prefix)
+        for entry in chunk
+    ]
+    if cache is not None and cacheable:
+        cache[prefix] = paths
+    return paths
+
+
 def obstore_store_from_url(
     url: str,
     anonymous: bool = True,
@@ -878,7 +1515,7 @@ def obstore_store_from_url(
 
 
 async def obstore_read_range(
-    store: obstore.store.ObjectStore,
+    store: AsyncReadableStore,
     key: str,
     byte_offset: int = 0,
     byte_length: int | None = None,
@@ -896,8 +1533,8 @@ async def obstore_read_range(
 
     Parameters
     ----------
-    store : obstore.store.ObjectStore
-        Object store to read from
+    store : AsyncReadableStore
+        obspec-conforming store to read from (e.g. an obstore store)
     key : str
         Object key (bucket-relative path)
     byte_offset : int, optional
@@ -919,29 +1556,193 @@ async def obstore_read_range(
     """
     try:
         if byte_length is not None:
-            data = await obs.get_range_async(
-                store, key, start=byte_offset, length=byte_length
+            data = await store.get_range_async(
+                key, start=byte_offset, length=byte_length
             )
         elif byte_offset == 0:
-            resp = await obs.get_async(store, key)
-            data = await resp.bytes_async()
+            resp = await store.get_async(key)
+            data = await resp.buffer_async()
         else:
-            meta = await obs.head_async(store, key)
-            data = await obs.get_range_async(
-                store, key, start=byte_offset, end=int(meta["size"])
+            meta = await store.head_async(key)
+            data = await store.get_range_async(
+                key, start=byte_offset, end=int(meta["size"])
             )
     except (FileNotFoundError, obs.exceptions.NotFoundError):
         raise FileNotFoundError(f"Object {key} not found in store")
     return bytes(data)
 
 
+def atomic_write_bytes(path: str | os.PathLike, data: bytes) -> None:
+    """Writes bytes to a file atomically via a same-directory temp file.
+
+    Readers never observe a partially written file: content is written to a
+    unique temporary file in the destination directory and published with an
+    atomic ``os.replace``. Concurrent writers of the same path are safe (the
+    last writer wins with complete content), and interrupted writes leave the
+    destination untouched.
+
+    Parameters
+    ----------
+    path : str | os.PathLike
+        Destination file path
+    data : bytes
+        Content to write
+    """
+    path = os.fspath(path)
+    fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(path) or ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as file:
+            file.write(data)
+        os.replace(tmp_path, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_path)
+        raise
+
+
+# Defaults for chunked whole-object reads. 1 MiB chunks with 8 in flight
+# measured ~5x faster and far less variable than a single whole-object GET on
+# tens-of-MB S3 objects (2--8 MiB chunks yield too few concurrent streams).
+# Callers that also parallelize across files should keep files x chunks near
+# their store's connection-pool size.
+_READ_CHUNK_SIZE_BYTES: int = 1024 * 1024
+_READ_CHUNK_CONCURRENCY: int = 8
+# All chunked reads on one event loop share this cap on in-flight ranges
+_READ_INFLIGHT_LIMIT: int = 256
+_read_inflight: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, asyncio.Semaphore
+] = weakref.WeakKeyDictionary()
+
+
+def _inflight_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    semaphore = _read_inflight.get(loop)
+    if semaphore is None:
+        semaphore = asyncio.Semaphore(_READ_INFLIGHT_LIMIT)
+        _read_inflight[loop] = semaphore
+    return semaphore
+
+
+async def _get_range_hedged(
+    store: AsyncReadableStore,
+    key: str,
+    start: int,
+    end: int,
+    hedge_after: float | None,
+) -> bytes:
+    if hedge_after is None:
+        return bytes(await store.get_range_async(key, start=start, end=end))
+    tasks = [asyncio.ensure_future(store.get_range_async(key, start=start, end=end))]
+    try:
+        done, _ = await asyncio.wait(tasks, timeout=hedge_after)
+        if not done:
+            tasks.append(
+                asyncio.ensure_future(store.get_range_async(key, start=start, end=end))
+            )
+        pending = set(tasks)
+        while True:
+            done, pending = await asyncio.wait(
+                pending, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in done:
+                if task.exception() is None:
+                    return bytes(task.result())
+            if not pending:
+                return bytes(done.pop().result())
+    finally:
+        for task in tasks:
+            task.cancel()
+
+
+async def obstore_read_chunked(
+    store: AsyncReadableStore,
+    key: str,
+    chunk_size: int = _READ_CHUNK_SIZE_BYTES,
+    max_concurrent: int = _READ_CHUNK_CONCURRENCY,
+    hedge_after: float | None = None,
+) -> bytes:
+    """Reads a whole object, fetching large objects as parallel byte ranges.
+
+    A single whole-object GET runs at single-stream throughput; splitting
+    large objects (e.g. tens-of-MB HDF5 granules) into ``chunk_size`` byte
+    ranges fetched concurrently recovers multi-stream throughput. Objects of
+    at most ``chunk_size`` bytes are read with a single range GET; larger
+    objects are split with at most ``max_concurrent`` ranges in flight, then
+    reassembled in order. All chunked reads running on one event loop share a
+    limit of 256 ranges in flight, plus their duplicate requests when
+    ``hedge_after`` is set; the default settings never reach it for a single
+    object.
+
+    Parameters
+    ----------
+    store : AsyncReadableStore
+        obspec-conforming store to read from (e.g. an obstore store)
+    key : str
+        Object key (bucket-relative path)
+    chunk_size : int, optional
+        Byte-range size per GET, by default 1 MiB
+    max_concurrent : int, optional
+        Maximum concurrent range GETs for one object, by default 8
+    hedge_after : float | None, optional
+        Seconds after which a range still outstanding is requested a second
+        time. The first successful reply wins; a failure is raised when the
+        original request fails before the second is sent, or when both fail.
+        By default None (no duplicate requests)
+
+    Returns
+    -------
+    bytes
+        The complete object payload
+
+    Raises
+    ------
+    FileNotFoundError
+        If the object does not exist. obstore's ``NotFoundError`` subclasses
+        plain ``Exception``, so it is translated here (mirroring
+        ``obstore_read_range``) to keep callers' retry semantics sane.
+    """
+    try:
+        meta = await store.head_async(key)
+        size = int(meta["size"])
+        # An empty object has no byte range to request (obstore rejects
+        # start == end).  NNJA publishes one for a cycle its sensor did not
+        # observe: a legitimate empty file, not a failure.
+        if size == 0:
+            return b""
+        inflight = _inflight_semaphore()
+
+        if size <= chunk_size:
+            async with inflight:
+                return await _get_range_hedged(store, key, 0, size, hedge_after)
+
+        semaphore = asyncio.Semaphore(max_concurrent)
+
+        async def _fetch_range(start: int) -> bytes:
+            async with semaphore, inflight:
+                return await _get_range_hedged(
+                    store, key, start, min(start + chunk_size, size), hedge_after
+                )
+
+        chunks = await asyncio.gather(
+            *(_fetch_range(start) for start in range(0, size, chunk_size))
+        )
+    except (FileNotFoundError, obs.exceptions.NotFoundError):
+        raise FileNotFoundError(f"Object {key} not found in store") from None
+    return b"".join(chunks)
+
+
 async def obstore_fetch_to_cache(
-    store: obstore.store.ObjectStore,
+    store: AsyncReadableStore,
     key: str,
     cache_dir: str,
     byte_offset: int = 0,
     byte_length: int | None = None,
     cache_key: str | None = None,
+    chunked: bool = False,
+    atomic: bool = False,
+    chunk_size: int = _READ_CHUNK_SIZE_BYTES,
+    max_concurrent: int = _READ_CHUNK_CONCURRENCY,
+    hedge_after: float | None = None,
 ) -> str:
     """Fetches a byte range of an object into a local cache file.
 
@@ -953,8 +1754,8 @@ async def obstore_fetch_to_cache(
 
     Parameters
     ----------
-    store : obstore.store.ObjectStore
-        Object store to read from
+    store : AsyncReadableStore
+        obspec-conforming store to read from (e.g. an obstore store)
     key : str
         Object key (bucket-relative path)
     cache_dir : str
@@ -965,22 +1766,93 @@ async def obstore_fetch_to_cache(
         Number of bytes to read, by default None (read to end)
     cache_key : str | None, optional
         Explicit cache file name, by default None (sha256 of key + offset)
+    chunked : bool, optional
+        Fetch the object as concurrent byte-range chunks via
+        :func:`obstore_read_chunked`. Only valid for whole-object fetches
+        (``byte_offset == 0`` and ``byte_length is None``), by default False
+    atomic : bool, optional
+        Publish the cache file atomically (same-directory temp file +
+        ``os.replace``) so an interrupted or concurrent fetch of the same
+        object can never leave a partial file behind as a poisoned cache
+        entry. Intended for callers whose cache entries are plausibly written
+        by several processes at once, by default False
+    chunk_size : int, optional
+        Byte-range size per GET for chunked fetches, by default 1 MiB
+    max_concurrent : int, optional
+        Maximum concurrent range GETs for chunked fetches, by default 8
+    hedge_after : float | None, optional
+        Delay before a slow range of a chunked fetch is requested a second
+        time, by default None (no duplicate requests)
 
     Returns
     -------
     str
         Path to the local cache file
     """
+    if chunked and (byte_offset != 0 or byte_length is not None):
+        raise ValueError("chunked fetches only support whole-object reads")
     if cache_key is None:
         cache_key = sha256((key + str(byte_offset)).encode()).hexdigest()
     cache_path = os.path.join(cache_dir, cache_key)
     if Path(cache_path).is_file():
         return cache_path
-    data = await obstore_read_range(
-        store, key, byte_offset=byte_offset, byte_length=byte_length
-    )
-    await asyncio.to_thread(Path(cache_path).write_bytes, data)
+    if chunked:
+        data = await obstore_read_chunked(
+            store,
+            key,
+            chunk_size=chunk_size,
+            max_concurrent=max_concurrent,
+            hedge_after=hedge_after,
+        )
+    else:
+        data = await obstore_read_range(
+            store, key, byte_offset=byte_offset, byte_length=byte_length
+        )
+    if atomic:
+        await asyncio.to_thread(atomic_write_bytes, cache_path, data)
+    else:
+        await asyncio.to_thread(Path(cache_path).write_bytes, data)
     return cache_path
+
+
+async def fetch_once(
+    inflight: dict[str, asyncio.Future[str]],
+    key: str,
+    download: Callable[[], Awaitable[str]],
+) -> str:
+    """Await one shared download for concurrent requests of the same file.
+
+    Callers on the running event loop that request ``key`` while a download is in
+    flight await that download instead of starting another. The entry is removed
+    when the download finishes, so a failure reaches every waiting caller and the
+    next request retries. A task from another event loop is not reused.
+
+    Parameters
+    ----------
+    inflight : dict[str, asyncio.Future[str]]
+        In-flight downloads by key, owned by the caller (one per data source)
+    key : str
+        Cache file name identifying the download
+    download : Callable[[], Awaitable[str]]
+        Starts the download and returns the cache file path
+
+    Returns
+    -------
+    str
+        Path to the local cache file
+    """
+    task = inflight.get(key)
+    if task is None or task.get_loop() is not asyncio.get_running_loop():
+        task = asyncio.ensure_future(download())
+        inflight[key] = task
+
+        def _forget(done: asyncio.Future[str]) -> None:
+            if inflight.get(key) is done:
+                del inflight[key]
+
+        task.add_done_callback(_forget)
+    # Shield so one cancelled caller does not abort the download for the others
+    return await asyncio.shield(task)
 
 
 class LocalCachingStore(zarr.storage.WrapperStore):
@@ -1202,8 +2074,8 @@ def radiance_to_bt(
     Notes
     -----
     Uses NIST CODATA 2018 radiation constants:
-    - C1 = 1.191042953e-5 mW/(m²·sr·cm⁻⁴)
-    - C2 = 1.4387774 K·cm
+    - C1 = 1.191042972e-5 mW/(m²·sr·cm⁻⁴)
+    - C2 = 1.438776877 K·cm
 
     Examples
     --------
@@ -1221,9 +2093,12 @@ def radiance_to_bt(
     nu = np.asarray(wavenumber)
     nu3 = nu * nu * nu
 
-    # Compute inverse Planck, suppressing warnings for invalid radiance
+    # Compute inverse Planck, suppressing warnings for invalid radiance.
+    # log(1 + x) rather than log1p: the argument is e^(C2·nu/T) - 1, which
+    # never falls below ~16 over Earth scenes, so log1p buys no accuracy
+    # here and is measurably slower.
     with np.errstate(divide="ignore", invalid="ignore"):
-        t_star = PLANCK_C2 * nu / np.log1p(PLANCK_C1 * nu3 / radiance)
+        t_star = PLANCK_C2 * nu / np.log(1.0 + PLANCK_C1 * nu3 / radiance)
 
     # Mask invalid radiance (≤0 or NaN) → NaN in output
     invalid = ~(radiance > 0)
@@ -1241,3 +2116,280 @@ def radiance_to_bt(
         bt = t_star
 
     return bt
+
+
+_DICT_STRING_TYPE = pa.dictionary(pa.int8(), pa.utf8())
+
+
+def table_to_dataframe(
+    table: pa.Table,
+    dict_string_columns: Collection[str] = (),
+) -> pd.DataFrame:
+    """Convert an Arrow table to a DataFrame with Arrow-backed dtypes.
+
+    Every column is converted with ``types_mapper=pd.ArrowDtype``, so the
+    returned frame holds the table's buffers directly — chunked columns
+    included, without consolidation — and ``pa.Table.from_pandas`` on the
+    result is zero-copy, letting consumers project, filter, and thin in
+    Arrow despite being handed a DataFrame.
+
+    Parameters
+    ----------
+    table : pa.Table
+        Table to convert. May be chunked; chunks are preserved.
+    dict_string_columns : Collection[str], optional
+        Names of low-cardinality string columns to dictionary-encode
+        (``dictionary<int8, string>``, at most 128 distinct values) before
+        conversion, cutting per-row string overhead on large frames. Only
+        pass columns with few distinct values — encoding a high-cardinality
+        column costs memory instead of saving it. Names absent from the
+        table, or present but not string-typed, are ignored.
+
+    Returns
+    -------
+    pd.DataFrame
+        Frame whose every column is a ``pd.ArrowDtype``.
+    """
+    schema = table.schema
+    for col in dict_string_columns:
+        if col in schema.names and pa.types.is_string(schema.field(col).type):
+            idx = schema.get_field_index(col)
+            schema = schema.set(idx, schema.field(col).with_type(_DICT_STRING_TYPE))
+    if schema is not table.schema:
+        table = table.cast(schema)
+    return table.to_pandas(types_mapper=pd.ArrowDtype)
+
+
+# Native temporal statistics for data sources
+
+_DESCRIPTIONS = {
+    "mean": "averaged",
+    "sum": "accumulated (summed)",
+    "min": "reduced to the minimum",
+    "max": "reduced to the maximum",
+}
+
+
+@dataclass
+class StatisticPlan:
+    """One statistic variable and its sample coordinates, shaped ``(target, sample)``."""
+
+    slot: int
+    base: str
+    modifier: str
+    samples: np.ndarray
+
+
+def plan_statistics(
+    variable: Sequence[str],
+    target_times: np.ndarray,
+    delta_t: np.timedelta64,
+    supported: Sequence[str],
+    validate: Callable[[list[Any]], None] | None = None,
+    source: str = "Data source",
+    verbose: bool = False,
+) -> tuple[list[tuple[int, str]], list[StatisticPlan], dict[str, Any]]:
+    """Plan a request as ``plain, stats, attrs = plan_statistics(...)``.
+
+    Parameters
+    ----------
+    variable : Sequence[str]
+        Plain or statistic-qualified labels, in output variable order
+    target_times : np.ndarray
+        Output targets: ``datetime64`` valid times or ``timedelta64`` lead times
+        (of one initialization time)
+    delta_t : np.timedelta64
+        Sampling interval of the source
+    supported : Sequence[str]
+        Statistic methods the source declares in its lexicon
+    validate : Callable[[list[Any]], None] | None, optional
+        Source validation of every planned sample, called once with the sorted unique
+        ``datetime`` (or ``timedelta`` for lead time targets) values before anything
+        is fetched; should raise ValueError for samples the source cannot provide
+    source : str, optional
+        Source name used for operation logging
+    verbose : bool, optional
+        Log the reduction and window of each statistic
+
+    Returns
+    -------
+    plain : list[tuple[int, str]]
+        Output slot and name of each plain variable
+    stats : list[StatisticPlan]
+        Statistic variables and their sample coordinates
+    attrs : dict[str, Any]
+        Statistics metadata to attach to the output
+
+    Raises
+    ------
+    ValueError
+        If a label is empty, duplicated or uses a method the source does not support
+    """
+    plain: list[tuple[int, str]] = []
+    stats: list[StatisticPlan] = []
+    metadata: dict[str, Any] = {}
+    seen: set[tuple[str, str]] = set()
+    is_time = np.issubdtype(target_times.dtype, np.datetime64)
+    sample_times = source_times if is_time else source_lead_times
+    for slot, label in enumerate(map(str, variable)):
+        base, separator, qualifier = label.partition(":")
+        if not base:
+            raise ValueError("Variable name must not be empty")
+        info = (
+            time_statistic_metadata(qualifier)
+            if separator and "::" not in label
+            else {}
+        )
+        if info and str(info["method"]) not in supported:
+            raise ValueError(
+                f"Time statistic '{info['method']}' in '{label}' is not supported by "
+                f"this source, supported: {tuple(supported)}"
+            )
+        quantity = (base, str(info.get("modifier", ""))) if info else (label, "")
+        if quantity in seen:
+            raise ValueError("Requested variables contain duplicate quantities")
+        seen.add(quantity)
+        if not info:
+            plain.append((slot, label))
+            continue
+        modifier = str(info["modifier"])
+        stats.append(
+            StatisticPlan(
+                slot, base, modifier, sample_times(modifier, target_times, delta_t)
+            )
+        )
+        metadata[label] = info
+        if verbose:
+            logger.info(
+                f"{source}: {label} {_DESCRIPTIONS.get(str(info['method']), 'reduced')} "
+                f"over {modifier} (left-open/right-closed window)"
+            )
+    if validate is not None and stats:
+        convert = as_datetime if is_time else as_timedelta
+        validate(sorted({convert(t) for plan in stats for t in plan.samples.ravel()}))
+    return plain, stats, {E2S_STATISTICS: metadata} if metadata else {}
+
+
+async def reduce_statistics(
+    out: np.ndarray,
+    stats: Sequence[StatisticPlan],
+    fetch: Callable[[Any, str], Awaitable[np.ndarray]],
+    async_workers: int | None = None,
+    desc: str = "Fetching time statistic samples",
+    verbose: bool = True,
+) -> None:
+    """Fetch the planned samples and reduce them into the output array.
+
+    Statistic variables are processed one target at a time. The samples of a window
+    are fetched by a bounded worker pool into a single transient stack, reduced with
+    the registered statistic and written to ``out``. Peak memory is therefore one
+    window of fields (window length times grid size), independent of the request
+    size. Fetch failures propagate; there are no partial windows.
+
+    Parameters
+    ----------
+    out : np.ndarray
+        Output array ``(target, variable, ...)``, written in place
+    stats : Sequence[StatisticPlan]
+        Statistic entries from :py:func:`plan_statistics`
+    fetch : Callable[[Any, str], Awaitable[np.ndarray]]
+        Source function ``fetch(coordinate, base_variable)`` returning one field
+        with the grid shape of ``out`` (lexicon modifiers applied)
+    async_workers : int | None, optional
+        Maximum concurrent sample fetches within a window, by default 4
+    desc : str, optional
+        Progress bar description
+    verbose : bool, optional
+        Show the progress bar, by default True
+    """
+    jobs = [
+        (plan.slot, i, plan.base, plan.modifier, coords)
+        for plan in stats
+        for i, coords in enumerate(plan.samples)
+    ]
+    for job in tqdm(jobs, desc=desc, disable=not verbose):
+        await _reduce_window(out, job, fetch, async_workers or 4)
+
+
+async def _reduce_window(
+    out: np.ndarray,
+    job: tuple[int, int, str, str, np.ndarray],
+    fetch: Callable[[Any, str], Awaitable[np.ndarray]],
+    workers: int,
+) -> None:
+    """Fetch one window of samples into a stack and reduce it into ``out``"""
+    slot, i, base, modifier, coords = job
+    stack = np.empty((len(coords),) + out.shape[2:], dtype=out.dtype)
+
+    async def sample(k: int) -> None:
+        stack[k] = await fetch(coords[k], base)
+
+    await map_with_concurrency(
+        range(len(coords)), sample, async_workers=workers, verbose=False
+    )
+    out[i, slot] = reduce_samples(modifier, stack)
+
+
+def as_datetime(coord: Any) -> datetime:
+    """Convert a ``datetime64`` sample coordinate to a naive UTC ``datetime``."""
+    return pd.Timestamp(coord).to_pydatetime()
+
+
+def as_timedelta(coord: Any) -> timedelta:
+    """Convert a ``timedelta64`` sample coordinate to a ``timedelta``."""
+    return pd.Timedelta(coord).to_pytimedelta()
+
+
+async def map_with_concurrency(
+    items: Sequence[T],
+    function: Callable[[T], Awaitable[None]],
+    desc: str = "Fetching time statistic samples",
+    verbose: bool = True,
+    async_workers: int | None = None,
+    task_timeout: float | None = None,
+) -> None:
+    """Apply an async function to source-owned items with bounded concurrency.
+
+    A fixed worker pool bounds both live fetch tasks and decoded samples, rather
+    than allocating one asyncio task per expanded timestamp. Fields are consumed
+    immediately by the function; its return value is not retained. On failure or cancellation,
+    all workers are canceled and awaited before returning to the caller.
+
+    Parameters
+    ----------
+    items : Sequence[T]
+        Source-owned work items, each consumed exactly once
+    function : Callable[[T], Awaitable[None]]
+        Coroutine processing an item, including any output assignment
+    desc : str, optional
+        Progress bar description
+    verbose : bool, optional
+        Show the progress bar, by default True
+    async_workers : int | None, optional
+        Maximum concurrent fetches, autoscaled when None
+    task_timeout : float | None, optional
+        Timeout in seconds of each fetch
+    """
+
+    workers = resolve_async_workers(async_workers, len(items))
+    if workers < 1:
+        raise ValueError("async_workers must be at least 1")
+    pending = iter(items)
+    with tqdm(total=len(items), desc=desc, disable=not verbose) as progress:
+
+        async def worker() -> None:
+            """Consume items until the shared iterator is exhausted"""
+            for item in pending:
+                if task_timeout is None:
+                    await function(item)
+                else:
+                    await asyncio.wait_for(function(item), timeout=task_timeout)
+                progress.update(1)
+
+        tasks = [asyncio.create_task(worker()) for _ in range(min(workers, len(items)))]
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)

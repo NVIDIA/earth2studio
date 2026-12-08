@@ -40,6 +40,7 @@ In this example you will learn:
 - Choose a subselection of coordinates to save to an IO object.
 - Post-processing results
 """
+
 # /// script
 # dependencies = [
 #   "earth2studio[dlwp] @ git+https://github.com/NVIDIA/earth2studio.git",
@@ -53,7 +54,7 @@ In this example you will learn:
 #
 # To start let's begin with creating an ensemble workflow to use. We encourage
 # users to explore and experiment with their own custom workflows that borrow ideas from
-# built in workflows inside :py:obj:`earth2studio.run` or the examples.
+# built in workflows inside [`earth2studio.run`][earth2studio.run] or the examples.
 #
 # Creating our own generalizable ensemble workflow is easy when we rely on the component
 # interfaces defined in Earth2Studio (use dependency injection). Here we create a run
@@ -75,9 +76,9 @@ In this example you will learn:
 #
 # We need the following:
 #
-# - Prognostic Model: Use the built in DLWP model :py:class:`earth2studio.models.px.DLWP`.
-# - Datasource: Pull data from the GFS data api :py:class:`earth2studio.data.GFS`.
-# - IO Backend: Save the outputs into a Zarr store :py:class:`earth2studio.io.ZarrBackend`.
+# - Prognostic Model: Use the built in DLWP model [`earth2studio.models.px.DLWP`][earth2studio.models.px.DLWP].
+# - Datasource: Pull data from the GFS data api [`earth2studio.data.GFS`][earth2studio.data.GFS].
+# - IO Backend: Save the outputs into a Zarr store [`earth2studio.io.ZarrBackend`][earth2studio.io.ZarrBackend].
 #
 # We will first run the ensemble workflow using an unmodified function, that is a model that has the
 # default (identity) forward and rear hooks. Then we will define new hooks for the model and rerun the
@@ -117,7 +118,7 @@ io_unperturbed = ZarrBackend(
 # %%
 # Execute the Workflow
 # --------------------
-# First, we will run the ensemble workflow but with a :py:meth:`earth2studio.perturbation.Gaussian`
+# First, we will run the ensemble workflow but with a [`earth2studio.perturbation.Gaussian`][earth2studio.perturbation.Gaussian]
 # perturbation as the control.
 #
 # The workflow will return the provided IO object back to the user, which can be used to
@@ -128,7 +129,7 @@ io_unperturbed = ZarrBackend(
 nsteps = 4 * 12
 nensemble = 16
 batch_size = 4
-forecast_date = "2024-01-30"
+forecast_date = "2024-01-01"
 output_coords = {
     "lat": np.arange(25.0, 60.0, 0.25),
     "lon": np.arange(230.0, 300.0, 0.25),
@@ -150,21 +151,40 @@ io_unperturbed = ensemble(
 
 # %%
 # Now let's introduce slight model perturbation using the prognostic model hooks defined
-# in :py:class:`earth2studio.models.px.utils.PrognosticMixin`.
-# Note that :py:obj:`center.unsqueeze(-1)` is DLWP specific since it operates on a cubed sphere
+# in [`earth2studio.models.px.utils.PrognosticMixin`][earth2studio.models.px.utils.PrognosticMixin].
+# Note that `center.unsqueeze(-1)` is DLWP specific since it operates on a cubed sphere
 # with grid dimensions (nface, lat, lon) instead of just (lat,lon).
-# To switch out the model, consider removing the :py:meth:`unsqueeze` .
+# To switch out the model, consider removing the `unsqueeze` .
 
 # %%
-model.front_hook = lambda x, coords: (
-    x
-    - 0.1
-    * x.var(dim=0)
-    * (x - model.center.unsqueeze(-1))
-    / (model.scale.unsqueeze(-1)) ** 2
-    + 0.1 * (x - x.mean(dim=0)),
-    coords,
+import xarray as xr
+
+center = xr.DataArray(
+    model.center.detach().cpu().numpy().reshape(-1),
+    dims="variable",
+    coords={"variable": model.input_coords().coords["variable"]},
 )
+scale = xr.DataArray(
+    model.scale.detach().cpu().numpy().reshape(-1),
+    dims="variable",
+    coords={"variable": model.input_coords().coords["variable"]},
+)
+if model.center.is_cuda:
+    center = center.e2s.as_cupy(device=model.center.device.index)
+    scale = scale.e2s.as_cupy(device=model.scale.device.index)
+
+
+def perturb_model(x: xr.DataArray) -> xr.DataArray:
+    """Perturb the labelled ensemble history seen by the iterator hook."""
+    with xr.set_options(keep_attrs=True):
+        return (
+            x
+            - 0.1 * x.var("ensemble", ddof=1) * (x - center) / scale**2
+            + 0.1 * (x - x.mean("ensemble"))
+        )
+
+
+model.front_hook = perturb_model
 # Also could use model.rear_hook = ...
 
 io_perturbed = ZarrBackend(

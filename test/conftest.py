@@ -14,13 +14,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import os
 import sys
 from pathlib import Path
 
 import pytest
 
 from earth2studio.utils.imports import _check_package, _get_group_packages
+
+sys.path.insert(0, str(Path(__file__).parent / "_ci"))
+pytest_plugins = ["data_test_plugin", "package_test_plugin"]
 
 
 def _group_available(group: str) -> bool:
@@ -47,8 +49,7 @@ _TEST_DEPENDENCIES: dict[str, list[str]] = {
     # Data tests
     "test/data/test_cbottle.py": ["cbottle"],
     "test/data/test_goes_glm.py": ["netCDF4"],
-    "test/data/test_ncep_conventional.py": ["pybufrkit"],
-    "test/data/test_nnja.py": ["pybufrkit"],
+    "test/data/test_nnja.py": ["earth2bufr"],
     "test/data/test_ecmwf.py": ["data"],
     "test/data/test_cds.py": ["data"],
     "test/data/test_cams.py": ["data"],
@@ -57,6 +58,7 @@ _TEST_DEPENDENCIES: dict[str, list[str]] = {
     "test/data/test_dwd_synop_reports.py": ["data"],
     "test/data/test_gdas.py": ["data"],
     "test/data/test_planetary_computer.py": ["data"],
+    "test/data/test_stac.py": ["data"],
     "test/data/test_hrrr.py": ["data"],
     "test/data/test_mrms.py": ["data"],
     "test/data/test_opera.py": ["h5py"],
@@ -73,6 +75,7 @@ _TEST_DEPENDENCIES: dict[str, list[str]] = {
     "test/models/dx/test_corrdiff.py": ["corrdiff"],
     "test/models/dx/test_corrdiff_cmip6.py": ["corrdiff"],
     "test/models/dx/test_corrdiff_taiwan.py": ["corrdiff"],
+    "test/models/dx/test_corrdiff_era5_hrrr.py": ["corrdiff-era5-hrrr"],
     "test/models/dx/test_corrdiff_cosmo_era5.py": ["cosmo"],
     "test/models/dx/test_dlesym_v0_isccp_era5_precip.py": ["dlesym"],
     "test/models/dx/test_orbit2_precip.py": ["orbit"],
@@ -83,12 +86,15 @@ _TEST_DEPENDENCIES: dict[str, list[str]] = {
     "test/models/dx/test_stormscope_dx_nsrdb.py": ["stormscope"],
     "test/models/dx/test_wind_gust.py": ["windgust-afno"],
     # Model px tests
+    "test/models/px/test_weathermesh5c.py": ["weathermesh5c"],
     "test/models/px/test_ace2.py": ["ace2"],
+    "test/models/px/test_samudrace.py": ["samudrace"],
     "test/models/px/test_aifs.py": ["aifs"],
     "test/models/px/test_aifsens.py": ["aifsens"],
     "test/models/px/test_aifs2.py": ["aifs2"],
     "test/models/px/test_aifs2ens.py": ["aifs2ens"],
     "test/models/px/test_atlas.py": ["atlas"],
+    "test/models/px/test_atlas_crps.py": ["atlas"],
     "test/models/px/test_aurora.py": ["aurora"],
     "test/models/px/test_cbottle_video.py": ["cbottle"],
     "test/models/px/test_dlesym.py": ["dlesym"],
@@ -98,14 +104,18 @@ _TEST_DEPENDENCIES: dict[str, list[str]] = {
     "test/models/px/test_fcn3.py": ["fcn3"],
     "test/models/px/test_fengwu.py": ["fengwu"],
     "test/models/px/test_fuxi.py": ["fuxi"],
+    "test/models/px/test_fuxi_s2s.py": ["fuxi"],
     "test/models/px/test_gencast_mini.py": ["gencast"],
     "test/models/px/test_graphcast.py": ["graphcast"],
+    "test/models/px/test_interpcrpsdit.py": ["interp-crps-dit"],
     "test/models/px/test_interpmodafno.py": ["interp-modafno"],
     "test/models/px/test_pangu.py": ["pangu"],
     "test/models/px/test_sfno.py": ["sfno"],
     "test/models/px/test_stormcast.py": ["stormcast"],
     "test/models/px/test_stormcastconus.py": ["stormcast-conus"],
     "test/models/px/test_stormscope.py": ["stormscope"],
+    "test/models/px/test_stormscope_flash.py": ["stormscope"],
+    "test/models/px/test_stormscope_meteosat.py": ["stormscope"],
     "test/models/px/test_dxwrapper.py": [
         "fcn3",
         "corrdiff",
@@ -113,23 +123,12 @@ _TEST_DEPENDENCIES: dict[str, list[str]] = {
         "solarradiation-afno",
     ],
     # Model da tests
+    "test/models/da/test_da_weathermesh5c_da.py": ["da-weathermesh5c"],
     "test/models/da/test_da_healda.py": ["da-healda"],
+    "test/models/da/test_da_healda_v2.py": ["da-healda-v2"],
     "test/models/da/test_da_interp.py": ["da-interp"],
     "test/models/da/test_da_sda_stormcast.py": ["da-stormcast"],
-    # Serve tests
-    "test/serve/client/test_serve_client.py": ["serve"],
-    "test/serve/client/test_serve_e2client.py": ["serve"],
-    "test/serve/client/test_serve_fsspec_utils.py": ["serve"],
-    "test/serve/server/test_compare_crps.py": ["statistics"],
-    "test/serve/server/test_server_cleanup.py": ["serve"],
-    "test/serve/server/test_server_config.py": ["serve"],
-    "test/serve/server/test_server_cpu_worker.py": ["serve"],
-    "test/serve/server/test_server_health.py": ["serve"],
-    "test/serve/server/test_server_main.py": ["serve"],
-    "test/serve/server/test_server_object_storage.py": ["serve"],
-    "test/serve/server/test_server_utils.py": ["serve"],
-    "test/serve/server/test_server_worker.py": ["serve"],
-    "test/serve/server/test_server_workflow.py": ["serve"],
+    "test/models/da/test_da_sda_corrdiff_cosmo_era5.py": ["da-cosmo"],
     # Statistics tests
     "test/statistics/test_crps.py": ["statistics"],
     "test/statistics/test_lsd.py": ["statistics"],
@@ -172,31 +171,6 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
     return None
 
 
-def pytest_addoption(parser):
-    parser.addoption(
-        "--package-download",
-        action="store_true",
-        default=False,
-        help="test auto model package downloads and generate cache",
-    )
-    parser.addoption(
-        "--package",
-        action="store_true",
-        default=False,
-        help="test model packages using CI cache ",
-    )
-
-
-def pytest_configure(config):
-    config.addinivalue_line(
-        "markers", "package: mark test as requiring model package cache"
-    )
-    config.addinivalue_line(
-        "markers",
-        "package_download: mark test as requiring a model download from external store",
-    )
-
-
 def pytest_collection_modifyitems(config, items):
 
     # Skip tests whose optional dependency groups are missing.
@@ -215,27 +189,3 @@ def pytest_collection_modifyitems(config, items):
                     pytest.mark.skip(reason=f"missing dependency '{dep}' for {rel_str}")
                 )
                 break
-
-    enable_packages = config.getoption("--package") or os.getenv(
-        "EARTH2STUDIO_TEST_PACKAGES", ""
-    ).strip().lower() in ("1", "true", "yes", "on")
-
-    if not enable_packages:
-        skip_model_package = pytest.mark.skip(
-            reason="need --package option to run model package tests"
-        )
-        for item in items:
-            if "package" in item.keywords:
-                item.add_marker(skip_model_package)
-
-    enable_download = config.getoption("--package-download") or os.getenv(
-        "EARTH2STUDIO_DOWNLOAD_PACKAGES", ""
-    ).strip().lower() in ("1", "true", "yes", "on")
-
-    if not enable_download:
-        skip_download = pytest.mark.skip(
-            reason="need --package-download option to run package download tests"
-        )
-        for item in items:
-            if "package_download" in item.keywords:
-                item.add_marker(skip_download)

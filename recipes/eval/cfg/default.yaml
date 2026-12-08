@@ -7,8 +7,9 @@
 
 defaults:
     - model: ucast
+    - data_source: arco_era5
     - _self_
-    - optional campaign: null   # e.g. campaign=fcn3_2024_full
+    - optional campaign: null   # e.g. campaign=fcn3_2024_monthly
 
 # ---------------------------------------------------------------------------
 # Project metadata
@@ -29,19 +30,36 @@ start_times:
 # ic_block_step: 24   # hours between ICs
 
 # ---------------------------------------------------------------------------
-# Pipeline
+# Runner — how one work item (initial condition, members) is executed
 # ---------------------------------------------------------------------------
-# Fully qualified class path, or a {_target_: ...} block.  Built-in options:
-#   src.pipelines.forecast.ForecastPipeline     — prognostic rollout (default)
-#   src.pipelines.forecast.DiagnosticPipeline   — diagnostic-only (e.g. CorrDiff)
-#   src.pipelines.dlesym.DLESyMPipeline         — coupled Earth-system forecast
-#   src.pipelines.stormscope.StormScopePipeline — coupled GOES/MRMS nowcasting
-#   src.pipelines.assimilation.AssimilationPipeline
-#       — DA analysis scored against reanalysis (e.g. HealDA)
-#   src.pipelines.assimilation.AssimilationForecastPipeline
-#       — DA-initialized forecast (e.g. HealDA + FCN3)
-# Custom pipelines: point at your own subclass of src.pipelines.Pipeline.
-pipeline: src.pipelines.forecast.ForecastPipeline
+# A built-in name, or a {_target_: ...} block naming a callable
+# (cfg, **kwargs) -> earth2studio.run.Runner.  Built-ins:
+#   forecast              — prognostic rollout with optional diagnostics,
+#                           perturbation and ensembles (default)
+#   diagnostic            — diagnostics applied to source data (e.g. CorrDiff)
+#   assimilation          — DA analysis scored against reanalysis (e.g. HealDA)
+#   assimilation_forecast — DA analysis initializes a prognostic rollout
+#   stormscope            — coupled GOES/MRMS nowcasting
+#   window_mean           — rollout stored as window means (weekly, monthly)
+# Coupled models such as DLESyM and forced models such as StormCast run
+# through the default forecast runner.
+runner: forecast
+
+# Forcing sources, one per forcing slot of the prognostic model (StormCast
+# conditioning, climatology baselines).  null uses the model's recommended
+# sources; an entry resolves to the predownloaded forcing<k>.zarr when
+# present, else to the live source it names.
+forcing_sources: null
+
+# Members rolled out together in one work item for offline runs (online
+# scoring uses scoring.online.members_per_rank).  Prognostic models absorb the
+# members into their batch dimension.  Perturbations draw each member alone
+# under its own seed, so a member's initial condition never depends on the
+# batch.  Stochastic models (FCN3, Aurora 1.5 ensemble, FuXi-S2S, ...) are
+# seeded once per item, from its first member (EXECUTION_CONTRACT X5), so a
+# member's trajectory depends on which members share its item; 1 reproduces
+# every member exactly whatever the others.
+member_batch: 1
 
 # ---------------------------------------------------------------------------
 # Pre-download enforcement
@@ -61,7 +79,7 @@ random_seed: 42        # base seed for reproducible perturbations
 # ---------------------------------------------------------------------------
 # Resume / multi-job support
 # ---------------------------------------------------------------------------
-# When true, skip work items that already have completion markers and append
+# When true, skip work items recorded in <output.path>/.progress and append
 # to the existing zarr store.  Useful for resuming after a failure or
 # splitting work across multiple SLURM submissions with the same config.
 resume: false
@@ -81,17 +99,14 @@ resume: false
 #         architecture: earth2studio.models.dx.PrecipitationAFNO
 
 # ---------------------------------------------------------------------------
-# Data source — provides initial conditions
+# Data source — provides initial conditions (and verification by default)
 # ---------------------------------------------------------------------------
-# `cache: false` disables the per-source on-disk cache
-# (~/.cache/earth2studio).  Predownload already writes its own dedicated
-# zarr under <output.path>/, so leaving the cache on would store every
-# byte twice.  Disable it here unless you have a reason to populate the
-# shared cache (e.g. other recipes will reuse the same data).
-data_source:
-    _target_: earth2studio.data.ARCO
-    cache: false
-    verbose: false
+# Config group under cfg/data_source/ (see the defaults list above):
+#   arco_era5       — ARCO ERA5, hourly, 0.25 degree (default)
+#   (daily-mean models such as FuXi-S2S declare qualified labels like
+#   t2m:mean:-1h:23h; fetch_data computes the means from the hourly source)
+# Campaigns swap it with `override /data_source: ...`; an inline
+# `data_source:` block merges over the selected one instead.
 
 # ---------------------------------------------------------------------------
 # Bring-your-own data (optional)
@@ -122,39 +137,77 @@ output:
     variables:
         - t2m
         - z500
+    # Replace an existing forecast store.  With false, a rerun into the same
+    # output.path is refused unless resume is true.
     overwrite: true
+    # Regrid every stream onto a target grid before writing and scoring.
+    # null keeps the models' native grids.  Example (ERA5 0.25 degree):
+    # regrid:
+    #     grid: latlon-0.25deg          # registered name, or {lat: {start, stop, num}, lon: {...}}
+    #     method: nearest               # any registered regridder method
+    #     options: {max_dist_km: auto}  # keyword arguments of the regridder
+    regrid: null
     thread_writers: 4   # 0 = synchronous writes
+    # time/lead_time/ensemble must keep chunk size 1 with async_zarr: they are
+    # written one slice per step, and a larger chunk would let concurrent writes
+    # read-modify-write the same object. Use shard_coords to cut file count.
     chunks:
         time: 1
         lead_time: 1
+    # How much raw forecast data to keep.  'all' (the default) writes
+    # forecast.zarr as usual.  'none' skips it entirely and is only legal
+    # with scoring.mode=online — that is the setting that makes
+    # campaign-scale ensembles affordable (~170 TB of raw fields become
+    # ~400 MB of sufficient statistics).  Note that the report's
+    # visualization sections need the raw store and degrade gracefully
+    # without it.
+    retain: all         # all | none
+
+    # --- IO backend ---------------------------------------------------------
+    # async_zarr : AsyncZarrBackend (default), owns its writer threads and
+    #              supports Zarr v3 sharding.
+    # zarr       : ZarrBackend, fully synchronous.
+    io_backend: async_zarr
+
+    # --- sharding (async_zarr only) -----------------------------------------
+    # Sharding packs many chunks into one storage object, cutting file count
+    # without changing the chunk layout readers see.
+    # Only lead_time is safe to shard on a multi-rank run
+    shard_coords: {}          # e.g. {lead_time: 8}
+    # Host memory per rank is roughly
+    #   max_inflight_shards * 4 * prod(shard_shape) * itemsize
+    # plus thread_writers in-flight copies of one write each
+    max_inflight_shards: 4
 
 # ---------------------------------------------------------------------------
 # Pre-download settings (used by predownload.py, consulted by score.py)
 # ---------------------------------------------------------------------------
-# predownload.py writes zarr stores into <output.path>/:
-#   - data.zarr       — IC data (and verification data when using the same
-#                        source).  main.py reads IC data from here.
-#   - verification.zarr — only created when verification.source is explicitly
-#                          set to a different data source.
-# Per-timestamp progress markers enable resume after interruption.
+# predownload.py caches every source the runner fetches from into
+# <output.path>/<role>.zarr (role "data" for initial conditions, "forcing<k>"
+# for forcing slots, model-specific roles for coupled runners), observation
+# frames into <output.path>/<slot>.parquet, and verification data into a
+# separate <output.path>/verification.zarr.  Resume is per time through
+# .progress_predownload_<role>; a campaign whose times or variables changed
+# must set predownload.overwrite=true.
 #
-# `verification.enabled` is the source of truth for whether data.zarr holds
-# verification data.  score.py re-reads this block and falls back to
-# data.zarr only when `enabled=true` AND `source=null` (the merged path);
-# otherwise it raises rather than silently using an IC-only store.
-# If you want scoring, set `enabled=true` in your campaign config so it
-# applies to both predownload.py and score.py — don't pass it only as a
-# one-shot CLI override to predownload.py.
+# `verification.enabled` gates the verification store; score.py and online
+# scoring use the BYO verification_source when set, else verification.zarr
+# when present, else the live source.  Set `enabled=true` in your campaign
+# config so predownload.py and score.py agree.
 predownload:
     overwrite: false             # if true, recreate stores from scratch
+    # Seconds a rank may wait for the others after each store: ranks fetch
+    # different times, and a slow archive (NCAR) can leave one far behind.
+    timeout_s: 21600
     verification:
         enabled: false
-        source: null             # null = merge into data.zarr using data_source
-                                 # set explicitly for a separate verification.zarr
-    # DA pipelines only: cache observation DataFrames to
-    # <output.path>/obs_<name>.parquet (one file per analysis time).
-    # main.py automatically prefers these stores over the live obs
-    # sources when present.  Set enabled=false to always fetch live.
+        source: null             # null = fetch verification from data_source;
+                                 # set a node to use another source
+    # DA runners only: cache observation DataFrames to
+    # <output.path>/<slot>.parquet (one file per analysis time).  Inference
+    # reads an existing store instead of the live observation sources;
+    # set enabled=false to skip the caching, and remove the store to fetch
+    # live again.
     observations:
         enabled: true
 
@@ -164,6 +217,16 @@ predownload:
 # Run with: python score.py [campaign=...]
 # Requires inference (main.py) and predownload with verification enabled.
 scoring:
+    # offline — store-then-score: main.py writes forecast.zarr, score.py reads it.
+    # online  — main.py reduces each forecast to sufficient statistics in the
+    #           inference loop and writes stats.zarr; no raw store is needed
+    #           (see output.retain).  score.py then only re-derives scores.zarr.
+    #
+    # To validate the two against each other, run online with the raw store
+    # kept (output.retain=all, the default), then score offline into its own
+    # store:  score.py scoring.mode=offline
+    #                  scoring.output.store_name=scores_offline.zarr
+    mode: offline                      # offline | online
     variables: ${output.variables}     # score the same variables as inference
     metrics:
         rmse:
@@ -171,6 +234,185 @@ scoring:
             reduction_dimensions: [lat, lon]
     lat_weights: true                  # apply cosine latitude weighting
     lead_time_chunk_size: 8            # lead times per chunk (memory control)
+    # What a non-finite gridpoint does to a score, in both scoring modes:
+    #   propagate — every statistic of that variable at that lead comes out
+    #               NaN (the default; sea-only fields such as sst score NaN)
+    #   zero_fill — forecast and verification read 0 there and the point
+    #               counts in the normalizer, which biases a score low
+    #   mask      — online only: the point drops out of the sums and of the
+    #               weight normalizer, so sea-only fields score over the sea.
+    #               Offline metrics reduce whole fields and reject it.
+    nan_policy: propagate
+
+    # ----------------------------------------------------------------------
+    # Online scoring (used when mode is 'online')
+    # ----------------------------------------------------------------------
+    # Ranks are partitioned into ensemble groups of `ensemble_group_size`
+    # (G) ranks; a group owns one IC at a time and rank g carries members
+    # [g*K, (g+1)*K) where K = members_per_rank and G * K = ensemble_size.
+    # ICs are distributed across groups, not ranks.  The default (G = M,
+    # K = 1) needs world_size >= ensemble_size.  Online scoring runs the
+    # same run_item as an offline run, so perturbed members match offline
+    # ones whatever K.  A stochastic model is seeded once per item from its
+    # first member (EXECUTION_CONTRACT X5), so its trajectories match an
+    # offline run only when both group members alike: members_per_rank
+    # equal to member_batch, or both 1.
+    #
+    # `metrics` above does NOT apply to the online path: online scoring
+    # accumulates a fixed set of sufficient statistics and derives the
+    # metric set from them at finalize time (mse, ensemble_mean_mse,
+    # ensemble_variance, crps, rank_reliability, bias, corr, and acc when
+    # a climatology is configured).
+    online:
+        ensemble_group_size: null      # null -> G = ensemble_size / K
+        members_per_rank: 1            # K members per item; every runner
+                                       # but assimilation batches them.  See
+                                       # member_batch for stochastic models
+        stats_store: stats.zarr        # the durable artifact
+        stats_write_workers: 16        # threads writing each slab; 1 = serial
+        # Where the finalize step writes.  null -> scoring.output.store_name.
+        # Set it when also scoring the same run offline, so the two stores
+        # sit side by side rather than one overwriting the other.
+        scores_store: null
+        # Memory under one-sample-per-GPU (members_per_rank=1,
+        # ensemble_group_size=ensemble_size): CRPS's abs-diff temporary
+        # (bounded by pairwise_member_tile x variable_chunk, below) and this
+        # field-sized moment reduction are the two float64 terms with no
+        # other knob.  float32 halves the moment reduction's wire volume.
+        moment_comm_dtype: float64
+        verification_cache_size: 4     # valid times held per rank
+        validate_coords: true          # cross-check lead steps within a group
+        nccl_timeout_s: 1800           # a dead rank hangs its whole group
+        # DataSource supplying climatology on the verification grid; required
+        # for ACC, which is otherwise skipped. Shared across every named
+        # reference below (per-reference climatology is not implemented).
+        climatology: null
+
+        # ------------------------------------------------------------------
+        # Multiple reference / truth sources (optional)
+        # ------------------------------------------------------------------
+        # Score the SAME rollout against several truth datasets in one pass
+        # — e.g. our own ERA5 archive, IFS HRES, and self-verification
+        # against our own analysis zarr — without ever materializing the
+        # forecast (output.retain stays 'none' at campaign scale). Default
+        # (null) keeps today's behavior exactly: score the single
+        # `verification_source` (BYO) / predownloaded verification store,
+        # writing plain stats_store/scores_store filenames.
+        #
+        # Set this to a mapping of reference name -> DataSource config to
+        # score against N references simultaneously. A null value reuses
+        # the pipeline's default verification_source resolution under that
+        # name. Each name gets its own physical store, the name inserted
+        # before the extension (src.online.named_store_filename):
+        #   stats_store  'stats.zarr'  -> 'stats__<name>.zarr'
+        #   scores_store 'scores.zarr' -> 'scores__<name>.zarr'
+        #
+        # Cost model: N truth reads and N passes of the per-step accumulator
+        # at every lead step, never N reruns of the model. Every statistic is
+        # built from the residual f - y, so no per-step collective is
+        # shareable between references: N scales the ensemble-moment and
+        # rank-count reduces (one field each) and the fair-CRPS member
+        # exchange (M fields, so it dominates). Reducing raw-forecast moments
+        # instead would be shareable, but sum(f^2) dwarfs the spread it is
+        # differenced from and costs ~7% of the variance in float32.
+        #
+        # Every named source must be local/predownloaded, exactly like the
+        # singular verification_source: online scoring does not tolerate
+        # in-loop remote fetches. predownload.py only stages the primary
+        # verification.zarr, so any additional reference is yours to stage.
+        #
+        # verification_sources:
+        #     era5:
+        #         _target_: src.data.PredownloadedSource
+        #         store_path: ${output.path}/verification.zarr
+        #     ifs:
+        #         _target_: src.data.PredownloadedSource
+        #         store_path: /data/ifs_analysis.zarr   # predownload.py does not stage this
+        #     self_analysis: null   # reuse the pipeline's default resolution
+        verification_sources: null
+
+        # ------------------------------------------------------------------
+        # Fair CRPS
+        # ------------------------------------------------------------------
+        # CRPS is the only online statistic that puts *fields* on the wire:
+        # its E|X-X'| term needs every member to meet every other member,
+        # costing (G-1) * K * n_vars * field bytes of egress per rank per
+        # lead step.  Everything else reduces spatially first and sends
+        # scalars.  So this block is where an online run's communication
+        # cost is decided.
+        #
+        # Three levers, in order of leverage:
+        #   1. defer_pairwise_one_step — overlap the exchange with the next
+        #      step's model forward.  Nearly free, hides most of the cost.
+        #   2. members_per_rank > 1 (above) — a smaller group fits inside a
+        #      node, moving the exchange onto NVLink (~10x cheaper).
+        #   3. pairwise_comm_dtype / pairwise_variables — halve the bytes,
+        #      or restrict CRPS to the variables you actually report on.
+        crps: true
+        # Optional Mean Absolute Error and Log Spectral Distance per member.
+        mae: false
+        lsd: false
+        # How the pairwise term sum_{i<j} |x_i - x_j| is formed from the
+        # exchanged members (the exchange itself is the same):
+        #   sorted   — sum_k (2k-M-1) x_(k) over the members sorted at each
+        #              gridpoint; each group rank evaluates a share of the
+        #              gridpoints.  O(M log M) per point.
+        #   pairwise — every pair on every rank, O(M^2) per point.
+        #   auto     — sorted from 8 members up, pairwise below.
+        crps_kernel: auto
+        pairwise_comm_dtype: bfloat16  # wire dtype; arithmetic is fp32/fp64
+        defer_pairwise_one_step: true  # overlap the exchange with the next step
+        variable_chunk: 4              # variables per exchange + compute step
+        pairwise_variables: null       # null -> every scored variable
+        # Members per float64 abs-diff tile — the scorer's own dominant
+        # memory term, and the one with no other knob.  Binds when a model
+        # is large enough to force members_per_rank=1 (one sample per GPU):
+        # the temporary is sized pairwise_member_tile x variable_chunk x
+        # field x 8 bytes.  The sorted kernel tiles its gridpoints to stay
+        # within the same size.  Lower alongside variable_chunk=1 for a
+        # memory-constrained run (e.g. 2 brings a 4-variable, M=16, ~1.9M
+        # point CONUS-scale run from ~1.5GB to well under 250MB, at some
+        # throughput cost).
+        pairwise_member_tile: 8
+    # Named regional splits, used by BOTH scoring pathways (online and
+    # store-then-score): a mapping of region name to a box (or a list of
+    # boxes, scored as their union). A box maps spatial dimension names to
+    # [min, max] coordinate ranges — lat/lon degrees on a global grid, or
+    # the native grid coordinates of a limited-area model. Dimensions left
+    # out of a box cover their full extent; a null region means the whole
+    # grid. Longitudes may be negative (degrees west) and wrap the
+    # dateline where min > max. Adds a labeled "region" axis to the score
+    # stores.
+    #
+    # regions:
+    #     global: null
+    #     europe: {lat: [35, 75], lon: [-12.5, 42.5]}
+    #     extra_tropics:
+    #         - {lat: [20, 90]}
+    #         - {lat: [-90, -20]}
+    regions: null
+    # Named events: a time window paired with a region, for reporting skill
+    # during one episode (a windstorm, a heat wave, a hurricane).  An
+    # event's box joins the regions above under the event's name, so it
+    # must be configured before an online run; the time window is applied
+    # when the scorecard exporter reads the per-IC scores.  `window` picks
+    # the timestamp the window filters: `valid` (default) keeps the
+    # (IC, lead) pairs whose valid time falls inside it, `init` keeps whole
+    # forecasts by initial time.  `ics` adds initial conditions every
+    # `step_hours` from `start - lookback_hours` up to `end`; a valid
+    # window needs `lookback_hours` (set it to the forecast horizon so
+    # every lead time has valid times inside the window).  `region` may
+    # also name one of the regions above.
+    #
+    # events:
+    #     storm_eowyn:
+    #         label: "Storm Éowyn"
+    #         start: "2025-01-23 12:00:00"
+    #         end: "2025-01-25 00:00:00"
+    #         region: {lat: [48, 62], lon: [-15, 5]}
+    #         window: valid
+    #         ics: {step_hours: 12, lookback_hours: 336}
+    events: null
     output:
         store_name: scores.zarr
         overwrite: true

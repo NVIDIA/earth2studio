@@ -7,27 +7,525 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.18.0a0] - xxxx-xx-xx
+## [1.1.0a0] - xxxx-xx-xx
 
 ### Added
 
-- Added DWD live SYNOP observation data source (`DWDSynopReports`) reading WMO
-  BUFR from the DWD Open Data `weather_reports/synoptic` `germany` and worldwide
-  `international` feeds
+- `Pipeline` lead-time reductions per stream, such as weekly means with `LeadWindow`.
+- `earth2studio.run.stored_coords` returns the coordinates a `Pipeline` will store
+  for each stream, so a scorer or verification store can be set up before the
+  pipeline runs.
+- DataFrame output streams: runners may declare a `FrameSchema` stream and yield
+  `pd.DataFrame` outputs, which `Pipeline` scores and writes through the new
+  `FrameIOBackend` protocol. `ParquetBackend` stores one Parquet file per time and
+  member.
+- `CDS_ERA5` serves ERA5 on the 137 model levels from the
+  `reanalysis-era5-complete` dataset: `u`, `v`, `w`, `t`, `q`, `clwc`, `ciwc`,
+  `crwc` and `cswc` with the suffix `k` (e.g. `t137k`), as in `ARCO_ERA5`.
+- `Pipeline.run_items`, which runs a rank's work items and can be overridden to run
+  items that become known during the run.
+- `DerivedHDW` diagnostic for the Hot-Dry-Windy Index, a fire weather index from
+  near-surface wind speed and vapor pressure deficit.
+- TC tracking recipe: unstable batches are retried by whichever rank is free, as soon
+  as the unstable attempt is written, instead of on the same rank.
+- TC tracking recipe: WeatherNext 2 Cyclones with its built-in cyclone tracker,
+  and a notebook comparing its intensities with those of TempestExtremes.
+- TC tracking recipe: analysis notebooks and their helpers in `analysis/`, with a
+  lightweight environment of their own; all units metric.
+- `NomadsGDASObsConv(dump="gfs")` reads the early-cutoff GFS observation dump, posted
+  about 3 h after the cycle time instead of about 6 h for the GDAS dump.
 
 ### Changed
 
+- Renamed the AIDA assimilation models to `WeatherMesh5CDA` (analysis only) and
+  `WeatherMesh5CWithDA` (analysis plus forecast), and the `da-aida` extra to
+  `da-weathermesh5c`, to avoid a naming conflict with another product.
+- Eval recipe online scoring writes statistics on a thread pool for faster writes.
+- HealDA v2 model refresh: `HealDAv2` now loads the new Muon-trained checkpoint by
+  default, with improved forecast skill. Hugging Face pinned to a commit; healda moved
+  to 0.2.0.
+- Eval recipe online fair CRPS uses a faster sort-based kernel from 8 members up.
+
 ### Deprecated
+
+- `AsyncZarrBackend(parallel_coords=...)`: name the dimensions with `parallel_dims`
+  (default `("ensemble", "time", "lead_time")`). Their labels now come from the
+  `add_array` template; `parallel_coords` still works by its keys and warns.
 
 ### Removed
 
 ### Fixed
 
+- `crps` (non-fair) returns NaN for NaN observations and NaN ensemble members, like
+  `crps(fair=True)`, instead of a finite score (0.0 for a NaN observation).
+- `OISST(device="cuda")` returns a CuPy-backed array on the requested device instead
+  of raising `ValueError: NumPy backend requires a CPU device`.
+- `OPERA` returns `tprate` in kg m-2 s-1 (converted from the mm h-1 stored in the
+  files) and supports `tpf` as the same quantity, so `tprate` has one unit across
+  data sources. The vocabulary entry for `tprate` now documents kg m-2 s-1.
+- Fixed noisy StormScope Flash GOES forecasts when a missing input band masked
+  every history patch; fill raw NaNs before normalization and patch masking.
+- `CAMulator` converts the CO2 forcing from ppm to mol mol-1 in float64; the
+  float32 round trip lost one ulp for some values and broke bitwise agreement
+  with the CREDIT toolbox after a few steps.
+- `CFS_FX_Flux` and `CFS_Reforecast_FX_Flux` return `tcc`, `hcc`, `mcc` and `lcc` as
+  a 0-1 fraction instead of the percent stored in the GRIB files.
+- Fixed `ISD` returning multi-hour (3, 6, 12, 24 hour) precipitation totals as
+  hourly `tp`.
+- Fixed `ISD` returning duplicate observations when the tolerance windows of
+  several requested times overlap, and missing observations from the neighboring
+  year when a window crosses a year boundary.
+- Fixed weighted running variance and standard deviation (`batch_update=True`) to use
+  the same weighted denominator as the non-batched statistic.
+- Fixed asymmetric cyclic coordinate reorderings in map_coords bypassing the torch.roll
+  path.
+- `GHCNDaily` returns `sde` from snow depth (`SNWD`) and `sd` from the water
+  equivalent of snow on the ground (`WESD`). `sde` returned the day's snowfall
+  (`SNOW`) and `sd` the snow depth, which is not a water equivalent.
+
 ### Security
 
 ### Dependencies
 
-## [0.17.0] - 2026-07-xx
+## [1.0.0] - 2026-11-18
+
+Breaking API changes; see [MIGRATION.md](MIGRATION.md) for upgrade instructions.
+
+### Added
+
+- Grid definitions, registry, regions, and nearest/bilinear regridders.
+- `Pipeline` orchestration with runners, output streams, distributed work, and resume.
+- `CoupledRunner` and connectors for multi-model coupling.
+- WeatherMesh-5c forecasting, AIDA assimilation, and `StormCastConusSDA`.
+- Standalone DLESyM atmosphere/ocean components and `DLESyMInputSource`.
+- `StormScopeGOESConditioned` and `DerivedPressureLevels` models.
+- Lazy STAC access, OISST, composite sources, and `RegriddedSource`.
+- Ensemble-aware source protocols, member selection, and member batching.
+- Native temporal statistics for ARCO ERA5, WB2 ERA5, GFS, and HRRR.
+- NNJA raw conventional dumps, GPS-RO profile metadata, and IASI radiances.
+- NumPy/CuPy field backends, an autograd-preserving Torch backend, and `.e2s` accessors.
+- Model contract checks and component specifications.
+
+### Changed
+
+- Replaced tensor/coordinate pairs with DataArrays across models, fetching, IO,
+  perturbations, and statistics; signatures use `CoordinateSystem` instead of `CoordSystem`.
+- Models support multiple input/output slots, explicit forcing, and default data sources.
+- Prognostic/stateful assimilation models use explicit `initialize`/`step` state and
+  model-local RNG; iterators yield forecasts first.
+- Regional models use `DomainAdaptable.with_region`; CorrDiff ERA5-HRRR supports subdomains.
+- IO uses metadata templates, label-based writes, and explicit `flush`/`close`.
+- `fetch_data` uses `target_grid`/`regridder`; returned time labels must match requests.
+- Metrics require aligned truth coordinates without implicit broadcasting.
+- Temporal windows are right-closed and propagate missing samples as NaN.
+- HRRR spatial axes are now `y`/`x`; ORBIT-2 uses temporal-statistic labels and ARCO ERA5.
+- `PrecipitationAFNO` v1 and DLESyM v1.1 output `tp06`; DLESyM precipitation is in meters.
+- Torch/CuPy share RMM memory on Linux CUDA; opt out with `EARTH2STUDIO_DISABLE_RMM=1`.
+- Migrated examples, eval, HENS, S2S, and scorecards to the new APIs; added HealDA scorecards.
+
+### Removed
+
+- `DLESyMLatLon` and `DLESyMv0_ISCCP_ERA5LatLon`; use `DLESyMInputSource` and regridders.
+- Beta serving package, extra, and deployment scripts; use
+  [PhysicsNeMo Serve](https://github.com/NVIDIA/physicsnemo-serve).
+
+### Fixed
+
+- HRRR snow depth and GEFS 0.25° precipitation now use meters.
+- ISD wind components remain NaN when wind direction is missing.
+- Corrected longitude-bound selection and rejected source grids with insufficient coverage.
+
+### Security
+
+- Updated vulnerable dependencies and regenerated dependency locks.
+
+### Dependencies
+
+- Added core CuPy (Linux/Windows), RMM (Linux), and pyproj dependencies.
+- Added `weathermesh5c` and `da-aida` extras; updated HealDA.
+
+## [0.20.0] - 2026-10-29
+
+### Added
+
+- Added subseasonal-to-seasonal evaluation capability in the eval recipe. Added
+  **`WindowMeanForecastPipeline`** in `src/pipelines/seasonal.py` and
+  **`WindowMeanSource`** in `src/data.py`.
+- Added the distilled ERA5 -> HRRR model (`CorrDiffEra5HrrrDistilled`), now the
+  default of `CorrDiffEra5Hrrr.load_model`; pass `distilled_model=False` for the
+  50-step teacher.
+- Added StormScope Flash variants of `StormScopeGOES` and `StormScopeMRMS` for accelerated
+  StormScope inference over CONUS domain, including crop-based inference.
+- Added HealDA v2 (`HealDAv2`), a global machine-learning data-assimilation model that
+  maps a 48-hour sequence of satellite and conventional observations to a 104-channel,
+  0.25° atmospheric analysis on a regular latitude-longitude grid (`da-healda-v2` extra).
+  It is called as `model(prepbufr, gpsro, satwnd, *sensors)` with one wide NNJA frame
+  (`layout="wide"`) per stream in `input_coords()` order, and raises on long frames.
+- Added an `original_event` option and report time/latitude/longitude columns to
+  `NNJAObsConv`; report-time filtering preserves complete PrepBUFR profiles.
+- Added a `detector` column to `NNJAObsSat` carrying the CrIS field-of-view index.
+- Added `scan_quality`, `granule_quality` and `footprint_quality` columns to
+  `NNJAObsSat` carrying the ATMS, CrIS and IASI footprint-level provider flags.
+- Added a `cycle_time` column to the NCEP observation sources (`NNJAObsConv`,
+  `NNJAObsSatwnd`, `NNJAObsSat`, `NomadsGDASObsConv`): the cycle of the file each row
+  was decoded from, since an observation at a file's window edge can be in two files.
+- Added Google Cloud mirror via `source="google"` to ECMWF open-data sources.
+- Added a `layout` option to `NNJAObsConv`, `NNJAObsSatwnd`, `NNJAObsSat` and
+  `NomadsGDASObsConv`: `"wide"` returns one row per report level, wind or footprint
+  with one `observation_<variable>` column per variable (per-channel values as lists
+  for satellites); `"long"` (default) is unchanged.
+- Added `fetch_dataframes`, which fetches several DataFrame requests concurrently, each
+  a data source with a schema such as a model's `input_coords()` entry, given as a list
+  (returns a list) or a dict (returns a dict).
+- Added `InterpCRPSDiT`, a CRPS DiT temporal interpolation model with sub-hourly output.
+- Eval recipe: `scoring.online.verification_sources` scores one online rollout
+  against several named truth sources in a single pass, writing
+  `stats__<name>.zarr` and `scores__<name>.zarr` per reference.
+
+### Changed
+
+- `NNJAObsSat` returns a row for every decoded channel: a missing or unconvertible value
+  is a NaN observation instead of a dropped row, so every footprint appears.
+- ECMWF open-data sources accept a `client_kwargs` dictionary for
+  `opendata.Client`.
+- The NCEP observation sources (`NNJAObsConv`, `NNJAObsSatwnd`, `NNJAObsSat`,
+  `NomadsGDASObsConv`) decode BUFR with earth2bufr instead of PyBufrKit. Rows and
+  values are unchanged except PrepBUFR station identifiers with non-ASCII bytes,
+  which now carry spaces instead of U+FFFD.
+- The NCEP observation frames use `pd.ArrowDtype` columns throughout: missing values
+  are nulls (including missing satellite observations), string columns are
+  dictionary-encoded, and the `NNJAObsSatwnd` quality indicators are
+  `list<struct<application, confidence>>` instead of Python lists.
+- `NNJAObsSatwnd` reads each field from its first occurrence in the message template.
+- `NNJAObsSat` decodes only the `sensor_indices` channels of an IR sounder and returns
+  IASI and CrIS brightness temperature from a single Planck conversion.
+- `decode_workers` of the NCEP sources sets the threads transforming decoded batches;
+  the decode runs on earth2bufr's thread pool.
+- The NNJA and GDAS conventional lexicon modifiers are the identity; the decoders
+  return Earth2Studio units.
+- `fetch_dataframe` keeps the attributes the data source sets on the returned frame
+  and adds `request_time` and `request_lead_time` to them, instead of replacing them.
+- `obstore_read_chunked` and `obstore_fetch_to_cache` take `chunk_size`,
+  `max_concurrent` and `hedge_after` (re-request a range still outstanding after a
+  delay); defaults are unchanged. The NNJA sources download cycle files in larger
+  ranges with more in flight and re-request stalled ranges.
+- Updated CBottle Tropical Cyclone and Infill checkpoints to new EMA version
+- Added checkpointing support for AtlasCRPS model
+
+### Fixed
+
+- `NNJAObsConv` and `NomadsGDASObsConv` decode PrepBUFR files from before 2007, which
+  number their message types 230-249 instead of 102-121, and raise on a PrepBUFR file
+  with no known message family instead of returning no rows.
+- PrepBUFR messages dated 2000 (edition 3, year of century 100) get the year 2000
+  instead of 100, so their observations are no longer dropped by the time window.
+- `NNJAObsConv`, `NNJAObsSatwnd` and `NNJAObsSat` raise when a file, any of its
+  messages, or any DX-table message fails to decode, instead of silently returning
+  fewer rows.
+- `NNJAObsSat` skips sensors outside their archive years in a multi-sensor request
+  instead of failing the whole request.
+- NNJA, GDAS and UFS observation sources read the cycle files whose ±3h span a request
+  overlaps, and keep only rows inside each requested window; requests no longer miss
+  cycles (#967).
+- `CorrDiffCosmoEra5`: updated the Hugging Face checkpoint revision to pick up the
+  corrected `rea2/stats.json` (ERA5 training-domain statistics instead of global
+  statistics).
+- Honor custom ensemble dimension names in Brier score coordinate validation.
+- Correct the Energy Score ensemble reduction axis when multivariate
+  dimensions precede the ensemble dimension.
+- Fixed running variance and standard deviation when reducing non-leading or
+  multiple dimensions.
+- `Aurora1p5` and `Aurora1p5Ensemble`: `tp1h` and `sf1h` are no longer log-untransformed
+  a second time, which made hourly precipitation and snowfall about 1000 times too
+  small.
+- Fixed `ZarrBackend` and `IceChunkBackend` reopening stores containing
+  root-level subgroups.
+- `datasource_to_file` offsets the requested times by each lead time on its own instead
+  of compounding the leads, which fetched times far past the largest lead.
+- `DataArrayPathList` keeps size one dimensions when it loads the files, so files with a
+  single variable or a single time no longer fail with a dimension mismatch.
+
+### Dependencies
+
+- The `data` extra depends on earth2bufr (the BUFR decoder of the NCEP sources)
+  instead of pybufrkit.
+- pyarrow>=24 (Table.filter corruption on large single chunks in 18-23)
+
+## [0.19.0] - 2026-09-30
+
+### Added
+
+- Added event scoring to the evaluation recipe and the scorecards.
+- Added the ERA5 -> HRRR CONUS generative downscaling model (`CorrDiffEra5Hrrr`).
+- Added the NSF NCAR CAMulator CAM6 climate emulator prognostic model
+  (`CAMulator`), with its prescribed SST/sea-ice/insolation/CO2 forcing data
+  source (`CAMulatorForcing`) and the CREDIT conservation fixers and wind
+  artifact filter applied at inference.
+- Added Aurora 1.5 Ensemble, SFNO, Pangu, FengWu, FuXi, DLWP, and FCN to the
+  docs scorecard
+- Added the FuXi-S2S global daily prognostic model (`FuXiS2S`).
+- Added WeatherNext 2 Cyclones operational and Mini prognostic model wrappers
+  (`WeatherNext2Cyclones`, `WeatherNext2CyclonesMini`).
+- Added HRRR land-sea mask and surface geopotential variables.
+- Added EUMETSAT MTG-I Lightning Imager (LI) Level-2 pointed lightning data
+  source (`MeteosatLI`), providing per-flash, per-group and per-event
+  detections from the LFL, LGR and LEF collections as a data frame
+- Added group- and flash-level variables to the `GOESGLM` data source
+- Added footprint size variables to the optical lightning imager vocabulary:
+  `lightning_group_area` and `lightning_flash_area` for `GOESGLM` (native GLM
+  footprint area in square meters) and `lightning_group_footprint_pixels` for
+  `MeteosatLI`, complementing the existing
+  `lightning_flash_footprint_pixels`. These give group and flash detections a
+  footprint size for extent-density gridding.
+- Added `eager_sessions` option to Pangu6 and Pangu3 to build the extra
+  ONNX sessions at construction instead of on first use in a rollout
+- Added regional splits to evaluation recipe scoring, in both the online
+  and store-then-score pathways: `scoring.regions` takes named coordinate
+  boxes and adds a labeled `region` axis to the score stores.
+- New eval recipe optional per-member online metrics include MAE
+  (`scoring.online.mae`) and log spectral distance (`scoring.online.lsd`)
+- Scorecards gain regional, seasonal, monthly, per-init-hour and per-IC
+  views with baseline overlays; GraphCast and Atlas CRPS added
+- Added `NNJAObsSatwnd`, a data source for the raw NCEP atmospheric motion
+  vector dumps in the NNJA archive (1979-present), exposing satellite, subset,
+  computation method, height assignment, zenith angle and quality indicators
+- `NNJAObsConv` gains `exclude_message_types` to skip PrepBUFR message families
+  at decode, e.g. `("SATWND",)` when AMVs come from `NNJAObsSatwnd`
+- Added `gps_refractivity` to `NNJAObsConv` and `NomadsGDASObsConv` exposing
+  the GPS-RO refractivity levels (`ARFR`, N-units) with `elev` set to the level
+  height (`HEIT`), plus `radius_curvature` (`ELRC`) and `geoid_undulation`
+  (`GEODU`) columns on GPS-RO rows
+
+### Changed
+
+- Renamed the ERA5 data sources `ARCO` and `CDS` to `ARCO_ERA5` and
+  `CDS_ERA5`, respectively. The former names remain as deprecated aliases that
+  emit a warning and will be removed in a future release.
+- Unified the lightning variable vocabulary across optical lightning imagers
+  (GOES GLM, MTG LI) onto `lightning_{event,group,flash}_{count,energy,
+  radiance}` names, plus `lightning_flash_duration` and
+  `lightning_flash_footprint_pixels`. `GOESGLM` variable ids `flashe` and
+  `flashc` are renamed to `lightning_event_energy` and `lightning_event_count`
+  respectively.
+- Pangu6 and Pangu3 build their extra ONNX sessions lazily and cache them
+  on the model, instead of reconstructing them on every rollout call
+- `GOES.fetch_array` now logs a warning when a fetched variable has
+  fill-valued (NaN) pixels on the Earth disk, indicating a real data quality
+  issue at that timestamp; NaNs within 3px of the disk edge, where our
+  geometry and NOAA's retrieval can disagree about visibility, are logged at
+  debug level instead
+- `StormScope` now raises if its normalized state or conditioning contains
+  non-finite values not sanitized by `valid_mask`/`conditioning_valid_mask`,
+  instead of silently passing them to the diffusion sampler
+- Scorecard campaigns score online over 48 initial conditions and the
+  score data moved to the HF Earth2Studio assets dataset
+
+### Fixed
+
+- Fixed Aurora 1.5 ensemble rollout noise-cache sizing and cleanup.
+- `ZarrBackend` / `IceChunkBackend` can reopen a store containing a scalar
+  array (e.g. a CF `grid_mapping` variable) whose `dimension_names` is `None`
+- `NNJAObsSat` warns and skips a missing aggregate cycle file instead of failing
+  the whole request, matching `NNJAObsConv` and the UFS sources
+- `NNJAObsConv` / `NNJAObsSat` download cycle files as concurrent byte ranges
+  (`chunked=True`) written atomically, so large aggregates no longer exceed the
+  object store's per-request timeout and an interrupted download cannot leave a
+  truncated cache file
+- `NNJAObsConv` / `NomadsGDASObsConv` GPS-RO decode keeps bending-angle levels
+  without their own tangent point, placing them at the occultation's reference
+  point instead of dropping them
+- Eval recipe: per-member seeding now works for models whose `set_rng` has no
+  `reset` argument (for example `Aurora1p5Ensemble`)
+- `CorrDiffCosmoEra5SDA`: retuned the default DPS guidance (`sda_std_obs`
+  `0.5` -> `0.75`, `sda_gamma` `5e-5` -> `7.5e-5`) to keep the observation-guided
+  analysis stable (the old defaults could diverge to non-finite output).
+- Fixed empty reduction dimensions in statistics, skipping for mean and
+  rejecting as undefined for variance/std reductions.
+- `StormCast.__call__` no longer writes its output into the input tensor.
+  The initial condition passed in is left untouched, matching `StormCastCONUS`
+- Evaluation recipe: clearing resume markers no longer races between
+  ranks. Concurrent removal of the same progress directory retries until
+  the directory no longer exists
+
+## [0.18.0] - 2026-08-31
+
+### Added
+
+- Added model scorecards to the documentation (beta): one page per model with
+  interactive skill plots (RMSE, MAE, CRPS, spread, log spectral distance),
+  variable tables and run provenance, generated at docs build time from JSON
+  score exports produced by the new `recipes/eval/scorecard` campaigns
+  (FCN3 and Aurora to start)
+- Added IEM parsed ASOS/AWOS station observation data source (`IEM_ASOS`)
+- Added `IceChunkBackend` IO backend for writing versioned, transactional
+  output to an Icechunk repository, with non-blocking writes by default
+  (`blocking=True` to opt back into synchronous writes)
+- `ZarrBackend` (and `IceChunkBackend`) write/read now use basic slice
+  indexing for contiguous coordinate subsets, ~7x faster than the previous
+  fancy-indexing path on step-by-step forecast writes
+- Added SamudrACE coupled atmosphere-ocean prognostic model (`SamudrACE`) with its
+  initial-condition and forcing data sources (`SamudrACEData`, `SamudrACEForcingData`)
+- Added `CorrDiffCosmoEra5SDA`, score-based data assimilation (DPS) for the
+  CorrDiff-COSMO downscaler
+- Added Zarr v3 sharding support to `AsyncZarrBackend`
+- Added obstore support to `AsyncZarrBackend` via a new `store` parameter
+  (store URL, obstore store, or zarr store)
+- Added a working `add_array` plus `__contains__`, `__getitem__`, `__iter__`,
+  `__len__`, `store` and `coords` to `AsyncZarrBackend`, matching `ZarrBackend`, and
+  `output.io_backend` to the eval recipe to select between them (`async_zarr` is the
+  new default)
+- Added hyperspectral IR sounder variables (`airs`, `iasi`, `cris`) to
+  `NNJAObsSat`, returned as brightness temperature (K) with per-channel
+  wavenumbers alongside the existing microwave sensors
+- Added Atlas CRPS ensemble prognostic model (`AtlasCRPS`), which generates ensemble
+  members from noise conditioned transformer blocks and shares the Atlas autoencoder
+- Added `earth2studio.data.utils.table_to_dataframe`, a shared Arrow-to-pandas
+  conversion producing fully Arrow-backed (`pd.ArrowDtype`) DataFrames with
+  optional dictionary encoding of low-cardinality string columns
+- Added `StormScopeMeteoSatEU` European domain satellite nowcasting model
+
+### Changed
+
+- GFS, HRRR, and GEFS GRIB sources now fill unresolved output regions with
+  `NaN` instead of zeros or uninitialized memory, making missing index records
+  detectable
+- `UFSObsConv` and `UFSObsSat` now decode diag files in parallel across a
+  persistent spawn-based process pool (new `decode_workers` parameter,
+  default `"auto"`); each file is decoded once per request window, frames are
+  assembled and time-masked inside the workers, and the fetch falls back to
+  serial decode if the workers cannot start. Output is unchanged; a warm
+  48-hour HealDA fetch decodes ~2x faster serially and further with workers
+- Updated StormCast SDA example to use the `GHCNHourly` data source.
+- Vectorized the `NNJAObsSat` IR sounder decode (one NumPy pass per footprint
+  instead of per-channel operations; IASI ~7.8x, CrIS ~5.8x faster) and moved
+  decode workers to per-batch Arrow tables instead of pickled row dicts
+  (~6.2x less accumulation memory, near-zero cross-process serialization cost)
+- `NNJAObsSat` output DataFrames now use Arrow-backed dtypes for every column
+  across both microwave and IR sensors: floats as `float[pyarrow]`/
+  `double[pyarrow]`, times as `timestamp[ns][pyarrow]`, and the `satellite`,
+  `variable`, and `class` string columns dictionary-encoded
+- `AsyncZarrBackend` now throttles on in flight writes rather than submitted writes, and
+  waits for whichever write completes first rather than the oldest.
+- Migrated GOES data source from s3fs to obstore; hour-directory listings are
+  now async and memoized, so same-hour timestamps share one LIST request
+  (~30% faster)
+- Migrated GOES GLM data source from s3fs to obstore; listings of complete
+  hours are memoized per instance while the current hour is always re-listed
+- Migrated Himawari AHI data source from s3fs to obstore with memoized
+  minute-directory listings (scans older than an hour)
+- Migrated Planetary Computer data sources from `planetary_computer.sign()` +
+  httpx streaming to obstore `AzureStore` with the
+  `PlanetaryComputerCredentialProvider`, which fetches and renews SAS tokens
+  automatically; the `planetary-computer` and `httpx` packages are no longer
+  required by the data extra
+- `PlanetaryComputerECMWFOpenDataIFS` now downloads only the GRIB messages for
+  the requested variables via byte ranges resolved from the item's GRIB index
+  asset (~6x faster and ~25-180x less transfer than the previous whole-file
+  download, depending on variable count), falling back to whole-file when an
+  item has no index asset
+- `obstore_fetch_to_cache` gained an opt-in `atomic` mode that publishes cache
+  files via temp file + rename, so interrupted or concurrent downloads cannot
+  leave a partial file as a poisoned cache entry; used by the Planetary
+  Computer sources' fetches. Off by default, leaving the other
+  obstore-migrated data sources' cache writes unchanged.
+- Migrated GHCNDaily and GHCNHourly data sources to obstore; GHCNDaily
+  station-scale requests now fetch per-station parquet files instead of
+  global by_year partitions (~25x faster), and their default
+  `async_workers` is raised from 16 to 32 since fetches are small,
+  latency-bound requests where throughput scales with concurrency
+  (roughly halves wall time again for large station lists)
+- Migrated JPSS VIIRS, ATMS, and CrIS data sources from s3fs to obstore;
+  day-directory listings of completed days are memoized per instance while
+  in-progress days are always re-listed, and the CrIS SDR/GEO dual listings
+  remain concurrent
+- Vectorized the JPSS ATMS BUFR decode (numpy column assembly + Arrow table
+  accumulation instead of per-row dicts), roughly halving end-to-end fetch
+  time; decoded output is bit-identical to the previous implementation
+- JPSS VIIRS HDF5 decode now runs in worker threads (serialized by an HDF5
+  lock) so decoding no longer blocks concurrent granule downloads
+- JPSS ATMS now decodes each BUFR file as soon as its download completes
+  (pipelined with in-flight downloads, one decode per unique file) instead
+  of decoding after all downloads finish
+- JPSS CrIS granule downloads now fetch large objects as concurrent byte
+  ranges (1 MiB x 8 streams per file) instead of one single-stream GET,
+  roughly halving fetch time for typical requests
+- Migrated ISD, IBTrACS, CFS reforecast, and OPERA data sources from
+  fsspec/s3fs to obstore
+- CFS reforecast grib decoding now resolves all requested variables in a
+  single pass over the file's messages instead of one `pygrib.select` scan
+  per variable (~20x faster for full-lexicon requests)
+- Consolidated the four identical per-source grib decode helpers
+  (`_decode_gfs_grib`, `_decode_hrrr_grib`, `_decode_gefs_grib`,
+  `_decode_cfs_grib`) into a shared `decode_grib_message` helper in
+  `earth2studio.data.utils`
+- Migrated MRMS data source from s3fs to obstore, with memoized day-directory
+  listings and threaded, header-based grid decoding
+- Migrated NClimGridDaily data source from s3fs to obstore; monthly NetCDF
+  files are now downloaded once into the cache and shared across all
+  (day, variable) slices instead of being streamed per slice over fsspec
+- Updated `DLESyM` and `DLESyMLatLon` default package to provide newer
+  CRPS-trained checkpoints used in the AI Weather Quest competition
+
+### Deprecated
+
+- Deprecated the `fs_factory` parameter of `AsyncZarrBackend` in favor of
+  `store`; the default local write path no longer uses fsspec
+
+### Fixed
+
+- Fixed intermittent repeated FengWu forecast timesteps by synchronizing ONNX
+  Runtime I/O buffers with PyTorch.
+- Fixed HRRR GRIB index lookups for total precipitation at lead zero and for
+  snow depth, snow cover, and total cloud cover at positive forecast lead
+  times.
+- Fixed the March 22, 2021 GFS archive cutoff and historical `GFS_FX` total
+  precipitation lookups.
+- Fixed `lat_weight` returning a small negative weight at the poles in
+  float32, which could give NaN under `sqrt`. Weights are now clamped to be non-negative.
+- Fixed `SamudrACE` inference being non-reproducible run-to-run: toggling
+  `torch.backends.cudnn.benchmark` on and off around each coupled cycle
+  re-triggered cuDNN's GPU-timing-based algorithm search every cycle
+- Fixed `Aurora.create_iterator` first yield pairing a lead-sliced tensor with
+  unsliced coords: `lead_time` kept `[-6h, 0h]` while the tensor held one
+  step. Coords are now sliced the same way as FuXi, DLWP and FengWu, so the
+  initial condition is yielded at `lead_time=[0h]`
+- Fixed `CFS_Reforecast_FX` and `CFS_Reforecast_FX_Flux` pointing at the retired
+  NCEI archive path; the reforecast archive moved to
+  `https://www.ncei.noaa.gov/oa/prod-cfs-reforecast` with renamed product subdirs
+- Fixed `CorrDiffCosmoEra5` loading files from the wrong resolution when cache names
+  collided. Cache names now include the resolution.
+- Fixed `OPERA` data source returning negative precipitation values (`-99.0 mm/h`
+  for `tprate`, `-0.099 m` for `tp01`) for pixels where the radar detected no rain.
+  Undetect pixels for RATE and ACRR quantities are now filled with `0.0` instead
+  of the reflectivity sentinel `-99.0 dBZ`.
+- Fixed `GHCNHourly` station discovery to use the published GHCNh station
+  list (`ghcnh-station-list.csv`) instead of the GHCN-Daily station list.
+- Fixed `to_time_array` and `fetch_data` silently wrapping timestamps outside the
+  `datetime64[ns]` range (roughly 1678-2262) to unrelated dates, which prevented
+  workflows such as `run.deterministic` from using the model-year calendars of
+  climate emulators (for example the CM4 initial conditions of `SamudrACE`).
+  Nanosecond precision is still used whenever the times are representable.
+- Fixed `AIFS2` and `AIFS2ENS` assigning time-dependent forcing values to the wrong
+  samples when processing multiple batches and initialization times.
+- Fixed `AsyncZarrBackend` discarding exceptions raised by non-blocking writes. A write
+  future that had already completed was never resulted, so its error was swallowed
+- Fixed `AsyncZarrBackend` bugs covering non-blocking write safety, tensor aliasing,
+  metadata visibility, coordinate parsing, and shard buffer allocation.
+- Fixed Atlas models using incorrect total precipitation accumulation, now models
+  correctly use `tp06`.
+
+### Security
+
+- Added `zizmor` static security auditing of GitHub Actions workflows (pre-commit
+  hook, `make zizmor` lint step, and a code scanning workflow)
+
+### Dependencies
+
+- Added `obspec>=0.1` core dependency; the shared obstore helpers are typed
+  against its vendor-neutral store protocols
+- Updated GraphCast and GenCast optional dependencies to use WeatherNext.
+
+## [0.17.0] - 2026-07-30
 
 ### Added
 
@@ -50,6 +548,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   prognostic iterator interface.
 - Added NNJA satellite observation data frame source (`NNJAObsSat`)
 - Added StormScope NSRDB solar irradiance (GHI) estimation model (`StormScopeDxNSRDB`)
+- Added COSMO-REA downscaling diagnostic model (`CorrDiffCosmoEra5`) for diffusion
+  downscaling of ERA5 to COSMO-REA6 (6 km) and COSMO-REA2 (2.2 km).
 
 ### Changed
 
@@ -132,10 +632,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reflectivity, rain rate, and 1-hour accumulation (`OPERA`)
 - Added support for cumulative variables in ARCO data source
 - Added DLESyM-v0-ISCCP-ERA5 climate model
-- Added COSMO-REA downscaling diagnostic model (`CorrDiffCosmoEra5`) and
-  `CosmoLexicon` for regression (mean) and diffusion downscaling of ERA5 to
-  COSMO-REA6 (6 km) and COSMO-REA2 (2.2 km), with sub-domain support via
-  `set_domain`
 
 ### Changed
 

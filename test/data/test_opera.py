@@ -43,9 +43,7 @@ _CIRRUS_RATE_YX = (2200, 1900)
 # ==========================================================================
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(180)
+@pytest.mark.live(timeout=180)
 @pytest.mark.parametrize(
     "time,variable,expected_yx",
     [
@@ -81,9 +79,7 @@ def test_opera_fetch(time, variable, expected_yx):
     assert np.array_equal(data.coords["variable"].values, np.array(variable))
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(60)
+@pytest.mark.live(timeout=60)
 def test_opera_mixed_grid_raises():
     """CIRRUS era DBZH + RATE/ACRR in one call raises due to differing grids."""
     ds = OPERA(cache=False)
@@ -96,9 +92,7 @@ def test_opera_mixed_grid_raises():
 # ==========================================================================
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(180)
+@pytest.mark.live(timeout=180)
 @pytest.mark.parametrize("cache", [True, False])
 def test_opera_cache(cache, tmp_path, monkeypatch):
     monkeypatch.setenv("EARTH2STUDIO_CACHE", str(tmp_path))
@@ -132,13 +126,25 @@ def test_opera_apply_linear_scaling_undetect_fill():
         "nodata": 0,
         "undetect": 2,
     }
-    scaled = OPERA._apply_linear_scaling(raw, what)
+    # DBZH: undetect → -99.0
+    scaled = OPERA._apply_linear_scaling(raw, what, "DBZH")
     assert scaled.dtype == np.float32
     np.testing.assert_allclose(scaled[0], np.nan)
     np.testing.assert_allclose(scaled[1], -31.5)
-    np.testing.assert_allclose(scaled[2], OPERA._NO_DETECTION_FILL)
+    np.testing.assert_allclose(scaled[2], -99.0)
     np.testing.assert_allclose(scaled[3], -30.5)
-    assert OPERA._NO_DETECTION_FILL == -99.0
+
+    # RATE: undetect → 0.0
+    scaled_rate = OPERA._apply_linear_scaling(raw, what, "RATE")
+    np.testing.assert_allclose(scaled_rate[2], 0.0)
+
+    # ACRR: undetect → 0.0
+    scaled_acrr = OPERA._apply_linear_scaling(raw, what, "ACRR")
+    np.testing.assert_allclose(scaled_acrr[2], 0.0)
+
+    # Unknown quantity: falls back to -99.0
+    scaled_unknown = OPERA._apply_linear_scaling(raw, what, "UNKN")
+    np.testing.assert_allclose(scaled_unknown[2], -99.0)
 
 
 # ==========================================================================
@@ -169,7 +175,9 @@ def test_opera_call_mock(tmp_path, monkeypatch):
     assert "_lat" in data.coords
     assert "_lon" in data.coords
     np.testing.assert_allclose(data.sel(variable="refc").values[0], fake_grid)
-    np.testing.assert_allclose(data.sel(variable="tprate").values[0], fake_grid)
+    np.testing.assert_allclose(
+        data.sel(variable="tprate").values[0], fake_grid / 3600.0
+    )
 
 
 @pytest.mark.timeout(30)
@@ -313,8 +321,11 @@ def test_opera_lexicon():
     quantity, mod = OPERALexicon["refc"]
     assert quantity == "DBZH"
 
-    quantity, mod = OPERALexicon["tprate"]
-    assert quantity == "RATE"
+    for name in ["tprate", "tpf"]:
+        quantity, mod = OPERALexicon[name]
+        assert quantity == "RATE"
+        # mm h-1 -> kg m-2 s-1
+        np.testing.assert_allclose(mod(np.array([3.6, 7.2])), np.array([0.001, 0.002]))
 
     quantity, mod = OPERALexicon["tp01"]
     assert quantity == "ACRR"

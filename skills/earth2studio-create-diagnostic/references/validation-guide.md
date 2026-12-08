@@ -1,11 +1,14 @@
 # Validation Guide for Diagnostic Model Wrappers
 
 This guide covers reference comparison, sanity plots, PR text, and review
-follow-up for diagnostic model wrappers.
+follow-up for diagnostic model wrappers. Local wrappers need only relevant
+smoke/contract checks in their own project; use the comparison procedure when
+requested. PR sections and repository integration are contributor only.
 
 ## Step 10 - Reference Comparison and Validation
 
-Create validation scripts in the repo root and do not commit them:
+When comparison is requested, create scripts in the user's project workspace
+(the repository root for contributions); keep contribution review scripts out of commits:
 
 1. `reference_<model>_vanilla.py` - runs the original inference path without Earth2Studio imports.
 2. `reference_<model>_e2s.py` - runs the Earth2Studio wrapper on matched inputs.
@@ -45,7 +48,7 @@ possible. When exact agreement is impossible because of stochastic sampling,
 interpolation, non-deterministic kernels, or mixed precision, explain the
 tolerance source and report reproducible seeds, sample count, and settings.
 
-## PR Body
+## PR Body (contributor only)
 
 Use `pr-body-template.md`. Keep the structured sections:
 
@@ -61,7 +64,7 @@ names, hostnames, absolute filesystem paths, cache paths, device inventory, or
 image upload links. Say that plots are available in the validation comment as
 placeholders for manual upload.
 
-## PR Validation Comment
+## PR Validation Comment (contributor only)
 
 Use `pr-comment-template.md`. The comment should include:
 
@@ -79,14 +82,18 @@ Each script must be placed in a fenced `python` code block under its own
 Do not upload images from automation and do not paste image links. Use TODO
 placeholders so the PR author can upload plots manually in the browser.
 
-## Branch, Commit, and PR
+## Branch, Commit, and PR (contributor only, when requested)
+
+Commit, push and create a PR only when explicitly requested. Follow
+`CONTRIBUTING.md` and the developer guide; use `earth2studio-install` for dependency setup.
 
 Before opening or updating the PR, verify that packaged diagnostics have a
 `pyproject.toml` optional dependency extra, that the `all` extra includes it,
-that install docs include both pip and uv commands, and that the model is listed
-in `docs/modules/models_dx.rst` and `CHANGELOG.md` when it is public.
+that `docs/userguide/about/install_options.yml` has model notes, preinstall
+commands, and `api_refs`, and that the model is listed in
+`docs/modules/models_dx.md` when it is public.
 
-Stage only implementation, tests, docs, changelog, dependency metadata, and skill
+Stage only implementation, tests, docs, dependency metadata, and skill
 updates that belong in the branch. Exclude validation scripts and outputs.
 
 ```bash
@@ -95,15 +102,14 @@ git add \
   earth2studio/models/dx/__init__.py \
   test/models/dx/test_<filename>.py \
   pyproject.toml \
-  CHANGELOG.md \
-  docs/modules/models_dx.rst \
-  docs/userguide/about/install.md
+  docs/modules/models_dx.md \
+  docs/userguide/about/install_options.yml
 ```
 
 Create the PR with the body template and then post the validation comment from
 `pr-comment-template.md`.
 
-## Code Review Follow-up
+## Code Review Follow-up (contributor only)
 
 After the PR is open, inspect review and bot feedback. Fix correctness,
 coordinate, dependency, documentation, and test issues. Rerun focused tests after

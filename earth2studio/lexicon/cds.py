@@ -14,20 +14,45 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import warnings
 from collections.abc import Callable
 
 import numpy as np
 
 from .base import LexiconType
 
+# Model levels of ERA5 (L137), 1 is the top of the atmosphere, 137 the lowest level
+MDL_LEVELS = np.arange(1, 138)
+# ECMWF parameter ids of the variables served on model levels
+MDL_PARAM_IDS = {
+    "u": 131,  # u component of wind
+    "v": 132,  # v component of wind
+    "w": 135,  # vertical velocity
+    "t": 130,  # temperature
+    "q": 133,  # specific humidity
+    "clwc": 246,  # specific cloud liquid water content
+    "ciwc": 247,  # specific cloud ice water content
+    "crwc": 75,  # specific rain water content
+    "cswc": 76,  # specific snow water content
+}
 
-class CDSLexicon(metaclass=LexiconType):
+
+class CDS_ERA5Lexicon(metaclass=LexiconType):
     """Climate Data Store Lexicon
     CDS specified <dataset>::<Variable ID>::<Pressure Level>
 
+    Variables on the 137 model levels carry the suffix ``k`` (e.g. ``t137k`` is the
+    temperature on the lowest model level) and are specified as
+    reanalysis-era5-complete::<Parameter ID>::<Model Level>.
+
     Note
     ----
+    Geopotential and relative humidity are not archived on model levels. The
+    pressure on a model level follows from the surface pressure ``sp`` and the
+    L137 coefficients.
+
     Additional resources:
+    https://confluence.ecmwf.int/display/UDOC/L137+model+level+definitions
     https://cds.climate.copernicus.eu/cdsapp#!/dataset/reanalysis-era5-single-levels?tab=overview
     https://cds.climate.copernicus.eu/cdsapp#!/dataset/reanalysis-era5-pressure-levels?tab=overview
     https://codes.ecmwf.int/grib/param-db/?filter=grib2
@@ -152,6 +177,15 @@ class CDSLexicon(metaclass=LexiconType):
         "q925": "reanalysis-era5-pressure-levels::specific_humidity::925",
         "q1000": "reanalysis-era5-pressure-levels::specific_humidity::1000",
     }
+    # Model levels are served by a separate dataset (MARS archive), fields are
+    # requested by their ECMWF parameter id (https://codes.ecmwf.int/grib/param-db/)
+    VOCAB.update(
+        {
+            f"{name}{level}k": f"reanalysis-era5-complete::{param}::{level}"
+            for name, param in MDL_PARAM_IDS.items()
+            for level in MDL_LEVELS
+        }
+    )
 
     @classmethod
     def get_item(cls, val: str) -> tuple[str, Callable]:
@@ -163,3 +197,16 @@ class CDSLexicon(metaclass=LexiconType):
             return x
 
         return cds_key, mod
+
+
+def __getattr__(name: str) -> type[CDS_ERA5Lexicon]:
+    """Return deprecated lexicon aliases."""
+    if name == "CDSLexicon":
+        warnings.warn(
+            "CDSLexicon has been renamed to CDS_ERA5Lexicon and will be removed in "
+            "a future release.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return CDS_ERA5Lexicon
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -11,6 +11,10 @@ Apache-2.0 <br>
 ## Use Case: <br>
 Developers and engineers building new data source integrations for the Earth2Studio weather and climate AI framework, connecting remote data stores (S3, GCS, Azure, HTTP, HuggingFace) to Earth2Studio's async data fetching infrastructure. <br>
 
+Defaults to protocol-compatible wrappers in the user's own Python project with relevant smoke/contract checks.
+Repository integration, component test suites and repository checks apply only to confirmed contributions.
+If intent is unclear, ask: "Are you planning to contribute this to NVIDIA Earth2Studio?" <br>
+
 ### Deployment Geography for Use: <br>
 Global <br>
 
@@ -19,14 +23,16 @@ Risk: Review before execution as proposals could introduce incorrect or misleadi
 Mitigation: Review and scan skill before deployment. <br>
 
 ## Reference(s): <br>
-- [Implementation Guide](references/implementation-guide.py) <br>
+- [Reference Implementation](references/reference-implementation.py) <br>
+- [Reference Lexicon](references/reference-lexicon.py) <br>
 - [Testing Guide](references/testing-guide.py) <br>
+- [Temporal Statistics](references/temporal-statistics.py) <br>
 - [Validation Guide](references/validation-guide.md) <br>
 
 
 ## Skill Output: <br>
 **Output Type(s):** [Code, Shell commands, Configuration instructions] <br>
-**Output Format:** [Markdown with inline Python and bash code blocks] <br>
+**Output Format:** [Python source and test files, verification commands] <br>
 **Output Parameters:** [1D] <br>
 **Other Properties Related to Output:** [None] <br>
 
@@ -41,7 +47,7 @@ Reported benchmark dimensions: <br>
 
 
 ## Skill Version(s): <br>
-0.16.0 (source: frontmatter) <br>
+0.17.1 (source: frontmatter) <br>
 
 ## Ethical Considerations: <br>
 NVIDIA believes Trustworthy AI is a shared responsibility and we have established policies and practices to enable development for a wide array of AI applications. When downloaded or used in accordance with our terms of service, developers should work with their internal team to ensure this skill meets requirements for the relevant industry and use case and addresses unforeseen product misuse. <br>

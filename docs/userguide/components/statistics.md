@@ -1,62 +1,79 @@
-(statistics_model_userguide)=
+# Statistics and Metrics { #statistics_model_userguide }
 
-# Statistics and Metrics
+Statistics summarize a field, such as its mean or variance. Metrics compare a
+prediction with observations, such as root-mean-square error (RMSE) or continuous
+ranked probability score (CRPS). Browse the
+[statistics API](../../modules/statistics.md) for available operations.
 
-Use statistics to reduce data over dimensions (for example, computing means or variances).
-Use metrics to compare two inputs (for example, correlation or bias between forecast and
-observation).
+## Interface
 
-## Statistics
+| Member | Statistic | Metric |
+| --- | --- | --- |
+| `reduction_dimensions` | Names of dimensions to reduce | Names of dimensions to reduce |
+| `output_coords(x)` | Plan from the input signature | Plan from the forecast signature |
+| `__call__(...)` | `statistic(x)` | `metric(x, y)` |
 
-Statistics are distinct from prognostic and diagnostic models in principle because
-we assume that statistics reduce existing coordinates so that the output tensors
-have a coordinate system that is a subset of the input coordinate system. This
-makes statistics less flexible than diagnostic models while having fewer API requirements.
+Inputs and outputs are DataArrays. Coordinate planning uses allocation-free
+signatures; see [Data and Metadata](coordinates.md).
+The `Statistic` and `Metric` protocols live in [`earth2studio.statistics.base`][interface];
+inheritance is optional. Weights, streaming updates, and ensemble handling are
+options of particular implementations rather than universal requirements.
 
-In this section, "statistic" refers to a single reduction operation; "statistics" refers
-to the class of such operations.
+See [E2S-09: Statistics][statistics-spec] for dimension handling, input alignment,
+weights, streaming state, and backend requirements.
 
-### Statistics Interface
+[statistics-spec]: ../../specs/E2S-09_STATISTICS_SPEC.md
+[interface]: https://github.com/NVIDIA/earth2studio/blob/1.0.0-rc/earth2studio/statistics/base.py
 
-Statistics API only specifies a {func}`__call__` method that matches similar methods
-across the package.
+## Usage
 
-```{literalinclude} ../../../earth2studio/statistics/base.py
-:lines: 24-43
-:language: python
+First align forecast and observation labels and grids; metrics do not interpolate
+or implicitly align coordinates. For fields with `lat` and `lon` dimensions:
+
+```python
+from earth2studio.statistics import mean, rmse
+
+spatial_mean = mean(["lat", "lon"])
+average = spatial_mean(forecast)
+
+error = rmse(["lat", "lon"])
+planned = error.output_coords(forecast)
+score = error(forecast, observations)
 ```
 
-The base API hints at, and inspection of the {mod}`earth2studio.statistics.moments`
-examples reveals, the use of a few properties to make statistic handling easier:
+For a regular latitude-longitude grid ordered `..., lat, lon`, cosine-latitude
+weights give an area-weighted mean:
 
-* `reduction_dimensions`, which are a list of dimensions that will be reduced over
-* `weights`, which must be broadcastable with `reduction_dimensions`
-* `batch_update`, which is useful for applying statistics when data comes in streams and batches
+```python
+import numpy as np
 
-Where applicable, specified `reduction_dimensions` set a requirement for the
-coordinates passed in the call method.
-
-### Custom Statistics
-
-To integrate your own statistic, satisfy the interface above. We recommend
-that you review the custom statistic example in {ref}`extension_examples`.
-
-## Metrics
-
-Like statistics, metrics are reductions across existing dimensions. Unlike statistics,
-which are usually defined over a single input, we define metrics to take a pair of
-inputs. Otherwise, the API and requirements are similar to the statistics requirements.
-
-### Metrics Interface
-
-```{literalinclude} ../../../earth2studio/statistics/base.py
-    :lines: 52-
-    :language: python
+lat = forecast.coords["lat"].values
+weights = np.cos(np.deg2rad(lat))[:, None] * np.ones((1, forecast.sizes["lon"]))
+area_mean = mean(["lat", "lon"], weights=weights)
+average = area_mean(forecast)
 ```
 
-## Contributing Statistics and Metrics
+Match weight axes to the reduced dimensions in input-dimension order; use actual
+cell areas for other geometries. For ensemble forecasts, metrics such as
+`rmse` accept `ensemble_dimension="ensemble"` to compare the ensemble mean with
+observations; CRPS instead evaluates the predictive distribution.
 
-Want to add your own statistics or metrics to the package? We are happy to
-work with you. At the minimum we expect the statistic or metric to abide by the interfaces defined
-above. We can also work with you to ensure that there are `reduction_dimensions`
-applicable and, if possible, weight and batching support.
+To accumulate across time batches with consistent surviving coordinates:
+
+```python
+running_mean = mean(["time"], batch_update=True)
+for batch in batches:
+    average_so_far = running_mean(batch)
+```
+
+Each result covers all batches seen by that instance. Create a new instance to
+start an independent stream.
+
+## Create Your Own Statistic or Metric
+
+Implement the interface in a local module. Declare reductions and any added axes in
+`output_coords` without reading values; ensure execution returns exactly those
+coordinates. Validate metric input compatibility before arithmetic so Xarray's
+automatic alignment cannot silently change the comparison. If you support weights
+or streaming updates, document their shapes and lifetime. See the
+[extension examples](../../examples/index.md#extend) for custom components.

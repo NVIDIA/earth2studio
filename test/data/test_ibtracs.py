@@ -33,9 +33,7 @@ _TEST_REGION = "ACTIVE"
 _TEST_TIME = datetime(year=2024, month=9, day=1, hour=0)
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(120)
+@pytest.mark.live(timeout=120)
 @pytest.mark.parametrize(
     "time",
     [
@@ -70,9 +68,7 @@ def test_ibtracs_fetch(time, variable):
     assert time_union.all()
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(120)
+@pytest.mark.live(timeout=120)
 @pytest.mark.parametrize("cache", [True, False])
 def test_ibtracs_cache(cache):
     ds = IBTrACS(
@@ -297,7 +293,8 @@ class TestIBTrACSMock:
             # Fill with test data
             # Time is days since 1858-11-17
             # 2024-09-01 = ~60527 days since epoch
-            base_days = (datetime(2024, 9, 1) - datetime(1858, 11, 17)).days
+            # Times in the real files are off by microseconds
+            base_days = (datetime(2024, 9, 1) - datetime(1858, 11, 17)).days + 4.7e-10
             time_var[0, :] = [base_days, base_days + 0.25, base_days + 0.5]
             time_var[1, :] = [base_days, np.nan, np.nan]
 
@@ -355,6 +352,7 @@ class TestIBTrACSMock:
         df = ds._compile_dataframe([task], time_list, variable_list, schema)
 
         assert not df.empty
+        assert (df["time"] == _TEST_TIME).all()
         assert "tcwnd" in df["variable"].values
         # Wind should be converted from knots to m/s
         # 100 knots * 0.514444 = 51.4444 m/s

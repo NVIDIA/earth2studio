@@ -33,9 +33,10 @@ In this example you will learn:
 - Extend a built-in method using custom code.
 - Post-processing results
 """
+
 # /// script
 # dependencies = [
-#   "torch==2.11.0", # Match lock file to avoid torch-harmonics issue
+#   "torch==2.13.0", # Match torch-harmonics examples
 #   "earth2studio[dlwp,perturbation] @ git+https://github.com/NVIDIA/earth2studio.git",
 #   "matplotlib",
 # ]
@@ -46,10 +47,10 @@ In this example you will learn:
 # ------
 # All workflows inside Earth2Studio require constructed components to be
 # handed to them. In this example, we will use the built in ensemble workflow
-# :py:meth:`earth2studio.run.ensemble`.
+# [`earth2studio.run.ensemble`][earth2studio.run.ensemble].
 
 # %%
-# .. literalinclude:: ../../earth2studio/run.py
+# .. literalinclude:: ../../earth2studio/run/__init__.py
 #    :language: python
 #    :start-after: # sphinx - ensemble start
 #    :end-before: # sphinx - ensemble end
@@ -57,10 +58,10 @@ In this example you will learn:
 # %%
 # We need the following:
 #
-# - Prognostic Model: Use the built in DLWP model :py:class:`earth2studio.models.px.DLWP`.
-# - perturbation_method: Extend the Spherical Gaussian Method :py:class:`earth2studio.perturbation.SphericalGaussian`.
-# - Datasource: Pull data from the GFS data api :py:class:`earth2studio.data.GFS`.
-# - IO Backend: Save the outputs into a Zarr store :py:class:`earth2studio.io.ZarrBackend`.
+# - Prognostic Model: Use the built in DLWP model [`earth2studio.models.px.DLWP`][earth2studio.models.px.DLWP].
+# - perturbation_method: Extend the Spherical Gaussian Method [`earth2studio.perturbation.SphericalGaussian`][earth2studio.perturbation.SphericalGaussian].
+# - Datasource: Pull data from the GFS data api [`earth2studio.data.GFS`][earth2studio.data.GFS].
+# - IO Backend: Save the outputs into a Zarr store [`earth2studio.io.ZarrBackend`][earth2studio.io.ZarrBackend].
 
 # %%
 import os
@@ -71,14 +72,13 @@ from dotenv import load_dotenv
 load_dotenv()  # TODO: make common example prep function
 
 import numpy as np
-import torch
+import xarray as xr
 
 from earth2studio.data import GFS
 from earth2studio.io import ZarrBackend
 from earth2studio.models.px import DLWP
 from earth2studio.perturbation import Perturbation, SphericalGaussian
 from earth2studio.run import ensemble
-from earth2studio.utils.type import CoordSystem
 
 # Load the default model package which downloads the check point from NGC
 package = DLWP.load_default_package()
@@ -88,7 +88,7 @@ model = DLWP.load_model(package)
 data = GFS()
 
 # %%
-# The perturbation method in :ref:`sphx_glr_examples_01_getting_started_03_ensemble_workflow.py`
+# The perturbation method in [03 ensemble workflow](../01_getting_started/03_ensemble_workflow.md)
 # is naive because it applies the same noise amplitude to every variable. We can create
 # a custom wrapper that only applies the perturbation method to a particular variable
 # instead.
@@ -104,18 +104,13 @@ class ApplyToVariable:
             variable = [variable]
         self.variable = variable
 
-    @torch.inference_mode()
-    def __call__(
-        self,
-        x: torch.Tensor,
-        coords: CoordSystem,
-    ) -> tuple[torch.Tensor, CoordSystem]:
+    def __call__(self, x: xr.DataArray) -> xr.DataArray:
         # Apply perturbation
-        xp, _ = self.pm(x, coords)
-        # Add perturbed slice back into original tensor
-        ind = np.isin(coords["variable"], self.variable)
-        x[..., ind, :, :] = xp[..., ind, :, :]
-        return x, coords
+        xp = self.pm(x)
+        # Add perturbed slice back into a copy of the original array
+        out = x.copy(deep=True)
+        out.loc[{"variable": self.variable}] = xp.sel(variable=self.variable)
+        return out
 
 
 # Generate a new noise amplitude that specifically targets 't2m' with a 1 K noise amplitude

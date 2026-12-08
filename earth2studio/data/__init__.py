@@ -14,15 +14,25 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from . import _gdal  # noqa: F401  (must come before the ECMWF-backed sources)
 from .ace2 import ACE2ERA5Data
-from .arco import ARCO
-from .base import DataSource, ForecastSource
+from .arco import ARCO, ARCO_ERA5
+from .base import (
+    DataFrameSource,
+    DataSource,
+    EnsembleDataSource,
+    EnsembleForecastSource,
+    ForecastFrameSource,
+    ForecastSource,
+)
 from .cams import CAMS_FX
+from .camulator import CAMulatorForcing
 from .cbottle import CBottle3D
-from .cds import CDS
+from .cds import CDS, CDS_ERA5
 from .cfs import CFS_FX, CFS_FX_Flux
 from .cfs_reforecast import CFS_Reforecast_FX, CFS_Reforecast_FX_Flux
 from .cmip6 import CMIP6, CMIP6MultiRealm
+from .composite import CompositeForecastSource, CompositeSource
 from .const import Constant, Constant_FX
 from .dwd_synop_reports import DWDSynopReports
 from .dynamical import (
@@ -56,11 +66,13 @@ from .goes_glm import GOESGLM, GOESGLMGrid
 from .himawari_ahi import HimawariAHI
 from .hrrr import HRRR, HRRR_FX
 from .ibtracs import IBTrACS
+from .iem import IEM_ASOS
 from .isd import ISD
 from .jpss import JPSS
 from .jpss_atms import JPSS_ATMS
 from .jpss_cris import JPSS_CRIS
 from .meteosat_fci import MeteosatFCI
+from .meteosat_li import MeteosatLI
 from .metop_amsua import MetOpAMSUA
 from .metop_avhrr import MetOpAVHRR
 from .metop_iasi import MetOpIASI
@@ -68,7 +80,8 @@ from .metop_mhs import MetOpMHS
 from .mrms import MRMS
 from .ncar import NCAR_ERA5
 from .nclimgrid import NClimGridDaily
-from .nnja import NNJAObsConv, NNJAObsSat
+from .nnja import NNJAObsConv, NNJAObsSat, NNJAObsSatwnd
+from .oisst import OISST
 from .opera import OPERA
 from .planetary_computer import (
     PlanetaryComputerECMWFOpenDataIFS,
@@ -79,9 +92,17 @@ from .planetary_computer import (
 )
 from .rand import Random, Random_FX, RandomDataFrame
 from .rx import CosineSolarZenith, LandSeaMask, SurfaceGeoPotential
+from .samudrace import SamudrACEData, SamudrACEForcingData
 from .time_window import TimeWindow
 from .ufs import UFSObsConv, UFSObsSat
-from .utils import datasource_to_file, fetch_data, fetch_dataframe, prep_data_array
+from .utils import (
+    RegriddedSource,
+    datasource_to_file,
+    fetch_data,
+    fetch_dataframe,
+    fetch_dataframes,
+    prep_data_array,
+)
 from .wb2 import WB2ERA5, WB2Climatology, WB2ERA5_32x64, WB2ERA5_121x240
 from .xr import (
     DataArrayDirectory,

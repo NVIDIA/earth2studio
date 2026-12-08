@@ -13,6 +13,7 @@ requires-python = ">=3.11,<3.15"
 license = "Apache-2.0"
 dependencies = [
     "cftime",
+    "cupy-cuda13x; sys_platform == 'linux' or sys_platform == 'win32'",
     "fsspec>=2024.2.0",
     "gcsfs",
     "h5py>=3.2.0",
@@ -20,17 +21,20 @@ dependencies = [
     "huggingface-hub>=0.27.0",
     "loguru",
     "netCDF4>=1.6.4,<1.7.3", # https://github.com/Unidata/netcdf4-python/issues/1438
+    "obspec>=0.1",
     "obstore>=0.8",
     "pygrib",
+    "pyproj>=3.7.1",
     "python-dotenv",
     "pandas",
-    "pyarrow>=14.0.0",
+    "pyarrow>=24.0.0",
     "rich",
     "s3fs>=2023.5.0",
     "torch>=2.5.0",
     "tqdm>=4.65.0",
     "xarray[parallel]>=2023.1.0",
     "zarr>=3.1.3",
+    "rmm-cu13>=26.2.0 ; sys_platform == 'linux'",
 ]
 
 classifiers = [
@@ -58,21 +62,23 @@ data = [
     "arraylake>=1.0.0; python_version>='3.12'",
     "cdsapi>=0.7.5",
     "cfgrib>=0.9.10.3",
+    "earth2bufr>=0.1.1",
     "eccodes>=2.39.2",
     "eccodeslib>=2.39.2",
     "ecmwf-opendata>=0.3.29",
     "gribberish>=1.5.0; python_version>='3.12'",
     "icechunk>=2.0.0; python_version>='3.12'",
     "intake-esgf>=2026.1.26; python_version>='3.12'",
-    "planetary-computer>=0.5.0",
     "pcodec>=1.0.2; python_version>='3.12'",
     "pdbufr>=0.14.2",
-    "pybufrkit>=0.2.22",
     "pystac-client>=0.9.0",
-    "httpx==0.28.1",
+    # aiohttp + aiohttp-retry are used by obstore's
+    # PlanetaryComputerAsyncCredentialProvider (retry included so transient
+    # SAS token fetch failures are retried)
+    "aiohttp>=3.9.0",
+    "aiohttp-retry>=2.8.3",
     "rasterio>=1.3.9",
     "rioxarray>=0.15.5",
-    "pyproj>=3.7.1", # TODO: pygrib imports this, so technically in core, to check
     "scipy>=1.15.2",
     "eumdac>=3.1.0",
 ]
@@ -86,32 +92,6 @@ statistics = [
 utils = [
     "scipy>=1.15.2",
     "earth2grid",
-]
-serve = [
-    # Core FastAPI dependencies
-    "fastapi>=0.104.0",
-    "uvicorn[standard]>=0.24.0",
-    "pydantic>=2.0.0",
-    # Redis dependencies
-    "redis>=5.0.0",
-    "types-redis",
-    "hiredis>=2.0.0",
-    "rq>=1.15.0",
-    # Metrics
-    "prometheus_client>=0.17.0",
-    # Additional utilities
-    "aiofiles>=23.0.0",
-    "httpx>=0.25.0",
-    "hydra-core>=1.3.0",
-    "python-dotenv>=1.0.0",
-    "python-multipart>=0.0.6",
-    "requests>=2.25.0",
-    "urllib3>=1.26.0",
-    # Object storage related
-    "cryptography>=41.0.0",
-    "multi-storage-client>=0.44.0",
-    "azure-storage-blob>=12.19.0",
-    "azure-identity>=1.15.0",
 ]
 # PX Models
 ace2 = [
@@ -155,8 +135,9 @@ atlas = [
 aurora = [
     "microsoft-aurora>=2.0.0",
 ]
+camulator = []
 dlesym = [
-    "nvidia-physicsnemo>=1.0.1",
+    "nvidia-physicsnemo>=2.2.0a0", # TODO introduce a >=2.2 constraint and drop the git pin when PNM releases
     "earth2grid",
     "omegaconf>=2.3.0",
     "hydra-core>=1.3.2",
@@ -178,28 +159,37 @@ fcn3 = [
 fengwu = [
     "onnx",
     "onnxscript",
-    "onnxruntime-gpu>=1.21.0",
+    "onnxruntime-gpu>=1.27.0",
 ]
 fuxi = [
     "onnx",
     "onnxscript",
-    "onnxruntime-gpu>=1.21.0",
+    "onnxruntime-gpu>=1.27.0",
 ]
 gencast = [
-    "graphcast",
+    "weathernext; python_version >= '3.12'",
     "dm-haiku>=0.0.14",
     "jax[cuda13]>=0.4.26",
     "flax>=0.10.6",
     "dm-tree>=0.1.9",
-    "xarray<2026.4.0", # https://github.com/google-deepmind/graphcast/issues/213
 ]
 graphcast = [
-    "graphcast",
+    "weathernext; python_version >= '3.12'",
     "dm-haiku>=0.0.14",
     "jax[cuda13]>=0.4.26",
     "flax>=0.10.6",
     "dm-tree>=0.1.9",
-    "xarray<2026.4.0", # https://github.com/google-deepmind/graphcast/issues/213
+]
+weathernext = [
+    "weathernext; python_version >= '3.12'",
+    "dm-haiku>=0.0.14",
+    "jax[cuda13]>=0.4.26",
+    "flax>=0.10.6",
+    "dm-tree>=0.1.9",
+]
+interp-crps-dit = [
+    "natten ; python_version < '3.14'",
+    "nvidia-physicsnemo>=2.2.0",
 ]
 interp-modafno = [
     "nvidia-physicsnemo>=2.0",
@@ -207,7 +197,13 @@ interp-modafno = [
 pangu = [
     "onnx",
     "onnxscript",
-    "onnxruntime-gpu>=1.21.0",
+    "onnxruntime-gpu>=1.27.0",
+]
+samudrace = [
+    "fme==2026.4.0",
+    "pandas>=2.3.2",
+    "scipy>=1.15.2",
+    "xarray>=2025.1.0",
 ]
 sfno = [
     "makani",
@@ -227,18 +223,23 @@ stormcast = [
 ]
 stormcast-conus = [
     "natten ; python_version < '3.14'",
-    "nvidia-physicsnemo>=2.2.0a0", # TODO introduce a >=2.2 constraint and drop the git pin when PNM releases
+    "nvidia-physicsnemo>=2.2.0",
     "nvtx>=0.2.11",
     "omegaconf>=2.3.0",
     "scipy>=1.15.2",
 ]
 stormscope = [
     "natten ; python_version < '3.14'",
-    "nvidia-physicsnemo>=2.1.0",
+    "nvidia-physicsnemo>=2.2.2",
     "nvtx>=0.2.11",
+    "omegaconf>=2.3.0",
     "earth2studio[utils]",
 ]
 ucast = []
+weathermesh5c = [
+    "earth2studio[data]",
+    "weathermesh-5c[windborne]",
+]
 # DX Models
 cbottle = [
     "earth2grid",
@@ -254,7 +255,13 @@ corrdiff = [
 cosmo = [
     "einops>=0.8.1",
     "natten ; python_version < '3.14'",
-    "nvidia-physicsnemo>=2.2.0a0",
+    "nvidia-physicsnemo>=2.2.0",
+    "nvtx>=0.2.11",
+    "scipy>=1.15.2",
+]
+corrdiff-era5-hrrr = [
+    "natten ; python_version < '3.14'",
+    "nvidia-physicsnemo>=2.2.0a0", # TODO >=2.3 once the flow-matching release (PhysicsNeMo #1931) ships on PyPI
     "nvtx>=0.2.11",
 ]
 cyclone = [
@@ -279,9 +286,24 @@ windgust-afno = [
     "nvidia-physicsnemo>=1.0.1",
 ]
 # DA Models
+da-weathermesh5c = [
+    "earth2studio[weathermesh5c]",
+    "cudf-cu13>=26.2.0",
+]
+da-cosmo = [
+    "earth2studio[cosmo]",
+    "nvidia-physicsnemo>=2.2.0",
+    "cupy-cuda13x",
+]
 da-healda = [
     "earth2grid",
-    "nvidia-physicsnemo>=2.0,<=2.1.1 ; python_version < '3.14'",
+    "nvidia-physicsnemo>=2.0 ; python_version < '3.14'",
+    "cupy-cuda13x",
+    "cudf-cu13>=26.2.0",
+]
+da-healda-v2 = [
+    "healda",
+    "earth2grid",
     "cupy-cuda13x",
     "cudf-cu13>=26.2.0",
 ]
@@ -295,15 +317,15 @@ da-stormcast = [
     "cudf-cu13>=26.2.0",
 ]
 # All, must not have conflicts
-# NOTE: `cosmo` is intentionally excluded here. Its nvidia-physicsnemo is git-pinned
-# for RoPE (see [tool.uv.sources]) and declared conflicting with `da-healda` and
-# `all` (which pull physicsnemo <=2.1.1). TODO(cosmo): drop the git pin for
-# `nvidia-physicsnemo>=2.2.0` and re-add `cosmo` once 2.2.0 ships on PyPI.
+# NOTE: `ace2` and `samudrace` are intentionally excluded here. Their fme
+# dependency hard-pins torch-harmonics, which conflicts with the git-pinned
+# torch-harmonics used by `atlas`, `fcn3`, `perturbation`, and `sfno` (see
+# [tool.uv.sources] and the conflicts declared in [tool.uv]).
 all = [
-    "earth2studio[data,perturbation,statistics,utils,serve]",
-    "earth2studio[atlas,aurora,dlesym,dlwp,fcn,fcn3,fengwu,gencast,interp-modafno,pangu,stormcast,sfno,stormscope,graphcast,ucast]",
-    "earth2studio[cbottle,climatenet,corrdiff,orbit,precip-afno,cyclone,precip-afno-v2,solarradiation-afno,windgust-afno]",
-    "earth2studio[da-interp,da-stormcast]", # TODO reintroduce da-healda when wrapper updates
+    "earth2studio[data,perturbation,statistics,utils]",
+    "earth2studio[atlas,aurora,camulator,dlwp,dlesym,fcn,fcn3,fengwu,fuxi,gencast,interp-crps-dit,interp-modafno,pangu,stormcast,stormcast-conus,sfno,stormscope,graphcast,ucast,weathermesh5c,weathernext]",
+    "earth2studio[cbottle,climatenet,corrdiff,cosmo,corrdiff-era5-hrrr,orbit,precip-afno,cyclone,precip-afno-v2,solarradiation-afno,windgust-afno]",
+    "earth2studio[da-weathermesh5c,da-interp,da-stormcast,da-healda,da-healda-v2,da-cosmo]",
 ]
 
 # ==== UV configuration ====
@@ -326,32 +348,37 @@ conflicts = [
     { extra = "sfno" },
   ],
   [
+    { extra = "ace2" },
+    { extra = "samudrace" },
+  ],
+  [
+    { extra = "samudrace" },
+    { extra = "atlas" },
+  ],
+  [
+    { extra = "samudrace" },
+    { extra = "fcn3" },
+  ],
+  [
+    { extra = "samudrace" },
+    { extra = "perturbation" },
+  ],
+  [
+    { extra = "samudrace" },
+    { extra = "sfno" },
+  ],
+  [
     { extra = "aifs" },
     { extra = "aifs2" },
     { extra = "aifs2ens" },
     { extra = "aifsens" },
-  ],
-  [
-    { extra = "cosmo" },
-    { extra = "da-healda" },
-  ],
-  [
-    { extra = "da-healda" },
-    { extra = "stormscope" },
-  ],
-  [
-    { extra = "da-healda" },
-    { extra = "stormcast-conus" },
   ]
 ]
 default-groups = ["dev", "build"]
 # Needed for some packages that build with PEP 518
 no-build-isolation-package = ["earth2grid", "flash-attn", "natten", "torch-harmonics"]
-override-dependencies = []
-
-[[tool.uv.index]]
-name = "ort-cuda-13-nightly"
-url = "https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/ort-cuda-13-nightly/pypi/simple/"
+# MoviePy 2.2.1 requires Pillow <12; override to use the security-updated release.
+override-dependencies = ["pillow>=13.0.0"]
 
 [tool.uv.extra-build-dependencies]
 earth2grid = ["setuptools", "torch"]
@@ -359,17 +386,17 @@ flash-attn = ["torch", "packaging", "ninja"]
 natten = ["setuptools", "cmake", "torch"]
 
 [tool.uv.sources]
-# physicsnemo main has natten2d_rope (RoPE), not on PyPI yet; pin it for cosmo
-# until nvidia-physicsnemo>=2.2.0 ships. Declared conflicting with da-healda and
-# all (which caps/pulls physicsnemo <=2.1.1) in [tool.uv] conflicts.
-onnxruntime-gpu = { index = "ort-cuda-13-nightly" }
 cfgrib = { git = "https://github.com/NickGeneva/cfgrib.git", rev = "6a9af3173d7050b5fa5d221755f97e6ecb8c3433" } # https://github.com/ecmwf/cfgrib/issues/433
-cbottle = { git = "https://github.com/NickGeneva/cBottle.git", rev = "e48c7eb518d49d4a92b2a1397d683e765c02c354" }
+cbottle = { git = "https://github.com/NVlabs/cBottle.git", rev = "f0f519987589cc0b368ab892a1adfb2fb30a5587" }
 earth2grid = { git = "https://github.com/NVlabs/earth2grid.git", rev = "11dcf1b0787a7eb6a8497a3a5a5e1fdcc31232d3" }
+healda = { git = "https://github.com/NVlabs/HealDA.git", tag = "0.2.0" }
 makani = { git = "https://github.com/NVIDIA/makani.git", rev = "b38fcb2799d7dbc146fa60459f3f9823394a8bf1"}
-graphcast = { git = "https://github.com/google-deepmind/graphcast.git", rev = "7077d40a36db6541e3ed72ccaed1c0d202fa6014" }
+weathernext = { git = "https://github.com/google-deepmind/weathernext.git", rev = "9c034db1ff412d5db6cbe6bb0c5c9afc5a267719" }
 pytest-testmon = { git = "https://github.com/NickGeneva/pytest-testmon.git", rev = "48cd5ed1b67bf2f2bd9f63335389f262db472806" }
-fme = { git = "https://github.com/ai2cm/ace.git", rev = "e211cad3e1a5cff0fa84e8d2f0ee67042eff3d4d" }
+# `ace2` needs an fme git pin; `samudrace` uses the fme 2026.4.0 PyPI release
+# (the SamudrACE release, ace tag v2026.4.0). The two extras are declared
+# conflicting in [tool.uv] conflicts since they require different fme sources.
+fme = { git = "https://github.com/ai2cm/ace.git", rev = "e211cad3e1a5cff0fa84e8d2f0ee67042eff3d4d", extra = "ace2" }
 # Specific source for each of the current torch-harmonics models, avoiding ace2 conflicts until they update torch-harmonics
 torch-harmonics = [
   { git = "https://github.com/NVIDIA/torch-harmonics.git", rev = "a632ca748a12bd9f74dbc1e00653317810991f74", extra = "perturbation"},
@@ -377,12 +404,15 @@ torch-harmonics = [
   { git = "https://github.com/NVIDIA/torch-harmonics.git", rev = "a632ca748a12bd9f74dbc1e00653317810991f74", extra = "fcn3"},
   { git = "https://github.com/NVIDIA/torch-harmonics.git", rev = "a632ca748a12bd9f74dbc1e00653317810991f74", extra = "sfno"},
 ]
+# TODO: Remove the pin for DLESyM after PNM 2.3.0 release (needs changes more recent than 2.2.0)
 nvidia-physicsnemo = [
-  { git = "https://github.com/NVIDIA/physicsnemo.git", rev = "ced75d93d014f70bb691372788eee2d201171c12", extra = "cosmo"},
-  { git = "https://github.com/NVIDIA/physicsnemo.git", rev = "ced75d93d014f70bb691372788eee2d201171c12", extra = "stormcast-conus"},
+  { git = "https://github.com/NVIDIA/physicsnemo.git", rev = "426f7552da4b4fa675e404e8a4f437e27681b668", extra = "dlesym"},
+  { git = "https://github.com/NVIDIA/physicsnemo.git", rev = "426f7552da4b4fa675e404e8a4f437e27681b668", extra = "corrdiff-era5-hrrr"},
 ]
 
 climate-learn = { git = "https://github.com/NickGeneva/ORBIT-2", rev = "5b2d80a8ba4dc95029211ef2b8530d3663f65d39" }
+weathermesh-5c = { git = "https://github.com/windborne/weathermesh-5c.git", rev = "b27c315175982f5bb057c644d4bc0e1a16e0f790" }
+earth2studio-gallery = { git = "https://github.com/NickGeneva/earth2studio-gallery.git", rev = "23608550091f6ffb6256c3830514c6489f11fd90" }
 
 
 [exclude.uv.workspace]
@@ -395,7 +425,7 @@ build = [
     "setuptools>=70.0.0",
 ]
 dev = [
-    "black==24.1.0",
+    "black==26.5.1",
     "coverage>=6.5.0",
     "interrogate>=1.5.0",
     "hatch>=1.16.5",
@@ -415,20 +445,42 @@ dev = [
     "tox-uv>=1.29.0"
 ]
 docs = [
+    "earth2studio-gallery",
     "cartopy",
+    "griffe-inherited-docstrings>=1.1.3",
     "matplotlib",
+    "mike>=2.1.0",
+    "mkdocs>=1.6.1",
+    "mkdocs-badges @ git+https://github.com/NickGeneva/mkdocs-badges.git@edd9365ed6cbcce883fc0c183c14fc7350e1c728",
+    "mkdocs-material>=9.6.0",
+    "mkdocstrings>=1.0.4",
+    "mkdocstrings-python>=2.0.5",
     "scipy",
-    "sphinx-design",
-    "sphinx>=6.0.0",
-    "jupytext>=1.15.0",
-    "sphinx-autodoc-typehints>=1.24.0",
-    "sphinx-gallery>=0.12.0",
-    "sphinx-togglebutton>=0.3.0",
-    "myst-parser>=0.18.0",
-    "sphinx-favicon>=1.0.1",
-    "nvidia-sphinx-theme",
-    "sphinx-badges",
+    "zensical>=0.0.53",
 ]
+
+[tool.earth2studio-gallery]
+examples_dir = "examples"
+docs_dir = "docs"
+output_dir = "docs/examples"
+cache_dir = ".e2sgallery"
+execute = "never"
+jobs = 1
+fail_fast = true
+optimize_images = true
+generate_notebooks = true
+download_button_color = "#76b900"
+output_open = true
+collect_telemetry = true
+backreferences = true
+cache_output_directory = false
+invalidate_on_lock_change = false
+
+[tool.earth2studio-gallery.runner]
+environment = "project"
+groups = ["docs"]
+timeout = 7200
+uv_args = ["--no-progress"]
 
 [tool.hatch.version]
 path = "earth2studio/__init__.py"
@@ -455,12 +507,12 @@ exclude = [".claude"]
 # Ignore `F401` (import violations) in all `__init__.py` files, and in `docs/*.py`.
 "__init__.py" = ["F401"]
 "docs/*.py" = ["F401", "S603"]
+"docs/readme_hero/*.py" = ["F401", "F403", "F405", "E402", "E731", "E741", "S603"]
 "examples/*.py" = ["E402"]
 "recipes/**/*_notebook.py" = ["E402"]
 # Ignore `S101` (assertions) in all `test` files.
 "test/*.py" = ["S101"]
 "skills/**/*.py" = ["F401", "E731", "I001", "S101"]
-"serve/server/test/*.py" = ["S101"]
 "recipes/**/test/*.py" = ["S101"]
 
 # ==== Pytest configuration ====
@@ -480,6 +532,7 @@ testmon_ignore_system_packages = true
 # ==== Coverage.py configuration (ran using pytest-cov) ====
 # See: https://coverage.readthedocs.io/en/latest/config.html
 [tool.coverage.run]
+relative_files = true
 branch = false
 concurrency = ["multiprocessing", "thread"]
 source = ["earth2studio"]
@@ -534,8 +587,7 @@ ignore-regex = ["^get$", "^mock_.*", ".*BaseClass.*"]
 python_version = "3.13"
 packages = ['earth2studio']
 exclude = [
-    'examples', 'test', 'docs', 'serve/test', 'recipes/.*/test',
-    'serve/server/example_workflows', 'skills',
+    'examples', 'test', 'docs', 'recipes/.*/test', 'skills',
 ]
 disallow_untyped_calls = true
 disallow_untyped_defs = true

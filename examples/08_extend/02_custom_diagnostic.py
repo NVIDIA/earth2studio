@@ -30,6 +30,7 @@ In this example you will learn:
 - Implementing a custom diagnostic model
 - Running this custom model in a workflow with built in prognostic
 """
+
 # /// script
 # dependencies = [
 #   "earth2studio[dlwp] @ git+https://github.com/NVIDIA/earth2studio.git",
@@ -40,16 +41,16 @@ In this example you will learn:
 # %%
 # Custom Diagnostic
 # -----------------
-# As discussed in the :ref:`diagnostic_model_userguide` section of the user guide,
+# As discussed in the [Diagnostic Models](../../userguide/components/diagnostic.md#diagnostic_model_userguide) section of the user guide,
 # Earth2Studio defines a diagnostic model through a simple interface
-# :py:class:`earth2studio.models.dx.base.Diagnostic Model`. This can be used to help
+# [`earth2studio.models.dx.base.DiagnosticModel`][earth2studio.models.dx.base.DiagnosticModel]. This can be used to help
 # guide the required APIs needed to successfully create our own model.
 #
 # In this example, lets consider a simple diagnostic that converts the surface
 # temperature in Kelvin to Celsius to make it more readable for the average person.
 #
-# Our diagnostic model has a base class of :py:class:`torch.nn.Module` which allows us
-# to get the required :py:obj:`to(device)` method for free.
+# Our diagnostic model has a base class of `torch.nn.Module` which allows us
+# to get the required `to(device)` method for free.
 
 # %%
 import os
@@ -59,14 +60,13 @@ from dotenv import load_dotenv
 
 load_dotenv()  # TODO: make common example prep function
 
-from collections import OrderedDict
 
 import numpy as np
 import torch
+import xarray as xr
 
-from earth2studio.models.batch import batch_coords, batch_func
-from earth2studio.utils import handshake_coords, handshake_dim
-from earth2studio.utils.type import CoordSystem
+from earth2studio.utils.coords import coord_array, coord_array_like, handshake_dataarray
+from earth2studio.utils.cupy import from_torch
 
 
 class CustomDiagnostic(torch.nn.Module):
@@ -75,73 +75,52 @@ class CustomDiagnostic(torch.nn.Module):
     def __init__(self):
         super().__init__()
 
-    def input_coords(self) -> CoordSystem:
+    def input_coords(self) -> xr.DataArray:
         """Input coordinate system of the prognostic model
 
         Returns
         -------
-        CoordSystem
-            Coordinate system dictionary
+        xr.DataArray
+            Allocation-free coordinate signature
         """
-        return OrderedDict(
-            {
-                "batch": np.empty(0),
-                "variable": np.array(["t2m"]),
-                "lat": np.linspace(90, -90, 721),
-                "lon": np.linspace(0, 360, 1440, endpoint=False),
-            }
+        return coord_array(
+            ("batch", "variable", "lat", "lon"),
+            {"variable": np.array(["t2m"])},
+            dynamic=("batch",),
+            grid="latlon-0.25deg",
         )
 
-    @batch_coords()
-    def output_coords(self, input_coords: CoordSystem) -> CoordSystem:
+    def output_coords(self, input_coords: xr.DataArray) -> xr.DataArray:
         """Output coordinate system of the prognostic model
 
         Parameters
         ----------
-        input_coords : CoordSystem
+        input_coords : xr.DataArray
             Input coordinate system to transform into output_coords
 
         Returns
         -------
-        CoordSystem
-            Coordinate system dictionary
+        xr.DataArray
+            Allocation-free coordinate signature
         """
         # Check input coordinates are valid
-        target_input_coords = self.input_coords()
-        for i, (key, value) in enumerate(target_input_coords.items()):
-            if key != "batch":
-                handshake_dim(input_coords, key, i)
-                handshake_coords(input_coords, target_input_coords, key)
+        handshake_dataarray(input_coords, self.input_coords())
+        return coord_array_like(input_coords, {"variable": np.array(["t2m_c"])})
 
-        output_coords = OrderedDict(
-            {
-                "batch": np.empty(0),
-                "variable": np.array(["t2m_c"]),
-                "lat": np.linspace(90, -90, 721),
-                "lon": np.linspace(0, 360, 1440, endpoint=False),
-            }
-        )
-        output_coords["batch"] = input_coords["batch"]
-        return output_coords
-
-    @batch_func()
     def __call__(
         self,
-        x: torch.Tensor,
-        coords: CoordSystem,
-    ) -> tuple[torch.Tensor, CoordSystem]:
+        x: xr.DataArray,
+    ) -> xr.DataArray:
         """Runs diagnostic model
 
         Parameters
         ----------
-        x : torch.Tensor
-            Input tensor
-        coords : CoordSystem
-            Input coordinate system
+        x : xr.DataArray
+            Input field carrying its coordinates and grid metadata
         """
-        out_coords = self.output_coords(coords)
-        out = x - 273.15  # To celcius
-        return out, out_coords
+        out_coords = self.output_coords(x)
+        tensor, _ = x.e2s.to_torch()
+        return from_torch(tensor - 273.15, out_coords)
 
 
 # %%
@@ -149,41 +128,41 @@ class CustomDiagnostic(torch.nn.Module):
 # ~~~~~~~~~~~~~~~~~~~~~~~~
 # Defining the input/output coordinate systems is essential for any model in
 # Earth2Studio since this is how both the package and users can learn what type of data
-# the model expects. This requires the definition of  :py:func:`input_coords` and
-# :py:func:`output_coords`. Have a look at :ref:`coordinates_userguide` for details on
+# the model expects. This requires the definition of  `input_coords` and
+# `output_coords`. Have a look at [Data and Metadata](../../userguide/components/coordinates.md) for details on
 # coordinate system.
 #
 # For this diagnostic model, we simply define the input coordinates
-# to be the global surface temperature specified in :file:`earth2studio.lexicon.base.py`.
-# The output is a custom variable :code:`t2m_c` that represents the temperature in
+# to be the global surface temperature specified in [`earth2studio/lexicon/base.py`](https://github.com/NVIDIA/earth2studio/blob/main/earth2studio/lexicon/base.py).
+# The output is a custom variable `t2m_c` that represents the temperature in
 # Celsius.
 
 # %%
-# :py:func:`__call__` API
+# `__call__` API
 # ~~~~~~~~~~~~~~~~~~~~~~~
 # The call function is the main API of diagnostic models that have a tensor and
 # coordinate system as input/output. This function first validates that the coordinate
 # system is correct. Then both the input data tensor and also coordinate system are
 # updated and returned.
 #
-# .. note::
-#   You may notice the :py:func:`batch_func` decorator, which is used to make batched
-#   operations easier. For more details about this refer to the :ref:`batch_function_userguide`
-#   section of the user guide.
+# !!! note
+#     You may notice the `batch_func` decorator, which is used to make batched
+#     operations easier. For more details about this refer to the [Batch Dimension](../../userguide/advanced/batch.md#batch_function_userguide)
+#     section of the user guide.
 
 # %%
 # Set Up
 # ------
 # With the custom diagnostic model defined, the next step is to set up and run a
-# workflow. We will use the built in workflow :py:meth:`earth2studio.run.diagnostic`.
+# workflow. We will use the built in workflow [`earth2studio.run.diagnostic`][earth2studio.run.diagnostic].
 
 # %%
 # Lets instantiate the components needed.
 #
-# - Prognostic Model: Use the built in DLWP model :py:class:`earth2studio.models.px.DLWP`.
+# - Prognostic Model: Use the built in DLWP model [`earth2studio.models.px.DLWP`][earth2studio.models.px.DLWP].
 # - Diagnostic Model: The custom diagnostic model defined above
-# - Datasource: Pull data from the GFS data api :py:class:`earth2studio.data.GFS`.
-# - IO Backend: Save the outputs into a Zarr store :py:class:`earth2studio.io.ZarrBackend`.
+# - Datasource: Pull data from the GFS data api [`earth2studio.data.GFS`][earth2studio.data.GFS].
+# - IO Backend: Save the outputs into a Zarr store [`earth2studio.io.ZarrBackend`][earth2studio.io.ZarrBackend].
 
 # %%
 from dotenv import load_dotenv

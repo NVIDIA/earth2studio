@@ -27,6 +27,7 @@ This example demonstrates how to:
 - Load the local store as a data source for an inference pipeline with the Microsoft Aurora model
 - Run the deterministic workflow and plot results
 """
+
 # /// script
 # dependencies = [
 #   "earth2studio[aurora] @ git+https://github.com/NVIDIA/earth2studio.git",
@@ -39,8 +40,8 @@ This example demonstrates how to:
 # ------
 # For this example, the following are needed:
 #
-# - Prognostic Model: Use the built-in Aurora 6-hour model :py:class:`earth2studio.models.px.Aurora`.
-# - Data source: Pull data from the WeatherBench2 data API :py:class:`earth2studio.data.WB2ERA5`.
+# - Prognostic Model: Use the built-in Aurora 6-hour model [`earth2studio.models.px.Aurora`][earth2studio.models.px.Aurora].
+# - Data source: Pull data from the WeatherBench2 data API [`earth2studio.data.WB2ERA5`][earth2studio.data.WB2ERA5].
 
 # %%
 import os
@@ -76,36 +77,41 @@ from collections import OrderedDict
 import numpy as np
 
 from earth2studio.io import ZarrBackend
-from earth2studio.utils.coords import split_coords
+from earth2studio.io.utils import output_template
 
 times = np.array(
     [np.datetime64("2022-01-01T00:00:00"), np.datetime64("2022-01-01T06:00:00")]
 )
-variables = model.input_coords()["variable"]
+variables = model.input_coords().coords["variable"].values
+lead_time = np.array([np.timedelta64(0, "h")])
 zarr_path = "./outputs/19_wb2_dataset.zarr"
 # Create Zarr store to pack data into
 zb = ZarrBackend(file_name=zarr_path, backend_kwargs={"overwrite": True})
-full_coords = OrderedDict(
-    [
-        ("time", np.atleast_1d(times)),
-        ("lead_time", np.array([np.timedelta64(0, "h")])),
-        ("lat", np.linspace(90, -90, 721)),
-        ("lon", np.linspace(0, 359.75, 1440)),
-    ]
+# The arrays to create are described by a template, built here from the model's own
+# input signature: its dynamic leading dimensions are replaced by the time stamps
+# being downloaded, and its two frame history by the single analysis lead time this
+# store holds. The template keeps the model's variables and native grid.
+template = output_template(
+    model.input_coords(),
+    leading={"time": np.atleast_1d(times)},
+    coords={"lead_time": lead_time},
 )
-zb.add_array(full_coords, array_name=list(variables))
+zb.add_array(template)
 
 # Loop over timestamps, fetch data and write slices into the pre-created arrays
 for t in np.atleast_1d(times):
-    x, coords = fetch_data(
+    x = fetch_data(
         wb2,
         time=np.array([t]),
         variable=variables,
-        lead_time=np.array([np.timedelta64(0, "h")]),
+        lead_time=lead_time,
         device="cpu",
     )
-    xs, reduced_coords, var_names = split_coords(x, coords, dim="variable")
-    zb.write(xs, reduced_coords, array_name=list(var_names))
+    # The backend locates each field by its coordinate labels, so a single time
+    # stamp lands in the right slice of the pre-created arrays. WeatherBench2 holds
+    # 721 latitudes while Aurora's grid has 720, so select the model's rows first.
+    x = x.sel(lat=template.coords["lat"].values)
+    zb.write(x)
 
 # %%
 # Note that the Zarr store we just created can be used for more than just Earth2Studio
@@ -122,11 +128,11 @@ print(zg.tree())
 # Execute the Workflow
 # --------------------
 # To use the saved dataset as a data source, we could create our own class that implements
-# the interface required by :py:class:`earth2studio.data.base.DataSource`, which needs
+# the interface required by [`earth2studio.data.base.DataSource`][earth2studio.data.base.DataSource], which needs
 # just a ``__call__(time, variable)`` method.
 #
 # However, since we used an IO backend from Earth2Studio we can use the
-# :py:class:`earth2studio.data.xr.InferenceOutputSource` which is a convenience class
+# [`earth2studio.data.xr.InferenceOutputSource`][earth2studio.data.xr.InferenceOutputSource] which is a convenience class
 # that supports the output of inference pipelines.
 
 # %%

@@ -4,10 +4,10 @@
     "question": "I want to forecast 2m temperature and 10m wind speed 3 days ahead from 2024-01-15 00Z. I have an A100 80GB GPU. Write me the full inference script.",
     "expected_skill": "earth2studio-deterministic-forecast",
     "expected_script": "evals/targets/eval_1_target.py",
-    "ground_truth": "Selects a suitable medium-range prognostic model (e.g., AIFS, Pangu, GraphCast), a compatible data source (e.g., GFS, IFS, ARCO), calculates nsteps=12 for 3 days at 6h step, and generates a complete deterministic inference script using earth2studio.run.deterministic with output_coords filtering to t2m, u10m, v10m.",
+    "ground_truth": "Selects a suitable medium-range prognostic model (e.g., AIFS, Pangu, GraphCast), a compatible data source (e.g., GFS, IFS, ARCO_ERA5), calculates nsteps=12 for 3 days at 6h step, and generates a complete deterministic inference script using earth2studio.run.deterministic with output_coords filtering to t2m, u10m, v10m.",
     "expected_behavior": [
       "Selects a medium-range prognostic model (AIFS, Pangu, GraphCast, etc.)",
-      "Selects a compatible data source (GFS, IFS, ARCO, etc.)",
+      "Selects a compatible data source (GFS, IFS, ARCO_ERA5, etc.)",
       "Calculates correct nsteps for 3-day forecast (e.g., 12 steps at 6h)",
       "Generates script using earth2studio.run.deterministic",
       "Filters output to requested variables (t2m and both wind components)",
@@ -31,13 +31,13 @@
   },
   {
     "id": "deterministic-eval-003-graphcast-arco-10day",
-    "question": "Generate a deterministic forecast script using GraphCast with ARCO ERA5 data. Initialize from 2023-09-01 00Z and run for 10 days. Save all output variables to Zarr.",
+    "question": "Generate a deterministic forecast script using GraphCast with ARCO_ERA5 data. Initialize from 2023-09-01 00Z and run for 10 days. Save all output variables to Zarr.",
     "expected_skill": "earth2studio-deterministic-forecast",
     "expected_script": "evals/targets/eval_3_target.py",
-    "ground_truth": "Generates a script using GraphCastOperational model, ARCO data source, ZarrBackend, 10-day run with nsteps=40. Does not include output_coords (saves all model outputs).",
+    "ground_truth": "Generates a script using GraphCastOperational model, ARCO_ERA5 data source, ZarrBackend, 10-day run with nsteps=40. Does not include output_coords (saves all model outputs).",
     "expected_behavior": [
       "Uses GraphCastOperational or GraphCast model class",
-      "Uses ARCO data source for ERA5 reanalysis",
+      "Uses ARCO_ERA5 data source for ERA5 reanalysis",
       "Uses ZarrBackend for output",
       "Calculates nsteps=40 for 10 days at 6h step",
       "Saves all variables (no output_coords filtering)",
@@ -57,6 +57,37 @@
       "Implements manual loop stepping through nsteps=20",
       "Uses map_coords or similar to filter z500 and t2m",
       "Writes output to ZarrBackend at each step"
+    ]
+  },
+  {
+    "id": "deterministic-eval-005-pipeline-diagnostic-streams",
+    "question": "Write a single-member FCN forecast with PrecipitationAFNO for 48 hours from 2024-01-01 00Z using the 1.0.0-rc Pipeline utilities and FCN's recommended source. Save only t2m, u10m and v10m to forecast.zarr, and precipitation to precipitation.zarr. Explain whether filtering or regridding the saved forecast changes what the diagnostic receives, how to save precipitation alone, and which lead times and precipitation variable to expect. Check the checkout's actual APIs; do not download weights or run GPU inference.",
+    "expected_skill": "earth2studio-deterministic-forecast",
+    "expected_script": null,
+    "ground_truth": "Uses Pipeline.from_model with a diagnostics mapping and separate forecast/precipitation backends, plus work_items with a 48-hour duration and no ensemble members. Checks FCN and PrecipitationAFNO input/output signatures and loading APIs. Filters only the forecast output after diagnosis, keeping all diagnostic inputs. Explains matching grids, single-slot constraints, per-stream output regridding, and leads 0 through 48 hours in 6-hour increments for this compatible pair. Uses the actual diagnostic label tp06 rather than stale example labels.",
+    "expected_behavior": [
+      "Activates earth2studio-deterministic-forecast for a forecast with diagnostic postprocessing",
+      "Reads Pipeline.from_model, work_items, PrognosticRunner, and both model signatures before generating calls",
+      "Loads FCN and PrecipitationAFNO with their documented package APIs and uses FCN's recommended source",
+      "Checks that FCN supplies all 20 diagnostic inputs on the matching grid and that this path uses single-input, single-output models",
+      "Uses diagnostics={precipitation: diagnostic} with separate forecast and precipitation output backends, without inventing DiagnosticHook",
+      "Uses work_items with np.datetime64 initialization, final_lead_time=np.timedelta64(48, h), and no members; does not pass nsteps to Pipeline",
+      "Uses output_variables only for the forecast stream and explains that diagnostics receive full forecast fields before output filtering/regridding",
+      "Explains that an output regridder is keyed by stream, applies after variable filtering, and cannot fix diagnostic input grid incompatibility",
+      "Explains omitting forecast from output saves only precipitation and that Pipeline.run returns None",
+      "Identifies tp06 and leads 0, 6, ..., 48 hours for this pair; explains lead-zero diagnosis and six-hour accumulation rather than a run-total accumulation",
+      "Does not download model weights or launch GPU inference"
+    ]
+  },
+  {
+    "id": "deterministic-eval-negative-003-standalone-diagnostic",
+    "question": "Apply PrecipitationAFNO directly to ERA5 analysis fields for one date. There is no prognostic forecast model in this task.",
+    "expected_skill": null,
+    "expected_script": null,
+    "ground_truth": "Standalone diagnosis of source data is outside the deterministic forecast skill; adding forecast diagnostic postprocessing must not broaden discovery to this task.",
+    "expected_behavior": [
+      "Does NOT activate earth2studio-deterministic-forecast skill",
+      "Recognizes standalone diagnostic inference without adding a prognostic forecast"
     ]
   },
   {

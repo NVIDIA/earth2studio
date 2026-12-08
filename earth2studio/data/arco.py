@@ -20,6 +20,7 @@ import pathlib
 import re
 import shutil
 import uuid
+import warnings
 from collections import defaultdict
 from collections.abc import Callable
 from datetime import datetime
@@ -33,18 +34,22 @@ from tqdm.asyncio import tqdm
 
 from earth2studio.data.utils import (
     _sync_async,
+    as_datetime,
     datasource_cache_root,
     obstore_zarr_store,
+    plan_statistics,
     prep_data_inputs,
+    reduce_statistics,
 )
-from earth2studio.lexicon import ARCOLexicon
+from earth2studio.grids import with_grid_metadata
+from earth2studio.lexicon import ARCO_ERA5Lexicon
 from earth2studio.lexicon.arco import ACCUMULATION_HOURS
 from earth2studio.utils.type import TimeArray, VariableArray
 
 
-class ARCO:
-    """Analysis-Ready, Cloud Optimized (ARCO) is a data store of ERA5 re-analysis data
-    currated by Google. This data is stored in Zarr format and contains 31 surface
+class ARCO_ERA5:
+    """Analysis-Ready, Cloud Optimized (ARCO) ERA5 is a reanalysis data source
+    curated by Google. This data is stored in Zarr format and contains 31 surface
     variables, pressure level variables defined on 37 pressure levels, and model level
     variables defined on the 137 native ERA5 vertical levels, all on a 0.25 degree lat
     lon grid. Temporal resolution is 1 hour.
@@ -70,9 +75,15 @@ class ARCO:
 
     - https://cloud.google.com/storage/docs/public-datasets/era5
 
+    Note
+    ----
+    Temporal statistics: ``mean``, ``sum``, ``min`` and ``max`` at hourly cadence
+    (see the time statistics spec). Accumulations such as ``tp`` are stamped at the
+    end of their hour, so ``tp:sum:6h`` equals ``tp06``.
+
     Badges
     ------
-    region:global dataclass:reanalysis product:wind product:precip product:temp product:atmos
+    region:global dataclass:reanalysis dataset:era5 product:wind product:precip product:temp product:atmos provider:google
     """
 
     ARCO_LAT = np.linspace(90, -90, 721)
@@ -80,6 +91,7 @@ class ARCO:
     ARCO_PATH = "/gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3"
     ARCO_ML_PATH = "/gcp-public-data-arco-era5/ar/model-level-1h-0p25deg.zarr-v1"
     ARCO_TIME_STOP = datetime(year=2025, month=12, day=31)
+    lexicon = ARCO_ERA5Lexicon
 
     def __init__(
         self,
@@ -129,7 +141,7 @@ class ARCO:
         self.zarr_group = await zarr.api.asynchronous.open(store=zstore, mode="r")
 
         if "valid_time_stop" in self.zarr_group.attrs:
-            ARCO.ARCO_TIME_STOP = datetime.strptime(
+            ARCO_ERA5.ARCO_TIME_STOP = datetime.strptime(
                 self.zarr_group.attrs["valid_time_stop"], "%Y-%m-%d"
             )
 
@@ -155,12 +167,12 @@ class ARCO:
             Timestamps to return data for (UTC).
         variable : str | list[str] | VariableArray
             String, list of strings or array of strings that refer to variables to
-            return. Must be in the ARCO lexicon.
+            return. Must be in the ARCO_ERA5Lexicon.
 
         Returns
         -------
         xr.DataArray
-            ERA5 weather data array from ARCO
+            ERA5 weather data array from ARCO_ERA5
         """
 
         try:
@@ -187,12 +199,14 @@ class ARCO:
             Timestamps to return data for (UTC).
         variable : str | list[str] | VariableArray
             String, list of strings or array of strings that refer to variables to
-            return. Must be in the ARCO lexicon.
+            return. Must be in the ARCO_ERA5Lexicon. A variable may be qualified with
+            a temporal statistic, such as ``"t2m:mean:24h"``; the hourly fields in
+            the window are then fetched and reduced as they arrive.
 
         Returns
         -------
         xr.DataArray
-            ERA5 weather data array from ARCO
+            ERA5 weather data array from ARCO_ERA5
         """
         if self.zarr_group is None:
             await self._async_init()
@@ -217,14 +231,25 @@ class ARCO:
             },
         )
 
+        times = np.asarray(time, dtype="datetime64[ns]")
+        plain, stats, attrs = plan_statistics(
+            variable,
+            times,
+            np.timedelta64(1, "h"),
+            self.lexicon.TIME_STATISTICS,
+            validate=self._validate_time,
+            source=type(self).__name__,
+            verbose=self._verbose,
+        )
+
         groups: dict[tuple[str, bool], list[tuple[str, int, str, Callable]]] = (
             defaultdict(list)
         )
-        for j, v in enumerate(variable):
+        for j, v in plain:
             try:
-                arco_name, modifier = ARCOLexicon[v]
+                arco_name, modifier = ARCO_ERA5Lexicon[v]  # type: ignore[misc]
             except KeyError:
-                logger.error(f"variable id {v} not found in ARCO lexicon")
+                logger.error(f"variable id {v} not found in ARCO_ERA5Lexicon")
                 raise
             parts = arco_name.split("::")
             arco_variable = parts[0]
@@ -243,9 +268,17 @@ class ARCO:
         )
 
         await tqdm.gather(
-            *func_map, desc="Fetching ARCO data", disable=(not self._verbose)
+            *func_map, desc="Fetching ARCO_ERA5 data", disable=(not self._verbose)
         )
-        return xr_array
+        await reduce_statistics(
+            xr_array.values,
+            stats,
+            lambda t, v: self.fetch_array(as_datetime(t), v),
+            desc="Fetching ARCO_ERA5 statistics",
+            verbose=self._verbose,
+        )
+        xr_array.attrs.update(attrs)
+        return with_grid_metadata(xr_array, "latlon-0.25deg")
 
     async def fetch_chunk_group(
         self,
@@ -290,7 +323,7 @@ class ARCO:
             data = None
             for var_name, var_idx, level, modifier in var_entries:
                 accumulation_hours = ACCUMULATION_HOURS.get(var_name)
-                # Sum hourly ARCO fields to support cumulative variables.
+                # Sum hourly ARCO_ERA5 fields to support cumulative variables.
                 if accumulation_hours is not None:
                     start_index = time_index - accumulation_hours + 1
                     if start_index < 0:
@@ -341,9 +374,9 @@ class ARCO:
             f"Fetching ARCO zarr array for variable: {variable} at {time.isoformat()}"
         )
         try:
-            arco_name, modifier = ARCOLexicon[variable]
+            arco_name, modifier = ARCO_ERA5Lexicon[variable]  # type: ignore[misc]
         except KeyError as e:
-            logger.error(f"variable id {variable} not found in ARCO lexicon")
+            logger.error(f"variable id {variable} not found in ARCO_ERA5Lexicon")
             raise e
 
         parts = arco_name.split("::")
@@ -364,7 +397,7 @@ class ARCO:
         # Surface variable
         elif len(shape) == 3:
             accumulation_hours = ACCUMULATION_HOURS.get(variable)
-            # Sum hourly ARCO fields to support cumulative variables.
+            # Sum hourly ARCO_ERA5 fields to support cumulative variables.
             if accumulation_hours is not None:
                 start_index = time_index - accumulation_hours + 1
                 if start_index < 0:
@@ -388,19 +421,19 @@ class ARCO:
     @property
     def cache(self) -> str:
         """Get the appropriate cache location."""
-        cache_location = os.path.join(datasource_cache_root(), "arco")
+        cache_location = os.path.join(datasource_cache_root(), "arco_era5")
         if not self._cache:
             if self._tmp_cache_hash is None:
                 # First access for temp cache: create a random suffix to avoid collisions
                 self._tmp_cache_hash = uuid.uuid4().hex[:8]
             cache_location = os.path.join(
-                cache_location, f"tmp_arco_{self._tmp_cache_hash}"
+                cache_location, f"tmp_arco_era5_{self._tmp_cache_hash}"
             )
         return cache_location
 
     @classmethod
     def _validate_time(cls, times: list[datetime]) -> None:
-        """Verify if date time is valid for ARCO
+        """Verify if date time is valid for ARCO_ERA5.
 
         Parameters
         ----------
@@ -410,21 +443,21 @@ class ARCO:
         for time in times:
             if not (time - datetime(1900, 1, 1)).total_seconds() % 3600 == 0:
                 raise ValueError(
-                    f"Requested date time {time} needs to be 1 hour interval for ARCO"
+                    f"Requested date time {time} needs to be 1 hour interval for ARCO_ERA5"
                 )
 
             if time < datetime(year=1940, month=1, day=1):
                 raise ValueError(
-                    f"Requested date time {time} needs to be after January 1st, 1940 for ARCO"
+                    f"Requested date time {time} needs to be after January 1st, 1940 for ARCO_ERA5"
                 )
 
             if time > cls.ARCO_TIME_STOP:
                 raise ValueError(
-                    f"Requested date time {time} needs to be on or before {cls.ARCO_TIME_STOP.strftime('%B %d, %Y')} for ARCO"
+                    f"Requested date time {time} needs to be on or before {cls.ARCO_TIME_STOP.strftime('%B %d, %Y')} for ARCO_ERA5"
                 )
 
             # if not self.available(time):
-            #     raise ValueError(f"Requested date time {time} not available in ARCO")
+            #     raise ValueError(f"Requested date time {time} not available in ARCO_ERA5")
 
     @classmethod
     def _get_time_index(cls, time: datetime) -> int:
@@ -440,7 +473,7 @@ class ARCO:
         Returns
         -------
         int
-            Time coordinate index of ARCO data
+            Time coordinate index of ARCO_ERA5 data
         """
         start_date = datetime(year=1900, month=1, day=1)
         duration = time - start_date
@@ -464,7 +497,7 @@ class ARCO:
 
     @classmethod
     def available(cls, time: datetime | np.datetime64) -> bool:
-        """Checks if given date time is avaliable in the ARCO data source
+        """Checks if given date time is avaliable in the ARCO_ERA5 data source
 
         Parameters
         ----------
@@ -495,3 +528,21 @@ class ARCO:
         time_index = cls._get_time_index(time)
         max_index = zarr_group["time"][-1]
         return time_index >= 0 and time_index <= max_index
+
+
+class ARCO(ARCO_ERA5):
+    """Deprecated alias for :class:`ARCO_ERA5`."""
+
+    def __init__(
+        self,
+        cache: bool = True,
+        verbose: bool = True,
+        async_timeout: int = 600,
+    ) -> None:
+        warnings.warn(
+            "ARCO has been renamed to ARCO_ERA5 and will be removed in a future "
+            "release.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        super().__init__(cache=cache, verbose=verbose, async_timeout=async_timeout)

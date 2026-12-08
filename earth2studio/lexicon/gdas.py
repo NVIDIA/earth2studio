@@ -29,14 +29,16 @@ class GDASObsConvLexicon(metaclass=LexiconType):
     The vocab value is either a PrepBUFR mnemonic (e.g., ``"TOB"`` for
     temperature) or ``"wind::u"`` / ``"wind::v"`` for wind components.
 
-    Modifier functions convert raw PrepBUFR observation values to
-    Earth2Studio standard units:
+    The source returns PrepBUFR observation values in
+    Earth2Studio standard units (the modifiers are the identity):
 
     - ``t``: TOB (DEG C) → Kelvin (+273.15)
     - ``q``: QOB (mg/kg) → kg kg-1 (÷1e6)
     - ``pres``: source pressure-observation POB rows (hPa / MB) → Pa (×100)
     - ``u``, ``v``: UOB/VOB already in m s-1 (no conversion)
     - ``gps``: combined ionosphere-corrected bending angle (no conversion)
+    - ``gps_refractivity``: refractivity (N-units) at the message's ``HEIT``
+      height levels (no conversion)
 
     The GPSRO dump can also contain provider 1D-Var retrieval profiles for
     pressure (descriptor ``10004``), temperature (``12001``), and specific
@@ -59,6 +61,7 @@ class GDASObsConvLexicon(metaclass=LexiconType):
         "t": "TOB",
         "pres": "POB",
         "gps": "gpsro::15037",
+        "gps_refractivity": "gpsro::15036",
     }
 
     @classmethod
@@ -74,8 +77,6 @@ class GDASObsConvLexicon(metaclass=LexiconType):
         -------
         tuple[str, Callable]
             - PrepBUFR mnemonic/wind key or the GPSRO descriptor route.
-            - A modifier function to apply to the loaded DataFrame.  The
-              modifier converts the ``observation`` column from raw PrepBUFR
-              units to Earth2Studio standard units.
+            - The identity modifier; the source returns Earth2Studio units.
         """
         return get_ncep_conventional_item(val, route_prefix=True)

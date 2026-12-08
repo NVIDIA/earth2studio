@@ -1,145 +1,127 @@
-(output_handling_userguide)=
+# Output Handling { #output_handling_userguide }
 
-# Output Handling
+IO backends store the labelled DataArrays produced by workflows. `AsyncZarrBackend`
+is a good general-purpose default, supporting asynchronous and sharded writes.
+Use `ZarrBackend` for synchronous Zarr output, `NetCDF4Backend` for netCDF files,
+`XarrayBackend` for in-memory results, or `IceChunkBackend` for versioned output.
+See the [IO API](../../modules/io.md) for backend options.
 
-IO backends handle writing model outputs to disk or memory. Use them when saving
-forecast results, ensemble data, or other workflow outputs.
-While input data handling is primarily managed by the data sources in
-{mod}`earth2studio.data`, output handling is managed by the IO backends available
-in {mod}`earth2studio.io`.
-These backends are designed to balance the ability for you to customize the arrays and
-metadata within the exposed backend while also simplifying the design of reusable
-workflows.
+For Icechunk transactions, asynchronous writes, sharding, and cloud storage, see
+[Advanced Output Handling](../advanced/io.md).
 
-The key extension of the typical `(x, coords)` data structure movement throughout
-the rest of the `earth2studio` code and output store compatibility is the notion of
-an `array_name`. Names distinguish between different arrays within the backend and
-are currently a requirement for storing `Datasets` in `xarray`, `zarr`, and `netcdf`.
-This means that you must supply a name when adding an array to a store or when
-writing an array. A frequent pattern is to extract one dimension of an array,
-such as `"variable"` to act as individual arrays in the backend.
+## Interface
 
-## IO Backend Interface
+| Method | Purpose |
+| --- | --- |
+| `add_array(template)` | Create arrays from dimensions, coordinates, dtype, and metadata. |
+| `write(x)` | Store values at positions identified by the field's coordinate labels. |
+| `flush()` | Wait for pending writes to become visible to readers. |
+| `close()` | Flush, finalize the store, and release resources. |
 
-The full requirements for a standard IO backend are defined explicitly in the
-`earth2studio/io/base.py`.
+The [`earth2studio.io.base.IOBackend`][interface] protocol requires these four methods;
+inheritance is optional. Reading and dictionary-like access are backend-specific
+capabilities rather than requirements of the write interface.
 
-```{literalinclude} ../../../earth2studio/io/base.py
-:lines: 24-
-:language: python
-```
+See [E2S-10: IO][io-spec] for template, label-based writing, metadata, and lifecycle
+requirements.
 
-:::{note}
-IO Backends do not need to inherit this protocol; this is used to define
-the required APIs. Some built-in IO backends may also offer additional functionality
-that is not universally supported (and hence not required).
-:::
+[io-spec]: ../../specs/E2S-10_IO_SPEC.md
+[interface]: https://github.com/NVIDIA/earth2studio/blob/1.0.0-rc/earth2studio/io/base.py
 
-There are two important methods that must be supported:
+## Usage
 
-- `add_array`, which adds an array to the underlying store and any attached coordinates
-- `write`, which explicitly stores the provided data in the backend
+### Declare and Write a Forecast
 
-The `write` command can induce synchronization when the input tensor resides on the GPU
-and the store.
-
-The {mod}`earth2studio.io.kv` backend has the option for storing data on the GPU, which
-can be done asynchronously.
-
-Most stores make a conversion from PyTorch to numpy in this process, and offer several
-additional utilities such as `__contains__`, `__getitem__`, `__len__`, and `__iter__`.
-Refer to the implementation in {mod}`earth2studio.io.ZarrBackend`:
-
-```{literalinclude} ../../../earth2studio/io/zarr.py
-    :language: python
-    :start-after: sphinx - io zarr start
-    :end-before: sphinx - io zarr end
-```
-
-Common backends include {class}`earth2studio.io.ZarrBackend`,
-{class}`earth2studio.io.NetCDF4Backend`, and
-{class}`earth2studio.io.AsyncZarrBackend`.
-Because of `datetime` compatibility, we recommend using the `ZarrBackend` as a default.
-
-## Initializing a Store
-
-A common data pattern seen throughout our example workflows is to initialize the
-variables and dimensions of a backend using a complete `CoordSystem`, refer to
-{ref}`data_userguide` for the structure. For example:
+Given a loaded single-input, unforced model and prepared initial field `x`, plan a
+store for the full output horizon. Here `times` contains the initialization times
+in `x`, and `lead_times` contains all forecast leads you will write:
 
 ```python
-# Build a complete CoordSystem
-total_coords = OrderedDict(
-    dict(
-        'ensemble': ...,
-        'time': ...,
-        'lead_time': ...,
-        'variable': ...,
-        'lat': ...,
-        'lon': ...
-    )
+from itertools import islice
+
+from earth2studio.io import AsyncZarrBackend
+from earth2studio.io.utils import output_template
+
+io = AsyncZarrBackend(
+    "forecast.zarr",
+    parallel_dims=("time", "lead_time"),
 )
-
-# Give an informative array name
-array_name = 'fields'
-
-# Initialize all dimensions in total_coords and the array 'fields'
-io.add_array(total_coords, 'fields')
-```
-
-It can be tedious to define each coordinate and dimension. However, if we have
-a prognostic or diagnostic model, most of this information is already available.
-Here is a robust example of such a use-case:
-
-```python
-# Set up IO backend
-# assume we have `prognostic model`, `time`, and `array_name`
-# Copy prognostic model output coordinates
-total_coords = OrderedDict(
-    {
-        k: v for k, v in prognostic.output_coords(prognostic.input_coords()).items() if
-        (k != "batch") and (v.shape != 0)
-    }
+signature = model.output_coords(model.input_coords())
+template = output_template(
+    signature,
+    leading={"time": times},  # Resolve the dynamic leading batch prefix
+    coords={"lead_time": lead_times},
 )
-total_coords["time"] = time
-total_coords["lead_time"] = np.asarray(
-    [total_coords["lead_time"] * i for i in range(nsteps + 1)]
-).flatten()
-total_coords.move_to_end("lead_time", last=False)
-total_coords.move_to_end("time", last=False)
-io.add_array(total_coords, array_name)
+io.add_array(template)
+
+iterator = model.create_iterator(x)
+try:
+    for y in islice(iterator, nsteps):
+        io.write(y)
+finally:
+    iterator.close()
+    io.close()
 ```
 
-Prognostic models, diagnostic models, statistics, and metrics are required to have an
-`output_coords` method, which maps from an input coordinate to a corresponding output
-coordinate. This method is meant to simulate the result of `__call__` without having
-to actually compute the forward call of the method. Review the API documentation for more details.
+The iterator writes forecasts only. If you also store the initial condition, include
+its lead time in the template and write the appropriately selected field separately.
+For chunk-producing models, each write may contain multiple forecast leads.
 
-Another common IO use-case is to extract a particular dimension (usually `variable`) as
-the array names.
+`parallel_dims` names the axes that can be written independently; their labels
+come from the template like those of any other axis. Here, writes can select
+initialization times and forecast leads; each write covers the full extent of other
+dimensions. The default, `("ensemble", "time", "lead_time")`, also lets writes
+select ensemble members.
+
+Close the backend when the workflow finishes; `earth2studio.run` does not close it
+for you. With Icechunk, `flush` exposes pending writes within the open transaction,
+while `close` commits the output.
+
+### Read Results
+
+Backends with `read`, such as `XarrayBackend`, accept a template or a mapping from
+every dimension to the requested labels:
 
 ```python
-# A modification of the previous example:
-var_names = total_coords.pop("variable")
-io.add_array(total_coords, var_names)
+from earth2studio.io import XarrayBackend
+
+memory = XarrayBackend()
+memory.add_array(y)
+memory.write(y)
+field = memory.read(y)
+memory.close()
 ```
 
-## Writing to the Store
-
-After the data arrays have been initialized in the backend, writing to those arrays
-is a single line of code.
+Pass `device="cuda:0"` for a CuPy-backed result where supported. Stored formats can
+also be opened directly with Xarray, for example:
 
 ```python
-x, coords = model(x, coords)
-io.write(x, coords, array_name)
+import xarray as xr
+
+dataset = xr.open_zarr("forecast.zarr")
 ```
 
-If, as above, you are extracting a dimension of the tensor to use as array names
-then you can make use of {mod}`earth2studio.utils.coords.split_coords`:
+## Tabular Output
+
+Streams that yield DataFrames, such as cyclone tracks, are written by a
+`FrameIOBackend` instead. `ParquetBackend` writes one Parquet file per forecast time
+and ensemble member:
 
 ```python
-io.write(*split_coords(x, coords, dim="variable"))
+import pandas as pd
+from earth2studio.io import ParquetBackend, ZarrBackend
+
+output = {
+    "forecast": ZarrBackend("forecast.zarr"),
+    "tracks": ParquetBackend("tracks"),
+}
+Pipeline(runner, output=output).run(items)
+tracks = pd.read_parquet("tracks")
 ```
 
-For a complete workflow that uses IO backends, refer to {func}`earth2studio.run.deterministic`
-or the deterministic workflow example in the gallery.
+## Create Your Own Backend
+
+Implement the four methods in a local class. Validate templates and writes before
+modifying storage, preserve coordinate and grid metadata, and make `flush` and
+`close` reflect your storage system's visibility and durability guarantees. Reading
+is optional; clearly document any restrictions on partial writes or concurrency.

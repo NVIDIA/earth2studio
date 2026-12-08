@@ -12,9 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+ci:
+    skip: [uv-lock]
+
 repos:
--   repo: https://github.com/psf/black
-    rev: 24.1.0
+-   repo: https://github.com/psf/black-pre-commit-mirror
+    rev: 26.10.1
     hooks:
     - id: black
       exclude: ^\.claude/
@@ -34,6 +37,7 @@ repos:
     - id: end-of-file-fixer
       exclude: \.sig$
     - id: check-yaml
+      exclude: ^mkdocs\.yml$
     - id: debug-statements
       exclude: ^\.claude/
     - id: name-tests-test
@@ -46,14 +50,14 @@ repos:
             )$
 
 -   repo: https://github.com/asottile/pyupgrade
-    rev: v3.21.2
+    rev: v3.22.0
     hooks:
     -   id: pyupgrade
         args: [--py310-plus]
         exclude: ^\.claude/
 
 -   repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.1.5
+    rev: v0.17.6
     hooks:
     - id: ruff
       args: [--fix]
@@ -67,21 +71,21 @@ repos:
       args: [--config=pyproject.toml]
 
 -   repo: https://github.com/igorshubovych/markdownlint-cli
-    rev: v0.44.0
+    rev: v0.50.1
     hooks:
     - id: markdownlint
-      exclude: ^(\.claude/|skills/.*\.md)$
+      # Avoid nodeenv selecting a prerelease Node.js version.
+      language_version: 24.22.3
+      exclude: ^(\.claude/.*|skills/.*\.md)$
 
 -   repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.14.1  # Use the sha / tag you want to point at
+    rev: v2.4.1  # Use the sha / tag you want to point at
     hooks:
     -   id: mypy
         # Excludes
         exclude: |
               (?x)^(examples|
                 test |
-                serve/test/.* |
-                serve/server/example_workflows/.* |
                 docs |
                 recipes/.*/test/.* |
                 earth2studio/models/nn |
@@ -89,8 +93,13 @@ repos:
                 skills)
         additional_dependencies: ['types-requests']
 
+-   repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: c92afdf2c6ca336aaa8f39e2bd8d48f62dbd8e1f  # v1.31.1
+    hooks:
+    -   id: zizmor
+
 -   repo: https://github.com/astral-sh/uv-pre-commit
     # uv version.
-    rev: 0.6.12
+    rev: 0.13.9
     hooks:
     -   id: uv-lock

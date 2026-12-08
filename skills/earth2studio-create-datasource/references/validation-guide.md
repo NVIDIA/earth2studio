@@ -1,7 +1,11 @@
 # Validation Guide
 
-> Reference for post-implementation validation, PR submission, and automated review.
-> Load this after implementation and tests are complete.
+> Contributor-only reference for post-implementation validation, PR submission,
+> and automated review. Local wrappers need only relevant smoke/contract checks
+> in their own project. Optional local comparisons may reuse the plotting examples
+> with local imports, without repository coverage, catalog, or PR requirements.
+> Load this after implementation and tests are complete. Commit, push and open a PR
+> only when explicitly requested; contribution intent alone is not a submission request.
 
 ## Table of Contents
 
@@ -100,6 +104,14 @@ Create a standalone script (do NOT commit).
 
 ### Gridded template (DataSource / ForecastSource)
 
+Before plotting, confirm the grid is recognized: `infer_grid(data)` from
+`earth2studio.grids` must succeed (projected/curvilinear output needs 2D
+`lat`/`lon` coordinates and the CRS or grid-ID attr). If the source supports
+temporal statistics, also plot or print one labeled variable such as
+`"t2m:mean:1day"` and check `data.attrs` contains `earth2studio_statistics`.
+For projected grids, `pcolormesh(arr.lon, arr.lat, ...)` still works because
+`lat`/`lon` are 2D.
+
 ```python
 """Sanity-check plot for <SourceName>."""
 import cartopy.crs as ccrs
@@ -193,6 +205,11 @@ Tell the user the absolute path to the plot and ask them to visually confirm:
 
 ## Branch, Commit and Open PR
 
+> **⚠️ Human-supervised steps only.** All git push and PR creation commands
+> below require explicit user approval before execution. Present the planned
+> commands to the user and wait for confirmation. These operations are
+> irreversible and may expose code publicly.
+
 ### Create branch and commit
 
 ```bash
@@ -203,9 +220,8 @@ git add earth2studio/data/<filename>.py \
         earth2studio/lexicon/__init__.py \
         earth2studio/lexicon/base.py \
         test/data/test_<filename>.py \
-        docs/modules/datasources_*.rst \
-        pyproject.toml \
-        CHANGELOG.md
+        docs/modules/datasources_*.md \
+        pyproject.toml
 git commit -m "feat: add <SourceName> data source
 
 Add <SourceName> <source_type> for <brief description>.
@@ -216,12 +232,18 @@ Do NOT add sanity-check script or images.
 
 ### Push to fork
 
+**Requires user confirmation.** Present the push command and target remote
+to the user before executing.
+
 ```bash
 git remote -v  # identify fork remote
 git push -u <fork-remote> feat/data-source-<name>
 ```
 
 ### Open PR (fork → NVIDIA/earth2studio)
+
+**Requires user confirmation.** Present the full PR create command and body
+to the user before executing.
 
 ```bash
 gh pr create \
@@ -263,7 +285,9 @@ Add `<ClassName>` <source_type> for <brief description>.
 
 ### Dependencies added
 
-<!-- If no new dependencies, write: "No new dependencies required. Uses existing `<pkg1>` and `<pkg2>`." -->
+If no new dependencies were added, write: "No new dependencies required. Uses existing `<pkg1>` and `<pkg2>`."
+
+Otherwise, fill in this table:
 
 | Package | Version | License | License URL | Reason |
 |---|---|---|---|---|
@@ -273,7 +297,6 @@ Add `<ClassName>` <source_type> for <brief description>.
 
 - [x] New or existing tests cover these changes.
 - [x] The documentation is up to date.
-- [x] The CHANGELOG.md is up to date.
 - [ ] Assess and address Greptile feedback.
 ````
 
@@ -303,6 +326,10 @@ gh pr comment <PR_NUMBER> --repo NVIDIA/earth2studio --body "..."
 
 ## Automated Code Review (Greptile)
 
+> **User-supervised.** Never autonomously dismiss or respond to code review
+> comments. Present all feedback to the user and only act on user-confirmed
+> decisions.
+
 ### Wait for review
 
 Poll every 30s for up to 5 minutes:
@@ -330,7 +357,8 @@ done
 ### Present to user
 
 Show summary table with file, line, category, summary, and proposed action.
-Ask user to confirm which comments to address.
+**Ask user to confirm which comments to address and which to dismiss.**
+Do NOT dismiss any comments without explicit user approval.
 
 ### Implement fixes
 
@@ -341,19 +369,23 @@ Ask user to confirm which comments to address.
 
 ### Respond to comments
 
-**Fixed:**
+**Only respond after user has approved the action for each comment.**
+
+**Fixed (user approved):**
 ```bash
 gh api repos/NVIDIA/earth2studio/pulls/<PR_NUMBER>/comments/<COMMENT_ID>/replies \
   -f body="Fixed in <commit_sha>. <description>"
 ```
 
-**Dismissed:**
+**Dismissed (user approved dismissal with justification):**
 ```bash
 gh api repos/NVIDIA/earth2studio/pulls/<PR_NUMBER>/comments/<COMMENT_ID>/replies \
-  -f body="Won't fix — <justification>"
+  -f body="Won't fix — <user-provided justification>"
 ```
 
 ### Push and report
+
+**Requires user confirmation before pushing.**
 
 ```bash
 git push origin <branch>

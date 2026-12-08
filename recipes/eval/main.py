@@ -14,113 +14,216 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Eval recipe inference entry point.
+
+Builds the campaign's runner and work items from the Hydra config and hands
+them to :class:`earth2studio.run.Pipeline`, which distributes items over
+ranks, writes every stream into ``forecast.zarr``, scores online when asked,
+and records finished items for resume.
+
+Single process::
+
+    python main.py campaign=dlwp_2024_monthly
+
+Multi-GPU::
+
+    python -m torch.distributed.run --nproc_per_node=8 --standalone main.py \\
+        campaign=fcn3_2024_monthly
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Sequence
+
 import hydra
-import numpy as np
 import torch
 from loguru import logger
 from omegaconf import DictConfig
-from physicsnemo.distributed import DistributedManager
-from src.data import resolve_ic_source
-from src.distributed import configure_logging
-from src.output import OutputManager, sentinel_path
-from src.pipelines import build_pipeline
-from src.work import (
-    build_work_items,
-    clear_progress,
-    distribute_work,
-    filter_completed_items,
+from src.campaign import build_items, members_per_item, online_scoring
+from src.logs import (
+    configure_logging,
+    finalize_distributed,
+    init_distributed,
+    rank0_first_checked,
 )
+from src.output import (
+    build_backend,
+    build_regridders,
+    check_shared_layout,
+    parallel_coords,
+    prepare_store,
+    progress_path,
+    progress_tags,
+    recorded_items,
+    retain_raw_output,
+    sentinel_path,
+    store_path,
+    stream_variables,
+)
+from src.runners import build_runner
+
+from earth2studio.run import Pipeline, ProgressStore, WorkItem
+from earth2studio.run.work import rank_info
+
+
+def fetches_nothing(runner: object, items: Sequence[WorkItem]) -> bool:
+    """Whether ``runner`` declares no gridded or observation fetch for any item.
+
+    A runner whose ``data_requests`` returns ``None`` (unknowable) counts as
+    fetching.
+    """
+    if getattr(runner, "frame_requests", None) is not None:
+        return False
+    data_requests = getattr(runner, "data_requests", None)
+    if data_requests is None:
+        return False
+    for item in items:
+        requests = data_requests(item)
+        if requests is None or len(requests):
+            return False
+    return True
+
+
+def check_predownload(
+    cfg: DictConfig, runner: object, items: Sequence[WorkItem]
+) -> None:
+    """Refuse to start without the predownload sentinel, when required.
+
+    Runners that fetch nothing for their items skip the check (see
+    :func:`fetches_nothing`), as do campaigns whose initial conditions and
+    verification data are both bring-your-own.
+    """
+    if not cfg.get("require_predownload", True):
+        return
+    if fetches_nothing(runner, items):
+        logger.info(f"{type(runner).__name__} fetches no data; no pre-download needed.")
+        return
+    fully_byo = (
+        cfg.get("ic_source") is not None and cfg.get("verification_source") is not None
+    )
+    if fully_byo:
+        logger.info("Initial conditions and verification are bring-your-own.")
+        return
+    path = sentinel_path(cfg)
+    if not path.exists():
+        raise RuntimeError(
+            f"Pre-download sentinel not found at '{path}'.\n"
+            "Run 'python predownload.py' with the same config before inference, "
+            "or set require_predownload=false to fetch live."
+        )
+    logger.info(f"Pre-download sentinel found: {path}")
+
+
+def run(cfg: DictConfig, device: torch.device | str = "cpu") -> None:
+    """Run the campaign described by ``cfg`` on this rank.
+
+    Parameters
+    ----------
+    cfg : DictConfig
+        Full recipe config.
+    device : torch.device | str, optional
+        Device to run inference on, by default CPU.
+    """
+    rank, world_size = rank_info()
+    online = online_scoring(cfg)
+    resume = bool(cfg.get("resume", False))
+
+    runner = build_runner(cfg)
+    # Loading a model can move the process's current CUDA device: initialising
+    # JAX (GraphCast) selects the first visible GPU.  CuPy launches kernels on
+    # the current device, so restore this rank's before any data moves.
+    if torch.device(device).type == "cuda":
+        torch.cuda.set_device(device)
+    items = build_items(cfg, runner, member_batch=members_per_item(cfg))
+    check_predownload(cfg, runner, items)
+    final_lead_time = max(item.final_lead_time for item in items)
+    schemas = runner.output_coords(final_lead_time)
+    regridders = build_regridders(cfg, schemas)
+    variables = stream_variables(schemas, list(cfg.output.variables))
+    check_shared_layout(schemas, regridders, list(variables))
+
+    # Online scoring reduces each forecast to summary statistics in the
+    # inference loop; it may also reorder the items so the ranks of an
+    # ensemble group run one initial condition in lockstep.
+    online_run = None
+    scorer = sync = None
+    if online:
+        from src.online import OnlineRun, parse_online_settings
+
+        settings = parse_online_settings(cfg)
+        online_run = OnlineRun.build(
+            cfg, settings, runner, items, schemas, regridders, variables, device
+        )
+        items = online_run.items
+        scorer, sync = online_run.scorer, online_run.sync
+
+    # Online and offline runs share the progress store; the tags make a
+    # resume that switches mode, or changes what online scoring accumulates,
+    # fail instead of skipping finished items, which would leave the new
+    # statistics NaN for them.
+    tags = progress_tags(cfg, online)
+    if online_run is not None:
+        tags.update(online_run.manifest_tags)
+
+    output = None
+    if retain_raw_output(cfg):
+        lead_time = schemas[next(iter(variables))].coords["lead_time"].values
+        parallel = parallel_coords(items, lead_time)
+        overwrite = bool(cfg.output.get("overwrite", False))
+        # A resume whose raw store has gone missing while the progress store
+        # still records finished items would skip them and leave the new
+        # store without them; offline runs score from that store, so they
+        # refuse.  An online run holds its results in the statistics store.
+        recorded = recorded_items(progress_path(cfg), items, tags) if resume else 0
+        if online and recorded and not os.path.lexists(store_path(cfg)):
+            logger.warning(
+                f"{store_path(cfg)} is missing while the progress store records "
+                f"{recorded} finished item(s); the new raw store will hold only "
+                "the remaining items. The statistics store carries the scores."
+            )
+            recorded = 0
+        prepare_store(store_path(cfg), resume, overwrite, rank, recorded)
+        backend = rank0_first_checked(
+            lambda: build_backend(
+                cfg, store_path(cfg), parallel, overwrite and not resume, rank
+            )
+        )
+        output = {stream: backend for stream in variables}
+    elif not online:
+        raise ValueError("output.retain=none is only legal with scoring.mode=online")
+
+    progress = ProgressStore(progress_path(cfg), tags=tags, overwrite=not resume)
+    logger.info(
+        f"Running {len(items)} work items on {world_size} rank(s); streams "
+        f"{sorted(variables)} -> {store_path(cfg) if output else 'no raw store'}"
+    )
+    Pipeline(
+        runner,
+        output=output,
+        scorer=scorer,
+        output_variables=variables,
+        regridder=regridders,
+        progress=progress,
+        device=device,
+        sync=sync,
+    ).run(items)
+    if online_run is not None:
+        online_run.finalize()
 
 
 @hydra.main(version_base=None, config_path="cfg", config_name="default")
 def main(cfg: DictConfig) -> None:
-    """Eval recipe entry point — distributed model inference."""
-
-    DistributedManager.initialize()
+    """Eval recipe entry point: distributed model inference."""
     configure_logging()
-    dist = DistributedManager()
-    device = dist.device
-
-    # Instantiate the pipeline early (no weights loaded yet) so we can
-    # consult its class-level flags before the pre-download sentinel check
-    # and the primary data-source resolution.
-    pipeline = build_pipeline(cfg)
-
-    # --- Pre-download check -------------------------------------------------
-    # The top-level sentinel check applies to single-source pipelines, where
-    # `predownload.py` writes a sentinel after caching `cfg.data_source`.
-    # Multi-source pipelines (needs_data_source=False) handle their own
-    # source resolution + BYO via pipeline-specific config blocks, so the
-    # top-level sentinel is not meaningful for them.
-    if pipeline.needs_data_source:
-        fully_byo = (
-            cfg.get("ic_source") is not None
-            and cfg.get("verification_source") is not None
-        )
-        if cfg.get("require_predownload", True) and not fully_byo:
-            sp = sentinel_path(cfg)
-            if not sp.exists():
-                raise RuntimeError(
-                    f"Pre-download sentinel not found at '{sp}'.\n"
-                    "Run 'python predownload.py' with the same config before inference.\n"
-                    "To skip this check, set require_predownload=false."
-                )
-            logger.info(f"Pre-download sentinel found: {sp}")
-    else:
-        logger.info(
-            f"Pipeline '{type(pipeline).__name__}' resolves its own data "
-            "sources; skipping top-level predownload sentinel check."
-        )
-
-    # --- Build and distribute work ------------------------------------------
-    all_items = build_work_items(cfg)
-    resume = cfg.get("resume", False)
-
-    if resume:
-        remaining_items = filter_completed_items(all_items, cfg)
-        if not remaining_items:
-            logger.success("All work items already completed — nothing to do.")
-            if dist.distributed:
-                torch.distributed.barrier()
-            return
-    else:
-        remaining_items = all_items
-        if cfg.output.get("overwrite", False):
-            clear_progress(cfg)
-
-    my_items = distribute_work(remaining_items, dist.rank, dist.world_size)
-
-    # --- Pipeline setup -----------------------------------------------------
-    pipeline.setup(cfg, device)
-
-    # Use all_items for coord building so the zarr schema always covers the
-    # full set of ICs, even when resuming a partial run.
-    all_times = np.array(sorted({item.time for item in all_items}))
-    output_variables = list(cfg.output.variables)
-    total_coords = pipeline.build_total_coords(all_times, cfg.get("ensemble_size", 1))
-
-    # Single-source pipelines: main.py resolves and passes the primary source.
-    # Multi-source pipelines: pipeline.setup() has already cached its sources
-    # internally, so main.py passes None and the pipeline ignores it.
-    if pipeline.needs_data_source:
-        data_source = resolve_ic_source(
-            cfg,
-            byo=cfg.get("ic_source"),
-            live_source=cfg.data_source,
-        )
-    else:
-        data_source = None
-
-    # --- Run ----------------------------------------------------------------
-    with OutputManager(cfg) as output_mgr:
-        output_mgr.validate_output_store(total_coords, output_variables)
-        if my_items:
-            pipeline.run(
-                my_items, data_source, output_mgr, output_variables, device, cfg
-            )
-        else:
-            logger.info(f"Rank {dist.rank}: no work items, waiting at barrier.")
-
+    timeout = None
+    if online_scoring(cfg):
+        timeout = cfg.scoring.online.get("nccl_timeout_s", None)
+    device = init_distributed(timeout)
+    try:
+        run(cfg, device)
+    finally:
+        finalize_distributed()
     logger.success("Eval recipe finished.")
 
 

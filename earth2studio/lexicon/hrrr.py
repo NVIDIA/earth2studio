@@ -55,7 +55,7 @@ class HRRRLexicon(metaclass=LexiconType):
             "msl": "wrfsfc::MSLMA::mean sea level::anl",
             "mslp": "wrfsfc::MSLMA::mean sea level::anl",  # TODO: deprecate
             "fg10m": "wrfsfc::GUST::surface",
-            "tp": "wrfsfc::APCP::surface::0-0 hour acc",  # will be zero
+            "tp": "wrfsfc::APCP::surface",
             "tcwv": "wrfsfc::PWAT::entire atmosphere (considered as a single layer)::anl",
             "tcc": "wrfsfc::TCDC::entire atmosphere::anl",
             "sd": "wrfsfc::WEASD::surface::anl",
@@ -67,6 +67,8 @@ class HRRRLexicon(metaclass=LexiconType):
             "crain": "wrfsfc::CRAIN::surface::anl",
             "aerot": "wrfsfc::AOTK::entire atmosphere (considered as a single layer)",  # will be zero
             "rsds": "wrfsfc::DSWRF::surface",
+            "lsm": "wrfsfc::LAND::surface",
+            "z": "wrfsfc::HGT::surface",
         }
         prs_levels = [
             50,
@@ -129,6 +131,8 @@ class HRRRLexicon(metaclass=LexiconType):
 
         return {**sfc_variables, **prs_variables, **hybrid_variables}
 
+    TIME_STATISTICS: tuple[str, ...] = ("mean", "sum", "min", "max")
+
     VOCAB = build_vocab()
 
     @classmethod
@@ -148,6 +152,14 @@ class HRRRLexicon(metaclass=LexiconType):
         elif hrrr_key.split("::")[1] == "APCP":
 
             # TP in HRRR is (kg m-2) param id 228228, convert to (m) param id 228
+            def mod(x: np.ndarray) -> np.ndarray:
+                # Assume density of water is 1000 kg m-3
+                # x (kg m-2) / 1000 (kg m-3) = (m)
+                return x / 1000.0
+
+        elif hrrr_key.split("::")[1] == "WEASD":
+
+            # WEASD in HRRR is (kg m-2), convert to snow depth in (m) of water equivalent
             def mod(x: np.ndarray) -> np.ndarray:
                 # Assume density of water is 1000 kg m-3
                 # x (kg m-2) / 1000 (kg m-3) = (m)
@@ -197,13 +209,13 @@ class HRRRFXLexicon(metaclass=LexiconType):
             "sp": "wrfsfc::PRES::surface",
             "msl": "wrfsfc::MSLMA::mean sea level",
             "mslp": "wrfsfc::MSLMA::mean sea level",  # TODO: deprecate
-            "tp": "wrfsfc::APCP::surface::x-x hour acc",  # 1 hour accumulated
+            "tp": "wrfsfc::APCP::surface",
             "fg10m": "wrfsfc::GUST::surface",
             "tcwv": "wrfsfc::PWAT::entire atmosphere (considered as a single layer)",
-            "tcc": "wrfsfc::TCDC::entire atmosphere::anl",
-            "sd": "wrfsfc::WEASD::surface::anl",  # will be zero
-            "sde": "wrfsfc::SNOD::surface::anl",  # will be zero
-            "snowc": "wrfsfc::SNOWC::surface::anl",  # will be zero
+            "tcc": "wrfsfc::TCDC::entire atmosphere",
+            "sd": "wrfsfc::WEASD::surface",
+            "sde": "wrfsfc::SNOD::surface",
+            "snowc": "wrfsfc::SNOWC::surface",
             "csnow": "wrfsfc::CSNOW::surface",
             "cicep": "wrfsfc::CICEP::surface",
             "cfrzr": "wrfsfc::CFRZR::surface",
@@ -272,6 +284,8 @@ class HRRRFXLexicon(metaclass=LexiconType):
 
         return {**sfc_variables, **prs_variables, **hybrid_variables}
 
+    TIME_STATISTICS: tuple[str, ...] = ("mean", "sum", "min", "max")
+
     VOCAB = build_vocab()
 
     @classmethod
@@ -291,6 +305,14 @@ class HRRRFXLexicon(metaclass=LexiconType):
         elif hrrr_key.split("::")[1] == "APCP":
 
             # TP in HRRR is (kg m-2) param id 228228, convert to (m) param id 228
+            def mod(x: np.ndarray) -> np.ndarray:
+                # Assume density of water is 1000 kg m-3
+                # x (kg m-2) / 1000 (kg m-3) = (m)
+                return x / 1000.0
+
+        elif hrrr_key.split("::")[1] == "WEASD":
+
+            # WEASD in HRRR is (kg m-2), convert to snow depth in (m) of water equivalent
             def mod(x: np.ndarray) -> np.ndarray:
                 # Assume density of water is 1000 kg m-3
                 # x (kg m-2) / 1000 (kg m-3) = (m)

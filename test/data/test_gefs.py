@@ -22,13 +22,12 @@ from unittest.mock import AsyncMock, patch
 
 import numpy as np
 import pytest
+import xarray as xr
 
 from earth2studio.data import GEFS_FX, GEFS_FX_721x1440
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(30)
+@pytest.mark.live(timeout=30)
 @pytest.mark.parametrize(
     "time,lead_time,variable",
     [
@@ -77,9 +76,7 @@ def test_gefs_0p50_fetch(time, lead_time, variable):
     assert np.array_equal(data.coords["variable"].values, np.array(variable))
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(30)
+@pytest.mark.live(timeout=30)
 @pytest.mark.parametrize(
     "time,lead_time,variable",
     [
@@ -115,9 +112,7 @@ def test_gefs_0p25_fetch(time, lead_time, variable):
     assert np.array_equal(data.coords["variable"].values, np.array(variable))
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(30)
+@pytest.mark.live(timeout=30)
 @pytest.mark.parametrize("product", ["gec00", "gep01", "gep30"])
 def test_gefs_products(product):
     time = datetime(year=2022, month=12, day=25)
@@ -137,9 +132,7 @@ def test_gefs_products(product):
     assert np.array_equal(data.coords["variable"].values, np.array([variable]))
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(30)
+@pytest.mark.live(timeout=30)
 @pytest.mark.parametrize(
     "time",
     [
@@ -342,19 +335,20 @@ def test_gefs_call_mock(tmp_path, monkeypatch):
         patch.object(ds, "_async_init", new=AsyncMock(return_value=None)),
         patch.object(ds, "_fetch_index", side_effect=_fake_fetch_index),
         patch.object(ds, "_fetch_remote_file", side_effect=_fake_fetch_remote_file),
-        patch("earth2studio.data.gefs._decode_gefs_grib", return_value=fake_grid),
+        patch("earth2studio.data.gefs.decode_grib_message", return_value=fake_grid),
     ):
         # Bypass real store by stubbing it to a truthy sentinel.
         ds.store = object()  # type: ignore[assignment]
-        data = ds(datetime(2024, 1, 1), timedelta(hours=3), ["t2m", "z500"])
+        data = ds(datetime(2024, 1, 1), timedelta(hours=3), ["t2m", "z500", "u10m"])
 
-    assert data.shape == (1, 1, 2, 361, 720)
+    assert data.shape == (1, 1, 3, 361, 720)
     # t2m is identity, z500 multiplies HGT by 9.81 — both records used the
-    # same mock grid, so t2m matches the grid and z500 = grid * 9.81.
+    # same mock grid; u10m is missing from the index.
     np.testing.assert_allclose(data.sel(variable="t2m").values[0, 0], fake_grid)
     np.testing.assert_allclose(
         data.sel(variable="z500").values[0, 0], fake_grid * 9.81, rtol=1e-6
     )
+    assert np.isnan(data.sel(variable="u10m").values).all()
 
 
 @pytest.mark.timeout(15)
@@ -381,7 +375,7 @@ def test_gefs_call_mock_trailing_record(tmp_path, monkeypatch):
         patch.object(ds, "_async_init", new=AsyncMock(return_value=None)),
         patch.object(ds, "_fetch_index", side_effect=_fake_fetch_index),
         patch.object(ds, "_fetch_remote_file", side_effect=_fake_fetch_remote_file),
-        patch("earth2studio.data.gefs._decode_gefs_grib", return_value=fake_grid),
+        patch("earth2studio.data.gefs.decode_grib_message", return_value=fake_grid),
     ):
         ds.store = object()  # type: ignore[assignment]
         data = ds(datetime(2024, 1, 1), timedelta(hours=3), ["t2m"])
@@ -414,7 +408,7 @@ def test_gefs_0p25_call_mock(tmp_path, monkeypatch):
         patch.object(ds, "_async_init", new=AsyncMock(return_value=None)),
         patch.object(ds, "_fetch_index", side_effect=_fake_fetch_index),
         patch.object(ds, "_fetch_remote_file", side_effect=_fake_fetch_remote_file),
-        patch("earth2studio.data.gefs._decode_gefs_grib", return_value=fake_grid),
+        patch("earth2studio.data.gefs.decode_grib_message", return_value=fake_grid),
     ):
         ds.store = object()  # type: ignore[assignment]
         data = ds(
@@ -472,3 +466,43 @@ def test_gefs_fetch_remote_file_key_and_cache(tmp_path, monkeypatch):
     # compatibility with the pre-obstore implementation
     expected = hashlib.sha256((path + "123").encode()).hexdigest()
     assert captured["cache_key"] == expected
+
+
+def test_gefs_member_names_its_files():
+    ds = GEFS_FX(member="gep02", cache=False, verbose=False)
+    time, lead = datetime(2024, 1, 1, 6), timedelta(hours=12)
+    assert "/gep02.t06z.pgrb2a.0p50.f012" in ds._grib_uri(time, lead)
+    assert "/gep05.t06z.pgrb2a.0p50.f012.idx" in ds._grib_index_uri(
+        time, lead, member="gep05"
+    )
+
+
+@pytest.mark.parametrize("source_class", [GEFS_FX, GEFS_FX_721x1440])
+def test_gefs_fetches_requested_members(source_class):
+    ds = source_class(cache=False, verbose=False)
+    ds.store = object()
+    seen = []
+
+    async def fetch_member(time, lead_time, variable, member):
+        seen.append(member)
+        value = float(member[-2:])
+        return xr.DataArray(
+            np.full((1, 1, 1), value),
+            dims=("time", "lead_time", "variable"),
+            coords={"time": time, "lead_time": lead_time, "variable": variable},
+        )
+
+    ds._fetch_member = fetch_member
+    time, lead = [datetime(2024, 1, 1)], [timedelta(hours=6)]
+    da = ds(time, lead, ["t2m"], member=["gep03", "gec00"])
+    assert seen == ["gep03", "gec00"]
+    assert da.dims[0] == "ensemble"
+    np.testing.assert_array_equal(da["ensemble"], ["gep03", "gec00"])
+    np.testing.assert_array_equal(
+        ds(time, lead, ["t2m"], member="gep01")["ensemble"], ["gep01"]
+    )
+    np.testing.assert_array_equal(da.sel(ensemble="gep03").values, [[[3.0]]])
+    default = ds(time, lead, ["t2m"])
+    assert seen[-1] == "gec00" and "ensemble" not in default.dims
+    with pytest.raises(ValueError, match="Invalid GEFS members"):
+        ds(time, lead, ["t2m"], member=["gep99"])

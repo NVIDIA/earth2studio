@@ -17,28 +17,31 @@
 # %%
 """
 StormCast-CONUS Score-Based Data Assimilation
-=============================================
+============================================
 
 Running StormCast-CONUS with guided diffusion posterior sampling to assimilate observations.
 
-This example demonstrates how to use the StormCast-CONUS generative model with
-score-based data assimilation (SDA) over the Continental United States. Sparse
-in-situ surface observations from NOAA ISD are assimilated at each forecast step
-using diffusion posterior sampling (DPS) guidance.
-Two forecasts are run—one without observations and one with ISD surface station
-data from the central United States—to illustrate the impact of data assimilation.
+This example demonstrates how to use the StormCastConusSDA generative model with
+score-based data assimilation (SDA) over a CONUS subdomain. Sparse
+in-situ surface observations from NOAA Global Historical Climatology Network Hourly
+(GHCNh) are assimilated at each forecast step using diffusion posterior sampling
+(DPS) guidance. Two forecasts from the central United States are run to illustrate the impact of
+data assimilation: one without observations and one with GHCNh surface station data.
 
 In this example you will learn:
 
-- How to load StormCast-CONUS and configure SDA parameters
-- Fetching HRRR initial conditions and ISD surface observations
+- How to load StormCastConusSDA and configure SDA parameters
+- Fetching HRRR initial conditions, GFS conditioning, and GHCNh surface observations
 - Running the model iteratively with and without observation assimilation
 - Comparing assimilated and non-assimilated forecasts
 """
+
 # /// script
 # dependencies = [
 #   "earth2studio[data,stormcast-conus] @ git+https://github.com/NVIDIA/earth2studio.git",
 #   "cartopy",
+#   "matplotlib",
+#   "scipy",
 # ]
 # ///
 
@@ -47,15 +50,16 @@ In this example you will learn:
 # ------
 # This example requires the following components:
 #
-# - Prognostic Model: StormCast-CONUS :py:class:`earth2studio.models.px.StormCastCONUS`
+# - Assimilation Model: :py:class:`earth2studio.models.da.StormCastConusSDA`
 #   configured with SDA parameters.
-# - Datasource (state): HRRR analysis :py:class:`earth2studio.data.HRRR`.
-# - Datasource (obs): NOAA ISD surface stations :py:class:`earth2studio.data.ISD`.
+# - Datasource (state): HRRR analysis [`earth2studio.data.HRRR`][earth2studio.data.HRRR].
+# - Datasource (conditioning): :py:class:`earth2studio.data.GFS_FX`.
+# - Datasource (obs): NOAA GHCNh surface stations
+#   [`earth2studio.data.GHCNHourly`][earth2studio.data.GHCNHourly].
 #
-# StormCast-CONUS extends the StormCast generative architecture to the full CONUS
-# HRRR domain at 3 km resolution. When an observation DataFrame is passed to each
-# generator step, diffusion posterior sampling (DPS) steers the denoising trajectory
-# toward the observed values.
+# StormCast-CONUS uses the HRRR domain at 3 km resolution. When an observation
+# DataFrame is passed to each step, diffusion posterior sampling (DPS) steers the
+# denoising trajectory toward the observed values.
 
 # %%
 import os
@@ -68,35 +72,32 @@ load_dotenv()  # TODO: make common example prep function
 from datetime import timedelta
 
 import numpy as np
-import torch
+import xarray as xr
 from loguru import logger
 from tqdm import tqdm
 
 logger.remove()
 logger.add(lambda msg: tqdm.write(msg, end=""), colorize=True)
 
-from earth2studio.data import HRRR, ISD, fetch_data
-from earth2studio.models.px import StormCastCONUS
-from earth2studio.utils.coords import map_coords
+from earth2studio.data import GFS_FX, HRRR, GHCNHourly, fetch_data
+from earth2studio.models.da import StormCastConusSDA
+from earth2studio.run import map_field
 
 # Load the default model package
-package = StormCastCONUS.load_default_package()
+package = StormCastConusSDA.load_default_package()
 
 # Configure SDA: sda_std_obs is the assumed normalised observation noise std per
 # variable (lower = trust observations more).
 # sda_gamma is the DPS step-size scaling (lower = stronger guidance from obs).
 #
-# By default the example runs on the central-US subdomain to reduce GPU memory
-# requirements. For the full CONUS domain, comment out hrrr_lat_lim and
-# hrrr_lon_lim below (requires ~200 GB VRAM for SDA).
-hrrr_lat_lim = (273, 785)
-hrrr_lon_lim = (579, 1219)
-model = StormCastCONUS.load_model(
+# Crop to the central-US subdomain to reduce memory. Omit the limits to use CONUS.
+model = StormCastConusSDA.load_model(
     package,
-    hrrr_lat_lim=hrrr_lat_lim,  # comment out for full CONUS domain
-    hrrr_lon_lim=hrrr_lon_lim,  # comment out for full CONUS domain
+    hrrr_lat_lim=(273, 785),
+    hrrr_lon_lim=(579, 1219),
     num_diffusion_steps=18,
     num_sda_diffusion_steps=96,
+    time_tolerance=np.timedelta64(10, "m"),
     sda_std_obs=0.15,
     sda_gamma=1e-3,
 )
@@ -107,27 +108,69 @@ hrrr = HRRR()
 # %%
 # Fetch Initial Conditions
 # ------------------------
-# Pull HRRR analysis data for April 3rd 2025, a date that saw a major tornado
+# Pull HRRR analysis data for 17 April 2026, a date that saw a significant tornado
 # outbreak across the central United States, and align it to the model's
 # coordinate system.
 
 # %%
-init_time = np.array([np.datetime64("2025-04-03T18:00")])
+init_time = np.array([np.datetime64("2026-04-17T18:00")])
 
-x, coords = fetch_data(
+x = fetch_data(
     hrrr,
     time=init_time,
-    variable=model.variables,
+    variable=model.input_coords()["variable"].values,
     lead_time=np.array([np.timedelta64(0, "h")]),
     device="cuda:0",
 )
-x, coords = map_coords(x, coords, model.input_coords())
+# Fetch preserves the source grid. Select native labels explicitly.
+input_signature = model.input_coords()
+x = x.sel(y=input_signature.y, x=input_signature.x)
+x = map_field(
+    x,
+    input_signature,
+)
+
+# %%
+# Caller-Supplied Conditioning
+# ---------------------------
+# StormCast-CONUS requires conditioning at the output valid time, including
+# when observations are omitted. Fetch GFS from the same forecast initialization
+# and interpolate its regular lat/lon fields onto the declared HRRR grid.
+# Observations are fetched at that same output valid time.
+
+# %%
+conditioning_source = GFS_FX(verbose=False)
+conditioning_signature, _ = model.forcing_coords()
+
+
+def fetch_conditioning(lead_hour: int) -> xr.DataArray:
+    """Fetch and align conditioning for one StormCast-CONUS output valid time."""
+    lead_time = np.array([np.timedelta64(lead_hour, "h")])
+    coarse = fetch_data(
+        conditioning_source,
+        time=init_time,
+        variable=conditioning_signature["variable"].values,
+        lead_time=lead_time,
+        device="cpu",
+    )
+    regional = coarse.interp(
+        lat=conditioning_signature.lat, lon=conditioning_signature.lon
+    )
+    dims = tuple(dim for dim in conditioning_signature.dims if dim != "batch")
+    regional = regional.transpose(*dims)
+    coords = dict(conditioning_signature.coords)
+    coords.pop("batch", None)
+    coords.update(time=init_time, lead_time=lead_time)
+    return xr.DataArray(
+        regional.values, dims=dims, coords=coords, attrs=conditioning_signature.attrs
+    )
+
 
 # %%
 # Run Without Observations
 # ------------------------
 # Step the model forward 6 hours without any observations. This uses the
-# standard EDM diffusion sampler, equivalent to running StormCast-CONUS as a
+# diffusion sampler without observation guidance, running StormCast as a
 # pure generative forecast model. We store only the 10-m zonal wind (``u10m``)
 # used for comparison.
 
@@ -135,51 +178,54 @@ x, coords = map_coords(x, coords, model.input_coords())
 nsteps = 6
 plot_var = "u10m"
 plot_vars = ["u10m", "v10m", "t2m"]
-var_idx = list(model.variables).index(plot_var)
+var_idx = list(input_signature["variable"].values).index(plot_var)
 
-np.random.seed(42)
-torch.manual_seed(42)
-if torch.cuda.is_available():
-    torch.cuda.manual_seed_all(42)
+model.set_rng(42)
 
 no_obs_fields = []
-gen = model.create_generator(x.clone(), coords.copy())
-x_cur, c_cur = next(gen)  # prime the generator, yields initial state (lead_time = 0 h)
+iterator = model.create_iterator(x.copy(deep=True), fetch_conditioning(1), None)
 
 for step in tqdm(range(nsteps), desc="No-obs forecast"):
     logger.info(f"Running no-obs forecast step {step + 1}/{nsteps}")
-    x_cur, c_cur = gen.send(None)  # advance one hour without observations
-    no_obs_fields.append(x_cur[0, 0, var_idx].cpu().numpy())
+    if step == 0:
+        x_cur = next(iterator)  # First computed output at +1 h
+    else:
+        x_cur = iterator.send((fetch_conditioning(step + 1), None))
+    no_obs_fields.append(x_cur[0, 0, var_idx].e2s.as_numpy().values)
 
-gen.close()
+iterator.close()
 no_obs_fields = np.stack(no_obs_fields)  # (nsteps, H, W)
 
 # %%
 # Fetch Observations and Plot Station Locations
 # ---------------------------------------------
-# Fetch NOAA Integrated Surface Database (ISD) surface observations covering
-# the model domain.  The bounding box is derived from the model's lat/lon grid
-# so it automatically adjusts when running on a subdomain.
-# We visualise the station network before running the assimilation forecast.
+# Fetch GHCNh surface observations covering the model domain. The bounding box
+# is derived from the model's lat/lon grid so it automatically adjusts when
+# running on a subdomain. We visualise the station network before running the
+# assimilation forecast.
 
 # %%
-# ISD uses [-180, 180] longitude; model.lon is in [0, 360] — convert here.
-lat_min = float(model.lat.min())
-lat_max = float(model.lat.max())
-lon_min = float(model.lon.min()) - 360.0
-lon_max = float(model.lon.max()) - 360.0
-stations = ISD.get_stations_bbox((lat_min, lon_min, lat_max, lon_max))
-isd = ISD(stations=stations, time_tolerance=timedelta(minutes=15), verbose=False)
+# Model lon is in [0, 360); convert to [-180, 180) for the western-hemisphere
+# model domain. GHCNHourly.get_stations_bbox accepts either convention.
+lat_min = float(input_signature.lat.min())
+lat_max = float(input_signature.lat.max())
+lon_min = float(input_signature.lon.min()) - 360.0
+lon_max = float(input_signature.lon.max()) - 360.0
+stations = GHCNHourly.get_stations_bbox((lat_min, lon_min, lat_max, lon_max))
+ghcn = GHCNHourly(
+    stations=stations, time_tolerance=timedelta(minutes=15), verbose=False
+)
 
 # %%
 import cartopy
 import cartopy.crs as ccrs
 import matplotlib.pyplot as plt
 
-# Fetch a sample observation at the initial time to retrieve station positions
-sample_df = isd(init_time, plot_vars)
+# Fetch a sample observation at the initial time to retrieve station positions.
+# GHCNh returns lon in [0, 360); shift to [-180, 180) for PlateCarree plots.
+sample_df = ghcn(init_time, plot_vars)
 station_lats = sample_df["lat"].values
-station_lons = sample_df["lon"].values
+station_lons = sample_df["lon"].values - 360.0
 
 plt.close("all")
 fig, ax = plt.subplots(subplot_kw={"projection": ccrs.PlateCarree()}, figsize=(8, 6))
@@ -199,33 +245,27 @@ ax.scatter(
     transform=ccrs.PlateCarree(),
     zorder=3,
 )
-ax.set_title("ISD Station Locations - StormCast-CONUS Domain")
-plt.savefig("outputs/03_isd_stations.jpg", dpi=150, bbox_inches="tight")
+ax.set_title("GHCNh Station Locations - StormCast-CONUS Domain")
+plt.savefig("outputs/01_ghcn_stations.jpg", dpi=150, bbox_inches="tight")
 
 # %%
 # Run Inference With Streaming Observations
-# ------------------------------------------
-# At each forecast step the next valid time is determined from the current
-# generator state, ISD observations are fetched for that time, and the
-# observation DataFrame is sent to the generator. Zero-value wind reports
-# (anemometer failure) are filtered out before assimilation.
+# -----------------------------------------
+# At each forecast step GHCNh observations are fetched for the output valid time.
+# Initialize with the first conditioning/observation pair; send later pairs to
+# continue the trajectory. The first yield is an analysis, not the input state.
+# Zero-value wind reports (likely anemometer failure) are filtered out before
+# assimilation.
 
 # %%
-np.random.seed(42)
-torch.manual_seed(42)
-if torch.cuda.is_available():
-    torch.cuda.manual_seed_all(42)
+model.set_rng(42)
 
 obs_fields = []
-gen = model.create_generator(x.clone(), coords.copy())
-x_cur, c_cur = next(gen)  # prime the generator, yields initial state
 
 for step in tqdm(range(nsteps), desc="Obs forecast"):
-    # Target valid time is one step ahead of the current generator state
-    valid_time = np.array(
-        [c_cur["time"][0] + c_cur["lead_time"][0] + np.timedelta64(1, "h")]
-    )
-    obs_df = isd(valid_time, plot_vars)
+    # Observations and conditioning share the output valid time.
+    valid_time = init_time + np.timedelta64(step + 1, "h")
+    obs_df = ghcn(valid_time, plot_vars)
 
     # Drop zero-value wind reports (common anemometer failure mode)
     if len(obs_df) > 0:
@@ -237,10 +277,15 @@ for step in tqdm(range(nsteps), desc="Obs forecast"):
     logger.info(
         f"Step {step + 1}/{nsteps} — {len(obs_df) if obs is not None else 0} obs"
     )
-    x_cur, c_cur = gen.send(obs)  # advance one hour with observations
-    obs_fields.append(x_cur[0, 0, var_idx].cpu().numpy())
+    conditioning = fetch_conditioning(step + 1)
+    if step == 0:
+        iterator = model.create_iterator(x.copy(deep=True), conditioning, obs)
+        x_cur = next(iterator)  # Computes and yields the +1 h analysis
+    else:
+        x_cur = iterator.send((conditioning, obs))
+    obs_fields.append(x_cur[0, 0, var_idx].e2s.as_numpy().values)
 
-gen.close()
+iterator.close()
 obs_fields = np.stack(obs_fields)  # (nsteps, H, W)
 
 # %%
@@ -279,8 +324,8 @@ for step in range(nsteps):
     # Row 0: No-obs forecast
     ax = axes[0, step]
     im0 = ax.pcolormesh(
-        model.lon,
-        model.lat,
+        input_signature.lon,
+        input_signature.lat,
         no_obs_field,
         transform=ccrs.PlateCarree(),
         cmap="PRGn",
@@ -298,8 +343,8 @@ for step in range(nsteps):
     # Row 1: With-obs forecast + station locations
     ax = axes[1, step]
     im1 = ax.pcolormesh(
-        model.lon,
-        model.lat,
+        input_signature.lon,
+        input_signature.lat,
         obs_field,
         transform=ccrs.PlateCarree(),
         cmap="PRGn",
@@ -326,8 +371,8 @@ for step in range(nsteps):
     # Row 2: Difference (assimilated − baseline)
     ax = axes[2, step]
     im2 = ax.pcolormesh(
-        model.lon,
-        model.lat,
+        input_signature.lon,
+        input_signature.lat,
         diff_field,
         transform=ccrs.PlateCarree(),
         cmap="RdBu_r",
@@ -359,7 +404,7 @@ plt.colorbar(im1, ax=axes[1, -1], shrink=0.6, label=f"{plot_var} (m/s)")
 plt.colorbar(im2, ax=axes[2, -1], shrink=0.6, label=f"{plot_var} (m/s)")
 
 plt.tight_layout()
-plt.savefig("outputs/03_stormcast_conus_sda_comparison.jpg", dpi=150)
+plt.savefig("outputs/01_stormcast_conus_sda_comparison.jpg", dpi=150)
 
 # %%
 # Ground Truth Comparison
@@ -369,26 +414,27 @@ plt.savefig("outputs/03_stormcast_conus_sda_comparison.jpg", dpi=150)
 # improves accuracy relative to the actual analysis.
 
 # %%
-truth_x, truth_coords = fetch_data(
+truth_x = fetch_data(
     hrrr,
     time=init_time,
     variable=np.array([plot_var]),
     lead_time=np.array([np.timedelta64(h + 1, "h") for h in range(nsteps)]),
     device="cpu",
 )
-truth_x, truth_coords = map_coords(
+truth_signature = model.input_coords().sel(variable=[plot_var])
+truth_x = truth_x.sel(y=input_signature.y, x=input_signature.x)
+truth_x = map_field(
     truth_x,
-    truth_coords,
-    {"hrrr_y": model.hrrr_y, "hrrr_x": model.hrrr_x},
+    truth_signature,
 )
 # truth_x shape: (time=1, lead_time=nsteps, variable=1, H, W)
-truth_fields = truth_x[0, :, 0].numpy()  # (nsteps, H, W)
+truth_fields = truth_x[0, :, 0].values  # (nsteps, H, W)
 
 no_obs_err = np.abs(no_obs_fields - truth_fields)
 obs_err = np.abs(obs_fields - truth_fields)
 
 # %%
-# Plot absolute errors between the StormCast-CONUS predictions and HRRR
+# Plot absolute errors between the StormCast predictions and HRRR
 # analysis ground truth. In later time-steps the assimilated forecast typically
 # shows lower errors near the observation stations.
 
@@ -409,8 +455,8 @@ for step in range(nsteps):
     # Row 0: No-obs absolute error
     ax = axes[0, step]
     im0 = ax.pcolormesh(
-        model.lon,
-        model.lat,
+        input_signature.lon,
+        input_signature.lat,
         no_obs_err[step],
         transform=ccrs.PlateCarree(),
         cmap="viridis",
@@ -428,8 +474,8 @@ for step in range(nsteps):
     # Row 1: Obs absolute error
     ax = axes[1, step]
     im1 = ax.pcolormesh(
-        model.lon,
-        model.lat,
+        input_signature.lon,
+        input_signature.lat,
         obs_err[step],
         transform=ccrs.PlateCarree(),
         cmap="viridis",
@@ -459,4 +505,4 @@ for row_label, ax_row in zip(["|No Obs − Truth|", "|Obs − Truth|"], axes[:, 
 plt.colorbar(im0, ax=axes[0, -1], shrink=0.6, label=f"|Δ{plot_var}| (m/s)")
 plt.colorbar(im1, ax=axes[1, -1], shrink=0.6, label=f"|Δ{plot_var}| (m/s)")
 plt.tight_layout()
-plt.savefig("outputs/03_stormcast_conus_sda_gt_comparison.jpg", dpi=150)
+plt.savefig("outputs/01_stormcast_conus_sda_gt_comparison.jpg", dpi=150)

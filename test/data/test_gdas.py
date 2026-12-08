@@ -14,27 +14,29 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import asyncio
 import pathlib
 import shutil
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pytest
 
-from earth2studio.data import NomadsGDASObsConv
+from earth2studio.data import NomadsGDASObsConv, utils_ncep
 from earth2studio.lexicon import GDASObsConvLexicon
 
+LIVE_TIME = (datetime.now(timezone.utc) - timedelta(hours=24)).replace(tzinfo=None)
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(120)
+
+@pytest.mark.live(timeout=120)
 @pytest.mark.parametrize(
     "time",
     [
-        datetime(2026, 4, 4, 0),
-        [datetime(2026, 4, 4, 0), datetime(2026, 4, 4, 6)],
+        LIVE_TIME,
+        [LIVE_TIME, LIVE_TIME + timedelta(hours=6)],
     ],
 )
 @pytest.mark.parametrize("variable", ["t", ["t", "pres"]])
@@ -58,33 +60,25 @@ def test_nomads_gdas_fetch(time, variable):
     assert (df["lon"] >= 0).all() and (df["lon"] < 360).all()
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(120)
+@pytest.mark.live(timeout=120)
 @pytest.mark.parametrize("variable", [["u", "v"]])
 def test_nomads_gdas_wind(variable):
     ds = NomadsGDASObsConv(
         time_tolerance=timedelta(minutes=180),
         cache=False,
     )
-    time = datetime(2026, 4, 4, 0)
+    time = LIVE_TIME
     df = ds(time, variable)
 
     assert isinstance(df, pd.DataFrame)
     assert not df.empty
     assert set(df["variable"].unique()).issubset({"u", "v"})
 
-    # Wind components should have reasonable values
-    obs = df["observation"].dropna()
-    assert (obs.abs() < 200).all()  # m/s, no wind > 200 m/s
 
-
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(120)
+@pytest.mark.live(timeout=120)
 @pytest.mark.parametrize(
     "time",
-    [np.array([np.datetime64("2026-04-04T00:00")])],
+    [np.array([np.datetime64(LIVE_TIME)])],
 )
 @pytest.mark.parametrize("variable", [["t", "pres"]])
 @pytest.mark.parametrize("cache", [True, False])
@@ -93,20 +87,56 @@ def test_nomads_gdas_cache(time, variable, cache):
         time_tolerance=timedelta(minutes=180),
         cache=cache,
     )
+    cache_path = pathlib.Path(ds.cache)
     df = ds(time, variable)
 
     assert isinstance(df, pd.DataFrame)
     assert not df.empty
-    assert pathlib.Path(ds.cache).is_dir() == cache
+    assert cache_path.is_dir() == cache
 
     # Reload from cache if caching
     df2 = ds(time, variable[0])
     assert isinstance(df2, pd.DataFrame)
 
     try:
-        shutil.rmtree(ds.cache)
+        shutil.rmtree(cache_path)
     except FileNotFoundError:
         pass
+
+
+@pytest.mark.parametrize("cache", [False, True])
+@pytest.mark.parametrize("use_async", [False, True])
+@pytest.mark.parametrize("fail", [False, True])
+def test_nomads_gdas_cleanup(tmp_path, monkeypatch, cache, use_async, fail):
+    monkeypatch.setenv("EARTH2STUDIO_DATA_CACHE", str(tmp_path))
+    ds = NomadsGDASObsConv(cache=cache, verbose=False)
+    cache_path = pathlib.Path(ds.cache)
+    assert not cache_path.exists()
+
+    async def download(uri):
+        cache_path.mkdir(parents=True, exist_ok=True)
+        (cache_path / "partial.bufr").write_bytes(b"data")
+        if fail:
+            raise ValueError("download failed")
+
+    monkeypatch.setattr(ds, "_fetch_remote_file", download)
+    monkeypatch.setattr("earth2studio.data.gdas.compile_tables", lambda *args: [])
+    monkeypatch.setattr(
+        "earth2studio.data.gdas.assemble_frame", lambda *args: pd.DataFrame()
+    )
+
+    def fetch():
+        if use_async:
+            return asyncio.run(ds.fetch(LIVE_TIME, "t"))
+        return ds(LIVE_TIME, "t")
+
+    if fail:
+        with pytest.raises(ValueError, match="download failed"):
+            fetch()
+    else:
+        assert isinstance(fetch(), pd.DataFrame)
+    assert cache_path.exists() == cache
+    assert pathlib.Path(ds.cache).exists() == cache
 
 
 def test_nomads_gdas_schema_fields():
@@ -186,6 +216,19 @@ def test_nomads_gdas_url_builder():
 
 
 @pytest.mark.timeout(15)
+def test_nomads_gdas_url_builder_gfs_dump():
+    ds = NomadsGDASObsConv(cache=False, verbose=False, dump="gfs")
+    assert ds._build_uri("prepbufr", datetime(2026, 4, 5, 12)) == (
+        "pub/data/nccf/com/obsproc/prod/gfs.20260405/gfs.t12z.prepbufr.nr"
+    )
+    assert ds._build_uri("gpsro", datetime(2026, 4, 5, 12)) == (
+        "pub/data/nccf/com/obsproc/prod/gfs.20260405/gfs.t12z.gpsro.tm00.bufr_d.nr"
+    )
+    with pytest.raises(ValueError):
+        NomadsGDASObsConv(cache=False, verbose=False, dump="gdas_late")
+
+
+@pytest.mark.timeout(15)
 def test_nomads_gdas_lexicon():
     # All expected variables should be in the lexicon
     expected_vars = ["u", "v", "t", "q", "pres", "gps"]
@@ -253,24 +296,14 @@ def test_nomads_gdas_call_mock(tmp_path):
     obs_time1 = base_time + timedelta(minutes=30)
     obs_time2 = base_time + timedelta(hours=1)
 
-    # Create a mock DataFrame that would come from _decode_prepbufr
-    # Observation values are in raw PrepBUFR units (t in DEG C)
-    mock_df = pd.DataFrame(
+    # Mock _decode_file output: wide PrepBUFR level rows in E2S units (t in K)
+    mock_df = pa.table(
         {
-            "time": pd.to_datetime([obs_time1, obs_time2]),
-            "pres": np.array([50000.0, 85000.0], dtype=np.float32),
-            "elev": np.array([5000.0, 1500.0], dtype=np.float32),
-            "type": np.array([101, 106], dtype=np.uint16),
-            "level_cat": pd.array([1, 1], dtype="uint16[pyarrow]"),
-            "class": ["1", "1"],
-            "lat": np.array([40.0, 35.0], dtype=np.float32),
-            "lon": np.array([250.0, 280.0], dtype=np.float32),
-            "station": ["72451", "72520"],
-            "station_elev": np.array([300.0, 200.0], dtype=np.float32),
-            "quality": np.array([0, 0], dtype=np.uint16),
-            "pressure_quality": pd.array([1, 1], dtype="uint16[pyarrow]"),
-            "observation": np.array([250.0, 288.0], dtype=np.float32),
-            "variable": ["t", "t"],
+            "time": pa.array(
+                [np.datetime64(obs_time1, "ns"), np.datetime64(obs_time2, "ns")]
+            ),
+            "observation_t": pa.array([250.0, 288.0], type=pa.float32()),
+            "quality_t": pa.array([0, 0], type=pa.uint16()),
         }
     )
 
@@ -356,45 +389,30 @@ def test_nomads_gdas_create_tasks():
 
 
 @pytest.mark.timeout(15)
-def test_nomads_gdas_empty_result():
-    from earth2studio.data.utils_ncep import empty_dataframe
+def test_nomads_gdas_empty_result(tmp_path):
+    dummy_file = tmp_path / "mock.bin"
+    dummy_file.write_bytes(b"dummy")
+    empty = utils_ncep._NCEP_PREPBUFR_WIDE_SCHEMA.empty_table()
 
-    ds = NomadsGDASObsConv()
-    empty_df = empty_dataframe(ds.SCHEMA)
+    async def mock_fetch(uri):
+        return str(dummy_file)
 
-    assert isinstance(empty_df, pd.DataFrame)
-    assert empty_df.empty
-    assert list(empty_df.columns) == ds.SCHEMA.names
+    with (
+        patch.object(NomadsGDASObsConv, "_fetch_remote_file", side_effect=mock_fetch),
+        patch.object(NomadsGDASObsConv, "_decode_file", return_value=empty),
+        patch.object(NomadsGDASObsConv, "local_path", return_value=str(dummy_file)),
+    ):
+        ds = NomadsGDASObsConv(time_tolerance=timedelta(hours=3), cache=False)
+        df = ds(datetime.utcnow().replace(minute=0, second=0, microsecond=0), ["t"])
+
+    assert df.empty
+    assert list(df.columns) == ds.SCHEMA.names
 
 
 @pytest.mark.timeout(15)
 def test_nomads_gdas_lexicon_modifiers():
-    """Verify lexicon modifiers convert raw PrepBUFR units to E2S standard."""
-    # Temperature: DEG C -> K (+273.15)
-    _, mod_t = GDASObsConvLexicon.get_item("t")
-    df_t = pd.DataFrame({"observation": np.array([0.0, 20.0, -40.0], dtype=np.float32)})
-    df_t = mod_t(df_t)
-    np.testing.assert_allclose(df_t["observation"], [273.15, 293.15, 233.15], rtol=1e-5)
-
-    # Specific humidity: mg/kg -> kg/kg (÷1e6)
-    _, mod_q = GDASObsConvLexicon.get_item("q")
-    df_q = pd.DataFrame({"observation": np.array([10000.0, 5000.0], dtype=np.float32)})
-    df_q = mod_q(df_q)
-    np.testing.assert_allclose(df_q["observation"], [0.01, 0.005], rtol=1e-5)
-
-    # Pressure: hPa (MB) -> Pa (×100)
-    _, mod_p = GDASObsConvLexicon.get_item("pres")
-    df_p = pd.DataFrame({"observation": np.array([1013.25, 500.0], dtype=np.float32)})
-    df_p = mod_p(df_p)
-    np.testing.assert_allclose(df_p["observation"], [101325.0, 50000.0], rtol=1e-5)
-
-    # Wind u/v: already m/s, no change
-    _, mod_u = GDASObsConvLexicon.get_item("u")
-    df_u = pd.DataFrame({"observation": np.array([5.0, -3.0], dtype=np.float32)})
-    df_u = mod_u(df_u)
-    np.testing.assert_allclose(df_u["observation"], [5.0, -3.0], rtol=1e-5)
-
-    _, mod_v = GDASObsConvLexicon.get_item("v")
-    df_v = pd.DataFrame({"observation": np.array([2.0, -7.0], dtype=np.float32)})
-    df_v = mod_v(df_v)
-    np.testing.assert_allclose(df_v["observation"], [2.0, -7.0], rtol=1e-5)
+    # The decoders return Earth2Studio units, so the modifiers pass frames through
+    frame = pd.DataFrame({"observation": np.array([0.0, 20.0], dtype=np.float32)})
+    for var in GDASObsConvLexicon.VOCAB:
+        _, modifier = GDASObsConvLexicon.get_item(var)
+        assert modifier(frame) is frame

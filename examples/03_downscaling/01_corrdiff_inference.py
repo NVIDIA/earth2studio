@@ -37,6 +37,7 @@ In this example you will learn:
 - Initializing and running CorrDiff diagnostic model
 - Post-processing results.
 """
+
 # /// script
 # dependencies = [
 #   "earth2studio[corrdiff] @ git+https://github.com/NVIDIA/earth2studio.git",
@@ -50,7 +51,7 @@ In this example you will learn:
 #
 # As usual, we start with creating a simple workflow to run CorrDiff in. To maximize the
 # generalization of this workflow, we use dependency injection following the pattern
-# provided inside :py:obj:`earth2studio.run`. Since CorrDiff is a diagnostic model, this
+# provided inside [`earth2studio.run`][earth2studio.run]. Since CorrDiff is a diagnostic model, this
 # workflow won't predict a time-series, rather just an instantaneous prediction.
 #
 #
@@ -70,17 +71,15 @@ from dotenv import load_dotenv
 
 load_dotenv()  # TODO: make common example prep function
 
-from collections import OrderedDict
 from datetime import datetime
 
 import numpy as np
 import torch
 from loguru import logger
 
-from earth2studio.data import DataSource, prep_data_array
+from earth2studio.data import DataSource
 from earth2studio.io import IOBackend
 from earth2studio.models.dx import CorrDiffTaiwan
-from earth2studio.utils.coords import map_coords, split_coords
 from earth2studio.utils.time import to_time_array
 
 
@@ -121,28 +120,26 @@ def run(
 
     # Fetch data from data source and load onto device
     time = to_time_array(time)
-    x, coords = prep_data_array(
-        data(time, corrdiff.input_coords()["variable"]), device=device
-    )
-    x, coords = map_coords(x, coords, corrdiff.input_coords())
+    from earth2studio.data import fetch_data
+    from earth2studio.run import map_field
+
+    x = fetch_data(
+        data, time, corrdiff.input_coords().coords["variable"].values, device=device
+    ).squeeze("lead_time", drop=True)
+    x = map_field(x, corrdiff.input_coords())
 
     logger.success(f"Fetched data from {data.__class__.__name__}")
 
-    # Set up IO backend
-    output_coords = corrdiff.output_coords(corrdiff.input_coords())
-    total_coords = OrderedDict(
-        {
-            "time": coords["time"],
-            "sample": output_coords["sample"],
-            "lat": output_coords["lat"],
-            "lon": output_coords["lon"],
-        }
-    )
-    io.add_array(total_coords, output_coords["variable"])
+    # Set up IO backend. CorrDiff's output signature is already concrete here since
+    # it was derived from the fetched initial condition, so it is used directly as
+    # the template. The output grid is curvilinear, so its two-dimensional `lat` and
+    # `lon` are auxiliary coordinates of the `y`/`x` dimensions; the backend stores
+    # them alongside the data arrays, ready for the plotting section.
+    io.add_array(corrdiff.output_coords(x))
 
     logger.info("Inference starting!")
-    x, coords = corrdiff(x, coords)
-    io.write(*split_coords(x, coords))
+    x = corrdiff(x)
+    io.write(x)
 
     logger.success("Inference complete")
     return io
@@ -156,9 +153,9 @@ def run(
 #
 # It's clear we need the following:
 #
-# - Diagnostic Model: CorrDiff model for Taiwan :py:class:`earth2studio.models.dx.CorrDiffTaiwan`.
-# - Datasource: Pull data from the GFS data api :py:class:`earth2studio.data.GFS`.
-# - IO Backend: Save the outputs into a Zarr store :py:class:`earth2studio.io.ZarrBackend`.
+# - Diagnostic Model: CorrDiff model for Taiwan [`earth2studio.models.dx.CorrDiffTaiwan`][earth2studio.models.dx.CorrDiffTaiwan].
+# - Datasource: Pull data from the GFS data api [`earth2studio.data.GFS`][earth2studio.data.GFS].
+# - IO Backend: Save the outputs into a Zarr store [`earth2studio.io.ZarrBackend`][earth2studio.io.ZarrBackend].
 #
 
 # %%

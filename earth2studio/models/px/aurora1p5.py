@@ -15,30 +15,41 @@
 # limitations under the License.
 
 import pickle
-from collections import OrderedDict
-from collections.abc import Generator, Iterator
+from collections.abc import Generator
+from copy import deepcopy
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import numpy as np
 import torch
+import xarray as xr
 
+from earth2studio.data.base import DataSource
 from earth2studio.models.auto import AutoModelMixin, Package
-from earth2studio.models.batch import batch_coords, batch_func
+from earth2studio.models.batch import batch_func
+from earth2studio.models.px.aurora import _aurora_history
 from earth2studio.models.px.base import PrognosticModel
 from earth2studio.models.px.utils import PrognosticMixin
-from earth2studio.utils import handshake_coords, handshake_dim
+from earth2studio.models.utils import fork_rng
+from earth2studio.utils.coords import (
+    coord_array,
+    coord_array_like,
+    handshake_dataarray,
+    handshake_nonempty,
+    handshake_time,
+)
+from earth2studio.utils.cupy import from_torch
 from earth2studio.utils.imports import (
     OptionalDependencyFailure,
     check_optional_dependencies,
 )
-from earth2studio.utils.type import CoordSystem
+from earth2studio.utils.type import CoordinateSystem, CoordSystem
 
 try:
     from aurora import AuroraV1p5 as Aurora1p5_model
     from aurora import AuroraV1p5Ensemble as Aurora1p5Ensemble_model
     from aurora import Batch, Metadata
     from aurora.insolation import insolation as aurora_insolation
-    from aurora.normalisation import log_untransform as aurora_log_untransform
 except ImportError:
     OptionalDependencyFailure("aurora")
     Aurora1p5_model = None
@@ -46,7 +57,6 @@ except ImportError:
     Batch = None
     Metadata = None
     aurora_insolation = None
-    aurora_log_untransform = None
 
 ATMOS_LEVELS = [1000, 925, 850, 700, 600, 500, 400, 300, 250, 200, 150, 100, 50]
 
@@ -118,15 +128,16 @@ _SURF_VAR_MAP = {
 _SURF_VARS_E2S = list(_SURF_VAR_MAP.keys())
 
 # Output-only surface variables: produced by the decoder but not fed back as AR
-# inputs. Mapping is (E2S name, Aurora name, needs_log_untransform).
+# inputs. Mapping is (E2S name, Aurora name). Aurora's post-unnorm hook already
+# inverts the log transform of scaled_tp_1h / scaled_sf_1h.
 _OUTPUT_ONLY_SURF_VARS = [
-    ("i10fg", "i10fg", False),
-    ("blh", "blh", False),
-    ("uvb1h", "uvb_1h", False),
-    ("ssrd1h", "ssrd_1h", False),
-    ("ttr1h", "ttr_1h", False),
-    ("tp1h", "scaled_tp_1h", True),
-    ("sf1h", "scaled_sf_1h", True),
+    ("i10fg", "i10fg"),
+    ("blh", "blh"),
+    ("uvb1h", "uvb_1h"),
+    ("ssrd1h", "ssrd_1h"),
+    ("ttr1h", "ttr_1h"),
+    ("tp1h", "scaled_tp_1h"),
+    ("sf1h", "scaled_sf_1h"),
 ]
 
 _N_ATMOS_LEVELS = len(ATMOS_LEVELS)
@@ -175,61 +186,21 @@ def _load_aurora1p5_from_package(
 
 
 # Adapted from https://microsoft.github.io/aurora/example_v1p5.html
+@dataclass
+class _AuroraState:
+    history: xr.DataArray
+    index: int
+    seed: int | None
+    rng: dict[str, torch.Tensor] | None
+    noise: list[torch.Tensor]
+
+
 @check_optional_dependencies()
-class Aurora1p5(torch.nn.Module, AutoModelMixin, PrognosticMixin):
-    """Aurora v1.5 0.25 degree global forecast model. This model is the improved
-    version of Aurora, featuring an expanded set of surface variables (18 vs 4)
-    and a richer set of static fields. It consists of a single auto-regressive
-    model with a base time-step of 6 hours, operating on a 0.25 degree lat-lon
-    grid (720, 1440) with 5 atmospheric variables across 13 pressure levels and
-    18 surface variables plus 7 output-only surface variables.
+class _Aurora(torch.nn.Module, AutoModelMixin, PrognosticMixin):
+    """Shared xarray execution for the hourly and six-hour Aurora variants."""
 
-    This wrapper uses an hourly rollout by default: the underlying 6-hour
-    auto-regressive step is queried at each integer lead time from t+1h to t+6h
-    before advancing the AR state.
-
-    Note
-    ----
-    This model uses the checkpoints from the microsoft/aurora HuggingFace
-    repository. For additional information see the following resources:
-
-    - https://arxiv.org/abs/2405.13063
-    - https://github.com/microsoft/aurora
-    - https://huggingface.co/microsoft/aurora
-    - https://microsoft.github.io/aurora/example_v1p5.html
-
-    Aurora v1.5 was pretrained on ERA5 and fine-tuned on IFS operational
-    analyses and as such recommended to be initialized with IFS analyses.
-    The open-data IFS does not publish sea ice concentration (``sic``).
-    :class:`earth2studio.data.NCAR_ERA5` or :class:`earth2studio.data.ARCO`
-    (which provide all required variables) may be used instead. GFS is not
-    supported due to missing surface variables.
-
-    Note
-    ----
-    The iterator yields the initial condition (h=0) first, as required by the
-    Earth2Studio convention. For the 7 output-only diagnostic variables
-    (``i10fg``, ``blh``, ``uvb1h``, ``ssrd1h``, ``ttr1h``, ``tp1h``,
-    ``sf1h``), the h=0 output contains ``NaN`` because the decoder has not run
-    at that step. All subsequent outputs (h≥1) contain real model predictions.
-
-    Warning
-    -------
-    We encourage users to familiarize themselves with the license restrictions of this
-    model's checkpoints.
-
-    Parameters
-    ----------
-    core_model : torch.nn.Module
-        Core Aurora1p5 model
-    static_vars : dict[str, torch.Tensor]
-        Dictionary of static field tensors (e.g., lsm, z, slt_*, tvh_*, tvl_*, ...).
-        Each tensor should have shape (720, 1440).
-
-    Badges
-    ------
-    region:global class:mrf product:wind product:temp product:atmos product:precip product:land product:ocean product:solar year:2026 gpu:48gb
-    """
+    _STEP_HOURS: int = 1
+    _ENSEMBLE: bool = False
 
     def __init__(
         self,
@@ -243,82 +214,73 @@ class Aurora1p5(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         for key, val in static_vars.items():
             self.register_buffer(f"static_var_{key}", val)
 
-        self._input_coords = OrderedDict(
-            {
-                "batch": np.empty(0),
-                "time": np.empty(0),
-                "lead_time": np.array(
-                    [np.timedelta64(-6, "h"), np.timedelta64(0, "h")]
-                ),
-                "variable": np.array(INPUT_VARIABLES),
-                "lat": np.linspace(90, -90, 720, endpoint=False),
-                "lon": np.linspace(0, 360, 1440, endpoint=False),
-            }
-        )
-
-        self._output_coords = OrderedDict(
-            {
-                "batch": np.empty(0),
-                "time": np.empty(0),
-                "lead_time": np.array([np.timedelta64(1, "h")]),
-                "variable": np.array(OUTPUT_VARIABLES),
-                "lat": np.linspace(90, -90, 720, endpoint=False),
-                "lon": np.linspace(0, 360, 1440, endpoint=False),
-            }
-        )
-        self.device = torch.ones(1).device  # Hack to get default device
+        self.register_buffer("device_buffer", torch.empty(0))
         self.preds_idx = 0
-        self.seed: int | None = None
 
     def _get_static_vars(self) -> dict[str, torch.Tensor]:
         return {k: getattr(self, f"static_var_{k}") for k in self._static_var_keys}
 
-    def input_coords(self) -> CoordSystem:
-        """Input coordinate system of the prognostic model
+    def default_sources(self) -> DataSource:
+        """Recommend ARCO ERA5 initial conditions.
 
         Returns
         -------
-        CoordSystem
-            Coordinate system dictionary
+        DataSource
+            Raw ARCO ERA5 source for the input slot.
         """
-        return self._input_coords.copy()
+        from earth2studio.data import ARCO_ERA5
 
-    @batch_coords()
-    def output_coords(
-        self,
-        input_coords: CoordSystem,
-    ) -> CoordSystem:
-        """Output coordinate system of the prognostic model
+        return ARCO_ERA5()
+
+    def input_coords(self) -> CoordinateSystem:
+        """Input coordinate system of the prognostic model.
+
+        Returns
+        -------
+        CoordinateSystem
+            Allocation-free DataArray input signature for the six-hour
+            autoregressive history on the south-pole-excluded grid.
+        """
+        return coord_array(
+            ("batch", "time", "lead_time", "variable", "lat", "lon"),
+            {
+                "lead_time": np.array([-6, 0], dtype="timedelta64[h]"),
+                "variable": INPUT_VARIABLES,
+            },
+            dynamic=("batch", "time"),
+            grid="latlon-0.25deg-south-pole-excluded",
+        )
+
+    def output_coords(self, input_coords: CoordinateSystem) -> CoordinateSystem:
+        """Output coordinate system of the prognostic model.
 
         Parameters
         ----------
-        input_coords : CoordSystem
-            Input coordinate system to transform into output_coords
+        input_coords : CoordinateSystem
+            Input coordinate signature or DataArray to validate and transform.
 
         Returns
         -------
-        CoordSystem
-            Coordinate system dictionary
+        CoordinateSystem
+            Allocation-free signature for the complete six-hour forecast chunk
+            at the variant's output cadence, including one-hour diagnostics.
         """
-        output_coords = self._output_coords.copy()
-
-        test_coords = input_coords.copy()
-        test_coords["lead_time"] = (
-            test_coords["lead_time"] - input_coords["lead_time"][-1]
+        handshake_time(input_coords, allow_dynamic=True)
+        handshake_time(input_coords, "lead_time")
+        lead = input_coords.lead_time.values
+        handshake_dataarray(
+            input_coords.assign_coords(lead_time=lead - lead[-1]), self.input_coords()
         )
-        target_input_coords = self.input_coords()
-        for i, key in enumerate(target_input_coords):
-            if key not in ["batch", "time"]:
-                handshake_dim(test_coords, key, i)
-                handshake_coords(test_coords, target_input_coords, key)
-
-        output_coords["batch"] = input_coords["batch"]
-        output_coords["time"] = input_coords["time"]
-        output_coords["lead_time"] = (
-            input_coords["lead_time"][-1] + output_coords["lead_time"]
+        return coord_array_like(
+            input_coords,
+            {
+                "lead_time": input_coords.lead_time.values[-1:]
+                + np.arange(self._STEP_HOURS, 7, self._STEP_HOURS).astype(
+                    "timedelta64[h]"
+                ),
+                "variable": OUTPUT_VARIABLES,
+            },
         )
-
-        return output_coords
 
     @classmethod
     def load_default_package(cls) -> Package:
@@ -337,9 +299,26 @@ class Aurora1p5(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         cls,
         package: Package,
     ) -> PrognosticModel:
-        """Load prognostic from package"""
+        """Load prognostic from package
+
+        Parameters
+        ----------
+        package : Package
+            Package to load model from
+
+        Returns
+        -------
+        PrognosticModel
+            Prognostic model
+        """
+        if cls._ENSEMBLE:
+            aurora_cls = Aurora1p5Ensemble_model
+            checkpoint = "aurora-0.25-v1.5-ensemble.ckpt"
+        else:
+            aurora_cls = Aurora1p5_model
+            checkpoint = "aurora-0.25-v1.5.ckpt"
         model, static_vars = _load_aurora1p5_from_package(
-            package, Aurora1p5_model, "aurora-0.25-v1.5.ckpt"
+            package, aurora_cls, checkpoint
         )
         return cls(model, static_vars)
 
@@ -438,15 +417,11 @@ class Aurora1p5(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             dim=2,
         )  # (B, 1, 18, H, W)
 
-        # Output-only diagnostic vars. scaled_tp_1h / scaled_sf_1h are stored
-        # in log-space by Aurora's post-norm hook; invert to physical units.
-        diag_tensors = []
-        for _, aurora_name, log_scaled in _OUTPUT_ONLY_SURF_VARS:
-            v = output.surf_vars[aurora_name]
-            if log_scaled:
-                v = aurora_log_untransform(v)
-            diag_tensors.append(v.unsqueeze(2))
-        diag = torch.cat(diag_tensors, dim=2)  # (B, 1, 7, H, W)
+        # Output-only diagnostic vars, already in physical units.
+        diag = torch.cat(
+            [output.surf_vars[a].unsqueeze(2) for _, a in _OUTPUT_ONLY_SURF_VARS],
+            dim=2,
+        )  # (B, 1, 7, H, W)
 
         x = torch.cat([atmos, surf, diag], dim=2)  # (B, 1, 90, H, W)
         return x.view(-1, 1, *x.shape[1:])  # (B, 1, 1, 90, H, W)
@@ -486,29 +461,138 @@ class Aurora1p5(torch.nn.Module, AutoModelMixin, PrognosticMixin):
 
         return sub_preds
 
-    @batch_func()
-    def __call__(
-        self,
-        x: torch.Tensor,
-        coords: CoordSystem,
-    ) -> tuple[torch.Tensor, CoordSystem]:
-        """Runs prognostic model 1 step.
+    def __call__(self, x: xr.DataArray) -> xr.DataArray:
+        """Predict the complete six-hour forecast chunk without hooks.
 
         Parameters
         ----------
-        x : torch.Tensor
-            Input tensor
-        coords : CoordSystem
-            Input coordinate system
+        x : xr.DataArray
+            Initial two-frame history matching ``input_coords()``.
 
         Returns
         -------
-        tuple[torch.Tensor, CoordSystem]
-            Output tensor and coordinate system 1 hour in the future
+        xr.DataArray
+            Forecasts through six hours at this variant's output cadence,
+            including output-only diagnostic variables.
         """
-        output_coords = self.output_coords(coords)
-        x = self._forward_sub_steps(x, coords, lead_time_hours=[1])[0]
-        return x, output_coords
+        return self.initialize(x)[0]
+
+    def initialize(self, x: xr.DataArray) -> tuple[xr.DataArray, _AuroraState]:
+        """Predict the first chunk and retain history and ensemble noise.
+
+        Parameters
+        ----------
+        x : xr.DataArray
+            Two-frame initial history matching ``input_coords()``.
+
+        Returns
+        -------
+        tuple[xr.DataArray, _AuroraState]
+            Complete six-hour forecast chunk at the variant's output cadence and
+            continuation history, rollout index, RNG state and ensemble noise
+            cache. Iterator hooks are not applied.
+        """
+        handshake_nonempty(x)
+        if self.stochastic and self._rng_seed is None:
+            self.set_rng(int(torch.randint(0, 2**31, ()).item()))
+        y, state = self._forward(
+            x, _AuroraState(x, 0, self._rng_seed, deepcopy(self._rng_states), [])
+        )
+        self._rng_states = deepcopy(state.rng)
+        return y, state
+
+    def step(
+        self, y: xr.DataArray, state: _AuroraState
+    ) -> tuple[xr.DataArray, _AuroraState]:
+        """Advance from the last forecast frame and explicit history/noise state.
+
+        Parameters
+        ----------
+        y : xr.DataArray
+            Previous forecast chunk. Its final frame supplies the next input;
+            autoregressive channels are clipped to their physical bounds.
+        state : _AuroraState
+            History, rollout index, RNG state and noise cache returned by
+            ``initialize`` or ``step``.
+
+        Returns
+        -------
+        tuple[xr.DataArray, _AuroraState]
+            Next complete six-hour chunk and updated state, without iterator hooks.
+        """
+        feedback = y.sel(variable=INPUT_VARIABLES).isel(lead_time=slice(-1, None))
+        tensor, _ = feedback.e2s.to_torch()
+        clipped = from_torch(
+            self._clip_ar_input(tensor), coord_array_like(feedback), name=y.name
+        )
+        clipped.encoding = y.encoding.copy()
+        return self._forward(_aurora_history(state.history, clipped), state)
+
+    def _forward(
+        self, x: xr.DataArray, state: _AuroraState
+    ) -> tuple[xr.DataArray, _AuroraState]:
+        previous = self.preds_idx, self._rng_seed, self._rng_states
+        self.preds_idx, self._rng_seed, self._rng_states = (
+            state.index,
+            state.seed,
+            deepcopy(state.rng),
+        )
+        backbone = getattr(self.model, "backbone", None)
+        if self._ENSEMBLE:
+            self.model.set_noise_accumulation(n=6 // self._STEP_HOURS)
+            if backbone is not None:
+                backbone._noise_cache = deepcopy(state.noise)
+        try:
+            predictions = self._sub_steps(
+                x, list(range(self._STEP_HOURS, 7, self._STEP_HOURS))
+            )
+            y = xr.concat(
+                predictions,
+                dim="lead_time",
+                coords="minimal",
+                compat="override",
+                join="exact",
+            )
+            y.encoding = x.encoding.copy()
+            noise = (
+                deepcopy(backbone._noise_cache)
+                if self._ENSEMBLE and backbone is not None
+                else []
+            )
+            return y, _AuroraState(
+                x.isel(lead_time=slice(-1, None)).copy(deep=True),
+                state.index + 1,
+                state.seed,
+                deepcopy(self._rng_states),
+                noise,
+            )
+        finally:
+            self.preds_idx, self._rng_seed, self._rng_states = previous
+            if self._ENSEMBLE:
+                self.model.set_noise_accumulation(n=0)
+
+    def _sub_steps(self, x: xr.DataArray, hours: list[int]) -> list[xr.DataArray]:
+        self.output_coords(x)
+        handshake_time(x)
+        packed, restore = batch_func()._compress_array(self, x)
+        signature = self.output_coords(packed)
+        tensor, coords = packed.e2s.to_torch()
+        with fork_rng(
+            self._rng_seed, self.device_buffer.device, states=self._rng_states
+        ):
+            predictions = self._forward_sub_steps(
+                tensor.to(self.device_buffer.device), coords, hours
+            )
+        results = []
+        for h, prediction in zip(hours, predictions):
+            out_signature = coord_array_like(
+                signature,
+                {"lead_time": packed.lead_time.values[-1:] + np.timedelta64(h, "h")},
+            )
+            out = from_torch(prediction, out_signature, name=x.name)
+            out.encoding = x.encoding.copy()
+            results.append(restore(out))
+        return results
 
     @staticmethod
     def _clip_ar_input(x: torch.Tensor) -> torch.Tensor:
@@ -518,99 +602,108 @@ class Aurora1p5(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             x[..., idx, :, :] = x[..., idx, :, :].clamp(min=lo, max=hi)
         return x
 
-    @batch_func()
-    def _default_generator(
-        self, x: torch.Tensor, coords: CoordSystem
-    ) -> Generator[tuple[torch.Tensor, CoordSystem], None, None]:
-        self.preds_idx = 0
-        coords = coords.copy()
-
-        self.output_coords(coords)
-
-        ic_coords = coords.copy()
-        ic_coords["lead_time"] = np.array([coords["lead_time"][-1]])
-        ic_coords["variable"] = np.array(OUTPUT_VARIABLES)
-        # Pad IC with NaN for the output-only channels so every yield is
-        # consistent at 90 variables. NaN signals "not available" — the decoder
-        # has not run at t=0, so these slots carry no physical meaning.
-        n_in = _N_ATMOS + _N_SURF
-        ic_tensor = x[:, :, 1:]
-        padding = torch.full(
-            (*ic_tensor.shape[:3], _N_OUTPUT_ONLY, *ic_tensor.shape[4:]),
-            float("nan"),
-            device=ic_tensor.device,
-            dtype=ic_tensor.dtype,
-        )
-        yield torch.cat([ic_tensor, padding], dim=3), ic_coords
-
-        while True:
-            # Front hook runs once per 6h AR cycle
-            x, coords = self.front_hook(x, coords)
-            ar_prev_x = x[:, :, 1:].clone()  # state at current t (83 channels)
-            current_t_lead = coords["lead_time"][-1]
-
-            # Compute t+1h … t+6h from the same AR input pair [t-6h, t]
-            sub_preds = self._forward_sub_steps(
-                x, coords, lead_time_hours=list(range(1, int(_AR_STEP_HOURS) + 1))
-            )
-
-            for sub_idx, sub_pred in enumerate(sub_preds):
-                h = sub_idx + 1
-                sub_lead = current_t_lead + np.timedelta64(h, "h")
-                coords_out = coords.copy()
-                coords_out["lead_time"] = np.array([sub_lead])
-                coords_out["variable"] = np.array(OUTPUT_VARIABLES)
-
-                if h < int(_AR_STEP_HOURS):
-                    # Intermediate hourly step: yield with rear hook
-                    sub_pred, coords_out = self.rear_hook(sub_pred, coords_out)
-                    yield sub_pred, coords_out
-                else:
-                    # 6h AR boundary: apply rear hook to the full unclipped prediction,
-                    # then clip only the input-var slice for AR feedback.
-                    # Users receive raw (post-hook, pre-clip) predictions.
-                    sub_pred, coords_out = self.rear_hook(sub_pred, coords_out)
-                    ar_next = self._clip_ar_input(sub_pred[:, :, :, :n_in])
-                    x = torch.cat([ar_prev_x, ar_next], dim=2).clone()
-
-                    self.preds_idx = self.preds_idx + 1
-                    coords["lead_time"] = np.array([current_t_lead, sub_lead])
-
-                    yield sub_pred, coords_out
-
-    def create_iterator(
-        self, x: torch.Tensor, coords: CoordSystem
-    ) -> Iterator[tuple[torch.Tensor, CoordSystem]]:
-        """Creates a iterator which can be used to perform time-integration of the
-        prognostic model. Will return the initial condition first (0th step).
+    def create_iterator(self, x: xr.DataArray) -> Generator[xr.DataArray, None, None]:
+        """Yield complete forecast chunks, beginning with initialization's prediction.
 
         Parameters
         ----------
-        x : torch.Tensor
-            Input tensor
-        coords : CoordSystem
-            Input coordinate system
+        x : xr.DataArray
+            Initial history matching ``input_coords()``.
 
         Yields
         ------
-        Iterator[tuple[torch.Tensor, CoordSystem]]
-            Iterator that generates time-steps of the prognostic model containing
-            the output data tensor and coordinate system dictionary.
+        xr.DataArray
+            Six-hour chunks at the variant's output cadence. The rear hook runs
+            once per chunk and the front hook before subsequent steps. The final
+            frame supplies autoregressive feedback.
         """
-        yield from self._default_generator(x, coords)
+        yield from self._default_create_iterator(x)
+
+    _rng_seed: int | None = None
+    _rng_states: dict[str, torch.Tensor] | None = None
+
+    def set_rng(self, seed: int, reset: bool = True) -> None:
+        """Set the isolated random stream and reset cached ensemble noise.
+
+        Parameters
+        ----------
+        seed : int
+            Seed for reproducible sampling.
+        reset : bool, optional
+            Reset an existing stream, by default True.
+        """
+        if reset or self._rng_seed is None:
+            self._rng_seed = seed
+            self._rng_states = {}
+            if self._ENSEMBLE:
+                self.model.reset_noise()
 
 
 @check_optional_dependencies()
-class Aurora1p5Ensemble(Aurora1p5):
+class Aurora1p5(_Aurora):
+    """Aurora v1.5 0.25 degree global forecast model with hourly output.
+
+    The underlying 6-hour auto-regressive model is queried at t+1h through
+    t+6h from the same input pair before advancing the AR state. Inputs are
+    two states six hours apart on a (720, 1440) grid, with 5 atmospheric
+    variables across 13 pressure levels and 18 surface variables. Outputs
+    include 7 additional diagnostic variables.
+
+    Note
+    ----
+    This model uses the checkpoints from the microsoft/aurora HuggingFace
+    repository. For additional information see:
+
+    - https://arxiv.org/abs/2405.13063
+    - https://github.com/microsoft/aurora
+    - https://huggingface.co/microsoft/aurora
+    - https://microsoft.github.io/aurora/example_v1p5.html
+
+    Aurora v1.5 was pretrained on ERA5 and fine-tuned on IFS operational
+    analyses and is recommended to be initialized with IFS analyses.
+    The open-data IFS does not publish sea ice concentration (``sic``).
+    :class:`earth2studio.data.NCAR_ERA5` or :class:`earth2studio.data.ARCO_ERA5`
+    may be used instead. GFS is not supported due to missing surface variables.
+
+    The iterator yields six-hour forecast chunks with hourly frames, including
+    output-only diagnostic variables from the first yield. Hourly accumulations use
+    qualified labels such as ``tp:sum:1h`` and retain their physical units.
+    Use :class:`Aurora1p5_6h` for six-hourly output.
+
+    Warning
+    -------
+    We encourage users to familiarize themselves with the license restrictions
+    of this model's checkpoints.
+
+    Parameters
+    ----------
+    core_model : torch.nn.Module
+        Core Aurora1p5 model
+    static_vars : dict[str, torch.Tensor]
+        Static field tensors, each with shape (720, 1440).
+
+    Badges
+    ------
+    region:global class:medium-range product:wind product:temp product:atmos product:precip product:land product:ocean product:solar year:2026 gpu:48gb
+    provider:microsoft backend:pytorch
+    """
+
+    _STEP_HOURS = 1
+    _ENSEMBLE = False
+
+
+@check_optional_dependencies()
+class Aurora1p5Ensemble(_Aurora):
     """Aurora v1.5 ensemble 0.25 degree global forecast model. Identical to
     :class:`Aurora1p5` except it uses the stochastic ensemble checkpoint, where
     each forward pass injects fresh Gaussian noise into the backbone conditioning
     context. Calling the model N times (or with a batch of N copies of the same
     initial condition) therefore produces N statistically independent members.
 
-    Like :class:`Aurora1p5`, this wrapper uses an hourly rollout by default,
-    leveraging the 6-hour base time-step to produce hourly lead times without
-    additional model evaluations per AR cycle.
+    Like :class:`Aurora1p5`, this wrapper produces hourly output using six
+    lead-time queries per 6-hour AR cycle. Use :class:`Aurora1p5Ensemble_6h`
+    for six-hourly output. The two cadences consume the RNG stream differently,
+    so the same seed does not produce matching trajectories between variants.
 
     Note
     ----
@@ -637,78 +730,90 @@ class Aurora1p5Ensemble(Aurora1p5):
     static_vars : dict[str, torch.Tensor]
         Dictionary of static field tensors (e.g., lsm, z, slt_*, tvh_*, tvl_*, ...).
         Each tensor should have shape (720, 1440).
-    seed : int | None, optional
-        If specified, sets the random seed via :meth:`set_rng` at the start of
-        each :meth:`create_iterator` call for reproducible stochastic noise.
-        By default None (non-reproducible).
 
     Badges
     ------
-    region:global class:mrf product:wind product:temp product:atmos product:precip product:land product:ocean product:solar year:2026 gpu:48gb
+    region:global class:medium-range product:wind product:temp product:atmos product:precip product:land product:ocean product:solar year:2026 gpu:48gb
+    provider:microsoft backend:pytorch
     """
+
+    _STEP_HOURS = 1
+    _ENSEMBLE = True
 
     def __init__(
         self,
         core_model: torch.nn.Module,
         static_vars: dict[str, torch.Tensor],
-        seed: int | None = None,
     ) -> None:
         super().__init__(core_model, static_vars)
-        self.seed = seed
 
-    def set_rng(self, seed: int | None) -> None:
-        """Seed the global RNG and reset the model's internal noise cache.
+    stochastic = True
 
-        Parameters
-        ----------
-        seed : int | None
-            Seed for :func:`torch.manual_seed`. If None, only resets the noise cache.
-        """
-        if seed is not None:
-            torch.manual_seed(seed)
-        self.model.reset_noise()
 
-    @classmethod
-    def load_default_package(cls) -> Package:
-        """Load prognostic package"""
-        return Package(
-            "hf://microsoft/aurora@c171214768997594e1a3fc6b8d9bbb489e9d21ab",
-            cache_options={
-                "cache_storage": Package.default_cache("aurora1p5"),
-                "same_names": True,
-            },
-        )
+@check_optional_dependencies()
+class Aurora1p5_6h(_Aurora):
+    """Aurora v1.5 0.25 degree global forecast model with six-hourly output.
 
-    @classmethod
-    @check_optional_dependencies()
-    def load_model(
-        cls,
-        package: Package,
-    ) -> PrognosticModel:
-        """Load prognostic from package"""
-        model, static_vars = _load_aurora1p5_from_package(
-            package, Aurora1p5Ensemble_model, "aurora-0.25-v1.5-ensemble.ckpt"
-        )
-        return cls(model, static_vars)
+    Uses the same checkpoint, input history and variables as :class:`Aurora1p5`,
+    but queries only t+6h per AR cycle. Both single-step calls and the iterator
+    advance six hours. Diagnostic variables suffixed ``1h`` retain their
+    one-hour accumulation windows; they are not six-hour totals.
 
-    def create_iterator(
-        self, x: torch.Tensor, coords: CoordSystem
-    ) -> Iterator[tuple[torch.Tensor, CoordSystem]]:
-        """Creates a iterator which can be used to perform time-integration of the
-        prognostic model. Will return the initial condition first (0th step).
+    See :class:`Aurora1p5` for checkpoint references, data source recommendations,
+    license information and initial-condition diagnostic handling.
 
-        Parameters
-        ----------
-        x : torch.Tensor
-            Input tensor
-        coords : CoordSystem
-            Input coordinate system
+    Parameters
+    ----------
+    core_model : torch.nn.Module
+        Core Aurora1p5 model
+    static_vars : dict[str, torch.Tensor]
+        Static field tensors, each with shape (720, 1440).
 
-        Yields
-        ------
-        Iterator[tuple[torch.Tensor, CoordSystem]]
-            Iterator that generates time-steps of the prognostic model containing
-            the output data tensor and coordinate system dictionary.
-        """
-        self.set_rng(self.seed)
-        yield from self._default_generator(x, coords)
+    Badges
+    ------
+    region:global class:medium-range product:wind product:temp product:atmos product:precip product:land product:ocean product:solar year:2026 gpu:48gb
+    provider:microsoft backend:pytorch
+    """
+
+    _STEP_HOURS = 6
+    _ENSEMBLE = False
+
+
+@check_optional_dependencies()
+class Aurora1p5Ensemble_6h(_Aurora):
+    """Aurora v1.5 ensemble global forecast model with six-hourly output.
+
+    Uses the stochastic checkpoint of :class:`Aurora1p5Ensemble`, querying
+    only t+6h per AR cycle. Inputs and variables match :class:`Aurora1p5`.
+    Diagnostic variables suffixed ``1h`` retain their one-hour accumulation
+    windows; they are not six-hour totals. The iterator uses a single-entry
+    noise cache, so seeds do not give matching trajectories with the hourly
+    ensemble variant.
+
+    See :class:`Aurora1p5Ensemble` for checkpoint references, data source
+    recommendations and license information. Initial-condition diagnostic
+    handling is described in :class:`Aurora1p5`.
+
+    Parameters
+    ----------
+    core_model : torch.nn.Module
+        Core Aurora1p5Ensemble model (stochastic=True)
+    static_vars : dict[str, torch.Tensor]
+        Static field tensors, each with shape (720, 1440).
+
+    Badges
+    ------
+    region:global class:medium-range product:wind product:temp product:atmos product:precip product:land product:ocean product:solar year:2026 gpu:48gb
+    provider:microsoft backend:pytorch
+    """
+
+    _STEP_HOURS = 6
+    _ENSEMBLE = True
+    stochastic = True
+
+    def __init__(
+        self,
+        core_model: torch.nn.Module,
+        static_vars: dict[str, torch.Tensor],
+    ) -> None:
+        super().__init__(core_model, static_vars)

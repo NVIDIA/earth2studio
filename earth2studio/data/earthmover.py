@@ -33,6 +33,7 @@ from earth2studio.data.utils import (
     prep_data_inputs,
     prep_forecast_inputs,
 )
+from earth2studio.grids import with_grid_metadata
 from earth2studio.lexicon.base import LexiconType
 from earth2studio.lexicon.earthmover import (
     EarthMoverERA5Lexicon,
@@ -597,13 +598,17 @@ class EarthMoverERA5(_EarthMoverBase):
     groups from the ERA5 Marketplace repository. Arraylake-backed Earthmover
     sources require Python 3.12 or newer.
 
+    For a walkthrough of subscribing to a Marketplace listing, authenticating,
+    fetching data and writing output back to Arraylake, see the blog post
+    [Access Earthmover Marketplace Data with Earth2Studio](https://nvidia.github.io/earth2studio/blog/2026/10/05/earthmover-marketplace-data/).
+
     Additional information on the data repository can be referenced here:
 
     - https://app.earthmover.io/marketplace/6a19bcfe9aa6e97720a2fad2
 
     Badges
     ------
-    region:global dataclass:reanalysis product:wind product:precip product:temp product:atmos product:solar
+    region:global dataclass:reanalysis dataset:era5 product:wind product:precip product:temp product:atmos product:solar provider:earthmover
     """
 
     LEXICON = EarthMoverERA5Lexicon
@@ -708,7 +713,7 @@ class EarthMoverERA5(_EarthMoverBase):
         out = out.assign_coords(variable=variable_list).transpose(
             "time", "variable", "lat", "lon"
         )
-        return await asyncio.to_thread(out.load)
+        return with_grid_metadata(await asyncio.to_thread(out.load), "latlon-0.25deg")
 
 
 @check_optional_dependencies()
@@ -751,13 +756,17 @@ class EarthMoverBrightBandIFS(_EarthMoverBase):
 
     Arraylake-backed Earthmover sources require Python 3.12 or newer.
 
+    For a walkthrough of subscribing to a Marketplace listing, authenticating,
+    fetching data and writing output back to Arraylake, see the blog post
+    [Access Earthmover Marketplace Data with Earth2Studio](https://nvidia.github.io/earth2studio/blog/2026/10/05/earthmover-marketplace-data/).
+
     Additional information on the data repository can be referenced here:
 
     - https://app.earthmover.io/marketplace/697162921880507a6587c31b
 
     Badges
     ------
-    region:global dataclass:analysis product:wind product:temp product:atmos product:ocean product:land
+    region:global dataclass:analysis dataset:ifs product:wind product:temp product:atmos product:ocean product:land provider:earthmover
     """
 
     MARKETPLACE_URL = "https://app.earthmover.io/marketplace/697162921880507a6587c31b"
@@ -853,7 +862,7 @@ class EarthMoverBrightBandIFS(_EarthMoverBase):
         out = out.assign_coords(variable=variable_list).transpose(
             "time", "variable", "lat", "lon"
         )
-        return await asyncio.to_thread(out.load)
+        return with_grid_metadata(await asyncio.to_thread(out.load), "latlon-0.25deg")
 
 
 @check_optional_dependencies()
@@ -896,13 +905,17 @@ class EarthMoverBrightBandIFS_FX(_EarthMoverBase):
 
     Arraylake-backed Earthmover sources require Python 3.12 or newer.
 
+    For a walkthrough of subscribing to a Marketplace listing, authenticating,
+    fetching data and writing output back to Arraylake, see the blog post
+    [Access Earthmover Marketplace Data with Earth2Studio](https://nvidia.github.io/earth2studio/blog/2026/10/05/earthmover-marketplace-data/).
+
     Additional information on the data repository can be referenced here:
 
     - https://app.earthmover.io/marketplace/6971be98fc964a0d0fb66e04
 
     Badges
     ------
-    region:global dataclass:forecast product:wind product:precip product:temp product:atmos
+    region:global dataclass:simulation dataset:ifs product:wind product:precip product:temp product:atmos provider:earthmover
     """
 
     MARKETPLACE_URL = "https://app.earthmover.io/marketplace/6971be98fc964a0d0fb66e04"
@@ -1025,4 +1038,4 @@ class EarthMoverBrightBandIFS_FX(_EarthMoverBase):
         out = out.assign_coords(variable=variable_list).transpose(
             "time", "lead_time", "variable", "lat", "lon"
         )
-        return await asyncio.to_thread(out.load)
+        return with_grid_metadata(await asyncio.to_thread(out.load), "latlon-0.25deg")

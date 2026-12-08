@@ -4,7 +4,7 @@ Thanks for your interest in contributing to Earth2Studio.
 Your contribution will be a valued addition to the code base; we
 ask that you read this page and understand our contribution process.
 
-Refer to the [developer guide](https://nvidia.github.io/earth2studio/userguide/developer/overview.html)
+Refer to the [developer guide](https://nvidia.github.io/earth2studio/main/userguide/developer/)
 for more details.
 
 ## Pull Requests
@@ -24,6 +24,10 @@ template.
 4. Ensure code passes the CI pipeline by asking a maintainer to trigger CI.
 
 5. Address reviewer feedback and merge.
+
+Changelog updates are handled by an agent on a nightly basis; individual PRs do
+not need to edit `CHANGELOG.md`. Use a descriptive PR title and summary so the
+agent can capture the changes accurately.
 
 ## Issues
 

@@ -37,7 +37,9 @@ from earth2studio.data.utils import (
     datasource_cache_root,
     prep_data_inputs,
     prep_forecast_inputs,
+    prep_member_inputs,
 )
+from earth2studio.grids import with_grid_metadata
 from earth2studio.lexicon import AIFSLexicon, IFSLexicon
 from earth2studio.lexicon.ecmwf import (
     AIFS_ACCUMULATION_HOURS,
@@ -48,7 +50,12 @@ from earth2studio.utils.imports import (
     OptionalDependencyFailure,
     check_optional_dependencies,
 )
-from earth2studio.utils.type import LeadTimeArray, TimeArray, VariableArray
+from earth2studio.utils.type import (
+    LeadTimeArray,
+    MemberArray,
+    TimeArray,
+    VariableArray,
+)
 
 try:
     import ecmwf.opendata as opendata
@@ -81,8 +88,8 @@ class _ECMWFOpenDataSource(ABC):
     Parameters
     ----------
     source : str, optional
-        Data source to fetch data from. For possible options refer to ECMWF's open data
-        Python SDK, by default "aws".
+        Open-data mirror to fetch from: "aws", "ecmwf", "azure", or "google".
+        By default "aws".
     model: str, optional
         Model to fetch data for, by default "ifs".
     fc_type: str, optional
@@ -97,6 +104,21 @@ class _ECMWFOpenDataSource(ABC):
     async_timeout: int, optional
         Time in seconds after which the download will be cancelled if not finished
         successfully, by default 600.
+    client_kwargs: dict[str, Any], optional
+        Additional keyword arguments passed to ``ecmwf.opendata.Client``,
+        by default {}.
+
+    Note
+    ----
+    Client download logs remain visible when setting verbose to False. To hide them
+    process-wide, run the following:
+    ```
+    import ecmwf.opendata.client as opendata_client
+    from functools import partial
+    from multiurl.base import NoBar
+
+    opendata_client.download = partial(opendata_client.download, progress_bar=NoBar)
+    ```
     """
 
     LAT = np.linspace(90, -90, 721)
@@ -106,13 +128,14 @@ class _ECMWFOpenDataSource(ABC):
 
     def __init__(
         self,
-        source: Literal["aws", "ecmwf", "azure"] = "aws",
+        source: Literal["aws", "ecmwf", "azure", "google"] = "aws",
         model: Literal["ifs", "aifs-single", "aifs-ens"] = "ifs",
         fc_type: Literal["fc", "cf", "pf"] = "fc",
         members: list[int] = [0],
         cache: bool = True,
         verbose: bool = True,
         async_timeout: int = 600,
+        client_kwargs: dict[str, Any] = {},
     ):
         # Optional import not installed error
         if opendata is None:
@@ -120,7 +143,7 @@ class _ECMWFOpenDataSource(ABC):
                 "ecmwf-opendata is not installed, install manually or using `pip install earth2studio[data]`"
             )
 
-        self.client = opendata.Client(source=source, model=model)
+        self.client = opendata.Client(source=source, model=model, **client_kwargs)
         self._fc_type = fc_type
         self._members = members
 
@@ -155,6 +178,7 @@ class _ECMWFOpenDataSource(ABC):
         time: datetime | list[datetime] | TimeArray,
         lead_time: timedelta | list[timedelta] | LeadTimeArray,
         variable: str | list[str] | VariableArray,
+        member: int | list[int] | MemberArray | None = None,
     ) -> xr.DataArray:
         """Retrieve ECMWF data.
 
@@ -167,11 +191,14 @@ class _ECMWFOpenDataSource(ABC):
         variable : str | list[str] | VariableArray
             String, list of strings or array of strings that refer to variables to
             return. Must be in the data lexicon.
+        member : int | list[int] | MemberArray, optional
+            Ensemble members to fetch, by default None, which fetches the members
+            the source was built with.
 
         Note
         ----
-        For peturbed data from ensemble models, the returned data array will have an
-        extra `ensemble` dimension added to it.
+        For peturbed data from ensemble models the returned data array will have an
+        extra `ensemble` dimension added to it, which leads when ``member`` is given.
 
         Returns
         -------
@@ -189,6 +216,7 @@ class _ECMWFOpenDataSource(ABC):
             time,
             lead_time,
             variable,
+            member,
             timeout=self.async_timeout,
         )
 
@@ -197,8 +225,46 @@ class _ECMWFOpenDataSource(ABC):
         time: datetime | list[datetime] | TimeArray,
         lead_time: timedelta | list[timedelta] | LeadTimeArray,
         variable: str | list[str] | VariableArray,
+        member: int | list[int] | MemberArray | None = None,
     ) -> xr.DataArray:
-        """Async method to retrieve ECMWF data."""
+        """Async method to retrieve ECMWF data.
+
+        Without ``member``, fetches the members the source was built with. With it,
+        fetches the control member ``0`` and perturbed members ``1`` and up as
+        separate requests, and returns them on a leading ``ensemble`` dimension in
+        the requested order.
+        """
+        if member is None:
+            return await self._fetch_members(
+                time, lead_time, variable, self._fc_type, self._members
+            )
+        members = [int(m) for m in prep_member_inputs(member)]  # type: ignore[union-attr]
+        if any(m < 0 for m in members):
+            raise ValueError(f"Invalid {self._model} ensemble members {members}")
+        groups: list[tuple[Literal["cf", "pf"], list[int]]] = []
+        if 0 in members:
+            groups.append(("cf", [0]))
+        perturbed = [m for m in members if m > 0]
+        if perturbed:
+            groups.append(("pf", perturbed))
+        arrays = []
+        for fc_type, group in groups:
+            da = await self._fetch_members(time, lead_time, variable, fc_type, group)
+            if "ensemble" not in da.dims:
+                da = da.expand_dims(ensemble=np.array(group), axis=3)
+            arrays.append(da)
+        da = arrays[0] if len(arrays) == 1 else xr.concat(arrays, "ensemble")
+        return da.sel(ensemble=np.array(members)).transpose("ensemble", ...)
+
+    async def _fetch_members(
+        self,
+        time: datetime | list[datetime] | TimeArray,
+        lead_time: timedelta | list[timedelta] | LeadTimeArray,
+        variable: str | list[str] | VariableArray,
+        fc_type: str,
+        members: list[int],
+    ) -> xr.DataArray:
+        """Fetch one forecast type's members."""
         time, lead_time, variable = prep_forecast_inputs(time, lead_time, variable)
 
         # Make sure input time is valid
@@ -209,7 +275,7 @@ class _ECMWFOpenDataSource(ABC):
         pathlib.Path(self.cache).mkdir(parents=True, exist_ok=True)
 
         # Pre-allocate full array (could be made more efficient)
-        if not self._fc_type == "pf":
+        if not fc_type == "pf":
             xr_array = xr.DataArray(
                 data=np.zeros(
                     (
@@ -236,7 +302,7 @@ class _ECMWFOpenDataSource(ABC):
                         len(time),
                         len(lead_time),
                         len(variable),
-                        len(self._members),
+                        len(members),
                         len(self.LAT),
                         len(self.LON),
                     )
@@ -246,7 +312,7 @@ class _ECMWFOpenDataSource(ABC):
                     "time": time,
                     "lead_time": lead_time,
                     "variable": variable,
-                    "ensemble": np.array(self._members),
+                    "ensemble": np.array(members),
                     "lat": self.LAT,
                     "lon": self.LON,
                 },
@@ -254,7 +320,13 @@ class _ECMWFOpenDataSource(ABC):
 
         async_tasks = await self._create_tasks(time, lead_time, variable)
         func_map = map(
-            functools.partial(self._download_wrapper, xr_array=xr_array), async_tasks
+            functools.partial(
+                self._download_wrapper,
+                xr_array=xr_array,
+                fc_type=fc_type,
+                members=members,
+            ),
+            async_tasks,
         )
 
         await tqdm.gather(
@@ -267,18 +339,20 @@ class _ECMWFOpenDataSource(ABC):
         if not self._cache:
             shutil.rmtree(self.cache)
 
-        return xr_array
+        return with_grid_metadata(xr_array, "latlon-0.25deg")
 
     def _call_analysis(
         self,
         time: datetime | list[datetime] | TimeArray,
         variable: str | list[str] | VariableArray,
+        member: int | list[int] | MemberArray | None = None,
     ) -> xr.DataArray:
         """Retrieve analysis-style data synchronously."""
         return _sync_async(
             self._fetch_analysis,
             time,
             variable,
+            member,
             timeout=self.async_timeout,
         )
 
@@ -286,6 +360,7 @@ class _ECMWFOpenDataSource(ABC):
         self,
         time: datetime | list[datetime] | TimeArray,
         variable: str | list[str] | VariableArray,
+        member: int | list[int] | MemberArray | None = None,
     ) -> xr.DataArray:
         """Async retrieve analysis-style data, accounting for accumulated aliases."""
         time, variable = prep_data_inputs(time, variable)
@@ -297,6 +372,7 @@ class _ECMWFOpenDataSource(ABC):
                 time,
                 np.array([0], dtype="datetime64[h]"),
                 instant_variables,
+                member,
             )
             arrays.append(da.isel(lead_time=0).drop_vars("lead_time"))
 
@@ -317,6 +393,7 @@ class _ECMWFOpenDataSource(ABC):
                 [t - timedelta(hours=hours) for t in time],
                 [timedelta(hours=hours)],
                 accumulation_variables,
+                member,
             )
             da = da.isel(lead_time=0).drop_vars("lead_time")
             arrays.append(da.assign_coords(time=time))
@@ -390,6 +467,8 @@ class _ECMWFOpenDataSource(ABC):
         self,
         task: ECMWFOpenDataAsyncTask,
         xr_array: xr.DataArray,
+        fc_type: str,
+        members: list[int],
     ) -> None:
         """Small wrapper to pack arrays into the DataArray."""
 
@@ -401,9 +480,9 @@ class _ECMWFOpenDataSource(ABC):
                 raise e
             try:
                 # Handle ensemble (pf) by stacking members in requested order.
-                if self._fc_type == "pf" and len(self._members) > 0:
+                if fc_type == "pf" and len(members) > 0:
                     member_arrays: list[np.ndarray] = []
-                    for m in self._members:
+                    for m in members:
                         msgs = grbs.select(number=m)
                         if not msgs:
                             raise RuntimeError(
@@ -444,6 +523,8 @@ class _ECMWFOpenDataSource(ABC):
             variable=task.variable,
             levtype=task.levtype,
             level=task.level,
+            fc_type=fc_type,
+            members=members,
         )
         values = read_grib_values(grib_file)
 
@@ -454,6 +535,8 @@ class _ECMWFOpenDataSource(ABC):
                 variable=task.variable,
                 levtype=task.levtype,
                 level=task.level,
+                fc_type=fc_type,
+                members=members,
             )
             values = values - read_grib_values(previous_grib_file)
 
@@ -466,6 +549,8 @@ class _ECMWFOpenDataSource(ABC):
         variable: str,
         levtype: str,
         level: str | list[str],
+        fc_type: str,
+        members: list[int],
     ) -> str:
         """Download GRIB2 file to (temporary) cache."""
         if isinstance(level, str):
@@ -477,8 +562,8 @@ class _ECMWFOpenDataSource(ABC):
             variable,
             levtype,
             *level,
-            self._fc_type,
-            *self._members,
+            fc_type,
+            *members,
         ]
         filename = hashlib.sha256(
             "_".join(str(x) for x in hash_parts).encode()
@@ -488,7 +573,7 @@ class _ECMWFOpenDataSource(ABC):
         if not pathlib.Path(cache_path).is_file():
             request: dict[str, Any] = {
                 "date": time,
-                "type": self._fc_type,  # "fc", "cf", "pf"
+                "type": fc_type,  # "fc", "cf", "pf"
                 "param": variable,
                 # "levtype": levtype, # NOTE: Commenting this out fixes what seems to be a bug with Opendata API on soil levels
                 "step": int(lead_time.total_seconds() // 3600),
@@ -498,8 +583,8 @@ class _ECMWFOpenDataSource(ABC):
                 request["levelist"] = level
             if levtype == "wave":  # Wave variables from wave stream
                 request["stream"] = "wave"
-            if self._fc_type == "pf":
-                request["number"] = self._members
+            if fc_type == "pf":
+                request["number"] = members
             # Download, no await asyncio.to_thread, just let opendata be the bottle neck
             self.client.retrieve(request)
 
@@ -559,14 +644,14 @@ class IFS(_ECMWFOpenDataSource):
     """Integrated forecast system (IFS) HRES initial state (analysis) data source on an
     equirectangular grid at 0.25 degree resolution. IFS is a forecast model developed by
     ECMWF. Data for the most recent 4 days can be retrieved from ECMWF's servers
-    (source `ecmwf`). Historical data is part of ECMWF's open data project on AWS
-    (source `aws`).
+    (source `ecmwf`). Historical data is available through the AWS and Google
+    Cloud mirrors (sources `aws` and `google`).
 
     Parameters
     ----------
     source : str, optional
-        Data source to fetch data from. For possible options refer to ECMWF's open data
-        Python SDK, by default "aws".
+        Open-data mirror to fetch from: "aws", "ecmwf", "azure", or "google".
+        By default "aws".
     cache : bool, optional
         Cache data source in local memory, by default True.
     verbose : bool, optional
@@ -574,6 +659,9 @@ class IFS(_ECMWFOpenDataSource):
     async_timeout: int, optional
         Time in seconds after which the download will be cancelled if not finished
         successfully, by default 600.
+    client_kwargs: dict[str, Any], optional
+        Additional keyword arguments passed to ``ecmwf.opendata.Client``,
+        by default {}.
 
     Warning
     -------
@@ -588,13 +676,13 @@ class IFS(_ECMWFOpenDataSource):
     Additional information on the data repository can be referenced here:
 
     - https://github.com/ecmwf/ecmwf-opendata
-    - https://confluence.ecmwf.int/display/DAC/ECMWF+open+data%3A+real-time+forecasts
+    - https://confluence.ecmwf.int/spaces/DAC/pages/272310539/ECMWF%2Bopen%2Bdata%2Breal-time%2Bforecasts%2Bfrom%2BIFS%2Band%2BAIFS
     - https://registry.opendata.aws/ecmwf-forecasts/
     - https://console.cloud.google.com/storage/browser/ecmwf-open-data/
 
     Badges
     ------
-    region:global dataclass:analysis product:wind product:precip product:temp product:atmos
+    region:global dataclass:analysis dataset:ifs product:wind product:precip product:temp product:atmos provider:ecmwf
     """
 
     LEXICON = IFSLexicon
@@ -602,10 +690,11 @@ class IFS(_ECMWFOpenDataSource):
 
     def __init__(
         self,
-        source: Literal["aws", "ecmwf", "azure"] = "aws",
+        source: Literal["aws", "ecmwf", "azure", "google"] = "aws",
         cache: bool = True,
         verbose: bool = True,
         async_timeout: int = 600,
+        client_kwargs: dict[str, Any] = {},
     ):
         super().__init__(
             source=source,
@@ -613,6 +702,7 @@ class IFS(_ECMWFOpenDataSource):
             cache=cache,
             verbose=verbose,
             async_timeout=async_timeout,
+            client_kwargs=client_kwargs,
         )
 
     def __call__(  # type: ignore[override]
@@ -676,14 +766,14 @@ class IFS_FX(_ECMWFOpenDataSource):
     """Integrated forecast system (IFS) HRES forecast data source on an equirectangular
     grid at 0.25 degree resolution. IFS is a forecast model developed by
     ECMWF. Data for the most recent 4 days can be retrieved from ECMWF's servers
-    (source `ecmwf`). Historical data is part of ECMWF's open data project on AWS
-    (source `aws`).
+    (source `ecmwf`). Historical data is available through the AWS and Google
+    Cloud mirrors (sources `aws` and `google`).
 
     Parameters
     ----------
     source : str, optional
-        Data source to fetch data from. For possible options refer to ECMWF's open data
-        Python SDK, by default "aws".
+        Open-data mirror to fetch from: "aws", "ecmwf", "azure", or "google".
+        By default "aws".
     cache : bool, optional
         Cache data source in local memory, by default True.
     verbose : bool, optional
@@ -691,6 +781,9 @@ class IFS_FX(_ECMWFOpenDataSource):
     async_timeout: int, optional
         Time in seconds after which the download will be cancelled if not finished
         successfully, by default 600.
+    client_kwargs: dict[str, Any], optional
+        Additional keyword arguments passed to ``ecmwf.opendata.Client``,
+        by default {}.
 
     Warning
     -------
@@ -702,13 +795,13 @@ class IFS_FX(_ECMWFOpenDataSource):
     Additional information on the data repository can be referenced here:
 
     - https://github.com/ecmwf/ecmwf-opendata
-    - https://confluence.ecmwf.int/display/DAC/ECMWF+open+data%3A+real-time+forecasts
+    - https://confluence.ecmwf.int/spaces/DAC/pages/272310539/ECMWF%2Bopen%2Bdata%2Breal-time%2Bforecasts%2Bfrom%2BIFS%2Band%2BAIFS
     - https://registry.opendata.aws/ecmwf-forecasts/
     - https://console.cloud.google.com/storage/browser/ecmwf-open-data/
 
     Badges
     ------
-    region:global dataclass:simulation product:wind product:precip product:temp product:atmos
+    region:global dataclass:simulation dataset:ifs product:wind product:precip product:temp product:atmos provider:ecmwf
     """
 
     LEXICON = IFSLexicon
@@ -716,10 +809,11 @@ class IFS_FX(_ECMWFOpenDataSource):
 
     def __init__(
         self,
-        source: Literal["aws", "ecmwf", "azure"] = "aws",
+        source: Literal["aws", "ecmwf", "azure", "google"] = "aws",
         cache: bool = True,
         verbose: bool = True,
         async_timeout: int = 600,
+        client_kwargs: dict[str, Any] = {},
     ):
         super().__init__(
             source=source,
@@ -727,6 +821,7 @@ class IFS_FX(_ECMWFOpenDataSource):
             cache=cache,
             verbose=verbose,
             async_timeout=async_timeout,
+            client_kwargs=client_kwargs,
         )
 
     def __call__(
@@ -808,17 +903,18 @@ class IFS_ENS(_ECMWFOpenDataSource):
     """Integrated forecast system (IFS) ensemble (ENS) initial state data source on an
     equirectangular grid at 0.25 degree resolution. IFS is a forecast model developed by
     ECMWF. Data for the most recent 4 days can be retrieved from ECMWF's servers
-    (source `ecmwf`). Historical data is part of ECMWF's open data project on AWS
-    (source `aws`).
+    (source `ecmwf`). Historical data is available through the AWS and Google
+    Cloud mirrors (sources `aws` and `google`).
 
     Parameters
     ----------
     source : str, optional
-        Data source to fetch data from. For possible options refer to ECMWF's open data
-        Python SDK, by default "aws".
+        Open-data mirror to fetch from: "aws", "ecmwf", "azure", or "google".
+        By default "aws".
     member: int, optional
-        Ensemble member id to use. If 0 the control forecast will be requested, if
-        greater than 0 perturbed ensemble member will be requested, by default 1.
+        Ensemble member id to use when a request names no ``member``. If
+        0 the control forecast will be requested, if greater than 0 perturbed
+        ensemble member will be requested, by default 1.
     cache : bool, optional
         Cache data source in local memory, by default True.
     verbose : bool, optional
@@ -826,6 +922,9 @@ class IFS_ENS(_ECMWFOpenDataSource):
     async_timeout: int, optional
         Time in seconds after which the download will be cancelled if not finished
         successfully, by default 600.
+    client_kwargs: dict[str, Any], optional
+        Additional keyword arguments passed to ``ecmwf.opendata.Client``,
+        by default {}.
 
     Warning
     -------
@@ -840,13 +939,13 @@ class IFS_ENS(_ECMWFOpenDataSource):
     Additional information on the data repository can be referenced here:
 
     - https://github.com/ecmwf/ecmwf-opendata
-    - https://confluence.ecmwf.int/display/DAC/ECMWF+open+data%3A+real-time+forecasts
+    - https://confluence.ecmwf.int/spaces/DAC/pages/272310539/ECMWF%2Bopen%2Bdata%2Breal-time%2Bforecasts%2Bfrom%2BIFS%2Band%2BAIFS
     - https://registry.opendata.aws/ecmwf-forecasts/
     - https://console.cloud.google.com/storage/browser/ecmwf-open-data/
 
     Badges
     ------
-    region:global dataclass:analysis product:wind product:precip product:temp product:atmos
+    region:global dataclass:analysis dataset:ifs product:wind product:precip product:temp product:atmos provider:ecmwf
     """
 
     LEXICON = IFSLexicon
@@ -854,11 +953,12 @@ class IFS_ENS(_ECMWFOpenDataSource):
 
     def __init__(
         self,
-        source: Literal["aws", "ecmwf", "azure"] = "aws",
+        source: Literal["aws", "ecmwf", "azure", "google"] = "aws",
         member: int = 1,
         cache: bool = True,
         verbose: bool = True,
         async_timeout: int = 600,
+        client_kwargs: dict[str, Any] = {},
     ):
         fc_type: Literal["cf", "pf"]
         if member == 0:
@@ -880,12 +980,14 @@ class IFS_ENS(_ECMWFOpenDataSource):
             cache=cache,
             verbose=verbose,
             async_timeout=async_timeout,
+            client_kwargs=client_kwargs,
         )
 
     def __call__(  # type: ignore[override]
         self,
         time: datetime | list[datetime] | TimeArray,
         variable: str | list[str] | VariableArray,
+        member: int | list[int] | MemberArray | None = None,
     ) -> xr.DataArray:
         """Retrieve IFS ENS data.
 
@@ -896,14 +998,19 @@ class IFS_ENS(_ECMWFOpenDataSource):
         variable : str | list[str] | VariableArray
             String, list of strings or array of strings that refer to variables to
             return. Must be in the data lexicon.
+        member : int | list[int] | MemberArray, optional
+            Ensemble members to fetch, ``0`` for the control and ``1`` and up
+            for perturbed members, returned on a leading ``ensemble`` dimension in
+            this order, by default None, which fetches the member the source was
+            built with and drops the dimension.
 
         Returns
         -------
         xr.DataArray
             IFS ENS initial state data array.
         """
-        da = self._call_analysis(time, variable)
-        if "ensemble" in da.dims:
+        da = self._call_analysis(time, variable, member)
+        if member is None and "ensemble" in da.dims:
             da = da.isel(ensemble=0).drop_vars("ensemble")
         return da
 
@@ -911,6 +1018,7 @@ class IFS_ENS(_ECMWFOpenDataSource):
         self,
         time: datetime | list[datetime] | TimeArray,
         variable: str | list[str] | VariableArray,
+        member: int | list[int] | MemberArray | None = None,
     ) -> xr.DataArray:
         """Async method to retrieve IFS ENS initial state data.
 
@@ -921,14 +1029,19 @@ class IFS_ENS(_ECMWFOpenDataSource):
         variable : str | list[str] | VariableArray
             String, list of strings or array of strings that refer to variables to
             return. Must be in the data lexicon.
+        member : int | list[int] | MemberArray, optional
+            Ensemble members to fetch, ``0`` for the control and ``1`` and up
+            for perturbed members, returned on a leading ``ensemble`` dimension in
+            this order, by default None, which fetches the member the source was
+            built with and drops the dimension.
 
         Returns
         -------
         xr.DataArray
             IFS ENS initial state data array.
         """
-        da = await self._fetch_analysis(time, variable)
-        if "ensemble" in da.dims:
+        da = await self._fetch_analysis(time, variable, member)
+        if member is None and "ensemble" in da.dims:
             da = da.isel(ensemble=0).drop_vars("ensemble")
         return da
 
@@ -961,17 +1074,18 @@ class IFS_ENS_FX(_ECMWFOpenDataSource):
     """Integrated forecast system (IFS) ensemble (ENS) forecast data source on an
     equirectangular grid at 0.25 degree resolution. IFS is a forecast model developed by
     ECMWF. Data for the most recent 4 days can be retrieved from ECMWF's servers
-    (source `ecmwf`). Historical data is part of ECMWF's open data project on AWS
-    (source `aws`).
+    (source `ecmwf`). Historical data is available through the AWS and Google
+    Cloud mirrors (sources `aws` and `google`).
 
     Parameters
     ----------
     source : str, optional
-        Data source to fetch data from. For possible options refer to ECMWF's open data
-        Python SDK, by default "aws".
+        Open-data mirror to fetch from: "aws", "ecmwf", "azure", or "google".
+        By default "aws".
     member: int, optional
-        Ensemble member id to use. If 0 the control forecast will be requested, if
-        greater than 0 perturbed ensemble member will be requested, by default 1.
+        Ensemble member id to use when a request names no ``member``. If
+        0 the control forecast will be requested, if greater than 0 perturbed
+        ensemble member will be requested, by default 1.
     cache : bool, optional
         Cache data source in local memory, by default True.
     verbose : bool, optional
@@ -979,6 +1093,9 @@ class IFS_ENS_FX(_ECMWFOpenDataSource):
     async_timeout: int, optional
         Time in seconds after which the download will be cancelled if not finished
         successfully, by default 600.
+    client_kwargs: dict[str, Any], optional
+        Additional keyword arguments passed to ``ecmwf.opendata.Client``,
+        by default {}.
 
     Warning
     -------
@@ -990,13 +1107,13 @@ class IFS_ENS_FX(_ECMWFOpenDataSource):
     Additional information on the data repository can be referenced here:
 
     - https://github.com/ecmwf/ecmwf-opendata
-    - https://confluence.ecmwf.int/display/DAC/ECMWF+open+data%3A+real-time+forecasts
+    - https://confluence.ecmwf.int/spaces/DAC/pages/272310539/ECMWF%2Bopen%2Bdata%2Breal-time%2Bforecasts%2Bfrom%2BIFS%2Band%2BAIFS
     - https://registry.opendata.aws/ecmwf-forecasts/
     - https://console.cloud.google.com/storage/browser/ecmwf-open-data/
 
     Badges
     ------
-    region:global dataclass:simulation product:wind product:precip product:temp product:atmos
+    region:global dataclass:simulation dataset:ifs product:wind product:precip product:temp product:atmos provider:ecmwf
     """
 
     LEXICON = IFSLexicon
@@ -1004,11 +1121,12 @@ class IFS_ENS_FX(_ECMWFOpenDataSource):
 
     def __init__(
         self,
-        source: Literal["aws", "ecmwf", "azure"] = "aws",
+        source: Literal["aws", "ecmwf", "azure", "google"] = "aws",
         member: int = 1,
         cache: bool = True,
         verbose: bool = True,
         async_timeout: int = 600,
+        client_kwargs: dict[str, Any] = {},
     ):
         fc_type: Literal["cf", "pf"]
         if member == 0:
@@ -1030,6 +1148,7 @@ class IFS_ENS_FX(_ECMWFOpenDataSource):
             cache=cache,
             verbose=verbose,
             async_timeout=async_timeout,
+            client_kwargs=client_kwargs,
         )
 
     def __call__(
@@ -1037,6 +1156,7 @@ class IFS_ENS_FX(_ECMWFOpenDataSource):
         time: datetime | list[datetime] | TimeArray,
         lead_time: timedelta | list[timedelta] | LeadTimeArray,
         variable: str | list[str] | VariableArray,
+        member: int | list[int] | MemberArray | None = None,
     ) -> xr.DataArray:
         """Retrieve IFS ENS forecast data.
 
@@ -1049,14 +1169,19 @@ class IFS_ENS_FX(_ECMWFOpenDataSource):
         variable : str | list[str] | VariableArray
             String, list of strings or array of strings that refer to variables to
             return. Must be in the data lexicon.
+        member : int | list[int] | MemberArray, optional
+            Ensemble members to fetch, ``0`` for the control and ``1`` and up
+            for perturbed members, returned on a leading ``ensemble`` dimension in
+            this order, by default None, which fetches the member the source was
+            built with and drops the dimension.
 
         Returns
         -------
         xr.DataArray
             IFS ENS forecast data array
         """
-        da = self._call(time, lead_time, variable)
-        if "ensemble" in da.dims:
+        da = self._call(time, lead_time, variable, member)
+        if member is None and "ensemble" in da.dims:
             da = da.isel(ensemble=0).drop_vars("ensemble")
         return da
 
@@ -1065,6 +1190,7 @@ class IFS_ENS_FX(_ECMWFOpenDataSource):
         time: datetime | list[datetime] | TimeArray,
         lead_time: timedelta | list[timedelta] | LeadTimeArray,
         variable: str | list[str] | VariableArray,
+        member: int | list[int] | MemberArray | None = None,
     ) -> xr.DataArray:
         """Async method to retrieve IFS ENS forecast data.
 
@@ -1077,14 +1203,19 @@ class IFS_ENS_FX(_ECMWFOpenDataSource):
         variable : str | list[str] | VariableArray
             String, list of strings or array of strings that refer to variables to
             return. Must be in the data lexicon.
+        member : int | list[int] | MemberArray, optional
+            Ensemble members to fetch, ``0`` for the control and ``1`` and up
+            for perturbed members, returned on a leading ``ensemble`` dimension in
+            this order, by default None, which fetches the member the source was
+            built with and drops the dimension.
 
         Returns
         -------
         xr.DataArray
             IFS ENS forecast data array.
         """
-        da = await super()._ecmwf_fetch(time, lead_time, variable)
-        if "ensemble" in da.dims:
+        da = await super()._ecmwf_fetch(time, lead_time, variable, member)
+        if member is None and "ensemble" in da.dims:
             da = da.isel(ensemble=0).drop_vars("ensemble")
         return da
 
@@ -1118,14 +1249,14 @@ class AIFS_FX(_ECMWFOpenDataSource):
     """Artificial intelligence forecast system (AIFS) SINGLE forecast data on an
     equirectangular grid at 0.25 degree resolution. AIFS is an AI forecast model
     developed by ECMWF. Data for the most recent 4 days can be retrieved from ECMWF's
-    servers (source `ecmwf`). Historical data is part of ECMWF's open data project on
-    AWS (source `aws`).
+    servers (source `ecmwf`). Historical data is available through the AWS and Google
+    Cloud mirrors (sources `aws` and `google`).
 
     Parameters
     ----------
     source : str, optional
-        Data source to fetch data from. For possible options refer to ECMWF's open data
-        Python SDK, by default "aws".
+        Open-data mirror to fetch from: "aws", "ecmwf", "azure", or "google".
+        By default "aws".
     cache : bool, optional
         Cache data source in local memory, by default True.
     verbose : bool, optional
@@ -1133,6 +1264,9 @@ class AIFS_FX(_ECMWFOpenDataSource):
     async_timeout: int, optional
         Time in seconds after which the download will be cancelled if not finished
         successfully, by default 600.
+    client_kwargs: dict[str, Any], optional
+        Additional keyword arguments passed to ``ecmwf.opendata.Client``,
+        by default {}.
 
     Warning
     -------
@@ -1144,13 +1278,13 @@ class AIFS_FX(_ECMWFOpenDataSource):
     Additional information on the data repository can be referenced here:
 
     - https://github.com/ecmwf/ecmwf-opendata
-    - https://confluence.ecmwf.int/display/DAC/ECMWF+open+data%3A+real-time+forecasts
+    - https://confluence.ecmwf.int/spaces/DAC/pages/272310539/ECMWF%2Bopen%2Bdata%2Breal-time%2Bforecasts%2Bfrom%2BIFS%2Band%2BAIFS
     - https://registry.opendata.aws/ecmwf-forecasts/
     - https://console.cloud.google.com/storage/browser/ecmwf-open-data/
 
     Badges
     ------
-    region:global dataclass:simulation product:wind product:precip product:temp product:atmos
+    region:global dataclass:simulation dataset:aifs product:wind product:precip product:temp product:atmos provider:ecmwf
     """
 
     LEXICON = AIFSLexicon
@@ -1158,10 +1292,11 @@ class AIFS_FX(_ECMWFOpenDataSource):
 
     def __init__(
         self,
-        source: Literal["aws", "ecmwf", "azure"] = "aws",
+        source: Literal["aws", "ecmwf", "azure", "google"] = "aws",
         cache: bool = True,
         verbose: bool = True,
         async_timeout: int = 600,
+        client_kwargs: dict[str, Any] = {},
     ):
         super().__init__(
             source=source,
@@ -1169,6 +1304,7 @@ class AIFS_FX(_ECMWFOpenDataSource):
             cache=cache,
             verbose=verbose,
             async_timeout=async_timeout,
+            client_kwargs=client_kwargs,
         )
 
     def __call__(
@@ -1236,17 +1372,18 @@ class AIFS_ENS_FX(_ECMWFOpenDataSource):
     """Artificial intelligence forecast system (AIFS) ENS forecast data on an
     equirectangular grid at 0.25 degree resolution. AIFS is an AI forecast model
     developed by ECMWF. Data for the most recent 4 days can be retrieved from ECMWF's
-    servers (source `ecmwf`). Historical data is part of ECMWF's open data project on
-    AWS (source `aws`).
+    servers (source `ecmwf`). Historical data is available through the AWS and Google
+    Cloud mirrors (sources `aws` and `google`).
 
     Parameters
     ----------
     source : str, optional
-        Data source to fetch data from. For possible options refer to ECMWF's open data
-        Python SDK, by default "aws".
+        Open-data mirror to fetch from: "aws", "ecmwf", "azure", or "google".
+        By default "aws".
     member: int, optional
-        Ensemble member id to use. If 0 the control forecast will be requested, if
-        greater than 0 perturbed ensemble member will be requested, by default 0.
+        Ensemble member id to use when a request names no ``member``. If
+        0 the control forecast will be requested, if greater than 0 perturbed
+        ensemble member will be requested, by default 0.
     cache : bool, optional
         Cache data source in local memory, by default True.
     verbose : bool, optional
@@ -1254,6 +1391,9 @@ class AIFS_ENS_FX(_ECMWFOpenDataSource):
     async_timeout: int, optional
         Time in seconds after which the download will be cancelled if not finished
         successfully, by default 600.
+    client_kwargs: dict[str, Any], optional
+        Additional keyword arguments passed to ``ecmwf.opendata.Client``,
+        by default {}.
 
     Warning
     -------
@@ -1265,13 +1405,13 @@ class AIFS_ENS_FX(_ECMWFOpenDataSource):
     Additional information on the data repository can be referenced here:
 
     - https://github.com/ecmwf/ecmwf-opendata
-    - https://confluence.ecmwf.int/display/DAC/ECMWF+open+data%3A+real-time+forecasts
+    - https://confluence.ecmwf.int/spaces/DAC/pages/272310539/ECMWF%2Bopen%2Bdata%2Breal-time%2Bforecasts%2Bfrom%2BIFS%2Band%2BAIFS
     - https://registry.opendata.aws/ecmwf-forecasts/
     - https://console.cloud.google.com/storage/browser/ecmwf-open-data/
 
     Badges
     ------
-    region:global dataclass:simulation product:wind product:precip product:temp product:atmos
+    region:global dataclass:simulation dataset:aifs product:wind product:precip product:temp product:atmos provider:ecmwf
     """
 
     LEXICON = AIFSLexicon
@@ -1279,11 +1419,12 @@ class AIFS_ENS_FX(_ECMWFOpenDataSource):
 
     def __init__(
         self,
-        source: Literal["aws", "ecmwf", "azure"] = "aws",
+        source: Literal["aws", "ecmwf", "azure", "google"] = "aws",
         member: int = 0,
         cache: bool = True,
         verbose: bool = True,
         async_timeout: int = 600,
+        client_kwargs: dict[str, Any] = {},
     ):
         fc_type: Literal["cf", "pf"]
         if member == 0:
@@ -1301,6 +1442,7 @@ class AIFS_ENS_FX(_ECMWFOpenDataSource):
             cache=cache,
             verbose=verbose,
             async_timeout=async_timeout,
+            client_kwargs=client_kwargs,
         )
 
     def __call__(
@@ -1308,6 +1450,7 @@ class AIFS_ENS_FX(_ECMWFOpenDataSource):
         time: datetime | list[datetime] | TimeArray,
         lead_time: timedelta | list[timedelta] | LeadTimeArray,
         variable: str | list[str] | VariableArray,
+        member: int | list[int] | MemberArray | None = None,
     ) -> xr.DataArray:
         """Retrieve AIFS ENS forecast data.
 
@@ -1320,14 +1463,19 @@ class AIFS_ENS_FX(_ECMWFOpenDataSource):
         variable : str | list[str] | VariableArray
             String, list of strings or array of strings that refer to variables to
             return. Must be in the data lexicon.
+        member : int | list[int] | MemberArray, optional
+            Ensemble members to fetch, ``0`` for the control and ``1`` and up
+            for perturbed members, returned on a leading ``ensemble`` dimension in
+            this order, by default None, which fetches the member the source was
+            built with and drops the dimension.
 
         Returns
         -------
         xr.DataArray
             AIFS ENS forecast data array
         """
-        da = self._call(time, lead_time, variable)
-        if "ensemble" in da.dims:
+        da = self._call(time, lead_time, variable, member)
+        if member is None and "ensemble" in da.dims:
             da = da.isel(ensemble=0).drop_vars("ensemble")
         return da
 
@@ -1336,6 +1484,7 @@ class AIFS_ENS_FX(_ECMWFOpenDataSource):
         time: datetime | list[datetime] | TimeArray,
         lead_time: timedelta | list[timedelta] | LeadTimeArray,
         variable: str | list[str] | VariableArray,
+        member: int | list[int] | MemberArray | None = None,
     ) -> xr.DataArray:
         """Async method to retrieve AIFS ENS forecast data.
 
@@ -1348,14 +1497,19 @@ class AIFS_ENS_FX(_ECMWFOpenDataSource):
         variable : str | list[str] | VariableArray
             String, list of strings or array of strings that refer to variables to
             return. Must be in the data lexicon.
+        member : int | list[int] | MemberArray, optional
+            Ensemble members to fetch, ``0`` for the control and ``1`` and up
+            for perturbed members, returned on a leading ``ensemble`` dimension in
+            this order, by default None, which fetches the member the source was
+            built with and drops the dimension.
 
         Returns
         -------
         xr.DataArray
             AIFS ENS forecast data array
         """
-        da = await super()._ecmwf_fetch(time, lead_time, variable)
-        if "ensemble" in da.dims:
+        da = await super()._ecmwf_fetch(time, lead_time, variable, member)
+        if member is None and "ensemble" in da.dims:
             da = da.isel(ensemble=0).drop_vars("ensemble")
         return da
 

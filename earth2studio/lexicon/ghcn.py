@@ -40,6 +40,7 @@ class GHCNDailyLexicon(metaclass=LexiconType):
     - https://www.ncei.noaa.gov/pub/data/ghcn/daily/readme.txt
     - https://www.ncei.noaa.gov/products/land-based-station/global-historical-climatology-network-daily
     - https://www.ncei.noaa.gov/data/global-historical-climatology-network-daily/doc/GHCND_documentation.pdf
+    - https://www.ncei.noaa.gov/oa/global-historical-climatology-network/
     """
 
     VOCAB: dict[str, str] = {
@@ -50,8 +51,8 @@ class GHCNDailyLexicon(metaclass=LexiconType):
         "r2m": "RHAV",  # Average relative humidity for the day (%)
         "tp": "PRCP",  # Daily total precipitation (m)
         "sf": "WESF",  # Water equivalent of snowfall (m)
-        "sd": "SNWD",  # Snow depth on ground (m)
-        "sde": "SNOW",  # Daily snowfall (m)
+        "sd": "WESD",  # Water equivalent of snow on the ground (m)
+        "sde": "SNWD",  # Snow depth on the ground (m)
         "ws10m": "AWND",  # Average daily wind speed at 10m (m/s)
         "fg10m": "WSF2",  # Fastest 2-minute wind speed at 10m (m/s)
         "tcc": "ACMH",  # Average cloudiness midnight-midnight (fraction)
@@ -82,13 +83,13 @@ class GHCNDailyLexicon(metaclass=LexiconType):
                 """Convert tenths of degrees Celsius to Kelvin."""
                 return x / 10.0 + 273.15
 
-        elif element in ("PRCP", "WESF"):
+        elif element in ("PRCP", "WESF", "WESD"):
 
             def mod(x: np.ndarray) -> np.ndarray:
                 """Convert tenths of mm to meters."""
                 return x / 10000.0
 
-        elif element in ("SNOW", "SNWD"):
+        elif element == "SNWD":
 
             def mod(x: np.ndarray) -> np.ndarray:
                 """Convert mm to meters."""
@@ -136,7 +137,6 @@ class GHCNHourlyLexicon(metaclass=LexiconType):
     Additional resources:
 
     - https://www.ncei.noaa.gov/products/global-historical-climatology-network-hourly
-    - https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly/access/
     """
 
     # Maps e2s variable name → GHCNh parquet column name (None = derived).

@@ -28,9 +28,7 @@ import pytest
 from earth2studio.data import GHCNDaily
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(60)
+@pytest.mark.live(timeout=60)
 @pytest.mark.parametrize(
     "time",
     [
@@ -80,9 +78,7 @@ def test_ghcn_fetch(stations, time, variable, tol):
     assert time_union["time"].all()
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(60)
+@pytest.mark.live(timeout=60)
 @pytest.mark.parametrize(
     "time",
     [
@@ -118,9 +114,7 @@ def test_ghcn_cache(time, variable, cache):
         pass
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(30)
+@pytest.mark.live(timeout=30)
 def test_ghcn_schema_fields():
     station = "USW00013722"
     time = np.array(["2023-01-01"], dtype=np.datetime64)
@@ -137,9 +131,7 @@ def test_ghcn_schema_fields():
     assert list(df_subset.columns) == subset_fields
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(30)
+@pytest.mark.live(timeout=30)
 def test_ghcn_exceptions():
     # Throw key error for invalid variable
     ds = GHCNDaily(
@@ -190,9 +182,7 @@ def test_ghcn_exceptions():
         ds(np.datetime64("2023-01-01"), ["t2m_max"], fields=wrong_type_schema)
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(30)
+@pytest.mark.live(timeout=30)
 @pytest.mark.parametrize(
     "bbox",
     [
@@ -260,9 +250,7 @@ def test_ghcn_available_invalid_time():
     assert not GHCNDaily.available(np.datetime64("1700-01-01"))
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(30)
+@pytest.mark.live(timeout=30)
 def test_ghcn_available():
     # Valid time — partition should exist on S3
     assert GHCNDaily.available(datetime(2020, 1, 1))
@@ -318,7 +306,8 @@ class TestGHCNMock:
             ("t2m", "TAVG", 200, 293.15),  # 20.0 C -> K
             ("d2m", "ADPT", 150, 288.15),  # 15.0 C -> K
             ("tp", "PRCP", 100, 0.01),  # 10.0 mm -> 0.01 m
-            ("sd", "SNWD", 500, 0.5),  # 500 mm -> 0.5 m
+            ("sd", "WESD", 500, 0.05),  # 50.0 mm -> 0.05 m
+            ("sde", "SNWD", 500, 0.5),  # 500 mm -> 0.5 m
             ("ws10m", "AWND", 50, 5.0),  # 50 tenths m/s -> 5 m/s
             ("tcc", "ACMH", 80, 0.8),  # 80% -> 0.8 fraction
         ],
@@ -351,18 +340,23 @@ class TestGHCNMock:
             verbose=False,
         )
 
-        # Mock the async filesystem
-        mock_fs = MagicMock()
-        mock_fs.set_session = AsyncMock(return_value=MagicMock(close=AsyncMock()))
-        mock_fs._ls = AsyncMock(
-            return_value=[
-                f"noaa-ghcn-pds/parquet/by_year/YEAR=2023/ELEMENT={element}/part.parquet"
-            ]
-        )
-        mock_fs._cat_file = AsyncMock(return_value=parquet_bytes)
-        ds.fs = mock_fs
-
-        result = ds(datetime(2023, 1, 1), [variable])
+        # Mock the obstore listing and byte reads
+        ds.store = MagicMock()
+        with (
+            patch(
+                "earth2studio.data.ghcn.obstore_list_prefix",
+                AsyncMock(
+                    return_value=[
+                        f"parquet/by_year/YEAR=2023/ELEMENT={element}/part.parquet"
+                    ]
+                ),
+            ),
+            patch(
+                "earth2studio.data.ghcn.obstore_read_range",
+                AsyncMock(return_value=parquet_bytes),
+            ),
+        ):
+            result = ds(datetime(2023, 1, 1), [variable])
 
         assert list(result.columns) == ds.SCHEMA.names
         assert set(result["variable"].unique()) == {variable}
@@ -372,3 +366,74 @@ class TestGHCNMock:
         # Verify longitude normalization ([-84.44 + 360] % 360 = 275.56)
         assert all(result["lon"] >= 0)
         assert all(result["lon"] < 360)
+
+    @patch("earth2studio.data.ghcn.GHCNDaily.get_station_metadata")
+    def test_task_timeout_matches_fetch_layout(self, mock_get_meta):
+        """by_station fetches use a 60s per-attempt timeout and by_year
+        fallback fetches use 300s.
+
+        Regression test: `task_timeout` used to be picked via
+        `fetcher is self._fetch_station_element`, a bound-method identity
+        comparison that is always False in CPython, so every fetch silently
+        used the 300s timeout regardless of layout.
+        """
+        mock_get_meta.return_value = self._build_station_metadata()
+
+        captured: list[tuple[str, float | None]] = []
+
+        async def fake_async_retry(coro_func, *args, task_timeout=None, **kwargs):
+            captured.append((coro_func.__name__, task_timeout))
+            return pd.DataFrame(columns=["ID", "DATE", "DATA_VALUE", "Q_FLAG"])
+
+        with patch("earth2studio.data.ghcn.async_retry", fake_async_retry):
+            # Few stations -> by_station layout, 60s per-attempt timeout
+            ds = GHCNDaily(
+                stations=["USW00013722"],
+                time_tolerance=timedelta(days=0),
+                cache=False,
+                verbose=False,
+            )
+            ds.store = MagicMock()
+            ds(datetime(2023, 1, 1), ["t2m_max"])
+
+            # More stations than _BY_STATION_MAX_STATIONS -> by_year
+            # fallback, 300s per-attempt timeout
+            many_stations = [
+                f"USW{i:08d}" for i in range(ds._BY_STATION_MAX_STATIONS + 1)
+            ]
+            ds_many = GHCNDaily(
+                stations=many_stations,
+                time_tolerance=timedelta(days=0),
+                cache=False,
+                verbose=False,
+            )
+            ds_many.store = MagicMock()
+            ds_many(datetime(2023, 1, 1), ["t2m_max"])
+
+        assert captured[0] == ("_fetch_station_element", 60.0)
+        assert captured[-1] == ("_fetch_year_element", 300.0)
+
+
+def test_ghcn_cache_freshness(tmp_path):
+    """Mutable-partition cache files expire after the freshness window;
+    immutable ones (max_age_s=None) never do."""
+    import os
+
+    from earth2studio.data.ghcn import _MUTABLE_CACHE_MAX_AGE_S, _cache_file_fresh
+
+    missing = str(tmp_path / "missing.parquet")
+    assert not _cache_file_fresh(missing, None)
+    assert not _cache_file_fresh(missing, _MUTABLE_CACHE_MAX_AGE_S)
+
+    path = tmp_path / "cached.parquet"
+    path.write_bytes(b"data")
+
+    # Fresh file is served under both policies
+    assert _cache_file_fresh(str(path), _MUTABLE_CACHE_MAX_AGE_S)
+    assert _cache_file_fresh(str(path), None)
+
+    # Backdate the mtime past the window: mutable expires, immutable persists
+    stale = path.stat().st_mtime - (_MUTABLE_CACHE_MAX_AGE_S + 60)
+    os.utime(path, (stale, stale))
+    assert not _cache_file_fresh(str(path), _MUTABLE_CACHE_MAX_AGE_S)
+    assert _cache_file_fresh(str(path), None)

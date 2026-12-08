@@ -1,0 +1,172 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Run CI test job
+description: Restore shared testmon state and run one tox-backed test job.
+
+inputs:
+  coverage:
+    description: Collect coverage without testmon, with package sampling and the requested live mode.
+    default: "false"
+  live:
+    description: Live data-test selection mode.
+    default: changed
+  tox-env:
+    description: Tox environment to run.
+    required: true
+  save-testmon-cache:
+    description: Whether to save the testmon cache after the test run.
+    default: "false"
+  testmon-base-branch:
+    description: Branch whose testmon database is the test baseline.
+    default: main
+
+runs:
+  using: composite
+  steps:
+    - name: Verify test container Torch version
+      shell: bash
+      run: test/_ci/check_torch_version.sh
+
+    - name: Configure git safe directory
+      shell: bash
+      run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+    - name: Prepare runner temp model cache
+      shell: bash
+      run: mkdir -p "${RUNNER_TEMP}/earth2studio-models"
+
+    - name: Restore testmon cache
+      id: testmon-cache
+      if: inputs.coverage != 'true' && (inputs.save-testmon-cache == 'true' || inputs.testmon-base-branch == 'main')
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+      continue-on-error: true
+      with:
+        path: ${{ env.TESTMON_CACHE }}
+        key: e2s-testmon-${{ inputs.tox-env }}-${{ runner.os }}-${{ inputs.testmon-base-branch }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          e2s-testmon-${{ inputs.tox-env }}-${{ runner.os }}-${{ inputs.testmon-base-branch }}-
+
+    # Push events on copied PR branches cannot restore another branch's cache.
+    - name: Find RC testmon baseline
+      id: baseline
+      if: inputs.coverage != 'true' && inputs.save-testmon-cache != 'true' && inputs.testmon-base-branch != 'main'
+      uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+      continue-on-error: true
+      env:
+        TESTMON_BASE_BRANCH: ${{ inputs.testmon-base-branch }}
+        TESTMON_TOX_ENV: ${{ inputs.tox-env }}
+      with:
+        script: |
+          const branch = process.env.TESTMON_BASE_BRANCH;
+          const artifacts = await github.paginate(github.rest.actions.listArtifactsForRepo, {
+            ...context.repo,
+            name: `testmon-${branch}-${process.env.TESTMON_TOX_ENV}`,
+            per_page: 100,
+          });
+          // Newest first; exclude expired databases and runs on other branches.
+          const artifact = artifacts.find(item =>
+            !item.expired && item.workflow_run?.head_branch === branch
+          );
+          const runId = artifact ? String(artifact.workflow_run.id) : '';
+          core.setOutput('run-id', runId);
+          if (!runId) core.notice('No testmon baseline found; running without cached test selection.');
+
+    - name: Download RC testmon baseline
+      if: steps.baseline.outputs.run-id != ''
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      continue-on-error: true
+      with:
+        name: testmon-${{ inputs.testmon-base-branch }}-${{ inputs.tox-env }}
+        path: ${{ env.TESTMON_CACHE }}
+        github-token: ${{ github.token }}
+        run-id: ${{ steps.baseline.outputs.run-id }}
+
+    - name: Prepare CI directories
+      shell: bash
+      env:
+        EARTH2STUDIO_MODEL_CACHE: ${{ runner.temp }}/earth2studio-models
+      run: python3 test/_ci/prepare_ci_paths.py
+
+    - name: Show GPU information
+      shell: bash
+      run: nvidia-smi
+
+    - name: Set up environment
+      shell: bash
+      run: uv sync --python 3.13.13
+
+    - name: Run tests
+      shell: bash
+      env:
+        TOX_ENV: ${{ inputs.tox-env }}
+        CI_COVERAGE: ${{ inputs.coverage }}
+        DATA_TEST_LIVE: ${{ inputs.tox-env == 'test-data' && inputs.live || 'none' }}
+        DATA_TEST_BASE_BRANCH: ${{ inputs.testmon-base-branch }}
+        DATA_TEST_PREVIOUS_SHA: ${{ github.event.before }}
+        DATA_TEST_BASELINE_RUN: ${{ inputs.save-testmon-cache }}
+        EARTH2STUDIO_MODEL_CACHE: ${{ runner.temp }}/earth2studio-models
+      run: bash test/_ci/run_ci_tests.sh
+
+    - name: Summarize checkpoint and live tests
+      if: always()
+      shell: bash
+      env:
+        TOX_ENV: ${{ inputs.tox-env }}
+      run: python3 test/_ci/summarize_results.py ".cache/test-results/${TOX_ENV}"
+
+    - name: Upload coverage data
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: coverage-${{ inputs.tox-env }}
+        path: .coverage.*
+        include-hidden-files: true
+        if-no-files-found: ${{ inputs.coverage == 'true' && 'error' || 'ignore' }}
+
+    - name: Upload test logs and results
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: test-results-${{ inputs.tox-env }}
+        path: .cache/test-results
+        include-hidden-files: true
+        if-no-files-found: warn
+        retention-days: 3
+
+    - name: Save testmon cache
+      if: >
+        success() &&
+        inputs.save-testmon-cache == 'true' && inputs.coverage != 'true'
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+      continue-on-error: true
+      with:
+        path: ${{ env.TESTMON_CACHE }}
+        key: e2s-testmon-${{ inputs.tox-env }}-${{ runner.os }}-${{ inputs.testmon-base-branch }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+    # The first RC run seeds these databases with a full test run.
+    # Later RC pushes refresh them for copied PRs targeting that branch.
+    - name: Publish RC testmon baseline
+      if: success() && inputs.coverage != 'true' && inputs.save-testmon-cache == 'true' && inputs.testmon-base-branch != 'main'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      continue-on-error: true
+      with:
+        name: testmon-${{ inputs.testmon-base-branch }}-${{ inputs.tox-env }}
+        path: ${{ env.TESTMON_CACHE }}
+        include-hidden-files: true
+        if-no-files-found: ignore
+        overwrite: true
+        retention-days: 30

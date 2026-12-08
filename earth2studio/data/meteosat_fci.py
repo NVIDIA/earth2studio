@@ -39,6 +39,7 @@ from earth2studio.data.utils import (
     datasource_cache_root,
     prep_data_inputs,
 )
+from earth2studio.data.utils_eumetsat import eumetsat_credentials
 from earth2studio.lexicon.meteosat import MeteosatFCILexicon
 from earth2studio.utils.imports import (
     OptionalDependencyFailure,
@@ -49,10 +50,12 @@ from earth2studio.utils.type import TimeArray, VariableArray
 try:
     import eumdac
     import netCDF4
+    import urllib3
 except ImportError:
     OptionalDependencyFailure("data")
     eumdac = None  # type: ignore[assignment]
     netCDF4 = None  # type: ignore[assignment]
+    urllib3 = None  # type: ignore[assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -123,60 +126,8 @@ _OPERATIONAL_START = datetime(2024, 1, 16, tzinfo=timezone.utc)
 
 
 # ---------------------------------------------------------------------------
-# Helper: geostationary scan angle → lat/lon
+# Helpers
 # ---------------------------------------------------------------------------
-def _mtg_fci_scan_to_latlon(
-    x: np.ndarray, y: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """Convert MTG FCI scan angles to latitude/longitude arrays.
-
-    Parameters
-    ----------
-    x : np.ndarray
-        1-D x (column) scan-angle coordinates in radians, west-to-east
-        (FCI convention: FCI_X[0] is the western-most column).
-    y : np.ndarray
-        1-D y (row) scan-angle coordinates in radians, south-to-north
-        (FCI convention: FCI_Y[0] is the southern-most row).
-
-    Returns
-    -------
-    tuple[np.ndarray, np.ndarray]
-        ``(lat, lon)`` arrays of shape ``(len(y), len(x))`` in degrees,
-        NaN where off-Earth.
-    """
-    x = x[None, :]
-    y = y[:, None]
-    cos_x = np.cos(x)
-    cos_y = np.cos(y)
-    sin_x = np.sin(-x)  # minus to account for FCI east-west convention
-    sin_y = np.sin(y)
-
-    r_eq = SEMI_MAJOR_AXIS
-    r_pol = SEMI_MINOR_AXIS
-    H = PERSPECTIVE_POINT_HEIGHT + r_eq
-
-    with np.errstate(invalid="ignore"):
-        a = sin_x**2 + cos_x**2 * (cos_y**2 + (r_eq / r_pol) ** 2 * sin_y**2)
-        b = -2.0 * H * cos_x * cos_y
-        c = H**2 - r_eq**2
-
-        discriminant = b**2 - 4.0 * c * a
-        r_s = (b + np.sqrt(discriminant)) / (-2.0 * a)
-
-        d = r_s * cos_x
-        s_x = d * cos_y
-        s_y = -r_s * sin_x
-        s_z = d * sin_y
-        H_s_x = H - s_x
-
-        lat = np.degrees(np.arctan((r_eq / r_pol) ** 2 * s_z / np.hypot(H_s_x, s_y)))
-        lon_origin_rad = np.radians(SUB_SATELLITE_LON)
-        lon = np.degrees(lon_origin_rad - np.arctan(s_y / H_s_x))
-
-    return lat, lon
-
-
 def _normalize_lon(lon_deg: float) -> float:
     """Normalise a longitude value into the ``[-180, 180)`` range.
 
@@ -221,7 +172,7 @@ def _compute_pixel_roi(
         ``((row_start, row_end), (col_start, col_end))`` pixel bounds
         (end-exclusive) suitable for slicing.
     """
-    ((lat_min, lat_max), (lon_min, lon_max)) = lat_lon_bbox
+    (lat_min, lat_max), (lon_min, lon_max) = lat_lon_bbox
 
     # Normalise longitudes to [-180, 180) so both conventions work
     lon_min = _normalize_lon(lon_min)
@@ -322,18 +273,23 @@ class MeteosatFCI:
     - ``EUMETSAT_CONSUMER_KEY``: Your EUMETSAT API consumer key
     - ``EUMETSAT_CONSUMER_SECRET``: Your EUMETSAT API consumer secret
 
-    Register at https://eoportal.eumetsat.int/ to obtain credentials.
+    Register at https://user.eumetsat.int/ to obtain credentials.
 
     Note
     ----
     Additional information on the data repository:
 
     - https://data.eumetsat.int/product/EO:EUM:DAT:0662
-    - https://www.eumetsat.int/mtg-fci-level-1c-full-disk
+    - https://user.eumetsat.int/resources/user-guides/mtg-fci-level-1c-data-guide
+
+    The full-disk grids are registered as ``mtg-fci-fulldisk-2km``,
+    ``mtg-fci-fulldisk-1km`` and ``mtg-fci-fulldisk-500m``, labelled by the scan
+    angles this source returns (see :func:`earth2studio.grids.resolve_grid`).
+    Their geographic coordinates follow FCI's ``sweep=y`` navigation.
 
     Badges
     ------
-    region:eu region:af dataclass:observation product:sat
+    region:eu region:af dataclass:observation product:sat provider:eumetsat
     """
 
     COLLECTION_ID: dict[Literal["FDHSI", "HRFI"], str] = {
@@ -382,34 +338,33 @@ class MeteosatFCI:
         self.async_timeout = async_timeout
         self._retries = retries
         self._tmp_cache_hash: str | None = None
+        self._open_datasets: dict[str, netCDF4.Dataset] = {}
 
         # Grid (lazily computed on first access)
         self._grid: tuple[np.ndarray, np.ndarray] | None = None
 
-        # Credentials from environment variables
-        self._consumer_key = os.environ.get("EUMETSAT_CONSUMER_KEY", "")
-        self._consumer_secret = os.environ.get("EUMETSAT_CONSUMER_SECRET", "")
-        # Attempt read from .eumdc/credentials file
-        # https://gitlab.eumetsat.int/eumetlab/data-services/eumdac/-/blob/public/eumdac/config.py?ref_type=heads#L14
-        # https://gitlab.eumetsat.int/eumetlab/data-services/eumdac/-/blob/public/eumdac/cli_helpers.py?ref_type=heads#L165
-        if not self._consumer_key or not self._consumer_secret:
-            eumdac_credentials_file = (
-                pathlib.Path(
-                    os.getenv("EUMDAC_CONFIG_DIR", (pathlib.Path.home() / ".eumdac"))
-                )
-                / "credentials"
+        # Credentials from environment variables, falling back to the eumdac
+        # CLI credentials file
+        self._consumer_key, self._consumer_secret = eumetsat_credentials()
+
+    def available_variables(self) -> set[str]:
+        """Return variables available at the current resolution.
+
+        Returns
+        -------
+        set
+            Set of strings indicating the variables available at the resolution
+            passed to the constructor.
+        """
+        return {
+            k
+            for (k, v) in MeteosatFCILexicon.VOCAB.items()
+            if self._resolution
+            in (
+                _VARIABLE_RESOLUTION[collection].get(v[0])
+                for collection in _VARIABLE_RESOLUTION
             )
-            try:
-                with open(eumdac_credentials_file) as f:
-                    credentials = f.read().strip()
-                key, secret = credentials.split(",", 1)
-                self._consumer_key = key.strip()
-                self._consumer_secret = secret.strip()
-            except (OSError, ValueError):
-                logger.warning(
-                    "EUMETSAT_CONSUMER_KEY and/or EUMETSAT_CONSUMER_SECRET not set. "
-                    "Data fetching will fail."
-                )
+        }
 
     def __call__(
         self,
@@ -467,26 +422,16 @@ class MeteosatFCI:
 
         pathlib.Path(self.cache).mkdir(parents=True, exist_ok=True)
 
-        # Ensure grid is computed
-        lat, lon = self._ensure_grid()
-
-        # Compute pixel ROI if bounding box is set
-        if self._lat_lon_bbox is not None and self._pixel_roi is None:
-            self._pixel_roi = _compute_pixel_roi(self._lat_lon_bbox, lat, lon)
+        # Ensure grid (and the pixel ROI of a lat/lon bounding box) is computed
+        lat_out, lon_out = self._ensure_grid()
 
         # Determine output shape (cropped if bbox is set)
-        (nrows, ncols) = _GRID_SIZE[self._resolution]
+        nrows, ncols = _GRID_SIZE[self._resolution]
         if self._pixel_roi is not None:
-            ((i0, i1), (j0, j1)) = self._pixel_roi
-            ny = i1 - i0
-            nx = j1 - j0
-            lat_out = lat[i0:i1, j0:j1]
-            lon_out = lon[i0:i1, j0:j1]
+            (i0, i1), (j0, j1) = self._pixel_roi
         else:
-            ((i0, i1), (j0, j1)) = ((0, nrows), (0, ncols))
-            ny, nx = nrows, ncols
-            lat_out = lat
-            lon_out = lon
+            (i0, i1), (j0, j1) = ((0, nrows), (0, ncols))
+        ny, nx = i1 - i0, j1 - j0
 
         # Pre-allocate output
         y_coords = MeteosatFCI.FCI_Y[self._resolution][i0:i1]
@@ -524,7 +469,13 @@ class MeteosatFCI:
                 collection,
                 retries=self._retries,
                 backoff=2.0,
-                exceptions=(OSError, IOError, TimeoutError, ConnectionError),
+                exceptions=(
+                    OSError,
+                    IOError,
+                    TimeoutError,
+                    ConnectionError,
+                    urllib3.exceptions.ProtocolError,
+                ),
             )
             for (t, collection) in downloads
         ]
@@ -538,15 +489,20 @@ class MeteosatFCI:
         # Phase 2: Read NetCDF segments sequentially (HDF5/netCDF4 is
         # not thread-safe — concurrent reads cause segfaults)
         for i, t in enumerate(time):
-            for j, v in enumerate(variable):
-                product_dir = product_dir_map[t, collections[v]]
-                channel_name, modifier = MeteosatFCILexicon[v]  # type: ignore[misc]
-                if collections[v] == "HRFI":
-                    channel_name += "_hr"
-                data = self._read_channel(product_dir, channel_name, self._pixel_roi)
-                if self.flip_north_south:
-                    data = np.flipud(data)
-                xr_array[i, j] = modifier(data)
+            try:
+                for j, v in enumerate(variable):
+                    product_dir = product_dir_map[t, collections[v]]
+                    channel_name, modifier = MeteosatFCILexicon[v]  # type: ignore[misc]
+                    if collections[v] == "HRFI":
+                        channel_name += "_hr"
+                    data = self._read_channel(
+                        product_dir, channel_name, self._pixel_roi
+                    )
+                    if self.flip_north_south:
+                        data = np.flipud(data)
+                    xr_array[i, j] = modifier(data)
+            finally:
+                self._cleanup_datasets()
 
         # Attach grid coordinates
         if self.flip_north_south:
@@ -674,6 +630,18 @@ class MeteosatFCI:
         # Remove zip to save space
         os.remove(zip_path)
 
+    def _ensure_dataset(self, bf: str) -> netCDF4.Dataset:
+        """Open FCI NetCDF file if not already open."""
+        if bf not in self._open_datasets:
+            self._open_datasets[bf] = netCDF4.Dataset(bf, "r")
+        return self._open_datasets[bf]
+
+    def _cleanup_datasets(self) -> None:
+        """Close all opened datasets."""
+        for ds in self._open_datasets.values():
+            ds.close()
+        self._open_datasets.clear()
+
     def _read_channel(
         self,
         product_dir: str,
@@ -718,12 +686,12 @@ class MeteosatFCI:
         if not body_files:
             raise FileNotFoundError(f"No BODY segment files found in {product_dir}")
 
-        (nrows, ncols) = _GRID_SIZE[self._resolution]
+        nrows, ncols = _GRID_SIZE[self._resolution]
 
         if pixel_roi:
-            ((i0, i1), (j0, j1)) = pixel_roi
+            (i0, i1), (j0, j1) = pixel_roi
         else:
-            ((i0, i1), (j0, j1)) = ((0, nrows), (0, ncols))
+            (i0, i1), (j0, j1) = ((0, nrows), (0, ncols))
 
         # Read and vertically stack segments
         segments: list[np.ndarray] = []
@@ -733,69 +701,66 @@ class MeteosatFCI:
         segment_i_offset = 0
 
         for bf in body_files:
-            ds = netCDF4.Dataset(bf, "r")
+            ds = self._ensure_dataset(bf)
+
+            # Navigate to the channel group
             try:
-                # Navigate to the channel group
-                try:
-                    grp = ds[group_path]
-                except (IndexError, KeyError):
-                    logger.debug(
-                        "Group '{}' not found in {}; skipping",
-                        group_path,
-                        os.path.basename(bf),
-                    )
-                    continue
+                grp = ds[group_path]
+            except (IndexError, KeyError):
+                logger.debug(
+                    "Group '{}' not found in {}; skipping",
+                    group_path,
+                    os.path.basename(bf),
+                )
+                continue
 
-                if "effective_radiance" not in grp.variables:
-                    logger.debug(
-                        "effective_radiance not in group '{}' of {}; skipping",
-                        group_path,
-                        os.path.basename(bf),
-                    )
-                    continue
+            if "effective_radiance" not in grp.variables:
+                logger.debug(
+                    "effective_radiance not in group '{}' of {}; skipping",
+                    group_path,
+                    os.path.basename(bf),
+                )
+                continue
 
-                var = grp.variables["effective_radiance"]
-                shape = var.shape
-                local_nrows = shape[-2]
+            var = grp.variables["effective_radiance"]
+            shape = var.shape
+            local_nrows = shape[-2]
 
-                if (i0 >= segment_i_offset + local_nrows) or (i1 <= segment_i_offset):
-                    segment_i_offset += local_nrows
-                    continue
-
-                local_i0 = max(0, i0 - segment_i_offset)
-                local_i1 = min(local_nrows, i1 - segment_i_offset)
-
-                # Disable auto scale/offset so we can handle fill values
-                # and apply the transform ourselves exactly once.
-                ds.set_auto_maskandscale(False)
-                raw = var[..., local_i0:local_i1, j0:j1]
-                if raw.ndim == 3:
-                    raw = raw[0]
-
-                fill = getattr(var, "_FillValue", None)
-                scale = getattr(var, "scale_factor", 1.0)
-                offset = getattr(var, "add_offset", 0.0)
-
-                data = raw.astype(np.float64) * scale + offset
-                if channel_name in ("ir_38", "ir_38_hr"):
-                    warm_scale = getattr(var, "warm_scale_factor", 1.0)
-                    warm_offset = getattr(var, "warm_add_offset", 0.0)
-                    hdr_mask = raw > 4095
-                    data[hdr_mask] = (
-                        raw[hdr_mask].astype(np.float64) * warm_scale + warm_offset
-                    )
-
-                if fill is not None:
-                    data[raw == fill] = np.nan
-                segments.append(data)
+            if (i0 >= segment_i_offset + local_nrows) or (i1 <= segment_i_offset):
                 segment_i_offset += local_nrows
-            finally:
-                ds.close()
+                continue
+
+            local_i0 = max(0, i0 - segment_i_offset)
+            local_i1 = min(local_nrows, i1 - segment_i_offset)
+
+            # Disable auto scale/offset so we can handle fill values
+            # and apply the transform ourselves exactly once.
+            ds.set_auto_maskandscale(False)
+            raw = var[..., local_i0:local_i1, j0:j1]
+            if raw.ndim == 3:
+                raw = raw[0]
+
+            fill = getattr(var, "_FillValue", None)
+            scale = getattr(var, "scale_factor", 1.0)
+            offset = getattr(var, "add_offset", 0.0)
+
+            data = raw.astype(np.float64) * scale + offset
+            if channel_name in ("ir_38", "ir_38_hr"):
+                warm_scale = getattr(var, "warm_scale_factor", 1.0)
+                warm_offset = getattr(var, "warm_add_offset", 0.0)
+                hdr_mask = raw > 4095
+                data[hdr_mask] = (
+                    raw[hdr_mask].astype(np.float64) * warm_scale + warm_offset
+                )
+
+            if fill is not None:
+                data[raw == fill] = np.nan
+            segments.append(data)
+            segment_i_offset += local_nrows
 
         if not segments:
             raise ValueError(
-                f"Channel '{channel_name}' not found in BODY segments "
-                f"at {product_dir}"
+                f"Channel '{channel_name}' not found in BODY segments at {product_dir}"
             )
 
         full = np.concatenate(segments, axis=0)
@@ -830,19 +795,25 @@ class MeteosatFCI:
                 )
 
     def _ensure_grid(self) -> tuple[np.ndarray, np.ndarray]:
-        """Return the full-disk lat/lon grid for the configured resolution.
+        """Return the lat/lon grid of the fetched region.
 
-        The result is computed on the first call and cached for subsequent
-        calls.
+        The full disk is navigated only when ``lat_lon_bbox`` must be resolved
+        to pixels. The result is computed on the first call and cached for
+        subsequent calls.
 
         Returns
         -------
         tuple[np.ndarray, np.ndarray]
-            ``(lat, lon)`` arrays of shape ``(_GRID_SIZE[resolution])``,
-            in degrees.  Off-Earth pixels are NaN.
+            ``(lat, lon)`` arrays of the fetched region's shape, in degrees.
+            Off-Earth pixels are NaN.
         """
         if self._grid is None:
-            self._grid = MeteosatFCI.grid(resolution=self._resolution)
+            if self._pixel_roi is None and self._lat_lon_bbox is not None:
+                lat, lon = MeteosatFCI.grid(resolution=self._resolution)
+                self._pixel_roi = _compute_pixel_roi(self._lat_lon_bbox, lat, lon)
+            self._grid = MeteosatFCI.grid(
+                resolution=self._resolution, pixel_bbox=self._pixel_roi
+            )
         return self._grid
 
     @classmethod
@@ -921,28 +892,51 @@ class MeteosatFCI:
     @staticmethod
     def grid(
         resolution: Literal["2km", "1km", "500m"] = "2km",
+        pixel_bbox: tuple[tuple[int, int], tuple[int, int]] | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Return (lat, lon) in degrees for the native MTG FCI grid.
+
+        Coordinates come from the registered ``mtg-fci-fulldisk-{resolution}``
+        grid, which navigates FCI scan angles with ``sweep=y``.
 
         Parameters
         ----------
         resolution : Literal["2km", "1km", "500m"], optional
             Grid resolution — ``'2km'``, ``'1km'``, or ``'500m'``, by default
             ``'2km'``
+        pixel_bbox : tuple[tuple[int, int], tuple[int, int]] | None, optional
+            Bounding box ``((row_start, row_end), (col_start, col_end))`` in
+            pixel coordinates, matching the ``pixel_bbox`` argument accepted
+            by the :class:`MeteosatFCI` constructor. When provided, only this
+            sub-region is returned. By default None (full disk).
 
         Returns
         -------
         tuple[np.ndarray, np.ndarray]
-            ``(lat, lon)`` arrays of shape ``(_GRID_SIZE[resolution])`` in
-            degrees.  Off-Earth pixels are NaN.
+            ``(lat, lon)`` arrays of shape ``(_GRID_SIZE[resolution])``, or of
+            the ``pixel_bbox`` sub-region, in degrees with longitude in
+            ``[-180, 180)``.  Off-Earth pixels are NaN.
         """
-        return _mtg_fci_scan_to_latlon(
-            MeteosatFCI.FCI_X[resolution], MeteosatFCI.FCI_Y[resolution]
-        )
+        from earth2studio.grids import ProjectedGrid, resolve_grid
+
+        grid = resolve_grid(f"mtg-fci-fulldisk-{resolution}")
+        if not isinstance(grid, ProjectedGrid):
+            raise TypeError(f"mtg-fci-fulldisk-{resolution} is not a projected grid")
+        if pixel_bbox is None:
+            coords = grid.coords()
+        else:
+            (i0, i1), (j0, j1) = pixel_bbox
+            coords = grid.coords({"y": grid.y[i0:i1], "x": grid.x[j0:j1]})
+        lat, lon = coords["lat"].values, coords["lon"].values
+        off_earth = ~np.isfinite(lat)
+        lat = np.where(off_earth, np.nan, lat)
+        lon = np.where(off_earth, np.nan, (lon + 180.0) % 360.0 - 180.0)
+        return lat, lon
 
     @staticmethod
     def projection_extent(
         resolution: Literal["2km", "1km", "500m"] = "2km",
+        pixel_bbox: tuple[tuple[int, int], tuple[int, int]] | None = None,
     ) -> tuple[float, float, float, float]:
         """Return the geostationary projection extent in metres for plotting.
 
@@ -956,6 +950,12 @@ class MeteosatFCI:
         resolution : Literal["2km", "1km", "500m"], optional
             Grid resolution — ``'2km'``, ``'1km'``, or ``'500m'``, by default
             ``'2km'``
+        pixel_bbox : tuple[tuple[int, int], tuple[int, int]] | None, optional
+            Bounding box ``((row_start, row_end), (col_start, col_end))`` in
+            pixel coordinates, matching the ``pixel_bbox`` argument accepted
+            by the :class:`MeteosatFCI` constructor. When provided, the
+            extent is computed for this cropped sub-region of the full disk
+            rather than the full disk itself. By default None (full disk).
 
         Returns
         -------
@@ -964,6 +964,10 @@ class MeteosatFCI:
         """
         fci_x = MeteosatFCI.FCI_X[resolution]
         fci_y = MeteosatFCI.FCI_Y[resolution]
+        if pixel_bbox is not None:
+            (i0, i1), (j0, j1) = pixel_bbox
+            fci_y = fci_y[i0:i1]
+            fci_x = fci_x[j0:j1]
 
         h = PERSPECTIVE_POINT_HEIGHT
         # Pixel edges span 0.5 to N+0.5; extent uses outermost edges
@@ -973,8 +977,8 @@ class MeteosatFCI:
         y_max = (fci_y[-1] + 0.5 * (fci_y[-1] - fci_y[-2])) * h
 
         return (
-            min(x_min, x_max),
-            max(x_min, x_max),
+            -max(x_min, x_max),  # min-max swap accounts for FCI east-west convention
+            -min(x_min, x_max),
             min(y_min, y_max),
             max(y_min, y_max),
         )

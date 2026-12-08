@@ -26,7 +26,6 @@ from typing import Any
 
 import numpy as np
 import obstore as obs
-import pygrib
 import xarray as xr
 from loguru import logger
 from obstore.store import ObjectStore
@@ -37,12 +36,14 @@ from earth2studio.data.utils import (
     async_retry,
     cancellable_to_thread,
     datasource_cache_root,
+    decode_grib_message,
     gather_with_concurrency,
     obstore_fetch_to_cache,
     obstore_store_from_url,
     prep_forecast_inputs,
     resolve_async_workers,
 )
+from earth2studio.grids import with_grid_metadata
 from earth2studio.lexicon import CFSFluxLexicon, CFSLexicon
 from earth2studio.utils.type import LeadTimeArray, TimeArray, VariableArray
 
@@ -134,7 +135,7 @@ class CFS_FX:
 
     Badges
     ------
-    region:global dataclass:simulation product:wind product:temp product:atmos
+    region:global dataclass:simulation product:wind product:temp product:atmos provider:noaa
     """
 
     # File prefix used for grib filenames inside the 6hrly_grib_NN/ directory.
@@ -330,10 +331,10 @@ class CFS_FX:
             max_workers=resolve_async_workers(self._async_workers, len(coros)),
             task_timeout=120.0,
             desc="Fetching CFS data",
-            verbose=(not self._verbose),
+            verbose=self._verbose,
         )
 
-        return xr_array
+        return with_grid_metadata(xr_array, "latlon-1deg")
 
     async def _create_tasks(
         self,
@@ -373,7 +374,7 @@ class CFS_FX:
             max_workers=resolve_async_workers(self._async_workers, len(idx_coros)),
             task_timeout=60.0,
             desc="Fetching CFS index files",
-            verbose=True,
+            verbose=self._verbose,
         )
         idx_by_uri = dict(zip(idx_uris, idx_results))
 
@@ -469,7 +470,7 @@ class CFS_FX:
         # pygrib is sync-only.  Use cancellable_to_thread so a hung decode can
         # be abandoned without holding the event loop.
         values = await cancellable_to_thread(
-            _decode_cfs_grib,
+            decode_grib_message,
             grib_file,
             task.cfs_submsg_index,
             timeout=30.0,
@@ -793,7 +794,7 @@ class CFS_FX_Flux(CFS_FX):
 
     Badges
     ------
-    region:global dataclass:simulation product:wind product:precip product:temp
+    region:global dataclass:simulation product:wind product:precip product:temp provider:noaa
     product:atmos product:land
     """
 
@@ -807,38 +808,3 @@ class CFS_FX_Flux(CFS_FX):
     CFS_LON = np.linspace(0, 360 - 360 / 384, 384)
 
     LEXICON: Any = CFSFluxLexicon
-
-
-def _decode_cfs_grib(grib_file: str, submsg_index: int) -> np.ndarray:
-    """Decode a single CFS grib submessage from a cached byte-range file.
-
-    Parameters
-    ----------
-    grib_file : str
-        Path to the cached grib file on local disk. The file may contain a
-        single message or, for vector wind packing, multiple submessages.
-    submsg_index : int
-        1-based pygrib message index to extract. For scalar records this is
-        always 1; for vector records (e.g. `UGRD`/`VGRD` siblings) it selects
-        the requested wind component.
-
-    Returns
-    -------
-    np.ndarray
-        Decoded 2-D field as a NumPy array.
-    """
-    try:
-        grbs = pygrib.open(grib_file)
-    except Exception as e:
-        logger.error(f"Failed to open grib file {grib_file}")
-        raise e
-    try:
-        # pygrib.open() uses 1-based message indexing.
-        return np.asarray(grbs[submsg_index].values)
-    except Exception as e:
-        logger.error(
-            f"Failed to read grib file {grib_file} at submessage {submsg_index}"
-        )
-        raise e
-    finally:
-        grbs.close()

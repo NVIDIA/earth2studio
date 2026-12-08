@@ -32,11 +32,14 @@ In this example you will learn:
 - Initializing, creating arrays and writing with the Zarr IO backend
 - Initializing, creating arrays and writing with the NetCDF IO backend
 - Initializing and writing with the Asynchronous Non-blocking Zarr IO backend
+- Writing versioned output with the Icechunk IO backend, standalone and combined
+  with the asynchronous backend
 - Discussing performance implications and strategies that can be used
 """
+
 # /// script
 # dependencies = [
-#   "earth2studio[dlwp] @ git+https://github.com/NVIDIA/earth2studio.git",
+#   "earth2studio[dlwp,data] @ git+https://github.com/NVIDIA/earth2studio.git",
 #   "matplotlib",
 # ]
 # ///
@@ -51,10 +54,10 @@ In this example you will learn:
 # %%
 # We need the following components:
 #
-# - Datasource: Pull data from the GFS data api :py:class:`earth2studio.data.GFS`.
-# - Prognostic Model: Use the built in DLWP model :py:class:`earth2studio.models.px.DLWP`.
-# - Perturbation Method: Use the standard Gaussian method :py:class:`earth2studio.perturbation.Gaussian`.
-# - IO Backends: Use a few IO Backends including :py:class:`earth2studio.io.AsyncZarrBackend`, :py:class:`earth2studio.io.NetCDF4Backend` and :py:class:`earth2studio.io.ZarrBackend`.
+# - Datasource: Pull data from the GFS data api [`earth2studio.data.GFS`][earth2studio.data.GFS].
+# - Prognostic Model: Use the built in DLWP model [`earth2studio.models.px.DLWP`][earth2studio.models.px.DLWP].
+# - Perturbation Method: Use the standard Gaussian method [`earth2studio.perturbation.Gaussian`][earth2studio.perturbation.Gaussian].
+# - IO Backends: Use a few IO Backends including [`earth2studio.io.AsyncZarrBackend`][earth2studio.io.AsyncZarrBackend], [`earth2studio.io.NetCDF4Backend`][earth2studio.io.NetCDF4Backend] and [`earth2studio.io.ZarrBackend`][earth2studio.io.ZarrBackend].
 
 # %%
 
@@ -70,6 +73,7 @@ import torch
 from earth2studio.data import GFS, DataSource, fetch_data
 from earth2studio.io import AsyncZarrBackend, IOBackend, NetCDF4Backend, ZarrBackend
 from earth2studio.models.px import DLWP, PrognosticModel
+from earth2studio.models.px.utils import initial_condition
 from earth2studio.perturbation import Gaussian, Perturbation
 
 # Get the device
@@ -90,7 +94,7 @@ pt = Gaussian()
 # Creating a Simple Ensemble Workflow
 # -----------------------------------
 # Start with creating a simple ensemble inference workflow. This is essentially a
-# simpler version of the built in ensemble workflow :py:meth:`earth2studio.run.ensemble`.
+# simpler version of the built in ensemble workflow [`earth2studio.run.ensemble`][earth2studio.run.ensemble].
 # In this case, this is for an ensemble inference workflow that will predict a 5 day
 # forecast for Christmas 2022. Following standard Earth2Studio practices, the function
 # accepts initialized prognostic, data source, io backend and perturbation method.
@@ -99,16 +103,34 @@ pt = Gaussian()
 
 import os
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import numpy as np
 from tqdm import tqdm
 
-from earth2studio.utils.coords import map_coords, split_coords
+from earth2studio.io.utils import output_template
 from earth2studio.utils.time import to_time_array
 
-times = [datetime(2022, 12, 20)]
+times = [datetime(2024, 1, 1)]
 nsteps = 20  # Assuming 6-hour time steps
+variables_to_save = np.array(["t2m", "tcwv"])
+
+
+def rollout_lead_times(prognostic: PrognosticModel, nsteps: int) -> np.ndarray:
+    """Lead times of a complete roll out, including the initial condition
+
+    A model's output signature declares the lead times of a single forecast step, so
+    the lead times of the full roll out are those steps stitched end to end behind
+    the initial condition.
+    """
+    leads = prognostic.output_coords(prognostic.input_coords()).coords["lead_time"]
+    leads = leads.values
+    return np.concatenate(
+        [
+            np.zeros(1, dtype=leads.dtype),
+            *(leads + leads[-1] * i for i in range(nsteps)),
+        ]
+    )
 
 
 def christmas_five_day_ensemble(
@@ -125,62 +147,64 @@ def christmas_five_day_ensemble(
     # ==========================================
     # Fetch Initialization Data
     prognostic_ic = prognostic.input_coords()
+    from earth2studio.run import map_field
+
     times = to_time_array(times)
 
-    x, coords0 = fetch_data(
+    x = fetch_data(
         source=data,
         time=times,
-        variable=prognostic_ic["variable"],
-        lead_time=prognostic_ic["lead_time"],
+        variable=prognostic_ic.coords["variable"].values,
+        lead_time=prognostic_ic.coords["lead_time"].values,
         device=device,
     )
     # ==========================================
     # ==========================================
-    # Set up IO backend by pre-allocating arrays (not needed for AsyncZarrBackend)
-    total_coords = prognostic.output_coords(prognostic.input_coords()).copy()
-    if "batch" in total_coords:
-        del total_coords["batch"]
-    total_coords["time"] = times
-    total_coords["lead_time"] = np.asarray(
-        [
-            prognostic.output_coords(prognostic.input_coords())["lead_time"] * i
-            for i in range(nsteps + 1)
-        ]
-    ).flatten()
-    total_coords.move_to_end("lead_time", last=False)
-    total_coords.move_to_end("time", last=False)
-    total_coords = {"ensemble": np.arange(nensemble)} | total_coords
-
-    variables_to_save = total_coords.pop("variable")
-    io.add_array(total_coords, variables_to_save)
+    # Set up IO backend by pre-allocating arrays from a concrete output template.
+    # `output_template` replaces the dynamic `batch` dimension of the model's output
+    # signature with the ensemble and time dimensions of this pipeline, extends the
+    # lead times over the whole roll out and narrows the variables to the saved ones.
+    template = output_template(
+        prognostic.output_coords(prognostic_ic),
+        leading={"ensemble": np.arange(nensemble), "time": times},
+        coords={
+            "lead_time": rollout_lead_times(prognostic, nsteps),
+            "variable": variables_to_save,
+        },
+    )
+    io.add_array(template)
     # ==========================================
     # ==========================================
     # Run inference
-    coords = {"ensemble": np.arange(nensemble)} | coords0.copy()
-    x = x.unsqueeze(0).repeat(nensemble, *([1] * x.ndim))
+    x = x.expand_dims(ensemble=np.arange(nensemble)).copy(deep=True)
 
     # Map lat and lon if needed
-    x, coords = map_coords(x, coords, prognostic_ic)
+    x = map_field(x, prognostic_ic)
 
     # Perturb ensemble
-    x, coords = perturbation(x, coords)
+    x = perturbation(x)
 
-    # Create prognostic iterator
-    model = prognostic.create_iterator(x, coords)
+    # Create prognostic iterator, it yields forecasts only so the initial condition
+    # is written to the store up front
+    model = prognostic.create_iterator(x)
+    io.write(initial_condition(x).sel(variable=variables_to_save))
 
     with tqdm(
         total=nsteps + 1,
+        initial=1,
         desc="Running batch inference",
         position=1,
         leave=False,
     ) as pbar:
-        for step, (x, coords) in enumerate(model):
-            # Dump result to IO, split_coords separates variables to different arrays
-            x, coords = map_coords(x, coords, {"variable": np.array(["t2m", "tcwv"])})
-            io.write(*split_coords(x, coords))
+        for step, x in enumerate(model, start=1):
+            # Dump result to IO; the backend maps the field's coordinate labels onto
+            # the store and writes each variable label to its own array
+            io.write(x.sel(variable=variables_to_save))
             pbar.update(1)
             if step == nsteps:
                 break
+    # Push any buffered writes to the store so the data is readable afterwards
+    io.flush()
     # ==========================================
 
 
@@ -314,22 +338,19 @@ print(f"\nIn memory zarr store inference time: {zarr_memory_clock}s")
 #
 # Because this IO backend relies on both async and multi-threading, it has a different
 # initialization pattern than others.
-# The main difference being that this backend does not use the add_array API, rather
-# users specify `parallel_coords` in the constructor that denote coords that slices will
-# be written to during inference.
+# The main difference being that users name `parallel_dims` in the constructor,
+# the dimensions that slices will be written to during inference.
 # Typically this might be `time`, `lead_time` and `ensemble`.
+# Arrays are still created with `add_array` from the same template as the other
+# backends, which also supplies the labels; a write may then hold any subset of the
+# labels along a parallel dimension, but must be complete along every other one.
 
 # %%
 
-parallel_coords = {
-    "time": np.array(times, dtype=np.datetime64),
-    "lead_time": np.array(
-        [timedelta(hours=6 * i) for i in range(nsteps + 1)], dtype=np.timedelta64
-    ),
-}
+parallel_dims = ("time", "lead_time")
 io = AsyncZarrBackend(
     "outputs/17_io_async.zarr",
-    parallel_coords=parallel_coords,
+    parallel_dims=parallel_dims,
     zarr_codecs=zarr.codecs.BloscCodec(
         cname="zstd", clevel=3, shuffle=zarr.codecs.BloscShuffle.shuffle
     ),
@@ -363,7 +384,7 @@ print(
 
 io = AsyncZarrBackend(
     "outputs/17_io_nonblocking_async.zarr",
-    parallel_coords=parallel_coords,
+    parallel_dims=parallel_dims,
     blocking=False,
     zarr_codecs=zarr.codecs.BloscCodec(
         cname="zstd", clevel=3, shuffle=zarr.codecs.BloscShuffle.shuffle
@@ -385,56 +406,115 @@ print(
 )
 
 # %%
-# Remote Non-Blocking Async Zarr IO
-# ----------------------------------
-# This IO backend can be further customized by changing the Fsspec Filesystem used by
-# the Zarr store which can be controlled via the `fs_factory` parameter.
-# Note that this is a factory method, the IO backend will need to create multiple
-# instances of the file system.
-# Some examples that may be of interest are:
-#
-# - :code:`from fsspec.implementations.local import LocalFileSystem` (Default, local store)
-# - :code:`from fsspec.implementations.memory import MemoryFileSystem` (in-memory store)
-# - :code:`from s3fs import S3FileSystem` (Remote S3 store)
-#
-# For sake of example, lets have a look at writing to a remote store would require.
-# Compression is a must in this instances, since we need to minimize the data transfer
-# over the network.
-# The file system factory is set to S3 with the appropiate credentials in a partial
-# callable object.
-# Lastly we can increase the max number of thread workers with the `pool_size` parameter
-# to further boost performance.
+# Versioned Icechunk IO
+# ---------------------
+# The [`earth2studio.io.IceChunkBackend`][earth2studio.io.IceChunkBackend] writes to an
+# [Icechunk](https://icechunk.io/) repository, which layers version control on top of a
+# Zarr store: writes accumulate in a transactional session and become durable when
+# committed as an immutable snapshot. This is useful for keeping an auditable history
+# of a store, or safely rolling back a bad run. The API matches `ZarrBackend` with
+# one addition: `commit` persists writes as a named snapshot. `close` also commits
+# pending writes, with a generic message, so call `commit` yourself to label the
+# snapshot. Unlike `ZarrBackend`, `write` is non-blocking by default
+# (`read`/`__getitem__`/`commit`/`close` flush pending writes first); pass
+# `blocking=True` to write synchronously instead. This requires the
+# `icechunk` optional dependency, installed with the `data` extra
+# (Python >= 3.12).
 
 # %%
 
-import functools
+import icechunk
 
-import s3fs
+from earth2studio.io import IceChunkBackend
 
+io = IceChunkBackend("outputs/17_io_icechunk")
+start_time = time.time()
+christmas_five_day_ensemble(times, nsteps, model, ds, io, pt, device=device)
+# Writes are only durable once committed as a snapshot; close then has nothing left
+io.commit("Christmas 2022 ensemble")
+io.close()
+icechunk_clock = time.time() - start_time
+
+print(f"\nIcechunk store inference time: {icechunk_clock}s")
+print(f"Icechunk repository size: {get_folder_size('outputs/17_io_icechunk'):.2f} MB")
+
+# %%
+# Non-Blocking Async Zarr into Icechunk
+# -------------------------------------
+# The two approaches compose: an Icechunk session store is a Zarr store, so it can be
+# passed to the async backend's `store` parameter. This combines non-blocking writes
+# with transactional snapshots. The ordering at the end matters — `close()` must
+# complete before `commit()`, otherwise in-flight writes are silently excluded from
+# the snapshot.
+
+# %%
+
+repo = icechunk.Repository.open_or_create(
+    icechunk.local_filesystem_storage("outputs/17_io_icechunk_async")
+)
+session = repo.writable_session("main")
+io = AsyncZarrBackend(
+    None,
+    parallel_dims=parallel_dims,
+    blocking=False,
+    store=session.store,
+    zarr_codecs=zarr.codecs.BloscCodec(
+        cname="zstd", clevel=3, shuffle=zarr.codecs.BloscShuffle.shuffle
+    ),
+)
+start_time = time.time()
+christmas_five_day_ensemble(times, nsteps, model, ds, io, pt, device=device)
+# IMPORTANT: close first to flush in-flight writes, then commit the snapshot
+io.close()
+session.commit("Christmas 2022 ensemble")
+icechunk_async_clock = time.time() - start_time
+
+print(f"\nNon-blocking async Icechunk inference time: {icechunk_async_clock}s")
+print(
+    f"Compressed Icechunk repository size: {get_folder_size('outputs/17_io_icechunk_async'):.2f} MB"
+)
+
+# %%
+# Remote Non-Blocking Async Zarr IO
+# ----------------------------------
+# This IO backend can also write directly to remote object storage through the
+# `store` parameter, which accepts a plain local path, a store URL (``s3://``,
+# ``gs://``, ``file://``), an obstore store instance, or an already constructed
+# zarr store. Cloud writes go through obstore's native put / multipart upload,
+# which is faster and more robust than routing through fsspec sessions.
+#
+# For sake of example, lets have a look at what writing to a remote store would
+# require. Compression is a must in this instance, since we need to minimize the
+# data transfer over the network. Credentials are resolved from the environment
+# by obstore, or can be passed explicitly via `store_kwargs` as done here.
+# Lastly we can increase the max number of thread workers with the `pool_size`
+# parameter to further boost performance.
+
+# %%
+
+remote_nsteps = 4
 if "S3FS_KEY" in os.environ and "S3FS_SECRET" in os.environ:
-    # Remember, needs to be a callable
-    fs_factory = functools.partial(
-        s3fs.S3FileSystem,
-        key=os.environ["S3FS_KEY"],
-        secret=os.environ["S3FS_SECRET"],
-        client_kwargs={"endpoint_url": os.environ.get("S3FS_ENDPOINT", None)},
-        asynchronous=True,
-    )
     io = AsyncZarrBackend(
-        "earth2studio/ci/example/17_io_async.zarr",
-        parallel_coords=parallel_coords,
-        fs_factory=fs_factory,
+        None,
+        parallel_dims=("time", "lead_time"),
+        store="s3://earth2studio/ci/example/17_io_async.zarr",
+        store_kwargs={
+            "access_key_id": os.environ["S3FS_KEY"],
+            "secret_access_key": os.environ["S3FS_SECRET"],
+            "endpoint": os.environ.get("S3FS_ENDPOINT", None),
+        },
         blocking=False,
         pool_size=16,
         zarr_codecs=zarr.codecs.BloscCodec(
             cname="zstd", clevel=3, shuffle=zarr.codecs.BloscShuffle.shuffle
         ),
     )
-    christmas_five_day_ensemble(times, 4, model, ds, io, pt, device=device)
+    christmas_five_day_ensemble(times, remote_nsteps, model, ds, io, pt, device=device)
     # IMPORTANT: Make sure to call close to ensure IO backend threads have finished!
     io.close()
 
     # To clean up the zarr store you can use
+    # import s3fs
     # fs = s3fs.S3FileSystem(
     #     key=os.environ["S3FS_KEY"],
     #     secret=os.environ["S3FS_SECRET"],
