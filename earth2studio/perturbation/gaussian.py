@@ -249,10 +249,10 @@ class CorrelatedSphericalGaussian:
                 length_scale=self.length_scale,
                 time_scale=self.time_scale,
                 sigma=self.sigma,
-                N=np.prod(shape[1:-2], dtype=int),
+                N=np.prod(shape[:-2], dtype=int),
             )
             sampler = sampler.to(tensor.device)
-            sample_noise = sampler(tensor, None)
+            sample_noise = sampler(tensor.unsqueeze(0), None)
         sample_noise = sample_noise.reshape(*shape[:-2], nlat, 2 * nlat)
 
         # Hack for odd lat coords
