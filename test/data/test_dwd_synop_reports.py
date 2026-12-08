@@ -33,6 +33,11 @@ from earth2studio.data import dwd_synop_reports as mod
 from earth2studio.lexicon import DWDSynopReportsLexicon
 
 
+def _bufr_batches(raw: pd.DataFrame) -> list[pa.RecordBatch]:
+    names = {name: descriptor for descriptor, name in mod._BUFR_COLUMNS.items()}
+    return [pa.RecordBatch.from_pandas(raw.rename(columns=names), preserve_index=False)]
+
+
 def _wide_frame() -> pd.DataFrame:
     # Two stations: a WMO-id station and a named (automatic) station.
     return pd.DataFrame(
@@ -440,7 +445,7 @@ def test_dwd_synop_reports_compile_rejects_invalid_coordinates():
 @pytest.mark.timeout(15)
 def test_dwd_synop_reports_call_mock(tmp_path, monkeypatch):
     # No-network mock test of the full public call path. Only the filesystem
-    # (_ls/_cat_file) and pdbufr are stubbed; every DWD transform runs for real,
+    # (_ls/_cat_file) and earth2bufr are stubbed; every DWD transform runs for real,
     # exercising the wiring seam: fetch -> _create_tasks -> _fetch_wrapper
     # -> _fetch_remote_file -> _decode_paths -> _decode_synop_bufr ->
     # _compile_dataframe.
@@ -484,7 +489,7 @@ def test_dwd_synop_reports_call_mock(tmp_path, monkeypatch):
             "pressureReducedToMeanSeaLevel": [101300.0],
         }
     )
-    monkeypatch.setattr(mod.pdbufr, "read_bufr", lambda *a, **k: raw)
+    monkeypatch.setattr(mod.earth2bufr, "read_bufr", lambda *a, **k: _bufr_batches(raw))
 
     ds = DWDSynopReports(time_tolerance=timedelta(minutes=30), verbose=False)
     ds.fs = _FS()  # set before fetch so _async_init is skipped
@@ -519,32 +524,30 @@ def test_dwd_synop_reports_call_mock(tmp_path, monkeypatch):
 @pytest.mark.timeout(15)
 def test_dwd_synop_reports_decode_bufr_transform(tmp_path, monkeypatch):
 
-    # pdbufr.read_bufr returns one row per station report; stub it to exercise
+    # earth2bufr.read_bufr returns Arrow batches; stub it to exercise
     # the station-id / time / missing-value transform in _decode.
     raw = pd.DataFrame(
         {
             "latitude": [54.0, 48.1, 50.0],
             "longitude": [8.0, 11.5, 7.0],
             "heightOfStationGroundAboveMeanSeaLevel": [10.0, 50.0, 200.0],
-            # 3rd station uses the raw CODES_MISSING_LONG sentinel (not NaN)
-            # for its id -> must be treated as missing (falls back to name -> None).
-            "blockNumber": [10.0, np.nan, 2147483647],  # WMO id / name / missing
-            "stationNumber": [1.0, np.nan, 2147483647],
+            "blockNumber": [10.0, None, None],  # WMO id / name / missing
+            "stationNumber": [1.0, None, None],
             "stationOrSiteName": ["Foo", "Berlin", ""],
             "year": [2024, 2024, 2024],
             "month": [6, 6, 6],
             "day": [1, 1, 1],
             "hour": [12, 12, 12],
             "minute": [0, 30, np.nan],
-            # 2nd missing (NaN), 3rd is the CODES_MISSING_DOUBLE sentinel.
-            "airTemperature": [288.0, np.nan, -1e100],
+            "airTemperature": [288.0, np.nan, None],
             "dewpointTemperature": [283.0, 284.0, 285.0],
             "windSpeed": [5.0, 10.0, 3.0],
             "windDirection": [0.0, 90.0, 180.0],
             "pressureReducedToMeanSeaLevel": [101300.0, 101000.0, 100500.0],
         }
     )
-    monkeypatch.setattr(mod.pdbufr, "read_bufr", lambda *a, **k: raw)
+    batches = _bufr_batches(raw.iloc[:1]) + _bufr_batches(raw.iloc[1:])
+    monkeypatch.setattr(mod.earth2bufr, "read_bufr", lambda *a, **k: batches)
     path = tmp_path / "synop.bin"
     path.write_bytes(b"BUFR")
 
@@ -558,7 +561,7 @@ def test_dwd_synop_reports_decode_bufr_transform(tmp_path, monkeypatch):
     assert list(df["station"]) == ["10001", "Berlin", None]
     # Only the block+station id is flagged as a true WMO id.
     assert list(df["_is_wmo"]) == [True, False, False]
-    # NaN and sentinel-missing airTemperature both become NaN; others decode.
+    # Arrow nulls become NaN; other values decode.
     assert np.isclose(df.iloc[0]["airTemperature"], 288.0)
     assert pd.isna(df.iloc[1]["airTemperature"])
     assert pd.isna(df.iloc[2]["airTemperature"])
@@ -572,7 +575,7 @@ def test_dwd_synop_reports_decode_bufr_transform(tmp_path, monkeypatch):
 @pytest.mark.timeout(15)
 def test_dwd_synop_reports_decode_bufr_empty(tmp_path, monkeypatch):
 
-    monkeypatch.setattr(mod.pdbufr, "read_bufr", lambda *a, **k: pd.DataFrame())
+    monkeypatch.setattr(mod.earth2bufr, "read_bufr", lambda *a, **k: [])
     path = tmp_path / "synop.bin"
     path.write_bytes(b"BUFR")
     df = mod._decode_synop_bufr(str(path))
@@ -585,12 +588,12 @@ def test_dwd_synop_reports_decode_bufr_empty(tmp_path, monkeypatch):
 @pytest.mark.timeout(15)
 def test_dwd_synop_reports_decode_bufr_raises_returns_none(tmp_path, monkeypatch):
 
-    # A pdbufr decode error (unsupported edition, corrupt content) must be
+    # A decode error (unsupported edition, corrupt content) must be
     # swallowed as None so the caller can classify it as a failed file.
     def _boom(*a, **k):
         raise ValueError("unsupported BUFR edition")
 
-    monkeypatch.setattr(mod.pdbufr, "read_bufr", _boom)
+    monkeypatch.setattr(mod.earth2bufr, "read_bufr", _boom)
     path = tmp_path / "synop.bin"
     path.write_bytes(b"BUFR")
     assert mod._decode_synop_bufr(str(path)) is None
@@ -601,11 +604,7 @@ def test_dwd_synop_reports_decode_transform_tolerates_absent_column(
     tmp_path, monkeypatch
 ):
 
-    # Scope: this checks that the DWD transform in _decode_synop_bufr tolerates a
-    # column missing from pdbufr's output (here windSpeed) -- it fills the absent
-    # variable with NaN rather than crashing. Whether real pdbufr.read_bufr
-    # accepts a requested BUFR key absent from a bulletin is outside this mocked
-    # test's scope.
+    # Templates can omit optional elements without losing the station report.
     raw = pd.DataFrame(
         {
             "latitude": [54.0],
@@ -630,19 +629,16 @@ def test_dwd_synop_reports_decode_transform_tolerates_absent_column(
 
     def _read_bufr(*a, **k):
         captured.update(k)
-        return raw
+        return _bufr_batches(raw)
 
-    monkeypatch.setattr(mod.pdbufr, "read_bufr", _read_bufr)
+    monkeypatch.setattr(mod.earth2bufr, "read_bufr", _read_bufr)
     path = tmp_path / "synop.bin"
     path.write_bytes(b"BUFR")
     df = mod._decode_synop_bufr(str(path))
     assert len(df) == 1
     assert pd.isna(df.iloc[0]["windSpeed"])
     assert np.isclose(df.iloc[0]["airTemperature"], 288.0)
-    # Verify the sparse-report policy is forwarded to pdbufr (only position and
-    # date/hour required). Exercising it against a genuinely sparse BUFR file is
-    # outside this unit test's scope.
-    assert captured["required_columns"] == mod._REQUIRED_BUFR_COLUMNS
+    assert captured["flatten"] is True
 
 
 @pytest.mark.timeout(10)
@@ -808,7 +804,7 @@ def test_dwd_synop_reports_timezone_aware_request(tmp_path, monkeypatch):
             "pressureReducedToMeanSeaLevel": [101500.0],
         }
     )
-    monkeypatch.setattr(mod.pdbufr, "read_bufr", lambda *a, **k: raw)
+    monkeypatch.setattr(mod.earth2bufr, "read_bufr", lambda *a, **k: _bufr_batches(raw))
 
     ds = DWDSynopReports(time_tolerance=timedelta(minutes=45), verbose=False)
     ds.fs = _FS()
@@ -1116,7 +1112,7 @@ def test_dwd_synop_reports_international_bufr_call(tmp_path, monkeypatch):
             "pressureReducedToMeanSeaLevel": [101500.0],
         }
     )
-    monkeypatch.setattr(mod.pdbufr, "read_bufr", lambda *a, **k: raw)
+    monkeypatch.setattr(mod.earth2bufr, "read_bufr", lambda *a, **k: _bufr_batches(raw))
 
     ds = DWDSynopReports(
         feed="international", time_tolerance=timedelta(minutes=30), verbose=False

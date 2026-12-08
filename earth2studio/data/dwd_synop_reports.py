@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import pathlib
 import re
@@ -48,10 +49,10 @@ from earth2studio.utils.time import normalize_time_tolerance
 from earth2studio.utils.type import TimeArray, TimeTolerance, VariableArray
 
 try:
-    import pdbufr
+    import earth2bufr
 except ImportError:
     OptionalDependencyFailure("data")
-    pdbufr = None  # type: ignore[assignment]
+    earth2bufr = None  # type: ignore[assignment]
 
 # DWD Open Data rolling live SYNOP feeds, both decoded from WMO BUFR. The German
 # feed is pure BUFR. The international feed is GTS-derived and additionally
@@ -75,7 +76,7 @@ _LEAD_PAD = timedelta(minutes=15)
 _PUBLISH_LAG_PAD = timedelta(minutes=90)
 # Filename embeds the bulletin time: Z__C_EDZW_<YYYYMMDDHHMMSS>_bda01,synop...
 _FILENAME_TIME_RE = re.compile(r"_(\d{14})_")
-# BUFR element short names kept as observation variables (WMO/pdbufr keys).
+# BUFR element short names kept as observation variables.
 _BUFR_ELEMENTS = (
     "airTemperature",
     "dewpointTemperature",
@@ -84,46 +85,55 @@ _BUFR_ELEMENTS = (
     "pressureReducedToMeanSeaLevel",
 )
 _META_COLUMNS = ("station", "time", "lat", "lon", "elev")
-# Columns requested from pdbufr: identity/location/time plus the elements above.
-_BUFR_COLUMNS = (
-    "latitude",
-    "longitude",
-    "heightOfStationGroundAboveMeanSeaLevel",
-    "blockNumber",
-    "stationNumber",
-    "stationOrSiteName",
-    "year",
-    "month",
-    "day",
-    "hour",
-    "minute",
-    *_BUFR_ELEMENTS,
-)
-# Only position and date/hour are required to place a report. pdbufr defaults
-# required_columns to all requested columns, which would silently drop any
-# station that omits an optional key (station id, elevation, minute, or any
-# element) -- common in SYNOP. Requiring only these keeps sparse reports.
-_REQUIRED_BUFR_COLUMNS = (
-    "latitude",
-    "longitude",
-    "year",
-    "month",
-    "day",
-    "hour",
+_BUFR_COLUMNS = {
+    "B005001": "latitude",
+    "B006001": "longitude",
+    "B007030": "heightOfStationGroundAboveMeanSeaLevel",
+    "B001001": "blockNumber",
+    "B001002": "stationNumber",
+    "B001015": "stationOrSiteName",
+    "B004001": "year",
+    "B004002": "month",
+    "B004003": "day",
+    "B004004": "hour",
+    "B004005": "minute",
+    "B012101": "airTemperature",
+    "B012103": "dewpointTemperature",
+    "B011002": "windSpeed",
+    "B011001": "windDirection",
+    "B010051": "pressureReducedToMeanSeaLevel",
+}
+# DWD centre 78, local table 8. These widths are needed to decode subsequent
+# observations even though the local elements are not returned.
+_DWD_LOCAL_TABLES = json.dumps(
+    {
+        "table_b": {
+            f"0-20-{code}": {
+                "mnemonic": f"B020{code}",
+                "name": name,
+                "units": units,
+                "scale": 0,
+                "reference_value": 0,
+                "bit_width": width,
+            }
+            for code, name, units, width in (
+                (193, "Additional weather phenomena", "Code table", 7),
+                (203, "Form of precipitation", "Code table", 4),
+                (237, "Meteorological optical range", "m", 18),
+                (238, "Minimum meteorological optical range", "m", 18),
+                (239, "Maximum meteorological optical range", "m", 18),
+            )
+        },
+        "table_d": {},
+    }
 )
 
 
 def _num(series: pd.Series | None) -> pd.Series | None:
-    """Coerce to numeric and null out ecCodes/pdbufr missing sentinels.
-
-    pdbufr may pass through the raw BUFR missing values rather than NaN:
-    ``CODES_MISSING_LONG`` (``2**31 - 1``) for integers and
-    ``CODES_MISSING_DOUBLE`` (``~-1e100``) for floats.
-    """
+    """Coerce decoded numeric values, preserving missing values as NaN."""
     if series is None:
         return None
-    s = pd.to_numeric(series, errors="coerce")
-    return s.where((s > -1e99) & (s < 2147483647), np.nan)
+    return pd.to_numeric(series, errors="coerce")
 
 
 def _station_ids(raw: pd.DataFrame) -> tuple[list[str | None], list[bool]]:
@@ -156,9 +166,8 @@ def _station_ids(raw: pd.DataFrame) -> tuple[list[str | None], list[bool]]:
 def _decode_synop_bufr(path: str) -> pd.DataFrame | None:
     """Decode a DWD SYNOP BUFR file into a wide per-station DataFrame.
 
-    Uses :mod:`pdbufr` (ECMWF's pandas BUFR reader) to flatten BUFR messages and
-    subsets into one row per station report; :func:`_num` normalizes numeric
-    values and missing-value sentinels. Columns are the metadata fields
+    Uses :mod:`earth2bufr` to decode BUFR messages into Arrow batches with one
+    row per station report and nulls for missing values. Columns are the metadata fields
     (``station, time, lat, lon, elev``) plus the BUFR element short names in
     :data:`_BUFR_ELEMENTS`, and an internal ``_is_wmo`` flag (True only for real
     WMO block+station ids) used by coalescing and dropped before output.
@@ -177,11 +186,15 @@ def _decode_synop_bufr(path: str) -> pd.DataFrame | None:
     """
     columns = list(_META_COLUMNS) + list(_BUFR_ELEMENTS) + ["_is_wmo"]
     try:
-        raw = pdbufr.read_bufr(
-            path,
-            columns=_BUFR_COLUMNS,
-            required_columns=_REQUIRED_BUFR_COLUMNS,
-        )
+        frames = []
+        for batch in earth2bufr.read_bufr(
+            path, flatten=True, local_tables_json=_DWD_LOCAL_TABLES
+        ):
+            # Select after flattening: optional SYNOP groups can contain the
+            # requested elements inside delayed-replication lists.
+            names = [name for name in _BUFR_COLUMNS if name in batch.schema.names]
+            frames.append(batch.select(names).to_pandas().rename(columns=_BUFR_COLUMNS))
+        raw = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
     except Exception as e:
         logger.debug(f"Failed to decode BUFR {path}: {e}")
         return None
