@@ -56,6 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `crps` (non-fair) returns NaN for NaN observations and NaN ensemble members, like
+  `crps(fair=True)`, instead of a finite score (0.0 for a NaN observation).
 - `OISST(device="cuda")` returns a CuPy-backed array on the requested device instead
   of raising `ValueError: NumPy backend requires a CPU device`.
 - `OPERA` returns `tprate` in kg m-2 s-1 (converted from the mm h-1 stored in the
