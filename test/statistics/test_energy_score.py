@@ -289,8 +289,7 @@ def test_energy_score_accuracy(
 
 @pytest.mark.parametrize("device", ["cpu", "cuda:0"])
 @pytest.mark.parametrize("ensemble_size", [25, 26, 50])
-def test_energy_score_large_mean(device: str, ensemble_size: int) -> None:
-    """Small spread around a large mean, e.g. mean sea level pressure in Pa."""
+def test_energy_score_large_mean_small_spread(device: str, ensemble_size: int) -> None:
     torch.manual_seed(42)
     x = 101325 + 10 * torch.randn((ensemble_size, 32, 64), device=device)
     y = 101325 + 10 * torch.randn((32, 64), device=device)
