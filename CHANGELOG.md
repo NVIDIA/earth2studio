@@ -56,6 +56,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- TC tracking recipe: the `DetectNodes` commands of all configs search the warm core
+  within 1 degree of the pressure minimum and take the wind within 2 degrees, as in
+  the tropical cyclone example of TempestExtremes (Ullrich et al. 2021); they had 0
+  and 5 degrees. Tracks made with the old values are not comparable with new ones.
 - `crps` (non-fair) returns NaN for NaN observations and NaN ensemble members, like
   `crps(fair=True)`, instead of a finite score (0.0 for a NaN observation).
 - `OISST(device="cuda")` returns a CuPy-backed array on the requested device instead

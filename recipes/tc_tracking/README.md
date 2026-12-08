@@ -421,9 +421,9 @@ cyclone_tracking:
     detect_cmd: >-
       DetectNodes --verbosity 0 --mergedist 6
       --closedcontourcmd
-      _DIFF(z300,z500),-58.8,6.5,0.;msl,200.,5.5,0
+      _DIFF(z300,z500),-58.8,6.5,1.0;msl,200.,5.5,0
       --searchbymin msl --outputcmd
-      msl,min,0;_VECMAG(u10m,v10m),max,5;height,min,0
+      msl,min,0;_VECMAG(u10m,v10m),max,2;height,min,0
     # StitchNodes command
     stitch_cmd: >-
       StitchNodes
@@ -447,6 +447,17 @@ cyclone_tracking:
 ```
 
 <!-- markdownlint-enable MD013 -->
+
+The detection and stitching criteria are those of the
+tropical cyclone example of TempestExtremes (Ullrich et al.
+2021, section 3.2): the 300 to 500 hPa thickness has to fall
+by 58.8 m2/s2 within 6.5 degrees of its maximum within 1
+degree of the pressure minimum (the last value of the
+`_DIFF` entry), and the wind of a track point is the largest
+10 m wind within 2 degrees of it (the last value of the
+`_VECMAG` entry). Change them only on purpose: tracks made
+with other values, for example a reference from a
+reanalysis, are not comparable.
 
 For more information on [asynchronous mode](#async), see
 the dedicated section below.
