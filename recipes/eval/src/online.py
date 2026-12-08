@@ -67,6 +67,7 @@ import re
 import shutil
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -128,6 +129,15 @@ _LAYOUT_DIMS: dict[str, tuple[str, ...]] = {
 # Default members per float64 abs-diff tile; see OnlineSettings.
 _PAIRWISE_MEMBER_TILE = 8
 
+CRPS_KERNELS = ("auto", "sorted", "pairwise")
+"""Ways to form the fair-CRPS pairwise term; see :func:`crps_kernel_for`."""
+
+# Smallest ensemble the ``auto`` kernel sorts; below it all-pairs is as fast.
+_SORTED_MIN_MEMBERS = 8
+
+# Default threads writing a statistics slab; see OnlineSettings.
+_STATS_WRITE_WORKERS = 16
+
 
 def _layout_dims(layout: str, n_regions: int) -> tuple[str, ...]:
     """Store dims for ``layout``; a ``region`` axis follows ``time`` with regions."""
@@ -156,6 +166,9 @@ class OnlineSettings:
         Ensemble members per rank ``K``; every item carries this many members.
     stats_store : str
         Filename of the statistics store under ``output.path``.
+    stats_write_workers : int
+        Threads writing each initial condition's statistics slab, one small
+        chunk per array; ``1`` writes them one after another on the root.
     scores_store : str | None
         Where :func:`finalize_stats` writes.  ``None`` falls back to
         ``scoring.output.store_name``.
@@ -179,8 +192,17 @@ class OnlineSettings:
         Compute the per-member log spectral distance.
     lsd_wavenumber_cutoff : int | None
         Optional radial-mode cutoff forwarded to the earth2studio metric.
+    crps_kernel : str
+        How the pairwise CRPS term is formed from the exchanged members
+        (:func:`crps_kernel_for`): ``"sorted"`` from the members sorted at
+        each gridpoint, ``sum_k (2k - M - 1) x_(k)``, each rank of the group
+        evaluating a share of the gridpoints; ``"pairwise"`` from
+        ``|x_i - x_j|`` over every pair, on every rank; ``"auto"`` sorts from
+        :data:`_SORTED_MIN_MEMBERS` members up.
     pairwise_comm_dtype : torch.dtype
-        Wire dtype for the member exchange; arithmetic upcasts to float64.
+        Wire dtype for the member exchange, for either kernel.  ``pairwise``
+        upcasts to float64 on arrival, ``sorted`` sorts in float32 (float64
+        for a float64 wire); the spatial sum is float64 for both.
     defer_pairwise_one_step : bool
         Complete the exchange for one update during the next update, so the
         transfer overlaps the model forward.
@@ -198,6 +220,7 @@ class OnlineSettings:
     ensemble_group_size: int | None
     members_per_rank: int
     stats_store: str
+    stats_write_workers: int
     scores_store: str | None
     moment_comm_dtype: torch.dtype
     climatology: Any
@@ -208,6 +231,7 @@ class OnlineSettings:
     mae: bool
     lsd: bool
     lsd_wavenumber_cutoff: int | None
+    crps_kernel: str
     pairwise_comm_dtype: torch.dtype
     defer_pairwise_one_step: bool
     variable_chunk: int
@@ -276,6 +300,12 @@ def parse_online_settings(cfg: DictConfig) -> OnlineSettings:
             "exchange is always an all-gather bounded by variable_chunk."
         )
 
+    crps_kernel = str(block.get("crps_kernel", "auto")).lower()
+    if crps_kernel not in CRPS_KERNELS:
+        raise ValueError(
+            f"scoring.online.crps_kernel must be one of {', '.join(CRPS_KERNELS)}, "
+            f"got {block.get('crps_kernel')!r}."
+        )
     variable_chunk = _int_or(block.get("variable_chunk", 4), 0)
     if variable_chunk < 0:
         raise ValueError(
@@ -320,11 +350,21 @@ def parse_online_settings(cfg: DictConfig) -> OnlineSettings:
             "scoring.regions."
         )
 
+    stats_write_workers = _int_or(
+        block.get("stats_write_workers", _STATS_WRITE_WORKERS), _STATS_WRITE_WORKERS
+    )
+    if stats_write_workers < 1:
+        raise ValueError(
+            "scoring.online.stats_write_workers must be >= 1, got "
+            f"{stats_write_workers}."
+        )
+
     group_size = block.get("ensemble_group_size", None)
     return OnlineSettings(
         ensemble_group_size=None if group_size is None else int(group_size),
         members_per_rank=members_per_rank,
         stats_store=str(block.get("stats_store", "stats.zarr")),
+        stats_write_workers=stats_write_workers,
         scores_store=(
             None
             if block.get("scores_store", None) is None
@@ -339,6 +379,7 @@ def parse_online_settings(cfg: DictConfig) -> OnlineSettings:
         mae=bool(block.get("mae", False)),
         lsd=lsd,
         lsd_wavenumber_cutoff=lsd_cutoff,
+        crps_kernel=crps_kernel,
         pairwise_comm_dtype=pairwise_dtype,
         defer_pairwise_one_step=bool(block.get("defer_pairwise_one_step", True)),
         variable_chunk=variable_chunk,
@@ -1721,6 +1762,114 @@ def _abs_diff_weighted_sum(
     return out
 
 
+def crps_kernel_for(kernel: str, ensemble_size: int) -> str:
+    """The kernel ``crps_kernel`` resolves to for an ensemble of ``ensemble_size``.
+
+    Parameters
+    ----------
+    kernel : str
+        ``scoring.online.crps_kernel``, one of :data:`CRPS_KERNELS`.
+    ensemble_size : int
+        Members ``M``.
+
+    Returns
+    -------
+    str
+        ``"sorted"`` or ``"pairwise"``.
+    """
+    if kernel == "auto":
+        return "sorted" if ensemble_size >= _SORTED_MIN_MEMBERS else "pairwise"
+    return kernel
+
+
+def _sorted_pair_sum(
+    blocks: Sequence[torch.Tensor],
+    weights: torch.Tensor,
+    n_spatial: int,
+    w_flat: torch.Tensor | None = None,
+    points: tuple[int, int] | None = None,
+    member_tile: int = _PAIRWISE_MEMBER_TILE,
+) -> torch.Tensor:
+    """``sum_{i<j} sum_s w_s |f_i(s) - f_j(s)|`` from the members sorted per point.
+
+    For values sorted ascending, ``sum_{i<j} |x_i - x_j| = sum_k (2k - M - 1)
+    x_(k)``, so one sort and one weighted sum over the members replace the
+    ``M (M - 1) / 2`` pairs.  Members are upcast from the wire dtype to
+    float32 (float64 for a float64 wire) for the sort; the sum over members
+    and the spatial sum are float64.
+
+    The gridpoints are processed in tiles sized so that the working set
+    (members, sorted values and sort indices) stays within the float64
+    ``member_tile`` temporary of :func:`_abs_diff_weighted_sum`.
+
+    This is the identity behind ``physicsnemo.metrics.general.crps.kcrps``,
+    which returns only the combined score per point; the scorer keeps this
+    term as its own sum, and recovering it from ``kcrps`` by subtraction would
+    lose precision where the spread is small and break the exact zero for
+    identical members.
+
+    Parameters
+    ----------
+    blocks : Sequence[torch.Tensor]
+        The ensemble, in blocks of ``[K, variable, <spatial...>]`` members
+        (e.g. one per rank of the group).
+    weights : torch.Tensor
+        Spatial weights broadcastable over the spatial dims.
+    n_spatial : int
+        Number of trailing spatial dimensions.
+    w_flat : torch.Tensor | None, optional
+        Regional weights ``[n_points, region]``, by default None
+    points : tuple[int, int] | None, optional
+        Half-open range of flattened gridpoints to cover, by default all
+    member_tile : int, optional
+        Working-set bound, as for :func:`_abs_diff_weighted_sum`, by default
+        :data:`_PAIRWISE_MEMBER_TILE`
+
+    Returns
+    -------
+    torch.Tensor
+        Float64 ``[variable]`` tensor (``[variable, region]`` regional).
+    """
+    spatial = blocks[0].shape[blocks[0].ndim - n_spatial :]
+    flat = [b.reshape(b.shape[0], b.shape[1], -1) for b in blocks]
+    m = sum(b.shape[0] for b in flat)
+    n_var, n_points = flat[0].shape[1], flat[0].shape[2]
+    device = flat[0].device
+    lo, hi = points if points is not None else (0, n_points)
+    out_shape: tuple[int, ...] = (n_var,)
+    if w_flat is not None:
+        out_shape = (n_var, w_flat.shape[-1])
+    else:
+        w_points = torch.broadcast_to(weights, spatial).reshape(-1)
+    out = torch.zeros(out_shape, dtype=torch.float64, device=device)
+    if hi <= lo or m < 2:
+        return out
+    dtype = torch.float64 if flat[0].dtype == torch.float64 else torch.float32
+    # Per element: the members, their sorted values and int64 sort indices.
+    per_element = 2 * torch.finfo(dtype).bits // 8 + 8
+    tile = max(1, member_tile * n_points * 8 // (per_element * m))
+    coef = torch.arange(1, m + 1, device=device, dtype=dtype)
+    coef = 2 * coef - m - 1
+    for p0 in range(lo, hi, tile):
+        p1 = min(p0 + tile, hi)
+        x = torch.empty((n_var, p1 - p0, m), dtype=dtype, device=device)
+        k0 = 0
+        for b in flat:
+            x[:, :, k0 : k0 + b.shape[0]].copy_(b[:, :, p0:p1].permute(1, 2, 0))
+            k0 += b.shape[0]
+        x = torch.sort(x, dim=-1).values
+        # The coefficients sum to zero, so offsetting by the smallest member
+        # leaves the sum unchanged and makes identical members exactly zero.
+        x.sub_(x[..., :1].clone()).mul_(coef)
+        per_point = x.sum(dim=-1, dtype=torch.float64)
+        del x
+        if w_flat is not None:
+            out += per_point @ w_flat[p0:p1]
+        else:
+            out += (per_point * w_points[p0:p1]).sum(dim=-1)
+    return out
+
+
 @dataclass
 class _PendingExchange:
     """An in-flight (or ready) member exchange for one step."""
@@ -1743,14 +1892,16 @@ class PairwiseExchange:
         sum_{i<j} d(i,j) = (1/2) sum_g sum_{i in B_g} sum_{j in ALL} d(i,j)
 
     so every rank computes the same expression against every member and the
-    group reduction halves the total.  With ``defer_pairwise_one_step`` the
-    all-gather issued by one update completes during the next, overlapping
-    the model forward.
+    group reduction halves the total (``crps_kernel: pairwise``).  The
+    ``sorted`` kernel instead has each rank evaluate every member over its
+    share of the gridpoints (:func:`_sorted_pair_sum`), and the reduction
+    sums the shares.  With ``defer_pairwise_one_step`` the all-gather issued
+    by one update completes during the next, overlapping the model forward.
 
     Parameters
     ----------
     settings : OnlineSettings
-        Supplies the wire dtype, deferral and chunk size.
+        Supplies the kernel, wire dtype, deferral, chunk and tile sizes.
     """
 
     def __init__(self, settings: OnlineSettings) -> None:
@@ -1837,24 +1988,41 @@ class PairwiseExchange:
         n = len(pending.buf_index)
         out_shape: tuple[int, ...] = (n,) if ctx.w_flat is None else (n, ctx.n_regions)
         total = torch.zeros(out_shape, dtype=torch.float64, device=ctx.d_local.device)
+        kernel = crps_kernel_for(self._settings.crps_kernel, ctx.ensemble_size)
+        group = ctx.comm.group
         offset = 0
         for local, buffers, handle in zip(
             pending.local_chunks, pending.gathered, pending.work
         ):
             if handle is not None:
                 handle.wait()
-            members = torch.cat(buffers, dim=0)
             width = local.shape[1]
-            total[offset : offset + width] = _abs_diff_weighted_sum(
-                local,
-                members,
-                ctx.weights,
-                ctx.n_spatial,
-                member_tile=self._settings.pairwise_member_tile,
-                w_flat=ctx.w_flat,
-            )
+            if kernel == "sorted":
+                # Each rank of the group evaluates an equal share of the
+                # gridpoints; the reduce below sums the disjoint shares.
+                n_points = local[0, 0].numel()
+                share = (
+                    group.group_rank * n_points // group.group_size,
+                    (group.group_rank + 1) * n_points // group.group_size,
+                )
+                total[offset : offset + width] = _sorted_pair_sum(
+                    buffers,
+                    ctx.weights,
+                    ctx.n_spatial,
+                    w_flat=ctx.w_flat,
+                    points=share,
+                    member_tile=self._settings.pairwise_member_tile,
+                )
+            else:
+                total[offset : offset + width] = 0.5 * _abs_diff_weighted_sum(
+                    local,
+                    torch.cat(buffers, dim=0),
+                    ctx.weights,
+                    ctx.n_spatial,
+                    member_tile=self._settings.pairwise_member_tile,
+                    w_flat=ctx.w_flat,
+                )
             offset += width
-        total *= 0.5
         ctx.comm.reduce(total)
         return pending.lead_index, pending.buf_index, total
 
@@ -2140,6 +2308,139 @@ def add_stats_arrays(
         backend.add_array(template)
 
 
+class _ParallelZarrBackend(ZarrBackend):
+    """:class:`~earth2studio.io.ZarrBackend` for the statistics store's slab writes.
+
+    A slab touches one small chunk in each of several hundred arrays.  The
+    base backend lists every array's metadata on each :meth:`write` and
+    writes the chunks one after another, seconds per initial condition on a
+    parallel file system.  This one caches the layout and the array handles
+    (refreshed whenever the base class rereads the store or creates an
+    array) and writes the chunks on a thread pool.  :meth:`flush` waits for
+    every write and raises if any failed; reads flush first, so a flushed
+    store holds exactly what the base backend writes.
+
+    Parameters
+    ----------
+    *args : Any
+        Forwarded to :class:`~earth2studio.io.ZarrBackend`.
+    workers : int, optional
+        Writer threads; ``1`` writes synchronously, by default
+        :data:`_STATS_WRITE_WORKERS`
+    **kwargs : Any
+        Forwarded to :class:`~earth2studio.io.ZarrBackend`.
+    """
+
+    def __init__(
+        self, *args: Any, workers: int = _STATS_WRITE_WORKERS, **kwargs: Any
+    ) -> None:
+        self._pool = (
+            ThreadPoolExecutor(workers, thread_name_prefix="stats-write")
+            if workers > 1
+            else None
+        )
+        self._writes: list[Future] = []
+        self._last: dict[str, Future] = {}
+        self._arrays: dict[str, Mapping[Any, int]] | None = None
+        self._handles: dict[str, Any] = {}
+        super().__init__(*args, **kwargs)
+
+    def _forget_layout(self) -> None:
+        self._arrays = None
+        self._handles = {}
+
+    def _read_store_state(self, chunks: dict[str, int]) -> None:
+        self._forget_layout()
+        super()._read_store_state(chunks)
+
+    def _create(self, *args: Any, **kwargs: Any) -> Any:
+        self._forget_layout()
+        return super()._create(*args, **kwargs)
+
+    def _layout(
+        self,
+    ) -> tuple[dict[str, Mapping[Any, int]], dict[Any, np.ndarray]]:
+        if self._arrays is None:
+            self._arrays, _ = super()._layout()
+        return dict(self._arrays), dict(self.coords)
+
+    def _store(self, name: str, selection: tuple, data: np.ndarray) -> None:
+        array = self._handles.get(name)
+        if array is None:
+            array = self._handles[name] = self.root[name]
+        if any(not isinstance(index, slice) for index in selection):
+            array.oindex[selection] = data
+        else:
+            array[selection] = data
+
+    def _write_array(self, name: str, selection: tuple, data: np.ndarray) -> None:
+        if self._pool is None:
+            self._store(name, selection, data)
+            return
+        # Copied: the caller may reuse its buffer once write() returns.  Writes
+        # to one array run in submission order, as they would serially.
+        future = self._pool.submit(
+            self._store_after, self._last.get(name), name, selection, np.array(data)
+        )
+        self._writes.append(future)
+        self._last[name] = future
+
+    def _store_after(self, previous: Future | None, *args: Any) -> None:
+        # The pool runs tasks in submission order, so `previous` has already
+        # started: waiting on it cannot deadlock.
+        if previous is not None:
+            wait([previous])
+        self._store(*args)
+
+    def flush(self) -> None:
+        """Wait for every pending chunk write; raise the first failure.
+
+        All writes finish (or fail) before this returns, so nothing is left
+        writing behind an exception; failures after the first are logged.
+        """
+        writes, self._writes = self._writes, []
+        self._last = {}
+        wait(writes)
+        errors = [e for e in (f.exception() for f in writes) if e is not None]
+        for error in errors[1:]:
+            logger.error(f"Statistics store write also failed: {error!r}")
+        if errors:
+            raise errors[0]
+        super().flush()
+
+    def __getitem__(self, item: str) -> Any:
+        """Gets item in Zarr Group, flushing pending writes first.
+
+        Parameters
+        ----------
+        item : str
+        """
+        self.flush()
+        return super().__getitem__(item)
+
+    def read(self, *args: Any, **kwargs: Any) -> Any:
+        """Flush pending writes, then :meth:`ZarrBackend.read`.
+
+        Parameters
+        ----------
+        *args : Any
+            Forwarded to :meth:`ZarrBackend.read`.
+        **kwargs : Any
+            Forwarded to :meth:`ZarrBackend.read`.
+        """
+        self.flush()
+        return super().read(*args, **kwargs)
+
+    def close(self) -> None:
+        """Flush, reject later writes and stop the writer threads."""
+        try:
+            super().close()
+        finally:
+            if self._pool is not None:
+                self._pool.shutdown(wait=True)
+                self._pool = None
+
+
 def open_stats_store(
     path: str,
     array_groups: Sequence[tuple[CoordSystem, Sequence[str]]],
@@ -2147,6 +2448,7 @@ def open_stats_store(
     resume: bool,
     overwrite: bool,
     recorded: int = 0,
+    workers: int = _STATS_WRITE_WORKERS,
 ) -> ZarrBackend:
     """Create or reopen a statistics store on every rank.  Collective.
 
@@ -2154,7 +2456,8 @@ def open_stats_store(
     first, then rank 0 creates the store before the other ranks open it,
     through :func:`src.logs.rank0_first_checked`, so a failure on rank 0
     reaches every rank.  Each chunk holds one initial condition, on the
-    synchronous :class:`~earth2studio.io.ZarrBackend`.
+    synchronous :class:`~earth2studio.io.ZarrBackend` with its array writes
+    spread over a thread pool (:class:`_ParallelZarrBackend`).
 
     Parameters
     ----------
@@ -2172,6 +2475,8 @@ def open_stats_store(
         Items the progress store records as done, by default 0;
         :func:`src.output.prepare_store` refuses a resume into a missing
         store with records.
+    workers : int, optional
+        Threads writing each slab, by default :data:`_STATS_WRITE_WORKERS`
 
     Returns
     -------
@@ -2192,7 +2497,7 @@ def open_stats_store(
     prepare_store(path, resume, overwrite, rank, recorded)
 
     def _open() -> ZarrBackend:
-        backend = ZarrBackend(path, chunks={"time": 1})
+        backend = _ParallelZarrBackend(path, chunks={"time": 1}, workers=workers)
         add_stats_arrays(backend, array_groups, region_names)
         return backend
 
@@ -3261,6 +3566,13 @@ class OnlineRun:
             "stats_store": settings.stats_store,
             "nan_policy": nan_policy,
         }
+        if any(isinstance(stat, FairCRPS) for stat in statistics):
+            # The kernel and wire dtype change the CRPS sums in the last bits;
+            # a resume must not mix them in one store.
+            manifest_tags["crps_pairwise"] = {
+                "kernel": crps_kernel_for(settings.crps_kernel, ensemble_size),
+                "wire_dtype": str(settings.pairwise_comm_dtype).replace("torch.", ""),
+            }
         # Items this run's progress store records as done, after order_items
         # dropped the partly recorded initial times: prepare_store refuses a
         # resume whose statistics store has gone missing while records remain.
@@ -3276,7 +3588,13 @@ class OnlineRun:
             store_names.append(named_store_filename(settings.stats_store, name))
             path = os.path.join(cfg.output.path, store_names[-1])
             stores[name] = open_stats_store(
-                path, groups, region_names, resume, overwrite, recorded
+                path,
+                groups,
+                region_names,
+                resume,
+                overwrite,
+                recorded,
+                workers=settings.stats_write_workers,
             )
             scorers[name] = OnlineScorer(
                 settings=settings,

@@ -50,7 +50,7 @@ LIVE_TIME = (datetime.now(timezone.utc) - timedelta(days=30)).replace(
             "viirs05i",
         ),
         (
-            "snpp",
+            "noaa-20",
             "L2",
             LIVE_TIME,
             "lst",
@@ -186,7 +186,9 @@ def test_jpss_available(time):
         assert JPSS.available(
             time, variable="viirs02m", satellite="noaa-21", product_type="M"
         )
-        assert JPSS.available(time, variable="lst", satellite="snpp", product_type="L2")
+        assert JPSS.available(
+            time, variable="lst", satellite="noaa-20", product_type="L2"
+        )
 
 
 @pytest.mark.timeout(15)

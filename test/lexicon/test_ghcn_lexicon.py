@@ -78,8 +78,8 @@ class TestGHCNDailyLexicon:
             ("r2m", "RHAV"),
             ("tp", "PRCP"),
             ("sf", "WESF"),
-            ("sd", "SNWD"),
-            ("sde", "SNOW"),
+            ("sd", "WESD"),
+            ("sde", "SNWD"),
             ("ws10m", "AWND"),
             ("fg10m", "WSF2"),
             ("tcc", "ACMH"),
@@ -104,7 +104,7 @@ class TestGHCNDailyLexicon:
             ("r2m", np.array([75.0]), np.array([75.0])),  # percent (no conv)
             ("tp", np.array([100.0]), np.array([0.01])),  # 10.0 mm -> 0.01 m
             ("sf", np.array([100.0]), np.array([0.01])),  # 10.0 mm -> 0.01 m
-            ("sd", np.array([500.0]), np.array([0.5])),  # 500 mm -> 0.5 m
+            ("sd", np.array([500.0]), np.array([0.05])),  # 50.0 mm -> 0.05 m
             ("sde", np.array([250.0]), np.array([0.25])),  # 250 mm -> 0.25 m
             ("ws10m", np.array([50.0]), np.array([5.0])),  # 50 tenths -> 5 m/s
             ("fg10m", np.array([120.0]), np.array([12.0])),  # 120 tenths -> 12 m/s

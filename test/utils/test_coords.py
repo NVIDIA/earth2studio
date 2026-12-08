@@ -666,23 +666,28 @@ def test_map_coords_additional():
         map_coords(torch.randn(3), coords, output_coords)
 
 
-def test_split_coords():
+@pytest.mark.parametrize("size", [1, 3])
+def test_split_coords(size):
     """Test split_coords function"""
-    x = torch.randn(2, 3, 4)
+    x = torch.arange(8 * size).reshape(2, size, 4)
+    labels = np.array(["a", "b", "c"][:size])
     coords = OrderedDict(
         [
             ("batch", np.array([0, 1])),
-            ("variable", np.array(["a", "b", "c"])),
+            ("variable", labels),
             ("time", np.array([1, 2, 3, 4])),
         ]
     )
 
     # Test normal split
     xs, reduced_coords, values = split_coords(x, coords, "variable")
-    assert len(xs) == 3
+    assert len(xs) == size
     assert all(t.shape == (2, 4) for t in xs)
-    assert "variable" not in reduced_coords
-    assert np.array_equal(values, np.array(["a", "b", "c"]))
+    assert list(reduced_coords) == ["batch", "time"]
+    assert "variable" in coords
+    np.testing.assert_array_equal(values, labels)
+    for index, part in enumerate(xs):
+        torch.testing.assert_close(part, x[:, index, :])
 
     # Test invalid dimension
     with pytest.raises(ValueError, match="is not in coords"):
@@ -703,22 +708,6 @@ def test_split_coords_empty_axis(axis):
     assert labels.size == 0
     assert list(reduced) == [dim for dim in dims if dim != "variable"]
     assert "variable" in coords
-
-
-@pytest.mark.parametrize("size", [1, 3])
-def test_split_coords_preserves_values_and_axis_order(size):
-    coords = OrderedDict(
-        batch=np.arange(2), variable=np.arange(size), time=np.arange(4)
-    )
-    x = torch.arange(8 * size).reshape(2, size, 4)
-
-    parts, reduced, labels = split_coords(x, coords, "variable")
-
-    assert len(parts) == size
-    np.testing.assert_array_equal(labels, np.arange(size))
-    assert list(reduced) == ["batch", "time"]
-    for index, part in enumerate(parts):
-        torch.testing.assert_close(part, x[:, index, :])
 
 
 def test_convert_multidim_to_singledim_additional():
