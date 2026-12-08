@@ -108,32 +108,63 @@ _BUFR_COLUMNS = {
 _DWD_LOCAL_TABLES = json.dumps(
     {
         "table_b": {
-            f"0-20-{code}": {
-                "mnemonic": f"B020{code}",
+            f"0-{code[:2]}-{code[2:]}": {
+                "mnemonic": f"B{code}",
                 "name": name,
                 "units": units,
-                "scale": 0,
-                "reference_value": 0,
+                "scale": scale,
+                "reference_value": reference,
                 "bit_width": width,
             }
-            for code, name, units, width in (
-                (193, "Additional weather phenomena", "Code table", 7),
-                (203, "Form of precipitation", "Code table", 4),
-                (237, "Meteorological optical range", "m", 18),
-                (238, "Minimum meteorological optical range", "m", 18),
-                (239, "Maximum meteorological optical range", "m", 18),
+            for code, name, units, scale, reference, width in (
+                ("01197", "Sensor index", "Numeric", 0, 0, 5),
+                ("04214", "Actual hour of observation", "h", 0, 0, 5),
+                ("04215", "Actual minute of observation", "min", 0, 0, 6),
+                (
+                    "11202",
+                    "Mean wind speed from six 10-minute measurements",
+                    "m/s",
+                    1,
+                    0,
+                    12,
+                ),
+                (
+                    "12195",
+                    "Snow above ground minimum thermometer",
+                    "Code table",
+                    0,
+                    0,
+                    2,
+                ),
+                ("12202", "Mean temperature at 2 m", "K", 2, 0, 16),
+                ("13203", "Total water equivalent at snow sampler", "M/M", 2, 0, 7),
+                ("13237", "Snow cover", "Code table", 0, 0, 3),
+                ("20193", "Additional weather phenomena", "Code table", 0, 0, 7),
+                ("20194", "Height of top of phenomena", "m", -1, -40, 11),
+                ("20195", "Weather phenomena", "Code table", 0, 0, 4),
+                ("20199", "Lowest cloud base during last hour", "m", -1, -40, 11),
+                ("20203", "Form of precipitation", "Code table", 0, 0, 4),
+                ("20204", "Fallen precipitation day before", "Code table", 0, 0, 6),
+                ("20205", "Dew or rime day before", "Code table", 0, 0, 7),
+                ("20206", "Other weather day before", "Code table", 0, 0, 4),
+                ("20216", "Direction of weather phenomena", "Code table", 0, 0, 4),
+                ("20230", "Cloud cover of hill", "Code table", 0, 0, 4),
+                ("20237", "Meteorological optical range", "m", 0, 0, 18),
+                ("20238", "Minimum meteorological optical range", "m", 0, 0, 18),
+                ("20239", "Maximum meteorological optical range", "m", 0, 0, 18),
+                (
+                    "52210",
+                    "Reference number and direction of hill",
+                    "Code table",
+                    0,
+                    0,
+                    4,
+                ),
             )
         },
         "table_d": {},
     }
 )
-
-
-def _num(series: pd.Series | None) -> pd.Series | None:
-    """Coerce decoded numeric values, preserving missing values as NaN."""
-    if series is None:
-        return None
-    return pd.to_numeric(series, errors="coerce")
 
 
 def _station_ids(raw: pd.DataFrame) -> tuple[list[str | None], list[bool]]:
@@ -145,8 +176,8 @@ def _station_ids(raw: pd.DataFrame) -> tuple[list[str | None], list[bool]]:
     coalescing group true WMO ids without coordinates while keying fallback
     names on coordinates.
     """
-    block = _num(raw.get("blockNumber"))
-    number = _num(raw.get("stationNumber"))
+    block = raw.get("blockNumber")
+    number = raw.get("stationNumber")
     name = raw.get("stationOrSiteName")
     ids: list[str | None] = []
     is_wmo: list[bool] = []
@@ -166,11 +197,8 @@ def _station_ids(raw: pd.DataFrame) -> tuple[list[str | None], list[bool]]:
 def _decode_synop_bufr(path: str) -> pd.DataFrame | None:
     """Decode a DWD SYNOP BUFR file into a wide per-station DataFrame.
 
-    Uses :mod:`earth2bufr` to decode BUFR messages into Arrow batches with one
-    row per station report and nulls for missing values. Columns are the metadata fields
-    (``station, time, lat, lon, elev``) plus the BUFR element short names in
-    :data:`_BUFR_ELEMENTS`, and an internal ``_is_wmo`` flag (True only for real
-    WMO block+station ids) used by coalescing and dropped before output.
+    Returns metadata, :data:`_BUFR_ELEMENTS`, and an internal ``_is_wmo`` flag
+    used for coalescing. Arrow supplies numeric types and nulls for missing values.
 
     Parameters
     ----------
@@ -204,26 +232,24 @@ def _decode_synop_bufr(path: str) -> pd.DataFrame | None:
     out = pd.DataFrame(index=raw.index)
     out["station"], out["_is_wmo"] = _station_ids(raw)
     if all(c in raw for c in ("year", "month", "day", "hour")):
-        minute = _num(raw["minute"]) if "minute" in raw else None
+        minute = raw.get("minute")
         out["time"] = pd.to_datetime(
             {
-                "year": _num(raw["year"]),
-                "month": _num(raw["month"]),
-                "day": _num(raw["day"]),
-                "hour": _num(raw["hour"]),
+                "year": raw["year"],
+                "month": raw["month"],
+                "day": raw["day"],
+                "hour": raw["hour"],
                 "minute": minute.fillna(0) if minute is not None else 0,
             },
             errors="coerce",
         )
     else:
         out["time"] = pd.NaT
-    out["lat"] = _num(raw.get("latitude"))
-    out["lon"] = _num(raw.get("longitude"))
-    out["elev"] = _num(raw.get("heightOfStationGroundAboveMeanSeaLevel"))
+    out["lat"] = raw.get("latitude")
+    out["lon"] = raw.get("longitude")
+    out["elev"] = raw.get("heightOfStationGroundAboveMeanSeaLevel")
     for k in _BUFR_ELEMENTS:
-        out[k] = _num(raw[k]) if k in raw else np.nan
-    # Return an owned frame (not a view) so the caller can add columns
-    # (e.g. _bulletin) without a SettingWithCopyWarning.
+        out[k] = raw.get(k, np.nan)
     return out[columns].copy()
 
 
