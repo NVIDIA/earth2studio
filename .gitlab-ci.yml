@@ -53,6 +53,11 @@ lint:
     - make lint
     - make license
 
+# Nightly test coverage is handled by .github/workflows/e2s-ci-coverage.yml.
+.test:rule:skip-scheduled: &test_rule_skip_scheduled
+  if: '$CI_PIPELINE_SOURCE == "schedule"'
+  when: never
+
 .test:base:
   stage: test
   needs:
@@ -68,6 +73,7 @@ lint:
     max: 2
     exit_codes: 123
   rules:
+    - *test_rule_skip_scheduled
     - if: '$CI_COMMIT_BRANCH == "main" && $PIPELINE_REPO_SOURCE != "github"'
       variables:
         TESTMON_CACHE_POLICY: pull-push
@@ -124,6 +130,7 @@ test-data:
   variables:
     TOX_ENV: test-data
   rules:
+    - *test_rule_skip_scheduled
     - <<: *test_rule_always_if_pytest_all
     - <<: *test_rule_main_with_changes
     - <<: *test_rule_non_github_with_changes
@@ -150,6 +157,7 @@ test-perturb:
   variables:
     TOX_ENV: test-perturb
   rules:
+    - *test_rule_skip_scheduled
     - <<: *test_rule_always_if_pytest_all
     - <<: *test_rule_main_with_changes
     - <<: *test_rule_non_github_with_changes
@@ -172,6 +180,7 @@ test-stats:
   variables:
     TOX_ENV: test-stats
   rules:
+    - *test_rule_skip_scheduled
     - <<: *test_rule_always_if_pytest_all
     - <<: *test_rule_main_with_changes
     - <<: *test_rule_non_github_with_changes
@@ -194,6 +203,7 @@ test-px-models:
   variables:
     TOX_ENV: test-px-models
   rules:
+    - *test_rule_skip_scheduled
     - <<: *test_rule_always_if_pytest_all
     - <<: *test_rule_main_with_changes
     - <<: *test_rule_non_github_with_changes
@@ -217,6 +227,7 @@ test-px-conflics:
   variables:
     TOX_ENV: test-px-models-conflicts
   rules:
+    - *test_rule_skip_scheduled
     - <<: *test_rule_always_if_pytest_all
     - <<: *test_rule_main_with_changes
     - <<: *test_rule_non_github_with_changes
@@ -239,6 +250,7 @@ test-dx-models:
   variables:
     TOX_ENV: test-dx-models
   rules:
+    - *test_rule_skip_scheduled
     - <<: *test_rule_always_if_pytest_all
     - <<: *test_rule_main_with_changes
     - <<: *test_rule_non_github_with_changes
@@ -261,6 +273,7 @@ test-da-models:
   variables:
     TOX_ENV: test-da-models
   rules:
+    - *test_rule_skip_scheduled
     - <<: *test_rule_always_if_pytest_all
     - <<: *test_rule_main_with_changes
     - <<: *test_rule_non_github_with_changes
@@ -280,6 +293,9 @@ test-da-models:
 coverage:
   stage: report
   allow_failure: true
+  rules:
+    - *test_rule_skip_scheduled
+    - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
   needs:
     - job: test
       artifacts: true
@@ -308,6 +324,14 @@ coverage:
     - ls -a
     - make setup-ci
     - make coverage 2>&1 | tee ../blossom.log
+
+# Override the scheduled upload supplied by the shared GitLab CI template.
+codecov-report:
+  rules:
+    - *test_rule_skip_scheduled
+    - if: $PIPELINE_REPO_SOURCE != "github"
+      when: manual
+    - when: never
 
 include:
 
