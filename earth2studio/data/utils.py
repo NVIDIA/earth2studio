@@ -1390,7 +1390,7 @@ def decode_grib_message(grib_file: str, message_index: int = 1) -> np.ndarray:
     Returns
     -------
     np.ndarray
-        Decoded 2-D field values.
+        Decoded 2-D field values, NaN where the message has missing points.
     """
     # Local import keeps pygrib (a heavy C extension) out of the import path
     # of data sources that do not read grib.
@@ -1402,7 +1402,7 @@ def decode_grib_message(grib_file: str, message_index: int = 1) -> np.ndarray:
         logger.error(f"Failed to open grib file {grib_file}")
         raise
     try:
-        return np.asarray(grbs[message_index].values)
+        return np.ma.filled(grbs[message_index].values, np.nan)
     except Exception:
         logger.error(f"Failed to read grib file {grib_file} at message {message_index}")
         raise
