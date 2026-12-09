@@ -17,6 +17,7 @@
 from .acc import acc
 from .base import Metric, Statistic
 from .brier import brier_score
+from .categorical import csi, ets, far, frequency_bias, pod
 from .crps import crps
 from .energy_score import energy_score
 from .fss import fss

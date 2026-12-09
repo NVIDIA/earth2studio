@@ -14,11 +14,16 @@ output: generated/statistics
 earth2studio.statistics.acc
 earth2studio.statistics.brier_score
 earth2studio.statistics.crps
+earth2studio.statistics.csi
 earth2studio.statistics.energy_score
+earth2studio.statistics.ets
+earth2studio.statistics.far
+earth2studio.statistics.frequency_bias
 earth2studio.statistics.fss
 earth2studio.statistics.log_spectral_distance
 earth2studio.statistics.mae
 earth2studio.statistics.mean
+earth2studio.statistics.pod
 earth2studio.statistics.rank_histogram
 earth2studio.statistics.rmse
 earth2studio.statistics.spread_skill_ratio
