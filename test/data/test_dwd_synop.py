@@ -422,11 +422,12 @@ def bulletin(tmp_path, monkeypatch):
         "earth2studio.data.dwd_synop.datasource_cache_root",
         lambda: str(tmp_path),
     )
-    # A recent synoptic hour within the retention window; bulletin published a
+    # A recent six-hour cycle within the retention window; bulletin published a
     # few minutes earlier so it falls in the padded discovery window.
     t = datetime.now(timezone.utc).replace(
         tzinfo=None, minute=0, second=0, microsecond=0
     ) - timedelta(hours=2)
+    t = t.replace(hour=t.hour // 6 * 6)
     bulletin = t - timedelta(minutes=10)
     filename = f"Z__C_EDZW_{bulletin:%Y%m%d%H%M%S}_synop.bin"
     listings = []
@@ -546,6 +547,23 @@ def test_dwd_synop_conventional(bulletin, layout):
     assert got["v"] == pytest.approx(-5)
 
 
+@pytest.mark.parametrize("empty", [False, True])
+@pytest.mark.parametrize("projected", [False, True])
+def test_dwd_synop_long_schema_and_variable_order(bulletin, empty, projected):
+    ds = DWDSynop(lat_lon_bbox=(-10, 0, 10, 20) if empty else None, verbose=False)
+    fields = (
+        pa.schema([ds.SCHEMA.field("variable"), ds.SCHEMA.field("observation")])
+        if projected
+        else None
+    )
+    df = ds(bulletin.time, ["u10m", "t2m", "u10m", "v10m", "msl"], fields=fields)
+    expected = ds.SCHEMA if fields is None else fields
+    assert pa.Schema.from_pandas(df).remove_metadata() == expected.remove_metadata()
+    assert df["variable"].tolist() == ([] if empty else ["u10m", "t2m", "v10m", "msl"])
+    if not empty:
+        assert df["observation"].tolist() == pytest.approx([0, 288, -5, 101300])
+
+
 @pytest.mark.parametrize("pressure", [None, 0, -1, float("inf")])
 def test_dwd_synop_missing_station_pressure(bulletin, monkeypatch, pressure):
     raw = bulletin.batch.to_pydict()
@@ -601,15 +619,19 @@ def test_dwd_synop_healda_adapter(bulletin):
     )
     assert df.attrs["request_time"][0] == np.datetime64(bulletin.time)
     tables = adapter.analysis_tables(prepbufr=df, ir_channels=None)["prepbufr_tables"]
-    loader = conv.NNJAConvLoader(normalize=False, include_gpsro=False)
-    outputs = []
-    for cycle, table in tables.items():
+    for table in tables.values():
         assert table["POB"].to_pylist() == [950, 950]
-        outputs.extend(
-            loader._to_long(table, pd.Timestamp(cycle), [False, True]).values()
-        )
-    result = pa.concat_tables(outputs).to_pandas()
+    loader = conv.NNJAConvLoader(
+        normalize=False,
+        include_gpsro=False,
+        obs_context_hours=(-45, 3),
+        prepbufr_table_source=tables,
+    )
+    times = pd.DatetimeIndex(df.attrs["request_time"])
+    result = asyncio.run(loader.sel_time(times))["obs_v2"][0].to_pandas()
     assert len(result) == 5
+    with pytest.raises(ValueError, match="3-hour aligned"):
+        asyncio.run(loader.sel_time(times + pd.Timedelta(minutes=1)))
 
 
 @pytest.mark.timeout(15)

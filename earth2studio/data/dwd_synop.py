@@ -485,18 +485,13 @@ class DWDSynop:
     bulletins are skipped. Data is retained for approximately two days, and reports
     arriving over 90 minutes late may be omitted. Longitudes use ``[0, 360)``.
 
-    Supports NNJA conventional labels ``u``, ``v``, ``q``, ``t``, ``pres`` and
-    the original surface labels in :class:`DWDSynopLexicon`. Use ``layout="wide"``
-    for HealDAv2's PrepBUFR input. Station pressure (Pa) is also the vertical
-    coordinate; missing station pressure remains null, so those reports cannot
-    be assimilated by HealDAv2. Specific humidity (kg/kg) is derived from
-    dewpoint using Bolton liquid-water saturation and station pressure.
-
-    Mass and wind reports have compatibility types 181 and 281, class ADPSFC,
-    and surface level category 0. Quality marks are 2 (unchecked); these are
-    raw SYNOP observations without NCEP assimilation QC. ``cycle_time`` is a
-    synthetic six-hour cycle with membership ``(cycle - 3h, cycle + 3h]``;
-    ``time`` and ``report_time`` retain the actual observation time.
+    Supports NNJA labels ``u``, ``v``, ``q``, ``t``, ``pres`` and legacy surface
+    labels. HealDAv2 requires ``layout="wide"`` and station pressure (Pa), also
+    used as the vertical coordinate. Specific humidity (kg/kg) is derived from
+    dewpoint and station pressure using Bolton liquid-water saturation.
+    Compatibility metadata uses mass/wind types 181/281, class ADPSFC, surface
+    category 0, and unchecked quality marks of 2. ``cycle_time`` is synthetic
+    (six-hour cycles, ``(cycle - 3h, cycle + 3h]``); report times are unchanged.
 
     Parameters
     ----------
@@ -764,7 +759,9 @@ class DWDSynop:
 
         def decode() -> pd.DataFrame:
             try:
-                return self._decode_and_compile(fetched, variable_list, windows)
+                return self._decode_and_compile(
+                    fetched, variable_list, windows, output_fields
+                )
             finally:
                 if not self._cache:
                     shutil.rmtree(self.cache, ignore_errors=True)
@@ -782,17 +779,14 @@ class DWDSynop:
                 except asyncio.CancelledError:
                     pass
             raise
-        return to_dataframe(
-            pa.Table.from_pandas(df, preserve_index=False),
-            output_fields,
-            self.SOURCE_ID,
-        )
+        return df
 
     def _decode_and_compile(
         self,
         fetched: list[tuple[datetime, str]],
         variables: list[str],
         windows: list[tuple[datetime, datetime]],
+        output_fields: pa.Schema,
     ) -> pd.DataFrame:
         """Run BUFR decoding and pandas processing off the I/O loop."""
         wide, n_failed, n_tac_skipped = self._decode_paths(fetched)
@@ -821,7 +815,9 @@ class DWDSynop:
                 f"returning partial results."
             )
 
-        return self._compile_dataframe(wide, variables, windows, self._lat_lon_bbox)
+        return self._compile_dataframe(
+            wide, variables, windows, self._lat_lon_bbox, output_fields
+        )
 
     async def _create_tasks(
         self, windows: list[tuple[datetime, datetime]]
@@ -1006,6 +1002,7 @@ class DWDSynop:
         variables: list[str],
         windows: list[tuple[datetime, datetime]],
         lat_lon_bbox: tuple[float, float, float, float] | None,
+        output_fields: pa.Schema | None = None,
     ) -> pd.DataFrame:
         """Filter and derive variables into the conventional observation schema.
 
@@ -1019,6 +1016,8 @@ class DWDSynop:
             Per-requested-time ``(min, max)`` observation windows.
         lat_lon_bbox : tuple[float, float, float, float] | None
             Optional ``(lat_min, lon_min, lat_max, lon_max)`` filter.
+        output_fields : pa.Schema | None
+            Resolved output projection; defaults to the full layout schema.
 
         Returns
         -------
@@ -1026,8 +1025,11 @@ class DWDSynop:
             Frame in the selected long or wide layout.
         """
         # Schema-typed empty frame so dtypes match SCHEMA even when no data.
+        variables = list(dict.fromkeys(variables))
         schema = self._wide_schema(variables)
-        output = self.SCHEMA if self._layout == "long" else schema
+        output = output_fields
+        if output is None:
+            output = self.SCHEMA if self._layout == "long" else schema
         empty = to_dataframe(output.empty_table(), output, self.SOURCE_ID)
         if wide.empty:
             return empty
@@ -1164,13 +1166,18 @@ class DWDSynop:
             rows = rows.dropna(subset=[f"observation_{v}" for v in selected], how="all")
             if not rows.empty:
                 pieces.append(
-                    (
-                        None,
-                        pa.Table.from_pandas(rows, schema=schema, preserve_index=False),
-                    )
+                    pa.Table.from_pandas(rows, schema=schema, preserve_index=False)
                 )
+        # Stack variables once across both report types to preserve request order.
+        combined = pa.concat_tables(pieces) if pieces else schema.empty_table()
         return assemble_frame(
-            pieces, self._layout, variables, self.SCHEMA, output, self.SOURCE_ID
+            [(None, combined)],
+            self._layout,
+            variables,
+            self.SCHEMA,
+            output,
+            self.SOURCE_ID,
+            long_transform=lambda _, table: table.cast(self.SCHEMA),
         )
 
     @staticmethod
