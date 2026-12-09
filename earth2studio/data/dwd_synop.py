@@ -485,8 +485,8 @@ class DWDSynop:
     bulletins are skipped. Data is retained for approximately two days, and reports
     arriving over 90 minutes late may be omitted. Longitudes use ``[0, 360)``.
 
-    Supports NNJA labels ``u``, ``v``, ``q``, ``t``, ``pres`` and legacy surface
-    labels. HealDAv2 requires ``layout="wide"`` and station pressure (Pa), also
+    Supports NNJA labels ``u``, ``v``, ``q``, ``t``, ``pres`` and existing surface
+    variable names. HealDAv2 requires wide output and station pressure (Pa), also
     used as the vertical coordinate. Specific humidity (kg/kg) is derived from
     dewpoint and station pressure using Bolton liquid-water saturation.
     Compatibility metadata uses mass/wind types 181/281, class ADPSFC, surface
@@ -516,7 +516,7 @@ class DWDSynop:
     retries : int, optional
         Retries per transient connection or I/O failure, by default 3.
     layout : Literal["long", "wide"], optional
-        NNJA-compatible output layout, by default ``"long"``. Wide output has
+        NNJA-compatible output layout, by default ``"wide"``. Wide output has
         ``observation_<variable>`` and ``quality_<variable>`` columns.
 
     Note
@@ -543,7 +543,7 @@ class DWDSynop:
         async_timeout: int = 600,
         async_workers: int = 16,
         retries: int = 3,
-        layout: Literal["long", "wide"] = "long",
+        layout: Literal["long", "wide"] = "wide",
     ) -> None:
         self._layout = _validate_layout(layout)
         if feed not in _FEED_URLS:
