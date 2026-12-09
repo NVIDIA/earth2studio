@@ -45,6 +45,10 @@ lint:
 	uv run pre-commit run ruff -a
 	uv run pre-commit run mypy -a
 
+.PHONY: lint-repo
+lint-repo:
+	uv run --no-project python test/_lint/lint.py
+
 .PHONY: zizmor
 zizmor:
 	uv run pre-commit run zizmor -a

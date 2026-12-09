@@ -26,6 +26,7 @@ Linting is performed by [ruff](https://github.com/astral-sh/ruff), which include
 processes to ensure code between files is as consistent as possible.
 Ruff is configured in the project's [pyproject.toml](https://github.com/NVIDIA/earth2studio/blob/main/pyproject.toml).
 Pre-commit will run linting for you or you can run `make lint` to run ruff on all files.
+Project-specific checks are implemented as [repository lint rules](repo_lint.md).
 
 ## Type Hints
 

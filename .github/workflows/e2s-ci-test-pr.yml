@@ -214,6 +214,11 @@ jobs:
           UV_NO_SYNC: "1"
         run: make lint
 
+      - name: Run repository lint rules
+        env:
+          UV_NO_SYNC: "1"
+        run: make lint-repo
+
       - name: Check license headers
         env:
           UV_NO_SYNC: "1"

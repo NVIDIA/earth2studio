@@ -46,7 +46,8 @@ repos:
       exclude: |
             (?x)^(
                 ^test\/_license\/.*\.py$ |
-                ^test\/_ci\/.*\.py$
+                ^test\/_ci\/.*\.py$ |
+                ^test\/_lint\/.*\.py$
             )$
 
 -   repo: https://github.com/asottile/pyupgrade
@@ -103,3 +104,12 @@ repos:
     rev: 0.13.9
     hooks:
     -   id: uv-lock
+
+-   repo: local
+    hooks:
+    -   id: e2s-lint
+        name: earth2studio repository lint
+        entry: python test/_lint/lint.py
+        language: python
+        pass_filenames: false
+        types_or: [python, markdown, yaml, toml, json]

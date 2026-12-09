@@ -1,0 +1,7 @@
+[[exception]]
+key = "earth2studio.data.cfs_reforecast -> earth2studio.data.cfs"
+reason = "CFS reforecast reuses the CFS source."
+
+[[exception]]
+key = "earth2studio.data.planetary_computer -> earth2studio.data.goes"
+reason = "Planetary Computer GOES products reuse GOES helpers."

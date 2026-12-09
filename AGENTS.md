@@ -85,6 +85,7 @@ Follow the install skill for version selection, extras, and compatible GPU depen
 | Run Python | `uv run python <script.py>` or `.venv/bin/python <script.py>` |
 | Format this repository | `make format` |
 | Lint this repository | `make lint` |
+| Run project-specific lint rules | `make lint-repo`; see [repo lint][repo-lint] |
 | Run selected tests | `uv run pytest <test-path>` |
 | Check changed files | `uv run pre-commit run --files <paths>` |
 
@@ -101,6 +102,7 @@ Repository make targets are defined in [Makefile](./Makefile). See the
 - [Issues and support](https://github.com/NVIDIA/earth2studio/issues)
 
 [install]: ./docs/userguide/about/install.md
+[repo-lint]: ./docs/userguide/developer/repo_lint.md
 [get-started]: ./skills/earth2studio-get-started/SKILL.md
 [install-options]: ./docs/userguide/about/install_options.yml
 [prognostics]: ./docs/modules/models_px.md

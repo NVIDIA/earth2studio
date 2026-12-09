@@ -1,0 +1,67 @@
+[[exception]]
+key = "earth2studio.models.da.sda_corrdiff_cosmo_era5 -> earth2studio.models.dx.corrdiff_cosmo_era5"
+reason = "SDA variant wraps the CorrDiff COSMO-ERA5 diagnostic."
+
+[[exception]]
+key = "earth2studio.models.da.sda_stormcastconus -> earth2studio.models.px.stormcastconus"
+reason = "SDA variant wraps the StormCast CONUS prognostic."
+
+[[exception]]
+key = "earth2studio.models.da.weathermesh5c_da -> earth2studio.models.px.weathermesh5c"
+reason = "Assimilation wrapper reuses the WeatherMesh5C prognostic."
+
+[[exception]]
+key = "earth2studio.models.dx.corrdiff_cmip6 -> earth2studio.models.dx.corrdiff"
+reason = "CMIP6 variant extends the CorrDiff wrapper."
+
+[[exception]]
+key = "earth2studio.models.dx.corrdiff_cosmo_era5 -> earth2studio.models.dx.corrdiff"
+reason = "COSMO-ERA5 variant extends the CorrDiff wrapper."
+
+[[exception]]
+key = "earth2studio.models.dx.stormscope_dx_nsrdb -> earth2studio.models.px.stormscope"
+reason = "NSRDB diagnostic reuses StormScope components."
+
+[[exception]]
+key = "earth2studio.models.px.aifs2 -> earth2studio.models.px.aifs"
+reason = "AIFS v2 extends the AIFS wrapper."
+
+[[exception]]
+key = "earth2studio.models.px.aifs2ens -> earth2studio.models.px.aifs"
+reason = "AIFS v2 ensemble extends the AIFS wrapper."
+
+[[exception]]
+key = "earth2studio.models.px.aifsens -> earth2studio.models.px.aifs"
+reason = "AIFS ensemble extends the AIFS wrapper."
+
+[[exception]]
+key = "earth2studio.models.px.atlas_crps -> earth2studio.models.px.atlas"
+reason = "Atlas CRPS variant extends the Atlas wrapper."
+
+[[exception]]
+key = "earth2studio.models.px.aurora1p5 -> earth2studio.models.px.aurora"
+reason = "Aurora 1.5 extends the Aurora wrapper."
+
+[[exception]]
+key = "earth2studio.models.px.dlesym_v0_isccp_era5 -> earth2studio.models.px.dlesym"
+reason = "ISCCP-ERA5 variant extends the DLESyM wrapper."
+
+[[exception]]
+key = "earth2studio.models.px.gencast_mini -> earth2studio.models.px.graphcast_operational"
+reason = "GenCast mini reuses GraphCast operational helpers."
+
+[[exception]]
+key = "earth2studio.models.px.graphcast_operational -> earth2studio.models.px.aurora"
+reason = "GraphCast operational reuses Aurora helpers."
+
+[[exception]]
+key = "earth2studio.models.px.graphcast_small -> earth2studio.models.px.graphcast_operational"
+reason = "GraphCast small extends GraphCast operational."
+
+[[exception]]
+key = "earth2studio.models.px.stormscope_meteosat -> earth2studio.models.px.stormscope"
+reason = "Meteosat variant extends the StormScope wrapper."
+
+[[exception]]
+key = "earth2studio.models.px.weathernext2_cyclones -> earth2studio.models.px.graphcast_operational"
+reason = "WeatherNext 2 cyclones reuses GraphCast operational helpers."
