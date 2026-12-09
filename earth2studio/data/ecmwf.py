@@ -481,9 +481,28 @@ class _ECMWFOpenDataSource(ABC):
             try:
                 # Handle ensemble (pf) by stacking members in requested order.
                 if fc_type == "pf" and len(members) > 0:
+                    first_by_member: dict[int, Any] = {}
+                    if len(members) > 1:
+                        # select() rescans the file for every member. Collect
+                        # first matches once, retaining requested output order.
+                        requested = set(members)
+                        for msg in grbs:
+                            if not msg.has_key("number"):
+                                continue
+                            number = msg.number
+                            if number in requested and number not in first_by_member:
+                                first_by_member[number] = msg
+                                if len(first_by_member) == len(requested):
+                                    break
                     member_arrays: list[np.ndarray] = []
                     for m in members:
-                        msgs = grbs.select(number=m)
+                        # Keep the existing select/error behavior for a missing
+                        # member, and the original path for single-member reads.
+                        msgs = (
+                            [first_by_member[m]]
+                            if m in first_by_member
+                            else grbs.select(number=m)
+                        )
                         if not msgs:
                             raise RuntimeError(
                                 f"No GRIB messages found for ensemble member {m} "

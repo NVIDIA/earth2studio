@@ -23,6 +23,7 @@ import os
 import pathlib
 import shutil
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, TypeVar
@@ -378,11 +379,21 @@ class _PlanetaryComputerData:
 
         # Extract each variable from its source asset and record completion.
         for plan in asset_plans:
-            for spec in plan.variables:
-                array = self.extract_variable_numpy(plan, spec, requested_time)
-                xr_array[time_index, spec.index] = array
+            self._extract_asset(plan, requested_time, xr_array, time_index)
 
         progress.update(len(variables))
+
+    def _extract_asset(
+        self,
+        plan: AssetPlan,
+        requested_time: datetime,
+        xr_array: xr.DataArray,
+        time_index: int,
+    ) -> None:
+        """Extract an asset's fields into the output array."""
+        for spec in plan.variables:
+            array = self.extract_variable_numpy(plan, spec, requested_time)
+            xr_array[time_index, spec.index] = array
 
     def extract_variable_numpy(
         self,
@@ -1071,6 +1082,29 @@ class PlanetaryComputerECMWFOpenDataIFS(_PlanetaryComputerData):
             async_timeout=async_timeout,
         )
 
+    def _extract_asset(
+        self,
+        plan: AssetPlan,
+        requested_time: datetime,
+        xr_array: xr.DataArray,
+        time_index: int,
+    ) -> None:
+        """Share indexes across this asset's fields and close them on exit."""
+        # Preserve custom per-variable extractors, including instance overrides.
+        if (
+            getattr(self.extract_variable_numpy, "__func__", None)
+            is not PlanetaryComputerECMWFOpenDataIFS.extract_variable_numpy
+        ):
+            return super()._extract_asset(plan, requested_time, xr_array, time_index)
+
+        indexes: dict[tuple[str, ...], Any] = {}
+        with ExitStack() as cleanup:
+            for spec in plan.variables:
+                array = self._extract_variable_with_indexes(
+                    plan, spec, indexes, cleanup
+                )
+                xr_array[time_index, spec.index] = array
+
     def _prepare_asset_plans(
         self,
         item: Item,
@@ -1178,13 +1212,29 @@ class PlanetaryComputerECMWFOpenDataIFS(_PlanetaryComputerData):
         numpy.ndarray
             Array shaped ``(721, 1440)``.
         """
+        with ExitStack() as cleanup:
+            return self._extract_variable_with_indexes(plan, spec, {}, cleanup)
+
+    def _extract_variable_with_indexes(
+        self,
+        plan: AssetPlan,
+        spec: VariableSpec,
+        indexes: dict[tuple[str, ...], Any],
+        cleanup: ExitStack,
+    ) -> np.ndarray:
+        """Select and decode one field, reusing the caller's indexes."""
         var, levtype, level = self._parse_dataset_key(spec.dataset_key)
         gsel: dict[str, Any] = {"shortName": var}
         if level is not None:
             gsel["typeOfLevel"] = self.PYGRIB_LEVEL_TYPES[levtype]
             gsel["level"] = float(level)
+        keys = tuple(gsel)
         try:
-            grbidx = pygrib.index(str(plan.local_path), *list(gsel))
+            if keys not in indexes:
+                grbidx = pygrib.index(str(plan.local_path), *keys)
+                cleanup.callback(grbidx.close)
+                indexes[keys] = grbidx
+            grbidx = indexes[keys]
         except Exception as e:
             logger.error(f"Failed to open GRIB file {plan.local_path}")
             raise e
@@ -1199,8 +1249,6 @@ class PlanetaryComputerECMWFOpenDataIFS(_PlanetaryComputerData):
         except Exception as e:
             logger.error(f"Failed to read GRIB file {plan.local_path}")
             raise e
-        finally:
-            grbidx.close()
         return values
 
     def _validate_time(self, times: list[datetime]) -> None:

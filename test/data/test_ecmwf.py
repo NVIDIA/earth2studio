@@ -18,6 +18,7 @@ import asyncio
 import pathlib
 import shutil
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
@@ -175,6 +176,167 @@ def test_grib_request_uses_requested_members(monkeypatch, tmp_path):
     assert (perturbed["type"], perturbed["number"]) == ("pf", [2, 5])
     assert control["type"] == "cf" and "number" not in control
     assert perturbed["target"] != control["target"]
+
+
+@pytest.fixture
+def grib_reader(monkeypatch):
+    """Exercise the real download wrapper with small in-memory GRIB handles."""
+    handles = []
+
+    class Message:
+        def __init__(self, member, value=0, longitude=180.0, increment=90.0):
+            if member is not None:
+                self.number = member
+            self.longitudeOfFirstGridPointInDegrees = longitude
+            self.iDirectionIncrementInDegrees = increment
+            self.data = (
+                value
+                if isinstance(value, Exception)
+                else np.arange(8).reshape(2, 4) + value
+            )
+
+        def has_key(self, key):
+            return hasattr(self, key)
+
+        @property
+        def values(self):
+            if isinstance(self.data, Exception):
+                raise self.data
+            return self.data
+
+    class Handle:
+        def __init__(self, messages, missing_raises):
+            self.messages = messages
+            self.missing_raises = missing_raises
+            self.select_calls = []
+            self.iterations = 0
+            self.closed = False
+
+        def __iter__(self):
+            self.iterations += 1
+            return iter(self.messages)
+
+        def __getitem__(self, number):
+            return self.messages[number - 1]
+
+        def select(self, *, number):
+            self.select_calls.append(number)
+            matches = [m for m in self.messages if getattr(m, "number", None) == number]
+            if not matches and self.missing_raises:
+                raise ValueError("no matches found")
+            return matches
+
+        def close(self):
+            self.closed = True
+
+    def run(files, members, *, fc_type="pf", previous=False, missing_raises=True):
+        def open_grib(path):
+            handle = Handle(files[path], missing_raises)
+            handles.append(handle)
+            return handle
+
+        monkeypatch.setattr(ecmwf_module.pygrib, "open", open_grib)
+        ds = object.__new__(IFS_ENS_FX)
+        ds.LON = np.arange(4) * 90.0
+
+        async def download(**kwargs):
+            return (
+                "previous" if kwargs["lead_time"] == timedelta(hours=6) else "current"
+            )
+
+        ds._download_ifs_grib_cached = download
+        shape = (1, 1, 1) + ((len(members),) if fc_type == "pf" else ()) + (2, 4)
+        output = xr.DataArray(np.zeros(shape))
+        task = ecmwf_module.ECMWFOpenDataAsyncTask(
+            data_array_indices=(0, 0, 0),
+            time=datetime(2025, 1, 1),
+            lead_time=timedelta(hours=12),
+            previous_lead_time=timedelta(hours=6) if previous else None,
+            variable="2t",
+            levtype="sfc",
+            level="",
+            modifier=lambda values: values * 2 + 1,
+        )
+        asyncio.run(ds._download_wrapper(task, output, fc_type, members))
+        return output.values[0, 0, 0]
+
+    return SimpleNamespace(run=run, message=Message, handles=handles)
+
+
+@pytest.mark.parametrize("members", [[2, 1], [2, 1, 2], [1]])
+def test_grib_member_selection_preserves_order_first_match_and_longitudes(
+    grib_reader, members
+):
+    msg = grib_reader.message
+    # A non-ensemble message is ignored, and duplicate messages retain first match.
+    files = {"current": [msg(None), msg(1, 10), msg(2, 20), msg(2, 999)]}
+    output = grib_reader.run(files, members)
+    expected = np.stack(
+        [np.arange(8).reshape(2, 4) + member * 10 for member in members]
+    )
+    np.testing.assert_array_equal(output, np.roll(expected, 2, axis=-1) * 2 + 1)
+    (handle,) = grib_reader.handles
+    assert handle.select_calls == ([1] if len(members) == 1 else [])
+    assert handle.iterations == (0 if len(members) == 1 else 1)
+    assert handle.closed
+
+
+@pytest.mark.parametrize("fc_type", ["fc", "cf"])
+def test_grib_nonensemble_read_does_not_scan(grib_reader, fc_type):
+    output = grib_reader.run(
+        {"current": [grib_reader.message(0, 10)]}, [0], fc_type=fc_type
+    )
+    np.testing.assert_array_equal(
+        output, np.roll(np.arange(8).reshape(2, 4) + 10, 2, axis=-1) * 2 + 1
+    )
+    (handle,) = grib_reader.handles
+    assert handle.select_calls == []
+    assert handle.iterations == 0
+    assert handle.closed
+
+
+@pytest.mark.parametrize("missing_raises", [True, False])
+def test_grib_missing_member_preserves_error_and_closes(grib_reader, missing_raises):
+    error = ValueError if missing_raises else RuntimeError
+    text = "no matches found" if missing_raises else "ensemble member 99"
+    with pytest.raises(error, match=text):
+        grib_reader.run(
+            {"current": [grib_reader.message(1)]},
+            [1, 99],
+            missing_raises=missing_raises,
+        )
+    assert grib_reader.handles[0].select_calls == [99]
+    assert grib_reader.handles[0].closed
+
+
+def test_grib_accumulation_reads_both_files_and_applies_modifier(grib_reader):
+    msg = grib_reader.message
+    output = grib_reader.run(
+        {"current": [msg(1, 30), msg(2, 50)], "previous": [msg(2, 20), msg(1, 10)]},
+        [2, 1],
+        previous=True,
+    )
+    np.testing.assert_array_equal(
+        output, np.stack([np.full((2, 4), 61), np.full((2, 4), 41)])
+    )
+    assert len(grib_reader.handles) == 2
+    assert all(
+        h.closed and h.iterations == 1 and not h.select_calls
+        for h in grib_reader.handles
+    )
+
+
+@pytest.mark.parametrize("failure", ["decode", "longitude"])
+def test_grib_failure_closes_handle(grib_reader, failure):
+    msg = grib_reader.message
+    message = (
+        msg(1, RuntimeError("decode failed"))
+        if failure == "decode"
+        else msg(1, increment=0)
+    )
+    with pytest.raises(RuntimeError if failure == "decode" else ValueError):
+        grib_reader.run({"current": [message, msg(2)]}, [1, 2])
+    assert grib_reader.handles[0].closed
 
 
 def now6h():
