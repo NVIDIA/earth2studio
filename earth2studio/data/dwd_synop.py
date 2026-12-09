@@ -94,10 +94,16 @@ _BUFR_COLUMNS = {
     "B005002": "coarseLatitude",
     "B006002": "coarseLongitude",
     "B007030": "heightOfStationGroundAboveMeanSeaLevel",
+    "B007001": "heightOfStation",
     "B001001": "blockNumber",
     "B001002": "stationNumber",
     "B001015": "stationOrSiteName",
     "B001011": "mobileIdentifier",
+    "B001019": "longStationName",
+    "B001125": "wigosSeries",
+    "B001126": "wigosIssuer",
+    "B001127": "wigosIssueNumber",
+    "B001128": "wigosLocalIdentifier",
     "B004001": "year",
     "B004002": "month",
     "B004003": "day",
@@ -192,11 +198,10 @@ def _station_ids(raw: pd.DataFrame) -> tuple[list[str | None], list[bool]]:
     """
     block = raw.get("blockNumber")
     number = raw.get("stationNumber")
-    name = raw.get("stationOrSiteName")
-    if "mobileIdentifier" in raw:
-        name = raw["mobileIdentifier"].combine_first(
-            name if name is not None else pd.Series(index=raw.index, dtype=object)
-        )
+    name = pd.Series(index=raw.index, dtype=object)
+    for column in ("mobileIdentifier", "stationOrSiteName", "longStationName"):
+        if column in raw:
+            name = name.combine_first(raw[column].replace(r"^\s*$", np.nan, regex=True))
     ids: list[str | None] = []
     is_wmo: list[bool] = []
     for i in range(len(raw)):
@@ -205,6 +210,23 @@ def _station_ids(raw: pd.DataFrame) -> tuple[list[str | None], list[bool]]:
         if b is not None and s is not None and pd.notna(b) and pd.notna(s):
             ids.append(f"{int(b):02d}{int(s):03d}")
             is_wmo.append(True)
+            continue
+        wigos: list[Any] = [
+            raw[column].iloc[i] if column in raw else None
+            for column in (
+                "wigosSeries",
+                "wigosIssuer",
+                "wigosIssueNumber",
+                "wigosLocalIdentifier",
+            )
+        ]
+        if all(pd.notna(part) for part in wigos) and str(wigos[3]).strip():
+            ids.append(
+                "-".join(
+                    [*(str(int(part)) for part in wigos[:3]), str(wigos[3]).strip()]
+                )
+            )
+            is_wmo.append(False)
             continue
         nm = name.iloc[i] if name is not None else None
         ids.append(nm.strip() if isinstance(nm, str) and nm.strip() else None)
@@ -225,7 +247,8 @@ def _read_synop_batches(path: str) -> list[pa.RecordBatch]:
         groups.setdefault(key, []).append(message)
     batches = []
     with open(path, "rb") as source:
-        for (center, version, _), messages in groups.items():
+        pending = list(groups.items())
+        for (center, version, _), messages in pending:
             tables = _DWD_LOCAL_TABLES if (center, version) == (78, 8) else None
             with tempfile.NamedTemporaryFile(suffix=".bufr") as selected:
                 for message in messages:
@@ -256,7 +279,15 @@ def _read_synop_batches(path: str) -> list[pa.RecordBatch]:
                     )
                     batches.extend(decoded)
                 except Exception as exc:
-                    logger.warning(f"DWD: omitting group {center}/{version}: {exc}")
+                    if len(messages) > 1:
+                        pending.extend(
+                            ((center, version, message.offset), [message])
+                            for message in messages
+                        )
+                    else:
+                        logger.warning(
+                            f"DWD: omitting message {center}/{version} at {messages[0].offset}: {exc}"
+                        )
     if not batches:
         raise ValueError("No supported SYNOP messages decoded")
     return batches
@@ -265,35 +296,46 @@ def _read_synop_batches(path: str) -> list[pa.RecordBatch]:
 def _synop_frame(batch: pa.RecordBatch) -> pd.DataFrame:
     """Associate sensor heights in descriptor order before collapsing replication."""
     rows = []
-    for report in batch.to_pylist():
+    for row in range(batch.num_rows):
         values: dict[str, Any] = {}
         explicit: dict[str, Any] = {}
         height = None
 
-        def visit(fields: dict[str, Any]) -> None:
+        def visit(name: str, scalar: pa.Scalar) -> None:
             nonlocal height
-            for name, value in fields.items():
-                code = name.split("_")[0]
-                if isinstance(value, list):
-                    if value and isinstance(value[0], dict):
-                        visit(value[0])
-                elif code == "B007032":
-                    height = value
-                elif code in _HEIGHT_QUALIFIED:
-                    explicit.setdefault(_HEIGHT_QUALIFIED[code], value)
-                elif code in _BUFR_COLUMNS:
-                    key = _BUFR_COLUMNS[code]
-                    nominal = {
-                        "airTemperature": 2,
-                        "dewpointTemperature": 2,
-                        "windSpeed": 10,
-                        "windDirection": 10,
-                    }.get(key)
-                    if nominal is not None and height is not None and height != nominal:
-                        value = None
+            if pa.types.is_struct(scalar.type):
+                if scalar.is_valid:
+                    for index, field in enumerate(scalar.type):
+                        visit(field.name, scalar[index])
+                return
+            if (
+                pa.types.is_list(scalar.type)
+                or pa.types.is_large_list(scalar.type)
+                or pa.types.is_fixed_size_list(scalar.type)
+            ):
+                if scalar.is_valid:
+                    for child in scalar.values:
+                        visit(name, child)
+                return
+            code = name.split("_")[0]
+            value = scalar.as_py()
+            if code == "B007032":
+                height = value
+            elif value is not None and code in _HEIGHT_QUALIFIED:
+                explicit.setdefault(_HEIGHT_QUALIFIED[code], value)
+            elif value is not None and code in _BUFR_COLUMNS:
+                key = _BUFR_COLUMNS[code]
+                nominal = {
+                    "airTemperature": 2,
+                    "dewpointTemperature": 2,
+                    "windSpeed": 10,
+                    "windDirection": 10,
+                }.get(key)
+                if nominal is None or height is None or height == nominal:
                     values.setdefault(key, value)
 
-        visit(report)
+        for index, field in enumerate(batch.schema):
+            visit(field.name, batch.column(index)[row])
         values.update(
             {key: value for key, value in explicit.items() if value is not None}
         )
@@ -344,12 +386,16 @@ def _decode_synop_bufr(path: str) -> pd.DataFrame | None:
         )
     else:
         out["time"] = pd.NaT
-    if "actualHour" in raw and "actualMinute" in raw:
-        actual = out["time"].dt.normalize() + pd.to_timedelta(
+    if all(c in raw for c in ("year", "month", "day", "actualHour", "actualMinute")):
+        date = pd.to_datetime(raw[["year", "month", "day"]], errors="coerce")
+        actual = date + pd.to_timedelta(
             raw["actualHour"] * 60 + raw["actualMinute"], unit="m"
         )
         # Choose the closest calendar day to the nominal report timestamp.
-        delta = actual - out["time"]
+        nominal = out["time"].combine_first(
+            date + pd.to_timedelta(raw.get("hour", np.nan), unit="h")
+        )
+        delta = actual - nominal
         actual -= pd.to_timedelta(
             (delta > pd.Timedelta(hours=12)).astype(int), unit="D"
         )
@@ -365,6 +411,8 @@ def _decode_synop_bufr(path: str) -> pd.DataFrame | None:
     out.loc[coarse, "lon"] = raw.get("coarseLongitude", np.nan)
     out[["lat", "lon"]] = out[["lat", "lon"]].astype(float)
     out["station_elev"] = raw.get("heightOfStationGroundAboveMeanSeaLevel", np.nan)
+    if "heightOfStation" in raw:
+        out["station_elev"] = out["station_elev"].combine_first(raw["heightOfStation"])
     for k in _BUFR_ELEMENTS:
         out[k] = raw.get(k, np.nan)
     return out[columns].copy()
@@ -580,12 +628,13 @@ class DWDSynop:
         """
         request = copy.copy(self)
         request._tmp_cache_hash = uuid.uuid4().hex[:8]
+        request._decoder_owns_cache = False
         try:
             async with asyncio.timeout(self.async_timeout):
                 await request._async_init()
                 return await request._fetch(time, variable, fields)
         finally:
-            if not request._cache:
+            if not request._cache and not request._decoder_owns_cache:
                 shutil.rmtree(request.cache, ignore_errors=True)
 
     async def _fetch(self, time: Any, variable: Any, fields: Any) -> pd.DataFrame:
@@ -648,9 +697,15 @@ class DWDSynop:
                 f"download; returning partial results."
             )
 
-        decoding = asyncio.create_task(
-            asyncio.to_thread(self._decode_and_compile, fetched, variable_list, windows)
-        )
+        def decode() -> pd.DataFrame:
+            try:
+                return self._decode_and_compile(fetched, variable_list, windows)
+            finally:
+                if not self._cache:
+                    shutil.rmtree(self.cache, ignore_errors=True)
+
+        decoding = asyncio.get_running_loop().run_in_executor(None, decode)
+        self._decoder_owns_cache = True
         try:
             df = await asyncio.shield(decoding)
         except asyncio.CancelledError:

@@ -1107,6 +1107,8 @@ def test_dwd_synop_coarse_coordinates(bulletin, tmp_path, monkeypatch, coordinat
     if coordinates == "coarse":
         raw.update(B005002=[48.1], B006002=[11.5])
     raw.update(B012004=[289.0], B012006=[283.0], B011011=[90.0], B011012=[5.0])
+    raw.pop("B007030", None)
+    raw["B007001"] = [8.0]
     monkeypatch.setattr(
         mod, "_read_synop_batches", lambda path: [pa.RecordBatch.from_pydict(raw)]
     )
@@ -1115,6 +1117,7 @@ def test_dwd_synop_coarse_coordinates(bulletin, tmp_path, monkeypatch, coordinat
     if coordinates == "coarse":
         assert df["lat"].iloc[0] == pytest.approx(48.1)
         assert df["lon"].iloc[0] == pytest.approx(11.5)
+        assert (df["station_elev"] == 8).all()
         got = df.set_index("variable")["observation"]
         assert got.to_dict() == pytest.approx(
             {"t2m": 289, "d2m": 283, "msl": 101300, "ws10m": 5, "u10m": -5, "v10m": 0}
@@ -1123,7 +1126,7 @@ def test_dwd_synop_coarse_coordinates(bulletin, tmp_path, monkeypatch, coordinat
         pd.testing.assert_frame_equal(df, ds.SCHEMA.empty_table().to_pandas())
 
 
-@pytest.mark.parametrize("failed_group", [None, b"dwd!", b"ecmw"])
+@pytest.mark.parametrize("failed_group", [None, b"dwd!", b"ecmw", b"bad!"])
 def test_dwd_synop_local_tables(tmp_path, monkeypatch, failed_group):
     path = tmp_path / "mixed.bufr"
     path.write_bytes(b"dwd!" + b"ecmw" + b"wmo!")
@@ -1133,6 +1136,11 @@ def test_dwd_synop_local_tables(tmp_path, monkeypatch, failed_group):
         )
         for center, version, offset in [(98, 0, 8), (78, 8, 0), (98, 1, 4)]
     ]
+    if failed_group == b"bad!":
+        path.write_bytes(path.read_bytes() + b"bad!")
+        messages.append(
+            SimpleNamespace(center=78, local_table_version=8, offset=12, size_bytes=4)
+        )
     monkeypatch.setattr(
         mod.earth2bufr, "get_metadata", lambda path: SimpleNamespace(messages=messages)
     )
@@ -1159,12 +1167,23 @@ def test_dwd_synop_local_tables(tmp_path, monkeypatch, failed_group):
 
     def decode(path, **kwargs):
         calls.append((pathlib.Path(path).read_bytes(), kwargs))
-        if calls[-1][0] == failed_group:
+        if failed_group is not None and failed_group in calls[-1][0]:
             raise ValueError("broken group")
         return [pa.RecordBatch.from_pydict({"B012101": [288.0]})]
 
     monkeypatch.setattr(mod.earth2bufr, "read_bufr", decode)
-    assert len(mod._read_synop_batches(str(path))) == (3 if failed_group is None else 2)
+    assert len(mod._read_synop_batches(str(path))) == (
+        3 if failed_group in (None, b"bad!") else 2
+    )
+    if failed_group == b"bad!":
+        assert [payload for payload, _ in calls] == [
+            b"wmo!",
+            b"dwd!bad!",
+            b"ecmw",
+            b"dwd!",
+            b"bad!",
+        ]
+        return
     assert calls == [
         (
             payload,
@@ -1268,10 +1287,13 @@ async def test_dwd_synop_async_timeout_cleanup(
 
 
 @pytest.mark.parametrize("hour,actual_hour,day_offset", [(18, 17, 0), (0, 23, -1)])
-def test_dwd_synop_actual_time(bulletin, monkeypatch, hour, actual_hour, day_offset):
+@pytest.mark.parametrize("minute", [0, None])
+def test_dwd_synop_actual_time(
+    bulletin, monkeypatch, hour, actual_hour, day_offset, minute
+):
     nominal = bulletin.time.replace(hour=hour)
     raw = bulletin.batch.to_pydict()
-    raw.update(B004004=[hour], B004214=[actual_hour], B004215=[53])
+    raw.update(B004004=[hour], B004005=[minute], B004214=[actual_hour], B004215=[53])
     monkeypatch.setattr(
         mod, "_read_synop_batches", lambda path: [pa.RecordBatch.from_pydict(raw)]
     )
@@ -1282,7 +1304,8 @@ def test_dwd_synop_actual_time(bulletin, monkeypatch, hour, actual_hour, day_off
     assert len(ds._compile_dataframe(wide, ["t2m"], [(actual, actual)], None)) == 1
 
 
-def test_dwd_synop_heights_and_mobile_ids(bulletin, monkeypatch):
+@pytest.mark.parametrize("wigos", [False, True])
+def test_dwd_synop_heights_and_mobile_ids(bulletin, monkeypatch, wigos):
     raw = bulletin.batch.to_pydict()
     for name in ("B001001", "B001002", "B001015", "B012101", "B011002"):
         raw.pop(name, None)
@@ -1297,17 +1320,79 @@ def test_dwd_synop_heights_and_mobile_ids(bulletin, monkeypatch):
         ],
     )
     raw.pop("B011001", None)
+    identifiers = ["MOBILE01", "MOBILE02"]
+    if wigos:
+        raw.pop("B001011")
+        raw.update(
+            B001125=[0, 0],
+            B001126=[276, 276],
+            B001127=[0, 0],
+            B001128=["LOCAL-01", "LOCAL-02"],
+        )
+        identifiers = ["0-276-0-LOCAL-01", "0-276-0-LOCAL-02"]
     monkeypatch.setattr(
         mod, "_read_synop_batches", lambda path: [pa.RecordBatch.from_pydict(raw)]
     )
     df = DWDSynop(verbose=False)(bulletin.time, ["t2m", "ws10m", "u10m", "v10m"])
-    assert set(df.station) == {"MOBILE01", "MOBILE02"}
-    first = df[df.station == "MOBILE01"].set_index("variable").observation
+    assert set(df.station) == set(identifiers)
+    first = df[df.station == identifiers[0]].set_index("variable").observation
     assert first.to_dict() == {"t2m": 288}
-    second = df[df.station == "MOBILE02"].set_index("variable").observation
+    second = df[df.station == identifiers[1]].set_index("variable").observation
     assert second.to_dict() == pytest.approx(
         {"t2m": 289, "ws10m": 3, "u10m": -3, "v10m": 0}
     )
+
+
+def test_dwd_synop_repeated_sensor_heights():
+    sensors = pa.array(
+        [[{"B007032": 12.0, "B012101": 277.33}, {"B007032": 2.0, "B012101": 289.44}]]
+    )
+    batch = pa.RecordBatch.from_arrays(
+        [
+            pa.array([14.08]),
+            pa.array([7.0]),
+            pa.array([None], type=pa.float64()),
+            sensors,
+        ],
+        names=["B007032", "B011002", "B007032", "B031001"],
+    )
+    frame = mod._synop_frame(batch)
+    assert "windSpeed" not in frame
+    assert frame.airTemperature.iloc[0] == 289.44
+
+
+def test_dwd_synop_shutdown_cleanup(bulletin, tmp_path, monkeypatch):
+    import threading
+
+    started, release = threading.Event(), threading.Event()
+    survived = []
+
+    def decode(path):
+        started.set()
+        assert release.wait(5)
+        survived.append(pathlib.Path(path).exists())
+        return [bulletin.batch]
+
+    monkeypatch.setattr(mod, "_read_synop_batches", decode)
+    ds = DWDSynop(cache=False, verbose=False)
+
+    async def main():
+        asyncio.create_task(ds.fetch(bulletin.time, "t2m"))
+        async with asyncio.timeout(2):
+            while not started.is_set():
+                await asyncio.sleep(0.01)
+        # Release from another thread while asyncio.run cancels pending tasks.
+        timer = threading.Timer(0.1, release.set)
+        timer.start()
+        raise RuntimeError("shutdown")
+
+    try:
+        with pytest.raises(RuntimeError, match="shutdown"):
+            asyncio.run(main())
+    finally:
+        release.set()
+    assert survived == [True]
+    assert not list(tmp_path.glob("dwd_synop/tmp_*"))
 
 
 @pytest.mark.asyncio
