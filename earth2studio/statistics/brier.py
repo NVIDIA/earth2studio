@@ -65,7 +65,9 @@ class brier_score:
         batch_update: bool = False,
     ):
         self.mean = mean(reduction_dimensions, batch_update=batch_update)
-        self.thresholds = np.array(thresholds).astype(np.float32)
+        # float64 for finding exceedances, float32 for the coordinate
+        self._event_thresholds = np.array(thresholds, dtype=np.float64)
+        self.thresholds = self._event_thresholds.astype(np.float32)
         self.ensemble_dimension = ensemble_dimension
         self._reduction_dimensions = reduction_dimensions
 
@@ -106,7 +108,11 @@ class brier_score:
     def _exceedance_probability(
         self, x: torch.Tensor, ensemble_dim: int | None = None
     ) -> torch.Tensor:
-        thresholds = torch.as_tensor(self.thresholds, dtype=x.dtype, device=x.device)
+        thresholds = torch.as_tensor(
+            self._event_thresholds, dtype=torch.float64, device=x.device
+        )
+        if x.is_floating_point():
+            thresholds = thresholds.to(x.dtype)
         data = (x[..., None] >= thresholds).to(x.dtype)
         if ensemble_dim is not None:
             data = data.mean(dim=ensemble_dim)
