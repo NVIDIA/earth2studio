@@ -702,8 +702,9 @@ class ISD:
         """Extract the total cloud cover (0 - 1)
 
         Cloud cover seems to denoted by a handful of identifies that are labeled as
-        "domain specific", this will check to see if GA1, GD1 or GF1 are present. Cloud
-        cover is described through a few different codes in a string field:
+        "domain specific", this will take the largest cover of the cloud layers (GA1-6,
+        GD1-6) and the total cover (GF1). Cloud cover is described through a few
+        different codes in a string field:
             (coverage code, coverage code #2, ...)
         The identifier codes include:
             For GA:
@@ -759,29 +760,27 @@ class ISD:
             7: 0.9,
             8: 1.0,
         }
+        # Map GD categories to approximate fraction cover (0-1)
+        gd_map = {0: 0.0, 1: 0.125, 2: 0.375, 3: 0.75, 4: 1.0}
+        # GF also has the categories of GD
+        gf_lookup = {
+            **okta_lookup,
+            12: 0.375,
+            13: 0.375,
+            15: 0.75,
+            16: 0.75,
+            18: 1.0,
+            19: 1.0,
+        }
+        lookups = {"GF1": gf_lookup}
+        for i in range(1, 7):
+            lookups[f"GA{i}"] = okta_lookup
+            lookups[f"GD{i}"] = gd_map
+
         df["tcc"] = np.nan
-        # Prefer GA1, then GD1, then GF1
-        if "GA1" in df:
-            s = df["GA1"].astype(str)
-            parts = s.str.split(",", expand=True)
-            code = pd.to_numeric(parts[0], errors="coerce")
-            df["tcc"] = code.map(
-                lambda x: okta_lookup[x] if x in okta_lookup else np.nan
-            )
-        elif "GD1" in df:
-            # Map GD categories to approximate fraction cover (0-1)
-            gd_map = {0: 0.0, 1: 0.125, 2: 0.375, 3: 0.75, 4: 1.0}
-            s = df["GD1"].astype(str)
-            parts = s.str.split(",", expand=True)
-            code = pd.to_numeric(parts[0], errors="coerce")
-            df["tcc"] = code.map(lambda x: gd_map[x] if x in gd_map else np.nan)
-        elif "GF1" in df:
-            s = df["GF1"].astype(str)
-            parts = s.str.split(",", expand=True)
-            code = pd.to_numeric(parts[0], errors="coerce")
-            df["tcc"] = code.map(
-                lambda x: okta_lookup[x] if x in okta_lookup else np.nan
-            )
-        # Ensure output bounded [0,1]
-        df["tcc"] = df["tcc"].where((df["tcc"] >= 0.0) & (df["tcc"] <= 1.0), np.nan)
+        for col, lookup in lookups.items():
+            if col in df:
+                parts = df[col].astype(str).str.split(",", expand=True)
+                code = pd.to_numeric(parts[0], errors="coerce")
+                df["tcc"] = np.fmax(df["tcc"], code.map(lookup))
         return df
