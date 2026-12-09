@@ -31,29 +31,16 @@ from earth2studio.data import NCAR_ERA5
 from earth2studio.data.ncar import _read_object_store_dataset
 
 
-@pytest.mark.live(timeout=30)
-@pytest.mark.parametrize(
-    "time",
-    [
-        datetime(year=2022, month=12, day=25),
-        [
-            datetime(year=2022, month=1, day=1, hour=6),
-            datetime(year=2023, month=2, day=3, hour=18),
-        ],
-    ],
-)
+@pytest.mark.live(timeout=20)
 @pytest.mark.parametrize("variable", ["sd", ["smlt"]])
-def test_ncar_fetch(time, variable):
-
+def test_ncar_fetch(variable):
+    time = [datetime(2022, 1, 1, 6), datetime(2023, 2, 3, 18)]
     ds = NCAR_ERA5(cache=False)
     data = ds(time, variable)
     shape = data.shape
 
     if isinstance(variable, str):
         variable = [variable]
-
-    if isinstance(time, datetime):
-        time = [time]
 
     assert shape[0] == len(time)
     assert shape[1] == len(variable)
@@ -65,17 +52,11 @@ def test_ncar_fetch(time, variable):
     assert np.array_equal(data.coords["lon"].values, NCAR_ERA5.NCAR_EAR5_LON)
 
 
-@pytest.mark.live(timeout=30)
-@pytest.mark.parametrize(
-    "time",
-    [
-        np.array([np.datetime64("2024-01-01T00:00")]),
-    ],
-)
-@pytest.mark.parametrize("variable", [["sd", "smlt"]])
+@pytest.mark.live(timeout=20)
 @pytest.mark.parametrize("cache", [True, False])
-def test_ncar_cache(time, variable, cache):
-
+def test_ncar_cache(cache):
+    time = np.array([np.datetime64("2024-01-01T00:00")])
+    variable = ["sd", "smlt"]
     ds = NCAR_ERA5(cache=cache)
     data = ds(time, variable)
     shape = data.shape

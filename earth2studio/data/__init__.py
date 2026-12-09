@@ -34,6 +34,7 @@ from .cfs_reforecast import CFS_Reforecast_FX, CFS_Reforecast_FX_Flux
 from .cmip6 import CMIP6, CMIP6MultiRealm
 from .composite import CompositeForecastSource, CompositeSource
 from .const import Constant, Constant_FX
+from .dwd_synop import DWDSynop
 from .dynamical import (
     DynamicalAIFS,
     DynamicalAIFS_ENS,
