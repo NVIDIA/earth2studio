@@ -252,7 +252,9 @@ class CorrelatedSphericalGaussian:
                 N=np.prod(shape[:-2], dtype=int),
             )
             sampler = sampler.to(tensor.device)
-            sample_noise = sampler(tensor.unsqueeze(0), None)
+            # Transform one member at a time to keep peak memory down
+            coeffs = sampler.coeff[0].chunk(shape[0])
+            sample_noise = torch.cat([sampler.isht(c) for c in coeffs]) * 4 * np.pi
         sample_noise = sample_noise.reshape(*shape[:-2], nlat, 2 * nlat)
 
         # Hack for odd lat coords
