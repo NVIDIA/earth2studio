@@ -21,6 +21,7 @@ import os
 import pathlib
 import shutil
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import numpy as np
@@ -43,10 +44,11 @@ def _wide_frame() -> pd.DataFrame:
     return pd.DataFrame(
         {
             "station": ["10015", "Berlin"],
+            "_is_wmo": [True, False],
             "time": pd.to_datetime(["2024-06-01 12:00", "2024-06-01 12:00"]),
             "lat": [54.0, 52.5],
             "lon": [8.0, 13.4],
-            "elev": [10.0, 50.0],
+            "station_elev": [10.0, 50.0],
             "airTemperature": [288.0, 290.0],
             "dewpointTemperature": [283.0, 284.0],
             "windSpeed": [5.0, 10.0],
@@ -57,13 +59,11 @@ def _wide_frame() -> pd.DataFrame:
 
 
 # ======================================================================
-# 1. Network fetch test (slow, xfail)
+# 1. Network fetch test
 # ======================================================================
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(120)
+@pytest.mark.live(timeout=120)
 def test_dwd_synop_fetch():
     ds = DWDSynop(time_tolerance=timedelta(minutes=45), cache=False, verbose=False)
     # Query a recent synoptic hour within the retention window.
@@ -89,13 +89,11 @@ def test_dwd_synop_fetch():
 
 
 # ======================================================================
-# 2. Cache test (slow, xfail)
+# 2. Cache test
 # ======================================================================
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(120)
+@pytest.mark.live(timeout=120)
 @pytest.mark.parametrize("cache", [True, False])
 def test_dwd_synop_cache(cache, tmp_path, monkeypatch):
 
@@ -229,10 +227,11 @@ def _wide_pair(stations, at_values, msl_values):
     return pd.DataFrame(
         {
             "station": stations,
+            "_is_wmo": [True, True],
             "time": pd.to_datetime(["2024-06-01 12:00", "2024-06-01 12:00"]),
             "lat": [54.0, 54.0],
             "lon": [8.0, 8.0],
-            "elev": [10.0, 10.0],
+            "station_elev": [10.0, 10.0],
             "airTemperature": at_values,
             "dewpointTemperature": [np.nan, np.nan],
             "windSpeed": [np.nan, np.nan],
@@ -307,7 +306,7 @@ def test_dwd_synop_compile_coalesces_null_id_stations():
             "time": pd.to_datetime(["2024-06-01 12:00"] * 3),
             "lat": [54.0, 54.0, 48.0],
             "lon": [8.0, 8.0, 11.0],
-            "elev": [10.0, 10.0, 500.0],
+            "station_elev": [10.0, 10.0, 500.0],
             "airTemperature": [288.0, np.nan, 293.0],
             "dewpointTemperature": [np.nan] * 3,
             "windSpeed": [np.nan] * 3,
@@ -333,10 +332,11 @@ def test_dwd_synop_compile_name_fallback_needs_coordinates():
     wide = pd.DataFrame(
         {
             "station": ["Auto Station", "Auto Station"],
+            "_is_wmo": [False, False],
             "time": pd.to_datetime(["2024-06-01 12:00", "2024-06-01 12:00"]),
             "lat": [54.0, 48.0],
             "lon": [8.0, 11.0],
-            "elev": [10.0, 500.0],
+            "station_elev": [10.0, 500.0],
             "airTemperature": [288.0, 293.0],
             "dewpointTemperature": [np.nan, np.nan],
             "windSpeed": [np.nan, np.nan],
@@ -363,7 +363,7 @@ def test_dwd_synop_compile_numeric_fallback_name_not_merged():
             "time": pd.to_datetime(["2024-06-01 12:00", "2024-06-01 12:00"]),
             "lat": [54.0, 48.0],
             "lon": [8.0, 11.0],
-            "elev": [10.0, 500.0],
+            "station_elev": [10.0, 500.0],
             "airTemperature": [288.0, 293.0],
             "dewpointTemperature": [np.nan, np.nan],
             "windSpeed": [np.nan, np.nan],
@@ -402,7 +402,7 @@ def test_dwd_synop_compile_bbox_uses_corrected_coordinates():
             "time": pd.to_datetime(["2024-06-01 12:00", "2024-06-01 12:00"]),
             "lat": [54.0, 40.0],  # older inside, newer outside the bbox below
             "lon": [8.0, 8.0],
-            "elev": [10.0, 10.0],
+            "station_elev": [10.0, 10.0],
             "airTemperature": [288.0, 288.0],
             "dewpointTemperature": [np.nan, np.nan],
             "windSpeed": [np.nan, np.nan],
@@ -425,10 +425,11 @@ def test_dwd_synop_compile_rejects_invalid_coordinates():
     wide = pd.DataFrame(
         {
             "station": ["10015", "bad_lon", "bad_lat", "inf_lon", "nan_lat"],
+            "_is_wmo": [True, False, False, False, False],
             "time": pd.to_datetime(["2024-06-01 12:00"] * 5),
             "lat": [54.0, 48.0, 999.0, 48.0, np.nan],
             "lon": [8.0, 999.0, 11.0, np.inf, 11.0],
-            "elev": [10.0, 10.0, 10.0, 10.0, 10.0],
+            "station_elev": [10.0, 10.0, 10.0, 10.0, 10.0],
             "airTemperature": [288.0, 290.0, 291.0, 292.0, 293.0],
             "dewpointTemperature": [np.nan] * 5,
             "windSpeed": [np.nan] * 5,
@@ -440,14 +441,8 @@ def test_dwd_synop_compile_rejects_invalid_coordinates():
     assert set(df["station"]) == {"10015"}
 
 
-@pytest.mark.timeout(15)
-def test_dwd_synop_call_mock(tmp_path, monkeypatch):
-    # No-network mock test of the full public call path. Only the filesystem
-    # (_ls/_cat_file) and earth2bufr are stubbed; every DWD transform runs for real,
-    # exercising the wiring seam: fetch -> _create_tasks -> _fetch_wrapper
-    # -> _fetch_remote_file -> _decode_paths -> _decode_synop_bufr ->
-    # _compile_dataframe.
-
+@pytest.fixture
+def bulletin(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "earth2studio.data.dwd_synop.datasource_cache_root",
         lambda: str(tmp_path),
@@ -458,39 +453,48 @@ def test_dwd_synop_call_mock(tmp_path, monkeypatch):
         tzinfo=None, minute=0, second=0, microsecond=0
     ) - timedelta(hours=2)
     bulletin = t - timedelta(minutes=10)
-    fname = f"{mod.GERMANY_URL}Z__C_EDZW_{bulletin:%Y%m%d%H%M%S}_synop.bin"
+    filename = f"Z__C_EDZW_{bulletin:%Y%m%d%H%M%S}_synop.bin"
+    listings = []
 
     class _FS:
         async def _ls(self, path, detail=False):
-            return [fname]
+            listings.append(path)
+            return [path + filename]
 
         async def _cat_file(self, url):
             return b"BUFR"
 
-    raw = pd.DataFrame(
+    batch = pa.RecordBatch.from_pydict(
         {
-            "latitude": [54.0],
-            "longitude": [8.0],
-            "heightOfStationGroundAboveMeanSeaLevel": [10.0],
-            "blockNumber": [10.0],
-            "stationNumber": [1.0],
-            "stationOrSiteName": ["Foo"],
-            "year": [t.year],
-            "month": [t.month],
-            "day": [t.day],
-            "hour": [t.hour],
-            "minute": [0],
-            "airTemperature": [288.0],
-            "dewpointTemperature": [283.0],
-            "windSpeed": [5.0],
-            "windDirection": [0.0],
-            "pressureReducedToMeanSeaLevel": [101300.0],
+            "B005001": [54.0],
+            "B006001": [8.0],
+            "B007030": [500.0],
+            "B001001": [10.0],
+            "B001002": [1.0],
+            "B001015": ["Foo"],
+            "B004001": [t.year],
+            "B004002": [t.month],
+            "B004003": [t.day],
+            "B004004": [t.hour],
+            "B004005": [0],
+            "B012101": [288.0],
+            "B012103": [283.0],
+            "B011002": [5.0],
+            "B011001": [0.0],
+            "B010051": [101300.0],
         }
     )
-    monkeypatch.setattr(mod.earth2bufr, "read_bufr", lambda *a, **k: _bufr_batches(raw))
+    monkeypatch.setattr(mod, "_read_synop_batches", lambda path: [batch])
+    monkeypatch.setattr(
+        "fsspec.implementations.http.HTTPFileSystem", lambda **kw: _FS()
+    )
+    return SimpleNamespace(time=t, batch=batch, listings=listings)
 
+
+@pytest.mark.timeout(15)
+def test_dwd_synop_call_mock(bulletin):
+    t = bulletin.time
     ds = DWDSynop(time_tolerance=timedelta(minutes=30), verbose=False)
-    ds.fs = _FS()  # set before fetch so _async_init is skipped
 
     df = ds(t, ["t2m", "d2m", "ws10m", "u10m", "v10m", "msl"])
 
@@ -505,6 +509,8 @@ def test_dwd_synop_call_mock(tmp_path, monkeypatch):
     }
     assert set(df["station"].unique()) == {"10001"}
     assert df.attrs["source"] == ds.SOURCE_ID
+    assert (df["station_elev"] == 500).all()
+    assert "elev" not in df
     got = df.set_index("variable")["observation"]
     assert np.isclose(got["t2m"], 288.0)
     assert np.isclose(got["d2m"], 283.0)
@@ -545,7 +551,7 @@ def test_dwd_synop_decode_bufr_transform(tmp_path, monkeypatch):
         }
     )
     batches = _bufr_batches(raw.iloc[:1]) + _bufr_batches(raw.iloc[1:])
-    monkeypatch.setattr(mod.earth2bufr, "read_bufr", lambda *a, **k: batches)
+    monkeypatch.setattr(mod, "_read_synop_batches", lambda path: batches)
     path = tmp_path / "synop.bin"
     path.write_bytes(b"BUFR")
 
@@ -563,17 +569,17 @@ def test_dwd_synop_decode_bufr_transform(tmp_path, monkeypatch):
     assert np.isclose(df.iloc[0]["airTemperature"], 288.0)
     assert pd.isna(df.iloc[1]["airTemperature"])
     assert pd.isna(df.iloc[2]["airTemperature"])
-    # Observation time from the per-report date/time group (missing minute -> 0).
+    # An encoded zero minute is distinct from a missing minute.
     assert df.iloc[0]["time"] == pd.Timestamp("2024-06-01 12:00")
     assert df.iloc[1]["time"] == pd.Timestamp("2024-06-01 12:30")
-    assert df.iloc[2]["time"] == pd.Timestamp("2024-06-01 12:00")
+    assert pd.isna(df.iloc[2]["time"])
     assert np.isclose(df.iloc[0]["windSpeed"], 5.0)
 
 
 @pytest.mark.timeout(15)
 def test_dwd_synop_decode_bufr_empty(tmp_path, monkeypatch):
 
-    monkeypatch.setattr(mod.earth2bufr, "read_bufr", lambda *a, **k: [])
+    monkeypatch.setattr(mod, "_read_synop_batches", lambda path: [])
     path = tmp_path / "synop.bin"
     path.write_bytes(b"BUFR")
     df = mod._decode_synop_bufr(str(path))
@@ -591,7 +597,7 @@ def test_dwd_synop_decode_bufr_raises_returns_none(tmp_path, monkeypatch):
     def _boom(*a, **k):
         raise ValueError("unsupported BUFR edition")
 
-    monkeypatch.setattr(mod.earth2bufr, "read_bufr", _boom)
+    monkeypatch.setattr(mod, "_read_synop_batches", _boom)
     path = tmp_path / "synop.bin"
     path.write_bytes(b"BUFR")
     assert mod._decode_synop_bufr(str(path)) is None
@@ -621,20 +627,13 @@ def test_dwd_synop_decode_transform_tolerates_absent_column(tmp_path, monkeypatc
             "pressureReducedToMeanSeaLevel": [101300.0],
         }
     )
-    captured = {}
-
-    def _read_bufr(*a, **k):
-        captured.update(k)
-        return _bufr_batches(raw)
-
-    monkeypatch.setattr(mod.earth2bufr, "read_bufr", _read_bufr)
+    monkeypatch.setattr(mod, "_read_synop_batches", lambda path: _bufr_batches(raw))
     path = tmp_path / "synop.bin"
     path.write_bytes(b"BUFR")
     df = mod._decode_synop_bufr(str(path))
     assert len(df) == 1
     assert pd.isna(df.iloc[0]["windSpeed"])
     assert np.isclose(df.iloc[0]["airTemperature"], 288.0)
-    assert captured["flatten"] is True
 
 
 @pytest.mark.timeout(10)
@@ -755,58 +754,14 @@ def test_dwd_synop_available():
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_timezone_aware_request(tmp_path, monkeypatch):
-    # A tz-aware request time must fetch like the equivalent naive UTC time
-    # (prep_data_inputs normalizes it to naive UTC), and must not raise on the
-    # aware-vs-naive comparison against bulletin/observation times.
-    monkeypatch.setattr(
-        "earth2studio.data.dwd_synop.datasource_cache_root",
-        lambda: str(tmp_path),
-    )
-    t_utc = datetime.now(timezone.utc).replace(
-        minute=0, second=0, microsecond=0
-    ) - timedelta(hours=2)
-    t_naive = t_utc.replace(tzinfo=None)  # naive UTC used for bulletin/obs times
-    # Same instant expressed in a non-UTC zone: exercises the UTC conversion, not
-    # just tzinfo stripping.
+def test_dwd_synop_timezone_aware_request(bulletin):
+    t_utc = bulletin.time.replace(tzinfo=timezone.utc)
     t_aware = t_utc.astimezone(timezone(timedelta(hours=-5)))
-    bulletin = t_naive - timedelta(minutes=10)
-    fname = f"{mod.GERMANY_URL}Z__C_EDZW_{bulletin:%Y%m%d%H%M%S}_synop.bin"
-
-    class _FS:
-        async def _ls(self, path, detail=False):
-            return [fname]
-
-        async def _cat_file(self, url):
-            return b"BUFR\x00\x00payload"
-
-    raw = pd.DataFrame(
-        {
-            "latitude": [52.0],
-            "longitude": [13.0],
-            "heightOfStationGroundAboveMeanSeaLevel": [50.0],
-            "blockNumber": [10.0],
-            "stationNumber": [385.0],
-            "stationOrSiteName": ["BERLIN"],
-            "year": [t_naive.year],
-            "month": [t_naive.month],
-            "day": [t_naive.day],
-            "hour": [t_naive.hour],
-            "minute": [0.0],
-            "airTemperature": [290.0],
-            "dewpointTemperature": [285.0],
-            "windSpeed": [3.0],
-            "windDirection": [180.0],
-            "pressureReducedToMeanSeaLevel": [101500.0],
-        }
-    )
-    monkeypatch.setattr(mod.earth2bufr, "read_bufr", lambda *a, **k: _bufr_batches(raw))
-
     ds = DWDSynop(time_tolerance=timedelta(minutes=45), verbose=False)
-    ds.fs = _FS()
     df = ds(t_aware, "t2m")  # non-UTC tz-aware input must normalize to naive UTC
-    assert set(df["station"]) == {"10385"}
-    assert np.isclose(df.set_index("variable")["observation"]["t2m"], 290.0)
+    assert set(df["station"]) == {"10001"}
+    assert np.isclose(df.set_index("variable")["observation"]["t2m"], 288.0)
+    assert df["time"].iloc[0] == pd.Timestamp(bulletin.time)
 
 
 # ======================================================================
@@ -909,7 +864,9 @@ def test_dwd_synop_all_pruned_returns_empty(tmp_path, monkeypatch):
             raise FileNotFoundError(url)
 
     ds = DWDSynop(time_tolerance=timedelta(minutes=30), verbose=False)
-    ds.fs = _FS()
+    monkeypatch.setattr(
+        "fsspec.implementations.http.HTTPFileSystem", lambda **kw: _FS()
+    )
 
     df = ds(t, ["t2m"])
     assert df.empty
@@ -1021,6 +978,7 @@ def test_dwd_synop_partial_decode(monkeypatch):
         {c: [] for c in list(mod._META_COLUMNS) + list(mod._BUFR_ELEMENTS)}
     )
     good.loc[0] = ["10015", pd.Timestamp(t), 54.0, 8.0, 10.0, 288.0, *[np.nan] * 4]
+    good["_is_wmo"] = True
 
     # One file decodes, the other fails -> partial result returned (no raise).
     def _decode(path):
@@ -1068,58 +1026,17 @@ def test_dwd_synop_atomic_write_cleanup(tmp_path, monkeypatch):
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_international_bufr_call(tmp_path, monkeypatch):
-    # End-to-end international fetch: a BUFR file is decoded like the germany feed.
-
-    monkeypatch.setattr(
-        "earth2studio.data.dwd_synop.datasource_cache_root",
-        lambda: str(tmp_path),
-    )
-    t = datetime.now(timezone.utc).replace(
-        tzinfo=None, minute=0, second=0, microsecond=0
-    ) - timedelta(hours=2)
-    bulletin = t - timedelta(minutes=10)
-    fname = f"{mod.INTERNATIONAL_URL}Z__C_EDZW_{bulletin:%Y%m%d%H%M%S}_synop.bin"
-
-    class _FS:
-        async def _ls(self, path, detail=False):
-            return [fname]
-
-        async def _cat_file(self, url):
-            return b"BUFR\x00\x00payload"  # sniffed as BUFR
-
-    raw = pd.DataFrame(
-        {
-            "latitude": [48.1],
-            "longitude": [11.5],
-            "heightOfStationGroundAboveMeanSeaLevel": [500.0],
-            "blockNumber": [10.0],
-            "stationNumber": [870.0],
-            "stationOrSiteName": ["MUNICH"],
-            "year": [t.year],
-            "month": [t.month],
-            "day": [t.day],
-            "hour": [t.hour],
-            "minute": [0],
-            "airTemperature": [290.0],
-            "dewpointTemperature": [285.0],
-            "windSpeed": [3.0],
-            "windDirection": [180.0],
-            "pressureReducedToMeanSeaLevel": [101500.0],
-        }
-    )
-    monkeypatch.setattr(mod.earth2bufr, "read_bufr", lambda *a, **k: _bufr_batches(raw))
-
+def test_dwd_synop_international_bufr_call(bulletin):
     ds = DWDSynop(
         feed="international", time_tolerance=timedelta(minutes=30), verbose=False
     )
-    ds.fs = _FS()
-    df = ds(t, ["t2m", "msl"])
+    df = ds(bulletin.time, ["t2m", "msl"])
+    assert bulletin.listings == [mod.INTERNATIONAL_URL]
     assert list(df.columns) == ds.SCHEMA.names
-    assert set(df["station"].unique()) == {"10870"}
+    assert set(df["station"].unique()) == {"10001"}
     got = df.set_index("variable")["observation"]
-    assert np.isclose(got["t2m"], 290.0)
-    assert np.isclose(got["msl"], 101500.0)
+    assert np.isclose(got["t2m"], 288.0)
+    assert np.isclose(got["msl"], 101300.0)
 
 
 @pytest.mark.timeout(15)
@@ -1175,6 +1092,136 @@ def test_dwd_synop_international_all_tac_raises(tmp_path, monkeypatch):
     ds = DWDSynop(
         feed="international", time_tolerance=timedelta(minutes=30), verbose=False
     )
-    ds.fs = _FS()
+    monkeypatch.setattr(
+        "fsspec.implementations.http.HTTPFileSystem", lambda **kw: _FS()
+    )
     with pytest.raises(RuntimeError, match="traditional alphanumeric"):
         ds(t, ["t2m"])
+
+
+@pytest.mark.parametrize("coordinates", ["coarse", "missing"])
+def test_dwd_synop_coarse_coordinates(bulletin, tmp_path, monkeypatch, coordinates):
+    raw = bulletin.batch.to_pydict()
+    raw.pop("B005001")
+    raw.pop("B006001")
+    if coordinates == "coarse":
+        raw.update(B005002=[48.1], B006002=[11.5])
+    monkeypatch.setattr(
+        mod, "_read_synop_batches", lambda path: [pa.RecordBatch.from_pydict(raw)]
+    )
+    ds = DWDSynop(verbose=False)
+    df = ds(bulletin.time, "msl")
+    if coordinates == "coarse":
+        assert df["lat"].iloc[0] == pytest.approx(48.1)
+        assert df["lon"].iloc[0] == pytest.approx(11.5)
+        assert df["observation"].iloc[0] == 101300
+    else:
+        pd.testing.assert_frame_equal(df, ds.SCHEMA.empty_table().to_pandas())
+
+
+def test_dwd_synop_local_tables(tmp_path, monkeypatch):
+    path = tmp_path / "mixed.bufr"
+    path.write_bytes(b"dwd!" + b"ecmw" + b"wmo!")
+    messages = [
+        SimpleNamespace(
+            center=center, local_table_version=version, offset=offset, size_bytes=4
+        )
+        for center, version, offset in [(78, 8, 0), (98, 1, 4), (98, 0, 8)]
+    ]
+    monkeypatch.setattr(
+        mod.earth2bufr, "get_metadata", lambda path: SimpleNamespace(messages=messages)
+    )
+    calls = []
+
+    def decode(path, **kwargs):
+        calls.append((pathlib.Path(path).read_bytes(), kwargs))
+        return [pa.RecordBatch.from_pydict({"B012101": [288.0]})]
+
+    monkeypatch.setattr(mod.earth2bufr, "read_bufr", decode)
+    assert len(mod._read_synop_batches(str(path))) == 2
+    assert calls == [
+        (b"dwd!", {"flatten": True, "local_tables_json": mod._DWD_LOCAL_TABLES}),
+        (b"wmo!", {"flatten": True, "local_tables_json": None}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_dwd_synop_overlapping_fetches(bulletin, tmp_path, monkeypatch):
+    waiting, release = asyncio.Event(), asyncio.Event()
+    sessions = []
+
+    class FS:
+        def __init__(self, **kwargs):
+            self.closed = False
+            self.index = len(sessions)
+            sessions.append(self)
+
+        async def set_session(self):
+            return self
+
+        async def close(self):
+            self.closed = True
+
+        async def _ls(self, path, detail=False):
+            return [path + f"Z__C_EDZW_{bulletin.time:%Y%m%d%H%M%S}_synop.bin"]
+
+        async def _cat_file(self, url):
+            if self.index == 0:
+                waiting.set()
+                await release.wait()
+            assert not self.closed
+            return b"BUFR"
+
+    monkeypatch.setattr("fsspec.implementations.http.HTTPFileSystem", FS)
+    ds = DWDSynop(cache=False, verbose=False)
+    first = asyncio.create_task(ds.fetch(bulletin.time, "t2m"))
+    await waiting.wait()
+    second = await ds.fetch(bulletin.time, "t2m")
+    assert sessions[1].closed and not sessions[0].closed
+    assert len(list(tmp_path.glob("dwd_synop/tmp_*"))) == 1
+    release.set()
+    pd.testing.assert_frame_equal(await first, second)
+    assert all(session.closed for session in sessions)
+    assert not list(tmp_path.glob("dwd_synop/tmp_*"))
+
+
+@pytest.mark.asyncio
+async def test_dwd_synop_async_timeout_cleanup(bulletin, tmp_path, monkeypatch):
+    import threading
+
+    started, release = threading.Event(), threading.Event()
+    paths = []
+
+    def decode(path):
+        paths.append(pathlib.Path(path))
+        started.set()
+        assert release.wait(5)
+        assert paths[0].exists()
+        return [bulletin.batch]
+
+    monkeypatch.setattr(mod, "_read_synop_batches", decode)
+    ds = DWDSynop(cache=False, verbose=False, async_timeout=0.1)
+    task = asyncio.create_task(ds.fetch(bulletin.time, "t2m"))
+    try:
+        while not started.is_set():
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.15)
+        assert not task.done()
+        assert paths[0].exists()
+    finally:
+        release.set()
+    with pytest.raises(TimeoutError):
+        await task
+    assert not list(tmp_path.glob("dwd_synop/tmp_*"))
+
+
+@pytest.mark.asyncio
+async def test_dwd_synop_listing_timeout(bulletin, tmp_path, monkeypatch):
+    async def listing(self, windows):
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(DWDSynop, "_create_tasks", listing)
+    ds = DWDSynop(cache=False, async_timeout=0.05)
+    with pytest.raises(TimeoutError):
+        await ds.fetch(bulletin.time, "t2m")
+    assert not list(tmp_path.glob("dwd_synop/tmp_*"))

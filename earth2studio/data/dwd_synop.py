@@ -15,12 +15,15 @@
 # limitations under the License.
 from __future__ import annotations
 
+import asyncio
+import copy
 import hashlib
 import json
 import os
 import pathlib
 import re
 import shutil
+import tempfile
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -84,10 +87,12 @@ _BUFR_ELEMENTS = (
     "windDirection",
     "pressureReducedToMeanSeaLevel",
 )
-_META_COLUMNS = ("station", "time", "lat", "lon", "elev")
+_META_COLUMNS = ("station", "time", "lat", "lon", "station_elev")
 _BUFR_COLUMNS = {
     "B005001": "latitude",
     "B006001": "longitude",
+    "B005002": "coarseLatitude",
+    "B006002": "coarseLongitude",
     "B007030": "heightOfStationGroundAboveMeanSeaLevel",
     "B001001": "blockNumber",
     "B001002": "stationNumber",
@@ -194,6 +199,37 @@ def _station_ids(raw: pd.DataFrame) -> tuple[list[str | None], list[bool]]:
     return ids, is_wmo
 
 
+def _read_synop_batches(path: str) -> list[pa.RecordBatch]:
+    """Decode messages using only their originating centre's local tables."""
+    groups: dict[tuple[int, int], list[Any]] = {}
+    for message in earth2bufr.get_metadata(path).messages:
+        key = (message.center, message.local_table_version)
+        groups.setdefault(key, []).append(message)
+    batches = []
+    with open(path, "rb") as source:
+        for (center, version), messages in groups.items():
+            if version and (center, version) != (78, 8):
+                logger.warning(
+                    f"DWD: skipping {len(messages)} messages with unsupported "
+                    f"local table {center}/{version}."
+                )
+                continue
+            tables = _DWD_LOCAL_TABLES if (center, version) == (78, 8) else None
+            with tempfile.NamedTemporaryFile(suffix=".bufr") as selected:
+                for message in messages:
+                    source.seek(message.offset)
+                    selected.write(source.read(message.size_bytes))
+                selected.flush()
+                batches.extend(
+                    earth2bufr.read_bufr(
+                        selected.name, flatten=True, local_tables_json=tables
+                    )
+                )
+    if not batches:
+        raise ValueError("No supported SYNOP messages decoded")
+    return batches
+
+
 def _decode_synop_bufr(path: str) -> pd.DataFrame | None:
     """Decode a DWD SYNOP BUFR file into a wide per-station DataFrame.
 
@@ -215,9 +251,7 @@ def _decode_synop_bufr(path: str) -> pd.DataFrame | None:
     columns = list(_META_COLUMNS) + list(_BUFR_ELEMENTS) + ["_is_wmo"]
     try:
         frames = []
-        for batch in earth2bufr.read_bufr(
-            path, flatten=True, local_tables_json=_DWD_LOCAL_TABLES
-        ):
+        for batch in _read_synop_batches(path):
             # Select after flattening: optional SYNOP groups can contain the
             # requested elements inside delayed-replication lists.
             names = [name for name in _BUFR_COLUMNS if name in batch.schema.names]
@@ -232,22 +266,25 @@ def _decode_synop_bufr(path: str) -> pd.DataFrame | None:
     out = pd.DataFrame(index=raw.index)
     out["station"], out["_is_wmo"] = _station_ids(raw)
     if all(c in raw for c in ("year", "month", "day", "hour")):
-        minute = raw.get("minute")
         out["time"] = pd.to_datetime(
             {
                 "year": raw["year"],
                 "month": raw["month"],
                 "day": raw["day"],
                 "hour": raw["hour"],
-                "minute": minute.fillna(0) if minute is not None else 0,
+                "minute": raw.get("minute", np.nan),
             },
             errors="coerce",
         )
     else:
         out["time"] = pd.NaT
-    out["lat"] = raw.get("latitude")
-    out["lon"] = raw.get("longitude")
-    out["elev"] = raw.get("heightOfStationGroundAboveMeanSeaLevel")
+    out["lat"] = raw.get("latitude", pd.Series(np.nan, index=raw.index))
+    out["lon"] = raw.get("longitude", pd.Series(np.nan, index=raw.index))
+    coarse = out[["lat", "lon"]].isna().any(axis=1)
+    out.loc[coarse, "lat"] = raw.get("coarseLatitude", np.nan)
+    out.loc[coarse, "lon"] = raw.get("coarseLongitude", np.nan)
+    out[["lat", "lon"]] = out[["lat", "lon"]].astype(float)
+    out["station_elev"] = raw.get("heightOfStationGroundAboveMeanSeaLevel", np.nan)
     for k in _BUFR_ELEMENTS:
         out[k] = raw.get(k, np.nan)
     return out[columns].copy()
@@ -285,7 +322,8 @@ class DWDSynop:
     verbose : bool, optional
         Print download progress, by default True.
     async_timeout : int, optional
-        Total timeout in seconds for the entire fetch operation, by default 600.
+        Fetch deadline in seconds, by default 600. Cancellation waits for an
+        active decoder thread before removing its temporary files.
     async_workers : int, optional
         Max concurrent async fetch tasks, by default 16.
     retries : int, optional
@@ -308,7 +346,7 @@ class DWDSynop:
             E2STUDIO_SCHEMA.field("time"),
             E2STUDIO_SCHEMA.field("lat"),
             E2STUDIO_SCHEMA.field("lon"),
-            E2STUDIO_SCHEMA.field("elev"),
+            E2STUDIO_SCHEMA.field("station_elev"),
             E2STUDIO_SCHEMA.field("station"),
             E2STUDIO_SCHEMA.field("observation"),
             E2STUDIO_SCHEMA.field("variable"),
@@ -377,9 +415,6 @@ class DWDSynop:
             HTTPFileSystem,
         )
 
-        # skip_instance_cache ensures each instance owns its session, so one
-        # instance's managed_session teardown cannot close a session another
-        # instance is still using.
         self.fs = HTTPFileSystem(asynchronous=True, skip_instance_cache=True)
 
     def __call__(
@@ -423,18 +458,7 @@ class DWDSynop:
         TimeoutError
             If the fetch does not complete within ``async_timeout`` seconds.
         """
-        try:
-            df = _sync_async(
-                self.fetch,
-                time,
-                variable,
-                fields,
-                timeout=self.async_timeout,
-            )
-        finally:
-            if not self._cache:
-                shutil.rmtree(self.cache, ignore_errors=True)
-        return df
+        return _sync_async(self.fetch, time, variable, fields)
 
     async def fetch(
         self,
@@ -474,8 +498,18 @@ class DWDSynop:
             every fetched bulletin is unsupported (all TAC), or if no fetched
             bulletin could be decoded.
         """
-        if self.fs is None:
-            await self._async_init()
+        request = copy.copy(self)
+        request._tmp_cache_hash = uuid.uuid4().hex[:8]
+        try:
+            async with asyncio.timeout(self.async_timeout):
+                await request._async_init()
+                return await request._fetch(time, variable, fields)
+        finally:
+            if not request._cache:
+                shutil.rmtree(request.cache, ignore_errors=True)
+
+    async def _fetch(self, time: Any, variable: Any, fields: Any) -> pd.DataFrame:
+        """Execute one request with its own filesystem and temporary cache."""
 
         time_list, variable_list = prep_data_inputs(time, variable)
         output_fields = self.resolve_fields(fields)
@@ -499,13 +533,26 @@ class DWDSynop:
 
         async with managed_session(self.fs):
             tasks = await self._create_tasks(windows)
-            coros = [self._fetch_wrapper(task) for task in tasks]
-            results = await gather_with_concurrency(
-                coros,
-                max_workers=self._async_workers,
-                desc="Fetching DWD SYNOP observations",
-                verbose=(not self._verbose),
-            )
+            semaphore = asyncio.Semaphore(self._async_workers)
+
+            async def download(
+                task: _DWDAsyncTask,
+            ) -> tuple[datetime, str | None, bool]:
+                async with semaphore:
+                    return await self._fetch_wrapper(task)
+
+            downloads = [asyncio.create_task(download(task)) for task in tasks]
+            try:
+                results = await gather_with_concurrency(
+                    downloads,
+                    max_workers=self._async_workers,
+                    desc="Fetching DWD SYNOP observations",
+                    verbose=self._verbose,
+                )
+            finally:
+                for download_task in downloads:
+                    download_task.cancel()
+                await asyncio.gather(*downloads, return_exceptions=True)
             # (bulletin_time, cache_path) pairs for successfully fetched files.
             fetched = [(ft, p) for ft, p, _ in results if p is not None]
             n_download_failed = sum(1 for _, _, failed in results if failed)
@@ -526,6 +573,26 @@ class DWDSynop:
                 f"download; returning partial results."
             )
 
+        decoding = asyncio.create_task(
+            asyncio.to_thread(self._decode_and_compile, fetched, variable_list, windows)
+        )
+        try:
+            df = await asyncio.shield(decoding)
+        except asyncio.CancelledError:
+            # A thread cannot be cancelled; retain its files until it finishes.
+            await asyncio.gather(decoding, return_exceptions=True)
+            raise
+        df = df[[f for f in output_fields.names if f in df.columns]]
+        df.attrs["source"] = self.SOURCE_ID
+        return df
+
+    def _decode_and_compile(
+        self,
+        fetched: list[tuple[datetime, str]],
+        variables: list[str],
+        windows: list[tuple[datetime, datetime]],
+    ) -> pd.DataFrame:
+        """Run BUFR decoding and pandas processing off the I/O loop."""
         wide, n_failed, n_tac_skipped = self._decode_paths(fetched)
         # If every fetched file was unusable, surface why rather than return an
         # empty frame. An all-TAC window is a format limitation (this source
@@ -552,11 +619,7 @@ class DWDSynop:
                 f"returning partial results."
             )
 
-        df = self._compile_dataframe(wide, variable_list, windows, self._lat_lon_bbox)
-
-        df = df[[f for f in output_fields.names if f in df.columns]]
-        df.attrs["source"] = self.SOURCE_ID
-        return df
+        return self._compile_dataframe(wide, variables, windows, self._lat_lon_bbox)
 
     async def _create_tasks(
         self, windows: list[tuple[datetime, datetime]]
@@ -768,6 +831,8 @@ class DWDSynop:
         df = wide.copy()
         df["time"] = pd.to_datetime(df["time"], errors="coerce")
         df = df.dropna(subset=["time", "lat", "lon"])
+        if df.empty:
+            return empty
 
         # Reject non-finite or out-of-range coordinates before normalization so a
         # malformed BUFR value (e.g. lon 999 -> 279 after % 360) cannot become a
@@ -808,12 +873,7 @@ class DWDSynop:
         no_id = df[df["station"].isna()]
         parts = []
         if not has_id.empty:
-            # Prefer the decode-time WMO flag; a fallback name can itself be five
-            # digits, so fall back to a \d{5} check only for frames lacking it.
-            if "_is_wmo" in has_id.columns:
-                is_wmo = has_id["_is_wmo"].fillna(False).astype(bool)
-            else:
-                is_wmo = has_id["station"].astype(str).str.fullmatch(r"\d{5}")
+            is_wmo = has_id["_is_wmo"].fillna(False).astype(bool)
             wmo_id, name_id = has_id[is_wmo], has_id[~is_wmo]
             if not wmo_id.empty:
                 parts.append(
