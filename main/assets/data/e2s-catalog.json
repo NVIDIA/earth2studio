@@ -1848,6 +1848,51 @@
   },
   {
     "badges": [
+      "region:eu",
+      "region:global",
+      "dataclass:observation",
+      "product:wind",
+      "product:temp",
+      "product:atmos",
+      "product:insitu"
+    ],
+    "chips": [
+      "DataFrame Source",
+      "Direct Observations",
+      "Surface Winds",
+      "Surface Temperature",
+      "Atmosphere",
+      "In-Situ Observations"
+    ],
+    "filters": {
+      "data class": [
+        "Direct Observations"
+      ],
+      "dataset family": [],
+      "gpu": [],
+      "product": [
+        "Surface Winds",
+        "Surface Temperature",
+        "Atmosphere",
+        "In-Situ Observations"
+      ],
+      "provider": [],
+      "region": [
+        "Europe",
+        "Global"
+      ],
+      "year": []
+    },
+    "group": "DataFrame Source",
+    "kind": "data",
+    "signature": "DWDSynop(feed: Literal['germany', 'international'] = 'germany', time_tolerance: TimeTolerance = np.timedelta64(30, 'm'), lat_lon_bbox: tuple[float, float, float, float] | None = None, cache: bool = True, verbose: bool = True, async_timeout: int = 600, async_workers: int = 16, retries: int = 3)",
+    "summary": "DWD live SYNOP surface observations from the DWD Open Data server.",
+    "title": "DWDSynop",
+    "tone": "observation",
+    "url": "../../../modules/generated/data/dataframe/DWDSynop"
+  },
+  {
+    "badges": [
       "region:global",
       "dataclass:observation",
       "product:wind",

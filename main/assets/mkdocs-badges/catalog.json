@@ -1283,6 +1283,23 @@
     },
     {
       "classifiers": [
+        "region:eu",
+        "region:global",
+        "dataclass:observation",
+        "product:wind",
+        "product:temp",
+        "product:atmos",
+        "product:insitu"
+      ],
+      "signature": "DWDSynop(feed: Literal['germany', 'international'] = 'germany', time_tolerance: TimeTolerance = np.timedelta64(30, 'm'), lat_lon_bbox: tuple[float, float, float, float] | None = None, cache: bool = True, verbose: bool = True, async_timeout: int = 600, async_workers: int = 16, retries: int = 3)",
+      "source": "modules/generated/data/dataframe/DWDSynop.md",
+      "summary": "DWD live SYNOP surface observations from the DWD Open Data server.",
+      "symbol": "earth2studio.data.DWDSynop",
+      "title": "DWDSynop",
+      "url": "modules/generated/data/dataframe/DWDSynop/"
+    },
+    {
+      "classifiers": [
         "region:global",
         "dataclass:observation",
         "product:wind",
