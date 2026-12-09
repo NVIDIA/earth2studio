@@ -115,12 +115,9 @@ class NOAAGTSObsConv:
     Parameters
     ----------
     time_tolerance : TimeTolerance, optional
-        Closed *decoded report-time* window, default +/-10 minutes. Entire
-        sounding profiles are retained, including levels outside this window.
+        Report-time window, default +/-10 minutes. Retains whole profiles.
     receipt_tolerance : TimeTolerance, optional
-        Additional index search bounds relative to the observation window,
-        default (-3 hours, +24 hours). Index time is receipt, not observation
-        time. Reports arriving outside these bounds cannot be discovered.
+        Receipt search extension, default (-3 hours, +24 hours).
     as_of : datetime, optional
         Receipt cutoff in UTC. Defaults to the start of each fetch.
     layout : {"long", "wide"}, optional
@@ -128,63 +125,27 @@ class NOAAGTSObsConv:
     cache : bool, optional
         Retain downloaded bulletins in the Earth2Studio cache, default True.
     async_workers : int, optional
-        Maximum simultaneous payload downloads, default 16. BUFR decoding remains
-        serialized because ecCodes uses process-global state.
+        Maximum concurrent downloads, default 16.
     decode_workers : int, optional
-        Separate decoder processes, default 1 (decode in the current process).
-        Use more than one to isolate ecCodes state while decoding concurrently.
+        Decoder processes, default 1 (current process).
     errors : {"warn", "raise"}, optional
-        Unsupported/invalid BUFR and expired download handling, default "warn".
-        Index failures always raise, including pagination exhaustion.
+        Invalid bulletin handling, default "warn". Index failures always raise.
     max_pages : int, optional
-        Safety limit per exact index query (50 records/page), default 10000. Hitting
-        it raises rather than returning an apparently complete partial result.
+        Page limit per index query, default 10000. Exceeding it raises.
     verbose : bool, optional
         Log returned row counts, default True.
     async_timeout : float, optional
         Overall fetch deadline in seconds, default 600.
     retries : int, optional
-        Retries for failed index requests, default 3. Payload transport also
-        retries transient HTTP failures through obstore.
+        Retries for index and payload requests, default 3.
     index_timeout : float, optional
         Per-request index timeout in seconds, default 180.
 
     Notes
     -----
-    Requires ecCodes (the ``data`` extra). The public schema, field selection, SI units
-    and async interface match NomadsGDASObsConv; the observations do **not** have
-    NCEP event stacks, bias corrections or assimilation QC. Compatibility quality
-    marks and cycle_time are null: no NCEP processing has taken place.
-    Native quality flags are not translated. Apply independent QC before use.
-
-    Supported templates: SYNOP 307080/090/091/092/096; marine 308009/315008/009;
-    TEMP 309052/056/057; aircraft 311001/008/009/010; selected height-coordinate
-    profiler structures. TAC, CREX, satellite, radiometer and unknown/local
-    templates are rejected. Classification uses descriptors, not heading alone.
-    For 311010, only the primary meteorological report is used; the subsequent
-    turbulence-event series is not interpreted as additional weather reports.
-
-    Mass and wind become separate typed rows. Surface pressure is never replaced
-    by MSLP. Specific humidity uses reported q, mixing ratio, or Bolton liquid-
-    water saturation from dewpoint/RH and pressure. Heights retain encoded
-    geopotential metres where supplied; aircraft
-    use a standard-atmosphere pressure approximation only for encoded pressure
-    altitude. Height-only profilers retain null pressure. Missing geometry remains
-    null and may be rejected by downstream models. Sounding drift is preserved.
-    Temperature is sensible temperature, whereas PrepBUFR can contain virtual
-    temperature. Report types are documented compatibility mappings, not native
-    NCEP assignments; ambiguous aircraft subtypes retain a null type.
-
-    NOAA does not expose snapshot pagination or reliable time-range filtering.
-    This reader seeks the receipt-time boundary, then fetches overlapping pages
-    with eight concurrent requests and exact conventional-family filters.
-    Concurrent index changes can still cause gaps. Index retention
-    exceeds payload retention; neither global completeness nor archive replay is
-    guaranteed. Identical bytes/rows are deduplicated, but cross-feed physical
-    matching, TAC/BUFR reconciliation and correction adjudication are not done.
-    Raw GTS records do not carry WIS2 dataset policy metadata.
-
-    Only attrs['source'] is set; fetch_dataframe supplies request_time.
+    Requires the ``data`` extra. Supports selected surface, marine, sounding,
+    aircraft and profiler BUFR templates. Uses the GDAS/NNJA schema with null QC
+    and cycle fields; temperature is sensible, not virtual.
 
     Note
     ----
