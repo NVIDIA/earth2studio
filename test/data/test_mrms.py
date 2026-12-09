@@ -52,9 +52,12 @@ def test_mrms_time_tolerance():
 
 @pytest.mark.live(timeout=10)
 def test_mrms_available():
+    assert MRMS.available(datetime(2023, 8, 23, 12), variable="refc")
+
+
+def test_mrms_invalid_time():
     assert not MRMS.available(np.datetime64("2019-01-01T00:00:00"), variable="refc")
     assert not MRMS.available(datetime.now() + timedelta(days=1), variable="refc")
-    assert MRMS.available(datetime(2023, 8, 23, 12), variable="refc")
 
     with pytest.raises(ValueError):
         ds = MRMS(cache=False)
