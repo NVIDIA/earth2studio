@@ -384,15 +384,27 @@ class TestISDExtractors:
     def test_extract_tcc_layers(self):
         df = pd.DataFrame(
             {
-                # few + overcast, clear, overcast (GD only), missing
-                "GA1": ["02,5,+01981,5,99,9", np.nan, np.nan, np.nan],
-                "GA2": ["08,5,+02438,5,99,9", np.nan, np.nan, np.nan],
-                "GD1": ["1,99,1,+01981,5,9", np.nan, "4,99,1,+02134,5,9", np.nan],
-                "GF1": ["99,99,9", "00,99,1", "99,99,9", np.nan],
+                # few + overcast, clear, overcast (GD only), few + overcast (GF), missing
+                "GA1": [
+                    "02,5,+01981,5,99,9",
+                    np.nan,
+                    np.nan,
+                    "02,5,+01981,5,99,9",
+                    np.nan,
+                ],
+                "GA2": ["08,5,+02438,5,99,9", np.nan, np.nan, np.nan, np.nan],
+                "GD1": [
+                    "1,99,1,+01981,5,9",
+                    np.nan,
+                    "4,99,1,+02134,5,9",
+                    np.nan,
+                    np.nan,
+                ],
+                "GF1": ["99,99,9", "00,99,1", "99,99,9", "18,99,1", np.nan],
             }
         )
         out = self.isd._extract_tcc(df)
-        np.testing.assert_array_equal(out["tcc"], [1.0, 0.0, 1.0, np.nan])
+        np.testing.assert_array_equal(out["tcc"], [1.0, 0.0, 1.0, 1.0, np.nan])
 
 
 def _station_year_frame(dates: list[str]) -> pd.DataFrame:

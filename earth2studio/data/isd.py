@@ -762,7 +762,17 @@ class ISD:
         }
         # Map GD categories to approximate fraction cover (0-1)
         gd_map = {0: 0.0, 1: 0.125, 2: 0.375, 3: 0.75, 4: 1.0}
-        lookups = {"GF1": okta_lookup}
+        # GF also has the categories of GD
+        gf_lookup = {
+            **okta_lookup,
+            12: 0.375,
+            13: 0.375,
+            15: 0.75,
+            16: 0.75,
+            18: 1.0,
+            19: 1.0,
+        }
+        lookups = {"GF1": gf_lookup}
         for i in range(1, 7):
             lookups[f"GA{i}"] = okta_lookup
             lookups[f"GD{i}"] = gd_map
