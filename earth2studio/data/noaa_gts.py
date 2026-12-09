@@ -20,9 +20,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import importlib
 import multiprocessing
 import shutil
+import tempfile
 import uuid
 import warnings
 from collections.abc import Iterator
@@ -50,6 +50,11 @@ from earth2studio.data.utils import (
     obstore_store_from_url,
     prep_data_inputs,
 )
+from earth2studio.data.utils_bufr import (
+    BUFR_DEPENDENCY_KEY,
+    default_decode_threads,
+    earth2bufr,
+)
 from earth2studio.data.utils_ncep import (
     NCEP_CONVENTIONAL_PUBLIC_SCHEMA,
     _conv_stream_schema,
@@ -59,6 +64,7 @@ from earth2studio.data.utils_ncep import (
     to_dataframe,
 )
 from earth2studio.lexicon.noaa_gts import NOAAGTSObsConvLexicon
+from earth2studio.utils.imports import check_optional_dependencies
 from earth2studio.utils.time import normalize_time_tolerance
 from earth2studio.utils.type import TimeArray, TimeTolerance, VariableArray
 
@@ -109,6 +115,7 @@ async def _gather(coros: list[Any], workers: int) -> list[Any]:
         await group
 
 
+@check_optional_dependencies(BUFR_DEPENDENCY_KEY)
 class NOAAGTSObsConv:
     """Fetch conventional BUFR from NOAA's international incoming GTS index.
 
@@ -121,7 +128,7 @@ class NOAAGTSObsConv:
     as_of : datetime, optional
         Receipt cutoff in UTC. Defaults to the start of each fetch.
     layout : {"long", "wide"}, optional
-        GDAS-compatible layout, default "long".
+        GDAS-compatible layout, default "wide".
     cache : bool, optional
         Retain downloaded bulletins in the Earth2Studio cache, default True.
     async_workers : int, optional
@@ -143,7 +150,7 @@ class NOAAGTSObsConv:
 
     Notes
     -----
-    Requires the ``data`` extra. Supports selected surface, marine, sounding,
+    Decodes with Earth2BUFR (``data`` extra). Supports surface, marine, sounding,
     aircraft and profiler BUFR templates. Uses the GDAS/NNJA schema with null QC
     and cycle fields; temperature is sensible, not virtual.
 
@@ -176,7 +183,7 @@ class NOAAGTSObsConv:
             np.timedelta64(24, "h"),
         ),
         as_of: datetime | None = None,
-        layout: Literal["long", "wide"] = "long",
+        layout: Literal["long", "wide"] = "wide",
         cache: bool = True,
         errors: Literal["warn", "raise"] = "warn",
         max_pages: int = 10000,
@@ -288,12 +295,6 @@ class NOAAGTSObsConv:
             raise ValueError("fields must be unique")
         pieces = []
         if times:
-            try:
-                importlib.import_module("eccodes")
-            except ImportError as exc:
-                raise ImportError(
-                    "NOAAGTSObsConv requires the data extra (ecCodes)"
-                ) from exc
             cutoff = self.as_of or _utc(pd.Timestamp.now(tz="UTC"))
             windows: list[tuple[pd.Timestamp, pd.Timestamp]] = []
             for t in sorted(times):
@@ -360,8 +361,6 @@ class NOAAGTSObsConv:
                         if digest in seen:
                             return
                         seen.add(digest)
-                        # ecCodes definitions/cache are process-global. Keep
-                        # decoding serialized while overlapping HTTP I/O.
                         if pool is None:
                             async with decode_lock:
                                 rows = self._decode(path)
@@ -570,42 +569,42 @@ class NOAAGTSObsConv:
         return list({r["s3_obj"]: r for group in groups for r in group}.values())
 
     def _decode(self, path: str | Path) -> list[dict[str, Any]]:
-        try:
-            import eccodes as ec
-        except ImportError as exc:
-            raise ImportError(
-                "NOAAGTSObsConv requires the data extra (ecCodes)"
-            ) from exc
+        default_decode_threads()
+        messages = earth2bufr.get_metadata(path).messages
+        if not messages:
+            raise ValueError("No BUFR messages (TAC/CREX/NIL unsupported)")
         rows = []
         with open(path, "rb") as stream:
-            found = False
-            while (message := ec.codes_bufr_new_from_file(stream)) is not None:
-                found = True
+            for message in messages:
                 try:
-                    try:
-                        _classification(
-                            set(
-                                map(
-                                    int,
-                                    ec.codes_get_array(
-                                        message, "unexpandedDescriptors"
-                                    ),
-                                )
-                            )
-                        )
-                    except ValueError as exc:
-                        self._failure(f"{path}: {exc}", exc)
-                        continue
-                    ec.codes_set(message, "unpack", 1)
-                    for subset, entries in enumerate(_message_entries(ec, message), 1):
-                        try:
-                            rows.extend(_subset(ec, message, entries))
-                        except Exception as exc:
-                            self._failure(f"{path}, subset {subset}: {exc}", exc)
-                finally:
-                    ec.codes_release(message)
-            if not found:
-                raise ValueError("No BUFR messages (TAC/CREX/NIL unsupported)")
+                    templates = {int(d.replace("-", "")) for d in message.descriptors}
+                    _classification(templates)
+                    with tempfile.NamedTemporaryFile(suffix=".bufr") as selected:
+                        stream.seek(message.offset)
+                        selected.write(stream.read(message.size_bytes))
+                        selected.flush()
+                        with earth2bufr.open_bufr(selected.name, strict=True) as bufr:
+                            for batch in bufr.iter_batches(
+                                fixed_replication="structural"
+                            ):
+                                for subset in range(batch.num_rows):
+                                    try:
+                                        entries = [
+                                            entry
+                                            for index, field in enumerate(batch.schema)
+                                            for entry in _entries(
+                                                field.name, batch.column(index)[subset]
+                                            )
+                                        ]
+                                        rows.extend(_subset(templates, entries))
+                                    except Exception as exc:
+                                        self._failure(
+                                            f"{path}, subset {subset}: {exc}", exc
+                                        )
+                except Exception as exc:
+                    self._failure(
+                        f"{path}, message {message.source_message_index}: {exc}", exc
+                    )
         return rows
 
 
@@ -621,7 +620,7 @@ def _digest(path: str | Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-# Descriptor semantics, not ecCodes display names (several names are ambiguous).
+# WMO descriptor semantics, independent of display names.
 _FIELDS = {
     12001: "t",
     12101: "t",
@@ -667,25 +666,27 @@ _FIELDS = {
 }
 
 
-def _entries(ec: Any, h: int) -> Iterator[tuple[int, Any]]:
-    iterator = ec.codes_bufr_keys_iterator_new(h)
-    try:
-        while ec.codes_bufr_keys_iterator_next(iterator):
-            key = ec.codes_bufr_keys_iterator_get_name(iterator)
-            if "->" in key:
-                continue
-            try:
-                code = int(ec.codes_get(h, key + "->code"))
-            except ec.CodesInternalError:
-                continue
-            value = ec.codes_get(h, key)
+def _entries(name: str, scalar: pa.Scalar) -> Iterator[tuple[int, Any]]:
+    """Walk nested Arrow values in descriptor order, retaining every level."""
+    if pa.types.is_struct(scalar.type):
+        if scalar.is_valid:
+            for index, field in enumerate(scalar.type):
+                yield from _entries(field.name, scalar[index])
+    elif (
+        pa.types.is_list(scalar.type)
+        or pa.types.is_large_list(scalar.type)
+        or pa.types.is_fixed_size_list(scalar.type)
+    ):
+        if scalar.is_valid:
+            for child in scalar.values:
+                yield from _entries(name, child)
+    elif name.startswith("B") and name[1:7].isdigit():
+        code = int(name[1:7])
+        if code in _FIELDS or code == 7007:
+            value = scalar.as_py()
             if isinstance(value, str):
                 value = value.strip() or None
-            elif not np.isfinite(value) or abs(value) >= 1e9:
-                value = None
             yield code, value
-    finally:
-        ec.codes_bufr_keys_iterator_delete(iterator)
 
 
 def _pressure(height: float | None) -> float | None:
@@ -717,58 +718,15 @@ def _classification(
     return family, types, kind
 
 
-def _message_entries(ec: Any, h: int) -> list[list[tuple[int, Any]]]:
-    """Read compressed/uncompressed subsets without repeated whole-message unpack."""
-    count = ec.codes_get(h, "numberOfSubsets")
-    compressed = ec.codes_get(h, "compressedData")
-    subsets: list[list[tuple[int, Any]]] = [[] for _ in range(count)]
-    index = -1
-    iterator = ec.codes_bufr_keys_iterator_new(h)
-    try:
-        while ec.codes_bufr_keys_iterator_next(iterator):
-            key = ec.codes_bufr_keys_iterator_get_name(iterator)
-            if key == "subsetNumber":
-                index += 1
-                continue
-            if "->" in key:
-                continue
-            try:
-                code = int(ec.codes_get(h, key + "->code"))
-            except ec.CodesInternalError:
-                continue
-            if code not in _FIELDS and code != 7007:
-                continue
-            values = ec.codes_get_array(h, key)
-            if compressed:
-                if len(values) not in (1, count):
-                    raise ValueError(f"Unexpected compressed array size for {key}")
-                targets: range | tuple[int, ...] = range(count)
-            else:
-                if not 0 <= index < count or len(values) != 1:
-                    raise ValueError(f"Invalid uncompressed subset for {key}")
-                targets = (index,)
-            for i in targets:
-                value = values[i if compressed and len(values) > 1 else 0]
-                if isinstance(value, str):
-                    value = value.strip() or None
-                elif not np.isfinite(value) or abs(value) >= 1e9:
-                    value = None
-                subsets[i].append((code, value))
-    finally:
-        ec.codes_bufr_keys_iterator_delete(iterator)
-    return subsets
-
-
 def _subset(
-    ec: Any, h: int, entries: list[tuple[int, Any]] | None = None
+    templates: set[int], entries: list[tuple[int, Any]]
 ) -> list[dict[str, Any]]:
-    templates = set(map(int, ec.codes_get_array(h, "unexpandedDescriptors")))
     family, types, kind = _classification(templates)
     header: dict[str, Any] = {}
     levels: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
     pending: dict[str, Any] = {}
-    for code, value in _entries(ec, h) if entries is None else entries:
+    for code, value in entries:
         if 311010 in templates and code == 4001 and "year" in header:
             # The second date begins the replicated turbulence-event series,
             # not another primary aircraft observation (WMO sequence 311010).
