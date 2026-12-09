@@ -29,35 +29,17 @@ from earth2studio.data import GHCNDaily
 
 
 @pytest.mark.live(timeout=30)
-@pytest.mark.parametrize(
-    "time",
-    [
-        [
-            datetime(year=2022, month=1, day=1),
-            datetime(year=2023, month=6, day=15),
-        ],
-    ],
-)
-@pytest.mark.parametrize(
-    "stations, variable, tol",
-    [
-        (
-            ["USW00013722", "USW00023234"],
-            ["t2m_max", "tp"],
-            timedelta(days=1),
-        ),
-    ],
-)
-def test_ghcn_fetch(stations, time, variable, tol):
+def test_ghcn_fetch():
+    time = [datetime(2022, 1, 1), datetime(2023, 6, 15)]
+    stations = ["USW00013722", "USW00023234"]
+    variable = ["t2m_max", "tp"]
+    tol = timedelta(days=1)
     ds = GHCNDaily(stations=stations, time_tolerance=tol, cache=False)
     df = ds(time, variable)
 
     assert list(df.columns) == ds.SCHEMA.names
     assert set(df["station"].unique()).issubset(set(stations))
     assert set(df["variable"].unique()).issubset(set(variable))
-
-    if not isinstance(time, (list, np.ndarray)):
-        time = [time]
 
     # Check all rows are within requested times / tolerances
     time_union = pd.DataFrame({"time": np.zeros(df.shape[0])}).astype("bool")
@@ -73,15 +55,10 @@ def test_ghcn_fetch(stations, time, variable, tol):
 
 
 @pytest.mark.live(timeout=30)
-@pytest.mark.parametrize(
-    "time",
-    [
-        np.array([np.datetime64("2023-01-01")]),
-    ],
-)
-@pytest.mark.parametrize("variable", [["t2m_max", "tp"]])
 @pytest.mark.parametrize("cache", [True, False])
-def test_ghcn_cache(time, variable, cache):
+def test_ghcn_cache(cache):
+    time = np.array([np.datetime64("2023-01-01")])
+    variable = ["t2m_max", "tp"]
     ds = GHCNDaily(
         stations=["USW00013722"],
         time_tolerance=timedelta(days=0),
@@ -177,15 +154,8 @@ def test_ghcn_exceptions():
 
 
 @pytest.mark.live(timeout=10)
-@pytest.mark.parametrize(
-    "bbox",
-    [
-        # [-180, 180)
-        (35.0, -80.0, 36.0, -78.0),
-    ],
-)
-def test_ghcn_station_bbox(bbox):
-    lat_min, lon_min, lat_max, lon_max = bbox
+def test_ghcn_station_bbox():
+    lat_min, lon_min, lat_max, lon_max = (35.0, -80.0, 36.0, -78.0)
 
     stations = GHCNDaily.get_stations_bbox((lat_min, lon_min, lat_max, lon_max))
     assert len(stations) > 0
@@ -196,23 +166,13 @@ def test_ghcn_station_bbox(bbox):
     df["LON"] = pd.to_numeric(df["LON"], errors="coerce")
     df = df.dropna(subset=["LAT", "LON"])
 
-    lon_180 = df["LON"]
-    lon_360 = (df["LON"] + 360.0) % 360.0
-
     # Verify each returned station falls inside bbox
     for sid in stations[:10]:  # Check first 10 to keep test fast
         rows = df[df["ID"] == sid]
         if rows.empty:
             continue
         lat_ok = (rows["LAT"] >= lat_min) & (rows["LAT"] <= lat_max)
-        if lon_min >= 0 or lon_max > 180:
-            lon_ok = (lon_360.loc[rows.index] >= lon_min) & (
-                lon_360.loc[rows.index] <= lon_max
-            )
-        else:
-            lon_ok = (lon_180.loc[rows.index] >= lon_min) & (
-                lon_180.loc[rows.index] <= lon_max
-            )
+        lon_ok = (rows["LON"] >= lon_min) & (rows["LON"] <= lon_max)
         assert bool((lat_ok & lon_ok).any())
 
 
