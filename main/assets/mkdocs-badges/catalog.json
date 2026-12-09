@@ -3670,6 +3670,27 @@
         "provider:google",
         "backend:jax"
       ],
+      "signature": "WeatherNext2()",
+      "source": "modules/generated/models/px/WeatherNext2.md",
+      "summary": "WeatherNext 2 operational medium-range forecast model.",
+      "symbol": "earth2studio.models.px.WeatherNext2",
+      "title": "WeatherNext2",
+      "url": "modules/generated/models/px/WeatherNext2/"
+    },
+    {
+      "classifiers": [
+        "region:global",
+        "class:medium-range",
+        "product:wind",
+        "product:precip",
+        "product:temp",
+        "product:atmos",
+        "product:ocean",
+        "year:2026",
+        "gpu:80gb",
+        "provider:google",
+        "backend:jax"
+      ],
       "signature": "WeatherNext2Cyclones()",
       "source": "modules/generated/models/px/WeatherNext2Cyclones.md",
       "summary": "WeatherNext 2 Cyclones operational medium-range forecast model.",

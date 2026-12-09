@@ -7866,6 +7866,63 @@
     },
     "group": "Prognostic",
     "kind": "model",
+    "signature": "WeatherNext2()",
+    "summary": "WeatherNext 2 operational medium-range forecast model.",
+    "title": "WeatherNext2",
+    "tone": "ocean",
+    "url": "../../../modules/generated/models/px/WeatherNext2"
+  },
+  {
+    "badges": [
+      "region:global",
+      "class:medium-range",
+      "product:wind",
+      "product:precip",
+      "product:temp",
+      "product:atmos",
+      "product:ocean",
+      "year:2026",
+      "gpu:80gb",
+      "provider:google",
+      "backend:jax"
+    ],
+    "chips": [
+      "Prognostic",
+      "Medium Range",
+      "Google",
+      "JAX",
+      "Surface Winds",
+      "Surface Precipitation"
+    ],
+    "filters": {
+      "backend": [
+        "JAX"
+      ],
+      "class": [
+        "Medium Range"
+      ],
+      "gpu": [
+        "80 GB VRAM (A100 80GB, H100, GH200, H200, B40, B100, B200)"
+      ],
+      "product": [
+        "Surface Winds",
+        "Surface Precipitation",
+        "Surface Temperature",
+        "Atmosphere",
+        "Ocean"
+      ],
+      "provider": [
+        "Google"
+      ],
+      "region": [
+        "Global"
+      ],
+      "year": [
+        "2026"
+      ]
+    },
+    "group": "Prognostic",
+    "kind": "model",
     "signature": "WeatherNext2Cyclones()",
     "summary": "WeatherNext 2 Cyclones operational medium-range forecast model.",
     "title": "WeatherNext2Cyclones",
