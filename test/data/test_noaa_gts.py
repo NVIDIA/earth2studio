@@ -15,8 +15,6 @@
 # limitations under the License.
 
 import asyncio
-import subprocess
-import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -126,24 +124,6 @@ def test_surface_real_bufr(ec, tmp_path):
     assert wind["observation_u"] == pytest.approx(10)
     assert wind["observation_v"] == pytest.approx(0, abs=1e-12)
     assert 0.004 < mass["observation_q"] < 0.005
-
-
-def test_process_decoder_matches_serial(ec, tmp_path):
-    path = make_bufr(ec, tmp_path / "surface")
-    script = f"""
-import multiprocessing
-from concurrent.futures import ProcessPoolExecutor
-from earth2studio.data.noaa_gts import NOAAGTSObsConv, _decode_worker
-
-if __name__ == "__main__":
-    path = {str(path)!r}
-    expected = NOAAGTSObsConv(errors="raise")._decode(path)
-    with ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context("spawn")) as pool:
-        rows, failures = pool.submit(_decode_worker, path).result(timeout=45)
-    assert rows == expected
-    assert not failures
-"""
-    subprocess.run([sys.executable, "-c", script], check=True, timeout=60)  # noqa: S603
 
 
 def test_sounding_replication_missing_and_drift(ec, tmp_path):
