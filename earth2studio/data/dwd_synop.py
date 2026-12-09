@@ -38,8 +38,8 @@ from earth2studio.data.utils import (
     _sync_async,
     async_retry,
     datasource_cache_root,
-    gather_with_concurrency,
     managed_session,
+    map_with_concurrency,
     prep_data_inputs,
 )
 from earth2studio.lexicon.base import E2STUDIO_SCHEMA
@@ -97,19 +97,28 @@ _BUFR_COLUMNS = {
     "B001001": "blockNumber",
     "B001002": "stationNumber",
     "B001015": "stationOrSiteName",
+    "B001011": "mobileIdentifier",
     "B004001": "year",
     "B004002": "month",
     "B004003": "day",
     "B004004": "hour",
     "B004005": "minute",
+    "B004214": "actualHour",
+    "B004215": "actualMinute",
     "B012101": "airTemperature",
     "B012103": "dewpointTemperature",
     "B011002": "windSpeed",
     "B011001": "windDirection",
     "B010051": "pressureReducedToMeanSeaLevel",
 }
+_HEIGHT_QUALIFIED = {
+    "B012004": "airTemperature",
+    "B012006": "dewpointTemperature",
+    "B011011": "windDirection",
+    "B011012": "windSpeed",
+}
 # DWD centre 78, local table 8. These widths are needed to decode subsequent
-# observations even though the local elements are not returned.
+# observations, including the actual observation clock.
 _DWD_LOCAL_TABLES = json.dumps(
     {
         "table_b": {
@@ -184,6 +193,10 @@ def _station_ids(raw: pd.DataFrame) -> tuple[list[str | None], list[bool]]:
     block = raw.get("blockNumber")
     number = raw.get("stationNumber")
     name = raw.get("stationOrSiteName")
+    if "mobileIdentifier" in raw:
+        name = raw["mobileIdentifier"].combine_first(
+            name if name is not None else pd.Series(index=raw.index, dtype=object)
+        )
     ids: list[str | None] = []
     is_wmo: list[bool] = []
     for i in range(len(raw)):
@@ -201,33 +214,91 @@ def _station_ids(raw: pd.DataFrame) -> tuple[list[str | None], list[bool]]:
 
 def _read_synop_batches(path: str) -> list[pa.RecordBatch]:
     """Decode messages using only their originating centre's local tables."""
-    groups: dict[tuple[int, int], list[Any]] = {}
+    groups: dict[tuple[int, int, int], list[Any]] = {}
     for message in earth2bufr.get_metadata(path).messages:
-        key = (message.center, message.local_table_version)
+        center, version = message.center, message.local_table_version
+        key = (
+            center,
+            version,
+            message.offset if version and (center, version) != (78, 8) else 0,
+        )
         groups.setdefault(key, []).append(message)
     batches = []
     with open(path, "rb") as source:
-        for (center, version), messages in groups.items():
-            if version and (center, version) != (78, 8):
-                logger.warning(
-                    f"DWD: skipping {len(messages)} messages with unsupported "
-                    f"local table {center}/{version}."
-                )
-                continue
+        for (center, version, _), messages in groups.items():
             tables = _DWD_LOCAL_TABLES if (center, version) == (78, 8) else None
             with tempfile.NamedTemporaryFile(suffix=".bufr") as selected:
                 for message in messages:
                     source.seek(message.offset)
                     selected.write(source.read(message.size_bytes))
                 selected.flush()
-                batches.extend(
-                    earth2bufr.read_bufr(
-                        selected.name, flatten=True, local_tables_json=tables
+                try:
+                    if version and tables is None:
+                        with earth2bufr.open_bufr(selected.name) as bufr:
+                            for message in bufr.info.messages:
+                                structure = bufr.source_structure(
+                                    message.source_message_index
+                                )
+                                descriptors = structure["observation_descriptors"] + [
+                                    member
+                                    for sequence in structure["active_sequences"]
+                                    for member in sequence["members"]
+                                ]
+                                if any(
+                                    int(d.split("-")[1]) >= 48
+                                    or int(d.split("-")[2]) >= 192
+                                    for d in descriptors
+                                    if d.startswith(("0-", "3-"))
+                                ):
+                                    raise ValueError("Unsupported local descriptors")
+                    decoded = earth2bufr.read_bufr(
+                        selected.name, local_tables_json=tables
                     )
-                )
+                    batches.extend(decoded)
+                except Exception as exc:
+                    logger.warning(f"DWD: omitting group {center}/{version}: {exc}")
     if not batches:
         raise ValueError("No supported SYNOP messages decoded")
     return batches
+
+
+def _synop_frame(batch: pa.RecordBatch) -> pd.DataFrame:
+    """Associate sensor heights in descriptor order before collapsing replication."""
+    rows = []
+    for report in batch.to_pylist():
+        values: dict[str, Any] = {}
+        explicit: dict[str, Any] = {}
+        height = None
+
+        def visit(fields: dict[str, Any]) -> None:
+            nonlocal height
+            for name, value in fields.items():
+                code = name.split("_")[0]
+                if isinstance(value, list):
+                    if value and isinstance(value[0], dict):
+                        visit(value[0])
+                elif code == "B007032":
+                    height = value
+                elif code in _HEIGHT_QUALIFIED:
+                    explicit.setdefault(_HEIGHT_QUALIFIED[code], value)
+                elif code in _BUFR_COLUMNS:
+                    key = _BUFR_COLUMNS[code]
+                    nominal = {
+                        "airTemperature": 2,
+                        "dewpointTemperature": 2,
+                        "windSpeed": 10,
+                        "windDirection": 10,
+                    }.get(key)
+                    if nominal is not None and height is not None and height != nominal:
+                        value = None
+                    values.setdefault(key, value)
+
+        visit(report)
+        values.update(
+            {key: value for key, value in explicit.items() if value is not None}
+        )
+        rows.append(values)
+    return pd.DataFrame(rows)
 
 
 def _decode_synop_bufr(path: str) -> pd.DataFrame | None:
@@ -250,12 +321,7 @@ def _decode_synop_bufr(path: str) -> pd.DataFrame | None:
     """
     columns = list(_META_COLUMNS) + list(_BUFR_ELEMENTS) + ["_is_wmo"]
     try:
-        frames = []
-        for batch in _read_synop_batches(path):
-            # Select after flattening: optional SYNOP groups can contain the
-            # requested elements inside delayed-replication lists.
-            names = [name for name in _BUFR_COLUMNS if name in batch.schema.names]
-            frames.append(batch.select(names).to_pandas().rename(columns=_BUFR_COLUMNS))
+        frames = [_synop_frame(batch) for batch in _read_synop_batches(path)]
         raw = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
     except Exception as e:
         logger.debug(f"Failed to decode BUFR {path}: {e}")
@@ -278,6 +344,20 @@ def _decode_synop_bufr(path: str) -> pd.DataFrame | None:
         )
     else:
         out["time"] = pd.NaT
+    if "actualHour" in raw and "actualMinute" in raw:
+        actual = out["time"].dt.normalize() + pd.to_timedelta(
+            raw["actualHour"] * 60 + raw["actualMinute"], unit="m"
+        )
+        # Choose the closest calendar day to the nominal report timestamp.
+        delta = actual - out["time"]
+        actual -= pd.to_timedelta(
+            (delta > pd.Timedelta(hours=12)).astype(int), unit="D"
+        )
+        actual += pd.to_timedelta(
+            (delta < -pd.Timedelta(hours=12)).astype(int), unit="D"
+        )
+        valid = raw["actualHour"].between(0, 23) & raw["actualMinute"].between(0, 59)
+        out.loc[valid, "time"] = actual[valid]
     out["lat"] = raw.get("latitude", pd.Series(np.nan, index=raw.index))
     out["lon"] = raw.get("longitude", pd.Series(np.nan, index=raw.index))
     coarse = out[["lat", "lon"]].isna().any(axis=1)
@@ -533,26 +613,21 @@ class DWDSynop:
 
         async with managed_session(self.fs):
             tasks = await self._create_tasks(windows)
-            semaphore = asyncio.Semaphore(self._async_workers)
+            results: list[tuple[datetime, str | None, bool]] = [
+                (task.file_time, None, False) for task in tasks
+            ]
 
-            async def download(
-                task: _DWDAsyncTask,
-            ) -> tuple[datetime, str | None, bool]:
-                async with semaphore:
-                    return await self._fetch_wrapper(task)
+            async def download(item: tuple[int, _DWDAsyncTask]) -> None:
+                index, task = item
+                results[index] = await self._fetch_wrapper(task)
 
-            downloads = [asyncio.create_task(download(task)) for task in tasks]
-            try:
-                results = await gather_with_concurrency(
-                    downloads,
-                    max_workers=self._async_workers,
-                    desc="Fetching DWD SYNOP observations",
-                    verbose=self._verbose,
-                )
-            finally:
-                for download_task in downloads:
-                    download_task.cancel()
-                await asyncio.gather(*downloads, return_exceptions=True)
+            await map_with_concurrency(
+                list(enumerate(tasks)),
+                download,
+                async_workers=self._async_workers,
+                desc="Fetching DWD SYNOP observations",
+                verbose=self._verbose,
+            )
             # (bulletin_time, cache_path) pairs for successfully fetched files.
             fetched = [(ft, p) for ft, p, _ in results if p is not None]
             n_download_failed = sum(1 for _, _, failed in results if failed)
@@ -580,7 +655,12 @@ class DWDSynop:
             df = await asyncio.shield(decoding)
         except asyncio.CancelledError:
             # A thread cannot be cancelled; retain its files until it finishes.
-            await asyncio.gather(decoding, return_exceptions=True)
+            completion = asyncio.gather(decoding, return_exceptions=True)
+            while not completion.done():
+                try:
+                    await asyncio.shield(completion)
+                except asyncio.CancelledError:
+                    pass
             raise
         df = df[[f for f in output_fields.names if f in df.columns]]
         df.attrs["source"] = self.SOURCE_ID

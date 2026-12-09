@@ -26,15 +26,15 @@ class DWDSynopLexicon(metaclass=LexiconType):
     Maps Earth2Studio variable ids to the WMO BUFR element short names in DWD
     SYNOP reports. ``u10m`` / ``v10m`` are derived from ``windSpeed`` and
     ``windDirection`` by the data source, so they map to ``None`` here.
-    Metadata fields (station, time, lat, lon, elev) are defined in the DWD data
+    Metadata fields (station, time, lat, lon, station_elev) are defined in the DWD data
     source schema. Precipitation is intentionally omitted for now: the SYNOP
     accumulation period is not disambiguated, so a single ``tp`` variable could
     mix incompatible accumulation windows.
 
     The height-qualified ids (``t2m``, ``d2m``, ``ws10m``/``u10m``/``v10m``)
-    assume the WMO standard land-SYNOP measurement heights (temperature/humidity
-    at 2 m, wind at 10 m); the BUFR element itself is not height-qualified, so
-    this mapping relies on that convention rather than a decoded sensor height.
+    use explicit height-qualified elements or matching sensor heights. Missing
+    heights assume nominal land-SYNOP heights (2 m temperature/humidity, 10 m wind);
+    explicitly conflicting heights are omitted.
 
     Note
     ----

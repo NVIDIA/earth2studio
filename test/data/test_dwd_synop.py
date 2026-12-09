@@ -1106,42 +1106,76 @@ def test_dwd_synop_coarse_coordinates(bulletin, tmp_path, monkeypatch, coordinat
     raw.pop("B006001")
     if coordinates == "coarse":
         raw.update(B005002=[48.1], B006002=[11.5])
+    raw.update(B012004=[289.0], B012006=[283.0], B011011=[90.0], B011012=[5.0])
     monkeypatch.setattr(
         mod, "_read_synop_batches", lambda path: [pa.RecordBatch.from_pydict(raw)]
     )
     ds = DWDSynop(verbose=False)
-    df = ds(bulletin.time, "msl")
+    df = ds(bulletin.time, list(mod.DWDSynopLexicon.VOCAB))
     if coordinates == "coarse":
         assert df["lat"].iloc[0] == pytest.approx(48.1)
         assert df["lon"].iloc[0] == pytest.approx(11.5)
-        assert df["observation"].iloc[0] == 101300
+        got = df.set_index("variable")["observation"]
+        assert got.to_dict() == pytest.approx(
+            {"t2m": 289, "d2m": 283, "msl": 101300, "ws10m": 5, "u10m": -5, "v10m": 0}
+        )
     else:
         pd.testing.assert_frame_equal(df, ds.SCHEMA.empty_table().to_pandas())
 
 
-def test_dwd_synop_local_tables(tmp_path, monkeypatch):
+@pytest.mark.parametrize("failed_group", [None, b"dwd!", b"ecmw"])
+def test_dwd_synop_local_tables(tmp_path, monkeypatch, failed_group):
     path = tmp_path / "mixed.bufr"
     path.write_bytes(b"dwd!" + b"ecmw" + b"wmo!")
     messages = [
         SimpleNamespace(
             center=center, local_table_version=version, offset=offset, size_bytes=4
         )
-        for center, version, offset in [(78, 8, 0), (98, 1, 4), (98, 0, 8)]
+        for center, version, offset in [(98, 0, 8), (78, 8, 0), (98, 1, 4)]
     ]
     monkeypatch.setattr(
         mod.earth2bufr, "get_metadata", lambda path: SimpleNamespace(messages=messages)
     )
     calls = []
 
+    class Bufr:
+        info = SimpleNamespace(messages=[SimpleNamespace(source_message_index=0)])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def source_structure(self, index):
+            return {
+                "observation_descriptors": ["3-07-080"],
+                "active_sequences": [
+                    {"members": ["0-12-101" if failed_group != b"ecmw" else "0-01-197"]}
+                ],
+            }
+
+    monkeypatch.setattr(mod.earth2bufr, "open_bufr", lambda path: Bufr())
+
     def decode(path, **kwargs):
         calls.append((pathlib.Path(path).read_bytes(), kwargs))
+        if calls[-1][0] == failed_group:
+            raise ValueError("broken group")
         return [pa.RecordBatch.from_pydict({"B012101": [288.0]})]
 
     monkeypatch.setattr(mod.earth2bufr, "read_bufr", decode)
-    assert len(mod._read_synop_batches(str(path))) == 2
+    assert len(mod._read_synop_batches(str(path))) == (3 if failed_group is None else 2)
     assert calls == [
-        (b"dwd!", {"flatten": True, "local_tables_json": mod._DWD_LOCAL_TABLES}),
-        (b"wmo!", {"flatten": True, "local_tables_json": None}),
+        (
+            payload,
+            {
+                "local_tables_json": (
+                    mod._DWD_LOCAL_TABLES if payload == b"dwd!" else None
+                )
+            },
+        )
+        for payload in (b"wmo!", b"dwd!", b"ecmw")
+        if not (payload == b"ecmw" and failed_group == payload)
     ]
 
 
@@ -1175,18 +1209,29 @@ async def test_dwd_synop_overlapping_fetches(bulletin, tmp_path, monkeypatch):
     monkeypatch.setattr("fsspec.implementations.http.HTTPFileSystem", FS)
     ds = DWDSynop(cache=False, verbose=False)
     first = asyncio.create_task(ds.fetch(bulletin.time, "t2m"))
-    await waiting.wait()
-    second = await ds.fetch(bulletin.time, "t2m")
-    assert sessions[1].closed and not sessions[0].closed
-    assert len(list(tmp_path.glob("dwd_synop/tmp_*"))) == 1
-    release.set()
-    pd.testing.assert_frame_equal(await first, second)
+    try:
+        async with asyncio.timeout(5):
+            while not waiting.is_set():
+                if first.done():
+                    await first
+                    pytest.fail("Fetch completed before download started")
+                await asyncio.sleep(0.01)
+        second = await ds.fetch(bulletin.time, "t2m")
+        assert sessions[1].closed and not sessions[0].closed
+        assert len(list(tmp_path.glob("dwd_synop/tmp_*"))) == 1
+    finally:
+        release.set()
+        first_result = await asyncio.wait_for(first, 5)
+    pd.testing.assert_frame_equal(first_result, second)
     assert all(session.closed for session in sessions)
     assert not list(tmp_path.glob("dwd_synop/tmp_*"))
 
 
 @pytest.mark.asyncio
-async def test_dwd_synop_async_timeout_cleanup(bulletin, tmp_path, monkeypatch):
+@pytest.mark.parametrize("cancel_again", [False, True])
+async def test_dwd_synop_async_timeout_cleanup(
+    bulletin, tmp_path, monkeypatch, cancel_again
+):
     import threading
 
     started, release = threading.Event(), threading.Event()
@@ -1203,16 +1248,66 @@ async def test_dwd_synop_async_timeout_cleanup(bulletin, tmp_path, monkeypatch):
     ds = DWDSynop(cache=False, verbose=False, async_timeout=0.1)
     task = asyncio.create_task(ds.fetch(bulletin.time, "t2m"))
     try:
-        while not started.is_set():
-            await asyncio.sleep(0.01)
+        async with asyncio.timeout(2):
+            while not started.is_set():
+                if task.done():
+                    await task
+                    pytest.fail("Fetch completed before decoder started")
+                await asyncio.sleep(0.01)
         await asyncio.sleep(0.15)
+        if cancel_again:
+            task.cancel()
+            await asyncio.sleep(0.01)
         assert not task.done()
         assert paths[0].exists()
     finally:
         release.set()
-    with pytest.raises(TimeoutError):
-        await task
+        with pytest.raises(asyncio.CancelledError if cancel_again else TimeoutError):
+            await asyncio.wait_for(task, 5)
     assert not list(tmp_path.glob("dwd_synop/tmp_*"))
+
+
+@pytest.mark.parametrize("hour,actual_hour,day_offset", [(18, 17, 0), (0, 23, -1)])
+def test_dwd_synop_actual_time(bulletin, monkeypatch, hour, actual_hour, day_offset):
+    nominal = bulletin.time.replace(hour=hour)
+    raw = bulletin.batch.to_pydict()
+    raw.update(B004004=[hour], B004214=[actual_hour], B004215=[53])
+    monkeypatch.setattr(
+        mod, "_read_synop_batches", lambda path: [pa.RecordBatch.from_pydict(raw)]
+    )
+    wide = mod._decode_synop_bufr("unused")
+    actual = nominal.replace(hour=actual_hour, minute=53) + timedelta(days=day_offset)
+    ds = DWDSynop(verbose=False)
+    assert ds._compile_dataframe(wide, ["t2m"], [(nominal, nominal)], None).empty
+    assert len(ds._compile_dataframe(wide, ["t2m"], [(actual, actual)], None)) == 1
+
+
+def test_dwd_synop_heights_and_mobile_ids(bulletin, monkeypatch):
+    raw = bulletin.batch.to_pydict()
+    for name in ("B001001", "B001002", "B001015", "B012101", "B011002"):
+        raw.pop(name, None)
+    raw = {key: value * 2 for key, value in raw.items()}
+    raw.update(
+        B001011=["MOBILE01", "MOBILE02"],
+        B007032=[2.0, 2.0],
+        B012101=[288.0, 289.0],
+        B031001=[
+            [{"B007032": 14.08, "B011002": 7.0, "B011001": 90.0}],
+            [{"B007032": 10.0, "B011002": 3.0, "B011001": 90.0}],
+        ],
+    )
+    raw.pop("B011001", None)
+    monkeypatch.setattr(
+        mod, "_read_synop_batches", lambda path: [pa.RecordBatch.from_pydict(raw)]
+    )
+    df = DWDSynop(verbose=False)(bulletin.time, ["t2m", "ws10m", "u10m", "v10m"])
+    assert set(df.station) == {"MOBILE01", "MOBILE02"}
+    first = df[df.station == "MOBILE01"].set_index("variable").observation
+    assert first.to_dict() == {"t2m": 288}
+    second = df[df.station == "MOBILE02"].set_index("variable").observation
+    assert second.to_dict() == pytest.approx(
+        {"t2m": 289, "ws10m": 3, "u10m": -3, "v10m": 0}
+    )
 
 
 @pytest.mark.asyncio
