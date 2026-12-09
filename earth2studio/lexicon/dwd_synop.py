@@ -24,8 +24,10 @@ class DWDSynopLexicon(metaclass=LexiconType):
     """DWD SYNOP (``weather_reports``) BUFR product lexicon.
 
     Maps Earth2Studio variable ids to the WMO BUFR element short names in DWD
-    SYNOP reports. ``u10m`` / ``v10m`` are derived from ``windSpeed`` and
-    ``windDirection`` by the data source, so they map to ``None`` here.
+    SYNOP reports. NNJA conventional labels ``u``, ``v``, ``q``, ``t``, and
+    ``pres`` use m/s, kg/kg, K, and Pa. Wind components and specific humidity
+    (from dewpoint and station pressure) are derived by the data source and
+    map to ``None`` here. ``pres`` is station pressure, never MSL pressure.
     Metadata fields (station, time, lat, lon, station_elev) are defined in the DWD data
     source schema. Precipitation is intentionally omitted for now: the SYNOP
     accumulation period is not disambiguated, so a single ``tp`` variable could
@@ -45,6 +47,11 @@ class DWDSynopLexicon(metaclass=LexiconType):
     """
 
     VOCAB: dict[str, str | None] = {
+        "u": None,
+        "v": None,
+        "q": None,
+        "t": "airTemperature",
+        "pres": "nonCoordinatePressure",
         "t2m": "airTemperature",
         "d2m": "dewpointTemperature",
         "ws10m": "windSpeed",
@@ -65,8 +72,7 @@ class DWDSynopLexicon(metaclass=LexiconType):
         Returns
         -------
         tuple[str | None, Callable]
-            - The BUFR element short name, or ``None`` for the derived wind
-              components (``u10m`` / ``v10m``).
+            - The BUFR element short name, or ``None`` for derived variables.
             - A modifier function applied to the decoded values. Mapped DWD
               SYNOP BUFR observations are already in Earth2Studio target units
               (temperature K, wind speed m/s, pressure Pa; wind direction is

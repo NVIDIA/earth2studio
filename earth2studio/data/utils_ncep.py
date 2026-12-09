@@ -1186,7 +1186,7 @@ def _drop_wide(table: pa.Table, variables: Collection[str]) -> list[str]:
 
 
 def _stack_variables(table: pa.Table, variables: Sequence[str]) -> list[pa.Table]:
-    shared = _drop_wide(table, CONV_VARIABLES)
+    shared = _drop_wide(table, (*CONV_VARIABLES, *variables))
     parts = []
     for variable in variables:
         observation = table.column(f"observation_{variable}")

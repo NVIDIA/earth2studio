@@ -29,8 +29,9 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
-from earth2studio.data import DWDSynop
+from earth2studio.data import DWDSynop, fetch_dataframe
 from earth2studio.data import dwd_synop as mod
+from earth2studio.data.utils_ncep import _NCEP_PREPBUFR_WIDE_SCHEMA
 from earth2studio.lexicon import DWDSynopLexicon
 
 
@@ -456,6 +457,7 @@ def bulletin(tmp_path, monkeypatch):
             "B011002": [5.0],
             "B011001": [0.0],
             "B010051": [101300.0],
+            "B010004": [95000.0],
         }
     )
     monkeypatch.setattr(mod, "_read_synop_batches", lambda path: [batch])
@@ -484,7 +486,8 @@ def test_dwd_synop_call_mock(bulletin):
     assert set(df["station"].unique()) == {"10001"}
     assert df.attrs["source"] == ds.SOURCE_ID
     assert (df["station_elev"] == 500).all()
-    assert "elev" not in df
+    assert (df.loc[df["type"] == 181, "elev"] == 500).all()
+    assert (df.loc[df["type"] == 281, "elev"] == 510).all()
     got = df.set_index("variable")["observation"]
     assert np.isclose(got["t2m"], 288.0)
     assert np.isclose(got["d2m"], 283.0)
@@ -497,6 +500,116 @@ def test_dwd_synop_call_mock(bulletin):
     # Requesting a subset of fields narrows the returned columns.
     sub = ds(t, ["t2m"], fields=["time", "observation", "variable"])
     assert list(sub.columns) == ["time", "observation", "variable"]
+
+
+@pytest.mark.parametrize("layout", ["long", "wide"])
+def test_dwd_synop_conventional(bulletin, layout):
+    variables = ["u", "v", "q", "t", "pres"]
+    ds = DWDSynop(layout=layout, verbose=False)
+    df = ds(bulletin.time, variables)
+    assert set(df["type"]) == {181, 281}
+    assert set(df["class"]) == {"ADPSFC"}
+    assert (df["level_cat"] == 0).all()
+    assert (df["pres"] == 95000).all()
+    assert (df["pressure_quality"] == 2).all()
+    assert (df["report_time"] == bulletin.time).all()
+    assert (df["report_lat"] == df["lat"]).all()
+    assert (df["report_lon"] == df["lon"]).all()
+    delta = pd.to_datetime(df["report_time"]) - pd.to_datetime(df["cycle_time"])
+    assert ((delta > pd.Timedelta(hours=-3)) & (delta <= pd.Timedelta(hours=3))).all()
+    if layout == "wide":
+        assert len(df) == 2
+        assert (
+            pa.Schema.from_pandas(df).remove_metadata()
+            == _NCEP_PREPBUFR_WIDE_SCHEMA.remove_metadata()
+        )
+        mass, wind = (df.loc[df["type"] == kind].iloc[0] for kind in (181, 281))
+        assert pd.isna(mass["observation_u"])
+        assert pd.isna(wind["observation_t"])
+        got = {
+            v: (wind if v in ("u", "v") else mass)[f"observation_{v}"]
+            for v in variables
+        }
+        assert all((df[f"quality_{v}"].dropna() == 2).all() for v in variables)
+        subset = ds(bulletin.time, "t", fields=["time", "observation_t", "quality_t"])
+        assert list(subset.columns) == ["time", "observation_t", "quality_t"]
+        with pytest.raises(KeyError):
+            ds(bulletin.time, "t", fields=["observation_u"])
+    else:
+        assert len(df) == 5
+        assert (df["quality"] == 2).all()
+        got = df.set_index("variable")["observation"]
+    assert got["t"] == pytest.approx(288)
+    assert got["pres"] == pytest.approx(95000)
+    assert got["q"] == pytest.approx(0.007993, rel=1e-4)
+    assert got["u"] == pytest.approx(0)
+    assert got["v"] == pytest.approx(-5)
+
+
+@pytest.mark.parametrize("pressure", [None, 0, -1, float("inf")])
+def test_dwd_synop_missing_station_pressure(bulletin, monkeypatch, pressure):
+    raw = bulletin.batch.to_pydict()
+    raw["B010004"] = [pressure]
+    monkeypatch.setattr(
+        mod, "_read_synop_batches", lambda path: [pa.RecordBatch.from_pydict(raw)]
+    )
+    df = DWDSynop(layout="wide", verbose=False)(
+        bulletin.time, ["t", "q", "pres", "msl"]
+    )
+    assert len(df) == 1
+    assert df["pres"].isna().all()
+    assert df["pressure_quality"].isna().all()
+    assert df["observation_q"].isna().all()
+    assert df["observation_pres"].isna().all()
+    assert df["quality_q"].isna().all()
+    assert df["observation_msl"].iloc[0] == 101300
+
+
+@pytest.mark.parametrize("dewpoint", [None, 100, 400, 290])
+def test_dwd_synop_invalid_dewpoint(bulletin, monkeypatch, dewpoint):
+    raw = bulletin.batch.to_pydict()
+    raw["B012103"] = [dewpoint]
+    monkeypatch.setattr(
+        mod, "_read_synop_batches", lambda path: [pa.RecordBatch.from_pydict(raw)]
+    )
+    df = DWDSynop(layout="wide", verbose=False)(bulletin.time, ["t", "q"])
+    assert df["observation_q"].isna().all()
+    assert df["quality_q"].isna().all()
+    assert df["observation_t"].iloc[0] == 288
+
+
+def test_dwd_synop_wide_empty_and_layout(bulletin):
+    with pytest.raises(ValueError):
+        DWDSynop(layout="invalid")
+    ds = DWDSynop(layout="wide", lat_lon_bbox=(-10, 0, 10, 20), verbose=False)
+    df = ds(bulletin.time, ["u", "v", "q", "t", "pres"])
+    assert df.empty
+    assert (
+        pa.Schema.from_pandas(df).remove_metadata()
+        == _NCEP_PREPBUFR_WIDE_SCHEMA.remove_metadata()
+    )
+
+
+def test_dwd_synop_healda_adapter(bulletin):
+    adapter = pytest.importorskip("healda.observations.adapters.e2s_nnja")
+    conv = pytest.importorskip("healda.observations.loaders.nnja_conventional")
+    ds = DWDSynop(layout="wide", verbose=False)
+    df = fetch_dataframe(
+        ds,
+        np.array([bulletin.time], dtype="datetime64[ns]"),
+        np.array(["u", "v", "q", "t", "pres"]),
+    )
+    assert df.attrs["request_time"][0] == np.datetime64(bulletin.time)
+    tables = adapter.analysis_tables(prepbufr=df, ir_channels=None)["prepbufr_tables"]
+    loader = conv.NNJAConvLoader(normalize=False, include_gpsro=False)
+    outputs = []
+    for cycle, table in tables.items():
+        assert table["POB"].to_pylist() == [950, 950]
+        outputs.extend(
+            loader._to_long(table, pd.Timestamp(cycle), [False, True]).values()
+        )
+    result = pa.concat_tables(outputs).to_pandas()
+    assert len(result) == 5
 
 
 @pytest.mark.timeout(15)
@@ -951,7 +1064,7 @@ def test_dwd_synop_partial_decode(monkeypatch):
     good = pd.DataFrame(
         {c: [] for c in list(mod._META_COLUMNS) + list(mod._BUFR_ELEMENTS)}
     )
-    good.loc[0] = ["10015", pd.Timestamp(t), 54.0, 8.0, 10.0, 288.0, *[np.nan] * 4]
+    good.loc[0] = ["10015", pd.Timestamp(t), 54.0, 8.0, 10.0, 288.0, *[np.nan] * 5]
     good["_is_wmo"] = True
 
     # One file decodes, the other fails -> partial result returned (no raise).
@@ -1028,7 +1141,7 @@ def test_dwd_synop_decode_paths_skips_tac(tmp_path, monkeypatch):
     junk_path.write_bytes(b"<html><body>503 Service Unavailable</body></html>")
 
     good = pd.DataFrame(
-        [["10870", pd.Timestamp(t), 48.1, 11.5, 500.0, 290.0, *[np.nan] * 4]],
+        [["10870", pd.Timestamp(t), 48.1, 11.5, 500.0, 290.0, *[np.nan] * 5]],
         columns=list(mod._META_COLUMNS) + list(mod._BUFR_ELEMENTS),
     )
     monkeypatch.setattr(mod, "_decode_synop_bufr", lambda p: good.copy())
@@ -1087,7 +1200,7 @@ def test_dwd_synop_coarse_coordinates(bulletin, tmp_path, monkeypatch, coordinat
         mod, "_read_synop_batches", lambda path: [pa.RecordBatch.from_pydict(raw)]
     )
     ds = DWDSynop(verbose=False)
-    df = ds(bulletin.time, list(mod.DWDSynopLexicon.VOCAB))
+    df = ds(bulletin.time, ["t2m", "d2m", "msl", "ws10m", "u10m", "v10m"])
     if coordinates == "coarse":
         assert df["lat"].iloc[0] == pytest.approx(48.1)
         assert df["lon"].iloc[0] == pytest.approx(11.5)
@@ -1097,7 +1210,9 @@ def test_dwd_synop_coarse_coordinates(bulletin, tmp_path, monkeypatch, coordinat
             {"t2m": 289, "d2m": 283, "msl": 101300, "ws10m": 5, "u10m": -5, "v10m": 0}
         )
     else:
-        pd.testing.assert_frame_equal(df, ds.SCHEMA.empty_table().to_pandas())
+        pd.testing.assert_frame_equal(
+            df, ds.SCHEMA.empty_table().to_pandas(types_mapper=pd.ArrowDtype)
+        )
 
 
 @pytest.mark.parametrize("failed_group", [None, b"dwd!", b"ecmw", b"bad!"])

@@ -42,7 +42,14 @@ from earth2studio.data.utils import (
     map_with_concurrency,
     prep_data_inputs,
 )
-from earth2studio.lexicon.base import E2STUDIO_SCHEMA
+from earth2studio.data.utils_ncep import (
+    NCEP_CONVENTIONAL_PUBLIC_SCHEMA,
+    _conv_wide_schema,
+    _validate_layout,
+    assemble_frame,
+    resolve_output_schema,
+    to_dataframe,
+)
 from earth2studio.lexicon.dwd_synop import DWDSynopLexicon
 from earth2studio.utils.imports import (
     OptionalDependencyFailure,
@@ -85,6 +92,7 @@ _BUFR_ELEMENTS = (
     "dewpointTemperature",
     "windSpeed",
     "windDirection",
+    "nonCoordinatePressure",
     "pressureReducedToMeanSeaLevel",
 )
 _META_COLUMNS = ("station", "time", "lat", "lon", "station_elev")
@@ -116,6 +124,7 @@ _BUFR_COLUMNS = {
     "B011002": "windSpeed",
     "B011001": "windDirection",
     "B010051": "pressureReducedToMeanSeaLevel",
+    "B010004": "nonCoordinatePressure",
 }
 _HEIGHT_QUALIFIED = {
     "B012004": "airTemperature",
@@ -476,6 +485,19 @@ class DWDSynop:
     bulletins are skipped. Data is retained for approximately two days, and reports
     arriving over 90 minutes late may be omitted. Longitudes use ``[0, 360)``.
 
+    Supports NNJA conventional labels ``u``, ``v``, ``q``, ``t``, ``pres`` and
+    the original surface labels in :class:`DWDSynopLexicon`. Use ``layout="wide"``
+    for HealDAv2's PrepBUFR input. Station pressure (Pa) is also the vertical
+    coordinate; missing station pressure remains null, so those reports cannot
+    be assimilated by HealDAv2. Specific humidity (kg/kg) is derived from
+    dewpoint using Bolton liquid-water saturation and station pressure.
+
+    Mass and wind reports have compatibility types 181 and 281, class ADPSFC,
+    and surface level category 0. Quality marks are 2 (unchecked); these are
+    raw SYNOP observations without NCEP assimilation QC. ``cycle_time`` is a
+    synthetic six-hour cycle with membership ``(cycle - 3h, cycle + 3h]``;
+    ``time`` and ``report_time`` retain the actual observation time.
+
     Parameters
     ----------
     feed : Literal["germany", "international"], optional
@@ -498,6 +520,9 @@ class DWDSynop:
         Max concurrent async fetch tasks, by default 16.
     retries : int, optional
         Retries per transient connection or I/O failure, by default 3.
+    layout : Literal["long", "wide"], optional
+        NNJA-compatible output layout, by default ``"long"``. Wide output has
+        ``observation_<variable>`` and ``quality_<variable>`` columns.
 
     Note
     ----
@@ -511,17 +536,7 @@ class DWDSynop:
 
     SOURCE_ID = "earth2studio.data.dwd_synop"
 
-    SCHEMA = pa.schema(
-        [
-            E2STUDIO_SCHEMA.field("time"),
-            E2STUDIO_SCHEMA.field("lat"),
-            E2STUDIO_SCHEMA.field("lon"),
-            E2STUDIO_SCHEMA.field("station_elev"),
-            E2STUDIO_SCHEMA.field("station"),
-            E2STUDIO_SCHEMA.field("observation"),
-            E2STUDIO_SCHEMA.field("variable"),
-        ]
-    )
+    SCHEMA = NCEP_CONVENTIONAL_PUBLIC_SCHEMA
 
     def __init__(
         self,
@@ -533,7 +548,9 @@ class DWDSynop:
         async_timeout: int = 600,
         async_workers: int = 16,
         retries: int = 3,
+        layout: Literal["long", "wide"] = "long",
     ) -> None:
+        self._layout = _validate_layout(layout)
         if feed not in _FEED_URLS:
             raise ValueError(f"feed must be one of {list(_FEED_URLS)}, got {feed!r}.")
         if async_workers < 1:
@@ -608,7 +625,8 @@ class DWDSynop:
         Returns
         -------
         pd.DataFrame
-            Long-format observation data frame following :attr:`SCHEMA`.
+            Observation frame in the selected layout. Long output follows
+            :attr:`SCHEMA`; wide output uses per-variable observation/quality columns.
 
         Raises
         ------
@@ -683,13 +701,18 @@ class DWDSynop:
         """Execute one request with its own filesystem and temporary cache."""
 
         time_list, variable_list = prep_data_inputs(time, variable)
-        output_fields = self.resolve_fields(fields)
         for v in variable_list:
             if v not in DWDSynopLexicon.VOCAB:
                 raise KeyError(
                     f"Variable '{v}' not found in DWDSynopLexicon. "
                     f"Available: {list(DWDSynopLexicon.VOCAB.keys())}"
                 )
+
+        output_fields = resolve_output_schema(
+            self.SCHEMA if self._layout == "long" else self._wide_schema(variable_list),
+            fields,
+            class_name=type(self).__name__,
+        )
 
         self._validate_time(time_list)
         pathlib.Path(self.cache).mkdir(parents=True, exist_ok=True)
@@ -759,9 +782,11 @@ class DWDSynop:
                 except asyncio.CancelledError:
                     pass
             raise
-        df = df[[f for f in output_fields.names if f in df.columns]]
-        df.attrs["source"] = self.SOURCE_ID
-        return df
+        return to_dataframe(
+            pa.Table.from_pandas(df, preserve_index=False),
+            output_fields,
+            self.SOURCE_ID,
+        )
 
     def _decode_and_compile(
         self,
@@ -982,7 +1007,7 @@ class DWDSynop:
         windows: list[tuple[datetime, datetime]],
         lat_lon_bbox: tuple[float, float, float, float] | None,
     ) -> pd.DataFrame:
-        """Filter, derive variables, and melt to the long observation schema.
+        """Filter and derive variables into the conventional observation schema.
 
         Parameters
         ----------
@@ -998,10 +1023,12 @@ class DWDSynop:
         Returns
         -------
         pd.DataFrame
-            Long-format frame following :attr:`SCHEMA`.
+            Frame in the selected long or wide layout.
         """
         # Schema-typed empty frame so dtypes match SCHEMA even when no data.
-        empty = self.SCHEMA.empty_table().to_pandas()
+        schema = self._wide_schema(variables)
+        output = self.SCHEMA if self._layout == "long" else schema
+        empty = to_dataframe(output.empty_table(), output, self.SOURCE_ID)
         if wide.empty:
             return empty
 
@@ -1081,11 +1108,26 @@ class DWDSynop:
             if df.empty:
                 return empty
 
-        # Build requested Earth2Studio variable columns. u10m/v10m are derived
-        # from windSpeed/windDirection; every other id maps to a BUFR column.
+        # Station pressure is the vertical coordinate on both mass and wind rows.
+        pressure = pd.to_numeric(
+            df.get("nonCoordinatePressure", pd.Series(np.nan, index=df.index)),
+            errors="coerce",
+        )
+        df["pres"] = pressure.where(np.isfinite(pressure) & (pressure > 0))
         df = self._derive_wind(df, variables)
+        if "q" in variables:
+            dewpoint = pd.to_numeric(df["dewpointTemperature"], errors="coerce")
+            temperature = pd.to_numeric(df["airTemperature"], errors="coerce")
+            dewpoint = dewpoint.where(
+                dewpoint.between(150, 350)
+                & (temperature.isna() | (dewpoint <= temperature + 0.5))
+            )
+            vapor = 611.2 * np.exp(17.67 * (dewpoint - 273.15) / (dewpoint - 29.65))
+            df["q"] = (0.622 * vapor / (df["pres"] - 0.378 * vapor)).where(
+                vapor < df["pres"]
+            )
         for v in variables:
-            if v in ("u10m", "v10m"):
+            if v in ("u", "v", "u10m", "v10m", "q", "pres"):
                 continue
             key, modifier = DWDSynopLexicon.get_item(v)
             if key in df.columns:
@@ -1093,31 +1135,60 @@ class DWDSynop:
             else:
                 df[v] = np.nan
 
-        id_vars = [f for f in _META_COLUMNS if f in df.columns]
-        value_vars = [v for v in variables if v in df.columns]
-        df_long = df.melt(
-            id_vars=id_vars,
-            value_vars=value_vars,
-            var_name="variable",
-            value_name="observation",
-        )
-        df_long = df_long.dropna(subset=["observation"])
-        df_long = df_long[[name for name in self.SCHEMA.names if name in df_long]]
-        for field in self.SCHEMA:
-            if field.name in df_long.columns and pa.types.is_floating(field.type):
-                df_long[field.name] = df_long[field.name].astype(
-                    field.type.to_pandas_dtype()
+        common = df[list(_META_COLUMNS)].copy()
+        common["report_time"] = df["time"]
+        common["cycle_time"] = (df["time"] - pd.Timedelta(hours=3)).dt.ceil("6h")
+        common["report_lat"] = df["lat"]
+        common["report_lon"] = df["lon"]
+        common["pres"] = df["pres"]
+        common["pressure_quality"] = np.where(df["pres"].notna(), 2, np.nan)
+        common["class"] = "ADPSFC"
+        common["level_cat"] = 0
+        wind_variables = {"u", "v", "u10m", "v10m", "ws10m"}
+        pieces = []
+        for report_type in (181, 281):
+            selected = [
+                v for v in variables if (v in wind_variables) == (report_type == 281)
+            ]
+            if not selected:
+                continue
+            rows = common.copy()
+            rows["type"] = report_type
+            rows["elev"] = df["station_elev"] + (10 if report_type == 281 else 0)
+            for v in variables:
+                value = df[v].where(np.isfinite(df[v])) if v in selected else np.nan
+                rows[f"observation_{v}"] = value
+                rows[f"quality_{v}"] = np.where(
+                    rows[f"observation_{v}"].notna(), 2, np.nan
                 )
-        return df_long.reset_index(drop=True)
+            rows = rows.dropna(subset=[f"observation_{v}" for v in selected], how="all")
+            if not rows.empty:
+                pieces.append(
+                    (
+                        None,
+                        pa.Table.from_pandas(rows, schema=schema, preserve_index=False),
+                    )
+                )
+        return assemble_frame(
+            pieces, self._layout, variables, self.SCHEMA, output, self.SOURCE_ID
+        )
+
+    @staticmethod
+    def _wide_schema(variables: list[str]) -> pa.Schema:
+        """Conventional metadata and requested DWD observation/quality columns."""
+        return _conv_wide_schema(
+            [v for v in DWDSynopLexicon.VOCAB if v in variables],
+            ("radius_curvature", "geoid_undulation"),
+        )
 
     @staticmethod
     def _derive_wind(df: pd.DataFrame, variables: list[str]) -> pd.DataFrame:
-        """Derive u10m/v10m from windSpeed and windDirection (meteorological).
+        """Derive u/v (and u10m/v10m) from meteorological wind speed/direction.
 
         Components follow the convention that direction is where the wind blows
         *from*: ``u = -speed * sin(dir)``, ``v = -speed * cos(dir)``.
         """
-        if not ({"u10m", "v10m"} & set(variables)):
+        if not ({"u", "v", "u10m", "v10m"} & set(variables)):
             return df
         speed = pd.to_numeric(df.get("windSpeed"), errors="coerce")
         direction = pd.to_numeric(df.get("windDirection"), errors="coerce")
@@ -1126,11 +1197,12 @@ class DWDSynop:
         # report is valid even when direction is missing (SYNOP may omit
         # direction when calm). Any other missing value leaves it undefined.
         calm = speed == 0
-        valid = (speed.notna() & direction.notna()) | calm
-        if "u10m" in variables:
-            df["u10m"] = (-np.sin(rad) * speed).where(~calm, 0.0).where(valid, np.nan)
-        if "v10m" in variables:
-            df["v10m"] = (-np.cos(rad) * speed).where(~calm, 0.0).where(valid, np.nan)
+        valid = (np.isfinite(speed) & (speed >= 0) & direction.between(0, 360)) | calm
+        for v in variables:
+            if v in ("u", "u10m"):
+                df[v] = (-np.sin(rad) * speed).where(~calm, 0.0).where(valid, np.nan)
+            elif v in ("v", "v10m"):
+                df[v] = (-np.cos(rad) * speed).where(~calm, 0.0).where(valid, np.nan)
         return df
 
     @staticmethod

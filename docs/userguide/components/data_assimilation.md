@@ -71,6 +71,39 @@ HealDA requires at least one observation batch. CorrDiff accepts
 [`fetch_dataframe` and `fetch_dataframes`](datasources.md#tabular-observations) to
 prepare observation requests and retain request-time metadata.
 
+### DWD SYNOP with HealDAv2
+
+`DWDSynop(layout="wide")` provides NNJA-compatible conventional columns for
+HealDAv2's first (PrepBUFR) input. With a loaded `HealDAv2` model:
+
+```python
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+
+from earth2studio.data import DWDSynop, fetch_dataframe
+
+# DWD is a rolling live feed; allow time for bulletins to arrive.
+time = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=2)
+observations = fetch_dataframe(
+    DWDSynop(layout="wide"),
+    np.array([time], dtype="datetime64[ns]"),
+    np.array(["u", "v", "q", "t", "pres"]),
+)
+analysis = model(observations)
+```
+
+The conventional labels use m/s, kg/kg, K, and Pa. `pres` is measured station
+pressure, also used as the vertical coordinate; `msl` remains a separate legacy
+label and is never substituted for station pressure. `q` is derived from dewpoint
+and station pressure. Reports without station pressure cannot be assimilated by
+HealDAv2. SYNOP mass/wind rows use compatibility report types 181/281 and unchecked
+quality marks of 2. Six-hour `cycle_time` values are synthetic adapter metadata;
+observation and report timestamps retain the actual measurement time.
+
+The default layout remains long, and the original `t2m`, `d2m`, `ws10m`, `u10m`,
+`v10m`, and `msl` labels remain available.
+
 ### Continue a Stateful Analysis
 
 For a loaded StormCastSDA model and prepared fields:
