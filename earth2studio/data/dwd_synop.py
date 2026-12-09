@@ -488,7 +488,7 @@ class DWDSynop:
     Supports NNJA labels ``u``, ``v``, ``q``, ``t``, ``pres`` and existing surface
     variable names. HealDAv2 requires wide output and station pressure (Pa), also
     used as the vertical coordinate. Specific humidity (kg/kg) is derived from
-    dewpoint and station pressure using Bolton liquid-water saturation.
+    dewpoint and station pressure using NCEP's Tetens liquid-water saturation.
     Compatibility metadata uses mass/wind types 181/281, class ADPSFC, surface
     category 0, and unchecked quality marks of 2. ``cycle_time`` is synthetic
     (six-hour cycles, ``(cycle - 3h, cycle + 3h]``); report times are unchanged.
@@ -1124,7 +1124,7 @@ class DWDSynop:
                 dewpoint.between(150, 350)
                 & (temperature.isna() | (dewpoint <= temperature + 0.5))
             )
-            vapor = 611.2 * np.exp(17.67 * (dewpoint - 273.15) / (dewpoint - 29.65))
+            vapor = 610.78 * np.exp(17.269 * (dewpoint - 273.16) / (dewpoint - 35.86))
             df["q"] = (0.622 * vapor / (df["pres"] - 0.378 * vapor)).where(
                 vapor < df["pres"]
             )

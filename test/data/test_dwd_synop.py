@@ -516,7 +516,7 @@ def test_dwd_synop_conventional(bulletin):
     assert len(df) == 2
     assert (df["pres"] == 95000).all()
     got = [df[f"observation_{v}"].dropna().item() for v in variables]
-    assert got == pytest.approx([0, -5, 0.007993, 288, 95000], rel=1e-4)
+    assert got == pytest.approx([0, -5, 0.00799218078, 288, 95000], rel=1e-6)
 
     long = DWDSynop(layout="long", verbose=False)(bulletin.time, [*variables, "u"])
     assert pa.Schema.from_pandas(long).remove_metadata() == ds.SCHEMA.remove_metadata()
