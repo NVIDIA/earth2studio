@@ -693,7 +693,7 @@ def _decode_cfs_reforecast_grib(
                     f"level={level}; variable will be left unset."
                 )
                 continue
-            out.append((var_idx, modifier(np.asarray(grb.values))))
+            out.append((var_idx, modifier(np.ma.filled(grb.values, np.nan))))
         return out
     finally:
         grbs.close()

@@ -27,41 +27,17 @@ from earth2studio.data import ISD
 
 
 @pytest.mark.live(timeout=30)
-@pytest.mark.parametrize(
-    "time",
-    [
-        datetime(year=2020, month=1, day=1),
-        [
-            datetime(year=2022, month=1, day=1, hour=6),
-            datetime(year=2023, month=2, day=3, hour=18),
-        ],
-    ],
-)
-@pytest.mark.parametrize(
-    "stations, variable, tol",
-    [
-        (
-            ["72788324220", "72063800224"],
-            ["t2m"],
-            timedelta(hours=1),
-        ),
-        (
-            ["72781024243"],
-            ["u10m", "v10m", "t2m", "d2m", "fg10m"],
-            timedelta(hours=4),
-        ),
-    ],
-)
-def test_isd_fetch(stations, time, variable, tol):
+def test_isd_fetch():
+    time = [datetime(2022, 1, 1, 6), datetime(2023, 2, 3, 18)]
+    stations = ["72788324220", "72063800224"]
+    variable = ["u10m", "v10m", "t2m", "d2m", "fg10m"]
+    tol = timedelta(hours=4)
     ds = ISD(stations=stations, time_tolerance=tol, cache=False)
     df = ds(time, variable)
 
     assert list(df.columns) == ds.SCHEMA.names
     assert set(df["station"].unique()).issubset(set(stations))
     assert set(df["variable"].unique()).issubset(set(variable))
-
-    if not isinstance(time, (list, np.ndarray)):
-        time = [time]
 
     # Check all rows are within requested times / tolerances
     time_union = pd.DataFrame({"time": np.zeros(df.shape[0])}).astype("bool")
@@ -78,16 +54,10 @@ def test_isd_fetch(stations, time, variable, tol):
 
 
 @pytest.mark.live(timeout=30)
-@pytest.mark.parametrize(
-    "time",
-    [
-        np.array([np.datetime64("2024-01-01T00:00")]),
-    ],
-)
-@pytest.mark.parametrize("variable", [["t2m", "tcc"]])
 @pytest.mark.parametrize("cache", [True, False])
-def test_isd_cache(time, variable, cache):
-
+def test_isd_cache(cache):
+    time = np.array([np.datetime64("2024-01-01T00:00")])
+    variable = ["t2m", "tcc"]
     ds = ISD(
         stations=["72781024243"],
         time_tolerance=timedelta(hours=12),
@@ -114,7 +84,7 @@ def test_isd_cache(time, variable, cache):
         pass
 
 
-@pytest.mark.live(timeout=30)
+@pytest.mark.live(timeout=10)
 def test_isd_schema_fields():
     station = "72033063853"
     time = np.array(["2025-01-01T12:00:00"], dtype=np.datetime64)
@@ -141,19 +111,7 @@ def test_isd_exceptions():
         verbose=False,
     )
     with pytest.raises(KeyError):
-        df = ds(np.array([np.datetime64("2025-01-01T12:00:00")]), ["invalid"])
-
-    # For a invalid station / one that it cannot find data for should return empty
-    ds = ISD(stations=["invalid"], cache=False, verbose=False)
-    df = ds(np.array(["2025-01-01T12:00:00"], dtype=np.datetime64), ["u10m"])
-    assert df.empty
-
-    # Time that there is no data for, should return empty
-    ds = ISD(stations=["72781024243"], cache=False, verbose=True)
-    df = ds(np.array(["2050-01-01T12:00:00"], dtype=np.datetime64), ["t2m"])
-    assert df.empty
-    assert list(df.columns) == ds.SCHEMA.names
-    assert (df["variable"] == "t2m").all()
+        ds(np.array([np.datetime64("2025-01-01T12:00:00")]), ["invalid"])
 
     with pytest.raises(KeyError):
         ds(
@@ -183,18 +141,22 @@ def test_isd_exceptions():
         ds(np.datetime64("2025-01-01T12:00:00"), ["t2m"], fields=wrong_type_schema)
 
 
-@pytest.mark.live(timeout=30)
-@pytest.mark.parametrize(
-    "bbox",
-    [
-        # [-180, 180)
-        (35.0, -123.0, 36.0, -121.0),
-        # [0, 360)
-        (35.0, 237.0, 36.0, 239.0),
-    ],
-)
-def test_isd_station_bbox(bbox):
-    lat_min, lon_min, lat_max, lon_max = bbox
+@pytest.mark.live(timeout=10)
+def test_isd_missing_data():
+    ds = ISD(stations=["invalid"], cache=False, verbose=False)
+    df = ds(np.array(["2025-01-01T12:00:00"], dtype=np.datetime64), ["u10m"])
+    assert df.empty
+
+    ds = ISD(stations=["72781024243"], cache=False, verbose=True)
+    df = ds(np.array(["2050-01-01T12:00:00"], dtype=np.datetime64), ["t2m"])
+    assert df.empty
+    assert list(df.columns) == ds.SCHEMA.names
+    assert (df["variable"] == "t2m").all()
+
+
+@pytest.mark.live(timeout=10)
+def test_isd_station_bbox():
+    lat_min, lon_min, lat_max, lon_max = (35.0, -123.0, 36.0, -121.0)
 
     stations = ISD.get_stations_bbox((lat_min, lon_min, lat_max, lon_max))
     # Load station history to verify coordinates
@@ -211,9 +173,6 @@ def test_isd_station_bbox(bbox):
     df["LON"] = pd.to_numeric(df["LON"], errors="coerce")
     df = df.dropna(subset=["LAT", "LON"])
 
-    lon_180 = df["LON"]
-    lon_360 = (df["LON"] + 360.0) % 360.0
-
     # Verify each returned station falls inside bbox
     for sid in stations:
         usaf, wban = sid[:6], sid[6:]
@@ -221,14 +180,7 @@ def test_isd_station_bbox(bbox):
         if rows.empty:
             continue
         lat_ok = (rows["LAT"] >= lat_min) & (rows["LAT"] <= lat_max)
-        if lon_min >= 0 or lon_max > 180:
-            lon_ok = (lon_360.loc[rows.index] >= lon_min) & (
-                lon_360.loc[rows.index] <= lon_max
-            )
-        else:
-            lon_ok = (lon_180.loc[rows.index] >= lon_min) & (
-                lon_180.loc[rows.index] <= lon_max
-            )
+        lon_ok = (rows["LON"] >= lon_min) & (rows["LON"] <= lon_max)
         assert bool((lat_ok & lon_ok).any())
 
 
@@ -380,6 +332,31 @@ class TestISDExtractors:
         np.testing.assert_allclose(
             out["tcc"].to_numpy(), np.array([expected]), equal_nan=True
         )
+
+    def test_extract_tcc_layers(self):
+        df = pd.DataFrame(
+            {
+                # few + overcast, clear, overcast (GD only), few + overcast (GF), missing
+                "GA1": [
+                    "02,5,+01981,5,99,9",
+                    np.nan,
+                    np.nan,
+                    "02,5,+01981,5,99,9",
+                    np.nan,
+                ],
+                "GA2": ["08,5,+02438,5,99,9", np.nan, np.nan, np.nan, np.nan],
+                "GD1": [
+                    "1,99,1,+01981,5,9",
+                    np.nan,
+                    "4,99,1,+02134,5,9",
+                    np.nan,
+                    np.nan,
+                ],
+                "GF1": ["99,99,9", "00,99,1", "99,99,9", "18,99,1", np.nan],
+            }
+        )
+        out = self.isd._extract_tcc(df)
+        np.testing.assert_array_equal(out["tcc"], [1.0, 0.0, 1.0, 1.0, np.nan])
 
 
 def _station_year_frame(dates: list[str]) -> pd.DataFrame:

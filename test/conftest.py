@@ -48,6 +48,7 @@ def _package_available(package: str) -> bool:
 _TEST_DEPENDENCIES: dict[str, list[str]] = {
     # Data tests
     "test/data/test_cbottle.py": ["cbottle"],
+    "test/data/test_cbottle_package.py": ["cbottle"],
     "test/data/test_goes_glm.py": ["netCDF4"],
     "test/data/test_nnja.py": ["earth2bufr"],
     "test/data/test_ecmwf.py": ["data"],
@@ -55,11 +56,14 @@ _TEST_DEPENDENCIES: dict[str, list[str]] = {
     "test/data/test_cams.py": ["data"],
     "test/data/test_cmip6.py": ["data"],
     "test/data/test_dynamical.py": ["data"],
+    "test/data/test_dwd_synop.py": ["data"],
     "test/data/test_gdas.py": ["data"],
     "test/data/test_planetary_computer.py": ["data"],
     "test/data/test_stac.py": ["data"],
     "test/data/test_hrrr.py": ["data"],
     "test/data/test_mrms.py": ["data"],
+    "test/data/test_mrms_cache.py": ["data"],
+    "test/data/test_mrms_missing.py": ["data"],
     "test/data/test_opera.py": ["h5py"],
     "test/data/test_jpss_atms.py": ["data"],
     "test/data/test_metop_iasi.py": ["data"],
