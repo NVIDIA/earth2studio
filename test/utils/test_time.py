@@ -132,34 +132,29 @@ def test_to_timearray_out_of_ns_range():
     assert out[0].astype("datetime64[s]").item().year == 311
 
 
-@pytest.mark.parametrize(
-    "tolerance",
-    [
+def test_normalize_time_tolerance_invalid():
+    for tolerance in (
         timedelta(seconds=-1),
+        timedelta(days=-110_000_000),
         np.timedelta64(-1, "h"),
         np.timedelta64("NaT", "s"),
         (np.timedelta64("NaT", "s"), np.timedelta64(1, "h")),
         (np.timedelta64(-1, "h"), np.timedelta64("NaT", "s")),
         (np.timedelta64(1, "h"), np.timedelta64(-1, "h")),
-    ],
-)
-def test_normalize_time_tolerance_invalid(tolerance):
-    with pytest.raises(ValueError):
-        normalize_time_tolerance(tolerance)
+    ):
+        with pytest.raises(ValueError):
+            normalize_time_tolerance(tolerance)
 
 
-@pytest.mark.parametrize(
-    "tolerance, expected",
-    [
+def test_normalize_time_tolerance_valid():
+    for tolerance, expected in (
         (timedelta(minutes=2), (-120, 120)),
         (np.timedelta64(0, "s"), (0, 0)),
         (np.timedelta64(0), (0, 0)),
         ((timedelta(minutes=-1), timedelta(minutes=2)), (-60, 120)),
         ((np.timedelta64(1, "h"), np.timedelta64(2, "h")), (3600, 7200)),
         ((np.timedelta64(-2, "h"), np.timedelta64(-1, "h")), (-7200, -3600)),
-    ],
-)
-def test_normalize_time_tolerance_valid(tolerance, expected):
-    lower, upper = normalize_time_tolerance(tolerance)
-    assert lower == np.timedelta64(expected[0], "s")
-    assert upper == np.timedelta64(expected[1], "s")
+    ):
+        lower, upper = normalize_time_tolerance(tolerance)
+        assert lower == np.timedelta64(expected[0], "s"), tolerance
+        assert upper == np.timedelta64(expected[1], "s"), tolerance

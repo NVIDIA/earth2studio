@@ -157,6 +157,9 @@ def normalize_time_tolerance(
     """
     # Handle single value (symmetric tolerance)
     if isinstance(tolerance, (timedelta, np.timedelta64)):
+        # Check Python durations before conversion, which may overflow int64.
+        if isinstance(tolerance, timedelta) and tolerance < timedelta(0):
+            raise ValueError("Symmetric time tolerance must be nonnegative and not NaT")
         tol = np.timedelta64(tolerance)
         # Check the sign in the original unit (including unitless zero).
         if np.isnat(tol) or tol.astype(np.int64) < 0:
