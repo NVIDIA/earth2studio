@@ -20,7 +20,17 @@ on:
   push:
     branches:
       - main
+      - "*-rc"
   workflow_dispatch:
+    inputs:
+      live:
+        description: Live data-test selection mode
+        type: choice
+        default: all
+        options:
+          - all
+          - changed
+          - none
 
 permissions:
   contents: read
@@ -32,7 +42,7 @@ defaults:
 
 env:
   E2S_CI_IMAGE: &e2s_ci_image ghcr.io/nvidia/earth2studio-ci:0.7
-  E2S_CI_LITE_IMAGE: &e2s_ci_lite_image ghcr.io/nvidia/earth2studio-ci-lite:0.3
+  E2S_CI_LITE_IMAGE: &e2s_ci_lite_image ghcr.io/nvidia/earth2studio-ci-lite:0.4
   CDSAPI_KEY: ${{ secrets.CDSAPI_KEY }}
   CDSAPI_URL: https://cds.climate.copernicus.eu/api
   EARTHMOVER_API_KEY: ${{ secrets.EARTHMOVER_API_KEY }}
@@ -48,6 +58,54 @@ env:
   XLA_PYTHON_CLIENT_PREALLOCATE: "false"
 
 jobs:
+  changes:
+    name: Detect CI helper changes
+    if: github.repository == 'NVIDIA/earth2studio'
+    runs-on: ubuntu-latest
+    outputs:
+      ci: ${{ steps.filter.outputs.ci }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect changed test suites
+        id: filter
+        uses: $/.github/actions/detect-ci-changes
+        with:
+          mode: main
+          before-sha: ${{ github.event.before }}
+
+  test-ci:
+    name: Test CI helpers
+    needs: changes
+    if: needs.changes.outputs.ci == 'true'
+    runs-on: linux-amd64-cpu8
+    timeout-minutes: 10
+    container:
+      image: *e2s_ci_lite_image
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Run CI helper tests
+        run: uvx --with tox-uv tox -e test-ci
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: test-results-test-ci
+          path: .cache/test-results/test-ci
+          retention-days: 3
+
   setup-env:
     name: Set up environment
     if: github.repository == 'NVIDIA/earth2studio'
@@ -122,7 +180,8 @@ jobs:
         uses: $/.github/actions/run-ci-test
         with:
           tox-env: test
-          save-testmon-cache: ${{ github.ref == 'refs/heads/main' }}
+          testmon-base-branch: ${{ github.ref_name }}
+          save-testmon-cache: ${{ github.ref_type == 'branch' && (github.ref_name == 'main' || endsWith(github.ref_name, '-rc')) }}
 
   test-px-models:
     name: Test prognostic models
@@ -145,7 +204,8 @@ jobs:
         uses: $/.github/actions/run-ci-test
         with:
           tox-env: test-px-models
-          save-testmon-cache: ${{ github.ref == 'refs/heads/main' }}
+          testmon-base-branch: ${{ github.ref_name }}
+          save-testmon-cache: ${{ github.ref_type == 'branch' && (github.ref_name == 'main' || endsWith(github.ref_name, '-rc')) }}
 
   test-dx-models:
     name: Test diagnostic models
@@ -168,10 +228,12 @@ jobs:
         uses: $/.github/actions/run-ci-test
         with:
           tox-env: test-dx-models
-          save-testmon-cache: ${{ github.ref == 'refs/heads/main' }}
+          testmon-base-branch: ${{ github.ref_name }}
+          save-testmon-cache: ${{ github.ref_type == 'branch' && (github.ref_name == 'main' || endsWith(github.ref_name, '-rc')) }}
 
   test-data:
     name: Test data sources
+    timeout-minutes: 45
     if: github.repository == 'NVIDIA/earth2studio'
     needs: setup-env
     runs-on: linux-amd64-gpu-h100-latest-1
@@ -191,7 +253,9 @@ jobs:
         uses: $/.github/actions/run-ci-test
         with:
           tox-env: test-data
-          save-testmon-cache: ${{ github.ref == 'refs/heads/main' }}
+          live: ${{ github.event_name == 'workflow_dispatch' && inputs.live || 'changed' }}
+          testmon-base-branch: ${{ github.ref_name }}
+          save-testmon-cache: ${{ github.ref_type == 'branch' && (github.ref_name == 'main' || endsWith(github.ref_name, '-rc')) }}
 
   test-perturb:
     name: Test perturbation methods
@@ -214,7 +278,8 @@ jobs:
         uses: $/.github/actions/run-ci-test
         with:
           tox-env: test-perturb
-          save-testmon-cache: ${{ github.ref == 'refs/heads/main' }}
+          testmon-base-branch: ${{ github.ref_name }}
+          save-testmon-cache: ${{ github.ref_type == 'branch' && (github.ref_name == 'main' || endsWith(github.ref_name, '-rc')) }}
 
   test-stats:
     name: Test statistics and metrics
@@ -237,7 +302,8 @@ jobs:
         uses: $/.github/actions/run-ci-test
         with:
           tox-env: test-stats
-          save-testmon-cache: ${{ github.ref == 'refs/heads/main' }}
+          testmon-base-branch: ${{ github.ref_name }}
+          save-testmon-cache: ${{ github.ref_type == 'branch' && (github.ref_name == 'main' || endsWith(github.ref_name, '-rc')) }}
 
   test-da-models:
     name: Test data assimilation models
@@ -260,7 +326,8 @@ jobs:
         uses: $/.github/actions/run-ci-test
         with:
           tox-env: test-da-models
-          save-testmon-cache: ${{ github.ref == 'refs/heads/main' }}
+          testmon-base-branch: ${{ github.ref_name }}
+          save-testmon-cache: ${{ github.ref_type == 'branch' && (github.ref_name == 'main' || endsWith(github.ref_name, '-rc')) }}
 
   test-px-models-conflicts:
     name: Test model conflict environments
@@ -283,30 +350,8 @@ jobs:
         uses: $/.github/actions/run-ci-test
         with:
           tox-env: test-px-models-conflicts
-          save-testmon-cache: ${{ github.ref == 'refs/heads/main' }}
-
-  test-serve:
-    name: Test serve
-    if: github.repository == 'NVIDIA/earth2studio'
-    needs: setup-env
-    runs-on: linux-amd64-gpu-h100-latest-1
-    container:
-      image: *e2s_ci_image
-      options: --shm-size=20g
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-
-      - name: Run test job
-        uses: $/.github/actions/run-ci-test
-        with:
-          tox-env: test-serve
-          save-testmon-cache: ${{ github.ref == 'refs/heads/main' }}
+          testmon-base-branch: ${{ github.ref_name }}
+          save-testmon-cache: ${{ github.ref_type == 'branch' && (github.ref_name == 'main' || endsWith(github.ref_name, '-rc')) }}
 
   coverage:
     name: Coverage
@@ -320,7 +365,6 @@ jobs:
       - test-stats
       - test-da-models
       - test-px-models-conflicts
-      - test-serve
     runs-on: linux-amd64-cpu8
     container:
       image: *e2s_ci_lite_image

@@ -43,6 +43,7 @@ from earth2studio.data.utils import (
     obstore_store_from_url,
     prep_forecast_inputs,
 )
+from earth2studio.grids import with_grid_metadata
 from earth2studio.lexicon import CFSFluxLexicon, CFSLexicon
 from earth2studio.utils.type import LeadTimeArray, TimeArray, VariableArray
 
@@ -338,9 +339,9 @@ class CFS_Reforecast_FX:
             max_workers=self._async_workers,
             task_timeout=180.0,
             desc="Fetching CFS reforecast data",
-            verbose=(not self._verbose),
+            verbose=self._verbose,
         )
-        return xr_array
+        return with_grid_metadata(xr_array, "latlon-1deg")
 
     async def _create_tasks(
         self,
@@ -692,7 +693,7 @@ def _decode_cfs_reforecast_grib(
                     f"level={level}; variable will be left unset."
                 )
                 continue
-            out.append((var_idx, modifier(np.asarray(grb.values))))
+            out.append((var_idx, modifier(np.ma.filled(grb.values, np.nan))))
         return out
     finally:
         grbs.close()

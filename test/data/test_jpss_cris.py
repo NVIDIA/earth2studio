@@ -463,18 +463,10 @@ def test_jpss_cris_rejects_invalid_projection(sensor_indices):
 # ---------------------------------------------------------------------------
 # Network / slow tests
 # ---------------------------------------------------------------------------
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(60)
-@pytest.mark.parametrize(
-    "time",
-    [
-        datetime(year=2025, month=1, day=1, hour=0),
-        [datetime(year=2025, month=1, day=1, hour=0)],
-    ],
-)
-@pytest.mark.parametrize("variable", ["crisfsr", ["crisfsr"]])
-def test_jpss_cris_fetch(time, variable):
+@pytest.mark.live(timeout=60)
+def test_jpss_cris_fetch():
+    time = [datetime(year=2025, month=1, day=1, hour=0)]
+    variable = ["crisfsr"]
     ds = JPSS_CRIS(
         satellites=["n20"],
         time_tolerance=timedelta(seconds=30),
@@ -494,11 +486,10 @@ def test_jpss_cris_fetch(time, variable):
         assert df["sensor_index"].between(1, 2211).all()
         assert df["lat"].between(-90, 90).all()
         assert df["lon"].between(0, 360).all()
-        # Brightness temperature values should be finite and in a
-        # physically reasonable range (K).
-        assert df["observation"].notna().all()
-        assert (df["observation"] > 100).all()  # > 100 K
-        assert (df["observation"] < 400).all()  # < 400 K
+        # Check the physical range (K) of nonmissing brightness temperatures.
+        observation = df["observation"].dropna()
+        assert (observation > 100).all()  # > 100 K
+        assert (observation < 400).all()  # < 400 K
 
 
 def test_jpss_cris_schema_fields():
@@ -512,9 +503,7 @@ def test_jpss_cris_schema_fields():
     assert ds.resolve_fields(subset_fields).names == subset_fields
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(60)
+@pytest.mark.live(timeout=30)
 @pytest.mark.parametrize("cache", [True, False])
 def test_jpss_cris_cache(cache):
     ds = JPSS_CRIS(

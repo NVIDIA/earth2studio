@@ -17,7 +17,7 @@
 
 import datetime
 import pathlib
-import shutil
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -27,9 +27,48 @@ import earth2studio.data.ace2 as ace2_module
 from earth2studio.data import ACE2ERA5Data
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(60)
+@pytest.fixture
+def ace2_download(monkeypatch, tmp_path):
+    """Exercise NetCDF loading and caching without downloading annual HF files."""
+    lat = np.array([-0.5, 0.5], dtype=np.float32)
+    lon = np.array([0.5, 1.5, 2.5], dtype=np.float32)
+    monkeypatch.setattr(ace2_module, "ACE_GRID_LAT", lat)
+    monkeypatch.setattr(ace2_module, "ACE_GRID_LON", lon)
+    monkeypatch.setattr(ace2_module, "datasource_cache_root", lambda: str(tmp_path))
+
+    def download(remote_path, local_path):
+        year = int(pathlib.Path(remote_path).stem.rsplit("_", 1)[1])
+        times = np.array(
+            [f"{year}-{date}" for date in ["01-01T00", "01-01T12", "02-01", "04-01"]],
+            dtype="datetime64[ns]",
+        )
+        values = np.arange(24, dtype=np.float32).reshape(4, 2, 3)
+        names = (
+            ["surface_temperature", "DSWRFtoa"]
+            if "/forcing_data/" in remote_path
+            else [
+                "surface_temperature",
+                "eastward_wind_3",
+                "northward_wind_3",
+                "UGRD10m",
+                "TMP2m",
+            ]
+        )
+        dataset = xr.Dataset(
+            {
+                name: (("time", "latitude", "longitude"), values + i)
+                for i, name in enumerate(names)
+            },
+            coords={"time": times, "latitude": lat, "longitude": lon},
+        )
+        dataset["global_mean_co2"] = ("time", np.arange(400.0, 404.0))
+        dataset.to_netcdf(local_path, engine="netcdf4")
+
+    get_file = Mock(side_effect=download)
+    monkeypatch.setattr(ace2_module.HfFileSystem, "get_file", get_file)
+    return get_file
+
+
 @pytest.mark.parametrize(
     "time",
     [
@@ -42,7 +81,7 @@ from earth2studio.data import ACE2ERA5Data
     ],
 )
 @pytest.mark.parametrize("variable", [["skt", "mtdwswrf"], ["global_mean_co2"]])
-def test_ace2era5_forcing_fetch(time, variable):
+def test_ace2era5_forcing_fetch(time, variable, ace2_download):
 
     ds = ACE2ERA5Data(mode="forcing", cache=False)
     da = ds(time, variable)
@@ -60,9 +99,6 @@ def test_ace2era5_forcing_fetch(time, variable):
     assert not np.isnan(da.values).any()
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(60)
 @pytest.mark.parametrize(
     "time",
     [
@@ -75,7 +111,7 @@ def test_ace2era5_forcing_fetch(time, variable):
     ],
 )
 @pytest.mark.parametrize("variable", [["skt", "u3k", "v3k", "u10m"]])
-def test_ace2era5_ic_fetch(time, variable):
+def test_ace2era5_ic_fetch(time, variable, ace2_download):
     ds = ACE2ERA5Data(mode="initial_conditions", cache=False)
     da = ds(time, variable)
     if isinstance(variable, str):
@@ -90,48 +126,39 @@ def test_ace2era5_ic_fetch(time, variable):
     assert not np.isnan(da.values).any()
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(30)
 @pytest.mark.parametrize(
     "time",
     [np.array([np.datetime64("1979-04-01T00:00")])],
 )
 @pytest.mark.parametrize("variable", [["t2m"]])
 @pytest.mark.parametrize("cache", [True, False])
-def test_ace2era5_cache(time, variable, cache):
+def test_ace2era5_cache(time, variable, cache, ace2_download):
 
     ds = ACE2ERA5Data(cache=cache)
-    try:
-        shutil.rmtree(ds.cache)
-    except FileNotFoundError:
-        pass
 
     data = ds(time, variable)
     shape = data.shape
 
     assert shape[0] == time.shape[0]
     assert shape[1] == len(variable)
-    assert shape[2] == 180
-    assert shape[3] == 360
+    assert shape[2] == len(ds.lat)
+    assert shape[3] == len(ds.lon)
     assert not np.isnan(data.values).any()
     # Cache should be present
     assert pathlib.Path(ds.cache).is_dir() == cache
+    assert ace2_download.call_count == 1
 
-    # Load from cach or refetch
+    # Load from cache or refetch
     data = ds(time, variable[0])
     shape = data.shape
 
     assert shape[0] == time.shape[0]
     assert shape[1] == len(variable)
-    assert shape[2] == 180
-    assert shape[3] == 360
+    assert shape[2] == len(ds.lat)
+    assert shape[3] == len(ds.lon)
     assert not np.isnan(data.values).any()
-
-    try:
-        shutil.rmtree(ds.cache)
-    except FileNotFoundError:
-        pass
+    assert pathlib.Path(ds.cache).is_dir() == cache
+    assert ace2_download.call_count == (1 if cache else 2)
 
 
 def test_ace2era5_initial_conditions_year_validation():
@@ -159,15 +186,16 @@ def test_ace2era5_forcing_static_fields_expand_multiple_times(monkeypatch, tmp_p
         coords={"time": times, "lat": lat, "lon": lon},
     )
 
-    cache_file = tmp_path / "ACE2ERA5" / "forcing_data" / "forcing_1950.nc"
-    cache_file.parent.mkdir(parents=True)
-    cache_file.touch()
     monkeypatch.setattr(ace2_module, "datasource_cache_root", lambda: str(tmp_path))
     monkeypatch.setattr(ace2_module.xr, "open_dataset", lambda *_, **__: dataset)
 
     ds = ACE2ERA5Data(mode="forcing", cache=True, verbose=False)
     ds.lat = lat
     ds.lon = lon
+
+    cache_file = pathlib.Path(ds.cache) / "forcing_data" / "forcing_1950.nc"
+    cache_file.parent.mkdir(parents=True)
+    cache_file.touch()
 
     da = ds(times, ["skt", "z", "global_mean_co2"])
 
@@ -183,10 +211,7 @@ def test_ace2era5_forcing_static_fields_expand_multiple_times(monkeypatch, tmp_p
     assert np.all(da.sel(variable="global_mean_co2").values[1] == 401.0)
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(60)
-def test_ace2era5_co2_fn_override():
+def test_ace2era5_co2_fn_override(ace2_download):
     # Define a CO2 function that returns predictable values per-time
     def co2_fn(times):
         # times is a list of datetimes; return array with ascending values
@@ -206,3 +231,35 @@ def test_ace2era5_co2_fn_override():
     # Check each time slice is constant and equals expected
     for i in range(len(times)):
         assert np.allclose(vals[i], expected[i])
+
+
+# Each forcing download is roughly 557 MB. Keep one live check per mode; the
+# input variants, cache behavior, and CO2 override are covered locally above.
+@pytest.mark.live(timeout=60)
+@pytest.mark.parametrize(
+    "mode, time, variable",
+    [
+        (
+            "forcing",
+            [datetime.datetime(2001, 1, 1), datetime.datetime(2001, 1, 1, 12)],
+            ["skt", "mtdwswrf", "global_mean_co2"],
+        ),
+        (
+            "initial_conditions",
+            [datetime.datetime(2020, 1, 1), datetime.datetime(2020, 2, 1)],
+            ["skt", "u3k", "v3k", "u10m"],
+        ),
+    ],
+)
+def test_ace2era5_live_fetch(mode, time, variable, monkeypatch, tmp_path):
+    monkeypatch.setattr(ace2_module, "datasource_cache_root", lambda: str(tmp_path))
+    ds = ACE2ERA5Data(mode=mode, cache=False)
+    da = ds(time, variable)
+
+    assert da.dims == ("time", "variable", "lat", "lon")
+    assert da.shape == (len(time), len(variable), 180, 360)
+    np.testing.assert_array_equal(
+        da.time.values, np.array(time, dtype="datetime64[ns]")
+    )
+    np.testing.assert_array_equal(da.coords["variable"].values, variable)
+    assert not np.isnan(da.values).any()

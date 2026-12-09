@@ -32,7 +32,7 @@ from earth2studio.data.utils import (
     _CleanupAfterLastCall,
     _sync_async,
     async_retry,
-    datasource_cache_dir,
+    datasource_cache_root,
     gather_with_concurrency,
     obstore_fetch_to_cache,
     obstore_store_from_url,
@@ -73,7 +73,8 @@ class NomadsGDASObsConv:
     (in-situ) observations from the NOAA Global Data Assimilation System
     (GDAS). Data is sourced from merged PrepBUFR and separate GPSRO files on
     NOMADS, updated 4 times daily (00z, 06z, 12z, 18z) with approximately
-    6-10 hours latency.
+    6-10 hours latency. ``dump="gfs"`` reads the early-cutoff GFS dump of the
+    same cycle instead, posted about 3 hours after the cycle time.
 
     Observation types include radiosondes (ADPUPA), surface stations (ADPSFC),
     aircraft (AIRCAR/AIRCFT), ships and buoys (SFCSHP), wind profilers
@@ -123,6 +124,11 @@ class NomadsGDASObsConv:
         ``SCHEMA``. ``"wide"`` returns one row per PrepBUFR report level or
         GPS-RO profile level, as :class:`earth2studio.data.NNJAObsConv` does.
         By default "long".
+    dump : {"gdas", "gfs"}, optional
+        Which NCEP observation dump to read. ``"gdas"`` is the late-cutoff dump
+        of the GDAS cycle, posted about 6 h after the cycle time. ``"gfs"`` is
+        the early-cutoff dump of the GFS cycle, posted about 3 h after the cycle
+        time with fewer late-arriving reports. By default "gdas".
 
     Warning
     -------
@@ -161,7 +167,11 @@ class NomadsGDASObsConv:
         decode_workers: int = 8,
         retries: int = 3,
         layout: Literal["long", "wide"] = _DEFAULT_LAYOUT,
+        dump: Literal["gdas", "gfs"] = "gdas",
     ) -> None:
+        if dump not in ("gdas", "gfs"):
+            raise ValueError(f"dump must be 'gdas' or 'gfs', got {dump!r}")
+        self._dump = dump
         self._tolerance_lower, self._tolerance_upper = normalize_time_tolerance(
             time_tolerance
         )
@@ -211,9 +221,8 @@ class NomadsGDASObsConv:
         ValueError
             If requested time is out of valid range.
         """
-        with self._calls:
-            # async_timeout bounds the download inside fetch; decode is not bounded.
-            return _sync_async(self.fetch, time, variable, fields)
+        # async_timeout bounds the download inside fetch; decode is not bounded.
+        return _sync_async(self.fetch, time, variable, fields)
 
     async def fetch(
         self,
@@ -237,6 +246,15 @@ class NomadsGDASObsConv:
         pd.DataFrame
             Observation data.
         """
+        with self._calls:
+            return await self._fetch(time, variable, fields)
+
+    async def _fetch(
+        self,
+        time: datetime | list[datetime] | TimeArray,
+        variable: str | list[str] | VariableArray,
+        fields: str | list[str] | pa.Schema | None = None,
+    ) -> pd.DataFrame:
         time_list, variable_list = prep_data_inputs(time, variable)
         output_fields = self.resolve_fields(fields) if self._layout == "long" else None
         if self._layout == "wide":
@@ -264,7 +282,7 @@ class NomadsGDASObsConv:
                 coros,
                 max_workers=self._async_workers,
                 desc="Fetching GDAS conventional observations",
-                verbose=(not self._verbose),
+                verbose=self._verbose,
             ),
             self.async_timeout,
         )
@@ -310,18 +328,20 @@ class NomadsGDASObsConv:
         """Build the NOMADS object key for a cycle file on the given route."""
         date_str = cycle.strftime("%Y%m%d")
         hour_str = f"{cycle.hour:02d}"
+        dump = self._dump
         if route == "gpsro":
             return (
-                f"{NOMADS_PREFIX}/gdas.{date_str}/"
-                f"gdas.t{hour_str}z.gpsro.tm00.bufr_d.nr"
+                f"{NOMADS_PREFIX}/{dump}.{date_str}/"
+                f"{dump}.t{hour_str}z.gpsro.tm00.bufr_d.nr"
             )
-        return f"{NOMADS_PREFIX}/gdas.{date_str}/gdas.t{hour_str}z.prepbufr.nr"
+        return f"{NOMADS_PREFIX}/{dump}.{date_str}/{dump}.t{hour_str}z.prepbufr.nr"
 
     # ------------------------------------------------------------------
     # File fetch (obstore HTTP)
     # ------------------------------------------------------------------
     async def _fetch_remote_file(self, uri: str) -> str:
         """Download a BUFR file from NOMADS via obstore."""
+        os.makedirs(self.cache, exist_ok=True)
         return await obstore_fetch_to_cache(
             self._store,
             uri,
@@ -377,7 +397,10 @@ class NomadsGDASObsConv:
     @property
     def cache(self) -> str:
         """Get the appropriate cache location."""
-        return datasource_cache_dir("gdas_prepbufr", self._cache, self._tmp_cache_hash)
+        root = os.path.join(datasource_cache_root(), "gdas_prepbufr")
+        if not self._cache:
+            return os.path.join(root, f"tmp_gdas_prepbufr_{self._tmp_cache_hash}")
+        return root
 
     def cleanup(self) -> None:
         """Remove temporary files when persistent caching is disabled."""

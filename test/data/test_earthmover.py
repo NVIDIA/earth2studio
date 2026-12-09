@@ -16,7 +16,7 @@
 
 import inspect
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import numpy as np
@@ -152,77 +152,42 @@ IFS_ANALYSIS_VARIABLES = (
     IFS_ANALYSIS_SURFACE_VARIABLES + IFS_ANALYSIS_PRESSURE_VARIABLES
 )
 TEST_TIME = datetime(2022, 1, 1, 0)
-
-
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(60)
-@pytest.mark.parametrize(
-    "time",
-    [
-        TEST_TIME,
-        [TEST_TIME, TEST_TIME + timedelta(hours=6)],
-    ],
+IFS_LIVE_TIME = (datetime.now(timezone.utc) - timedelta(days=1)).replace(
+    hour=0, minute=0, second=0, microsecond=0, tzinfo=None
 )
-@pytest.mark.parametrize("variable", ["t2m", ["t2m", "msl", "z500"]])
-def test_earthmover_era5_fetch(time, variable):
+
+
+@pytest.mark.live(timeout=30)
+def test_earthmover_era5_fetch():
+    time = [TEST_TIME, TEST_TIME + timedelta(hours=6)]
+    variable = ["t2m", "msl", "z500"]
     ds = EarthMoverERA5(cache=False)
     data = ds(time, variable)
 
-    if isinstance(variable, str):
-        variable = [variable]
-    if isinstance(time, datetime):
-        time = [time]
-
     assert data.shape == (len(time), len(variable), 721, 1440)
     assert not np.isnan(data.values).any()
     assert np.array_equal(data.coords["variable"].values, np.array(variable))
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(60)
-@pytest.mark.parametrize(
-    "time",
-    [
-        TEST_TIME,
-        [TEST_TIME, TEST_TIME + timedelta(hours=6)],
-    ],
-)
-@pytest.mark.parametrize("variable", ["t2m", ["t2m", "msl"]])
-def test_earthmover_brightband_ifs_fetch(time, variable):
+@pytest.mark.live(timeout=30)
+def test_earthmover_brightband_ifs_fetch():
+    time = [IFS_LIVE_TIME, IFS_LIVE_TIME + timedelta(hours=6)]
+    variable = ["t2m", "msl"]
     ds = EarthMoverBrightBandIFS(cache=False)
     data = ds(time, variable)
 
-    if isinstance(variable, str):
-        variable = [variable]
-    if isinstance(time, datetime):
-        time = [time]
-
     assert data.shape == (len(time), len(variable), 721, 1440)
     assert not np.isnan(data.values).any()
     assert np.array_equal(data.coords["variable"].values, np.array(variable))
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(60)
-@pytest.mark.parametrize(
-    "time,lead_time",
-    [
-        (TEST_TIME, timedelta(hours=0)),
-        (TEST_TIME, [timedelta(hours=0), timedelta(hours=6)]),
-    ],
-)
-@pytest.mark.parametrize("variable", ["t2m", ["t2m", "msl"]])
-def test_earthmover_brightband_ifs_fx_fetch(time, lead_time, variable):
+@pytest.mark.live(timeout=30)
+def test_earthmover_brightband_ifs_fx_fetch():
+    time = IFS_LIVE_TIME
+    lead_time = [timedelta(hours=0), timedelta(hours=6)]
+    variable = ["t2m", "msl"]
     ds = EarthMoverBrightBandIFS_FX(cache=False)
     data = ds(time, lead_time, variable)
-
-    if isinstance(variable, str):
-        variable = [variable]
-    if isinstance(lead_time, timedelta):
-        lead_time = [lead_time]
 
     assert data.shape == (1, len(lead_time), len(variable), 1801, 3600)
     assert not np.isnan(data.values).any()

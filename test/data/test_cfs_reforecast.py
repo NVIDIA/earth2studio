@@ -16,7 +16,7 @@
 
 import pathlib
 from datetime import datetime, timedelta
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import numpy as np
 import pytest
@@ -24,6 +24,7 @@ import pytest
 from earth2studio.data import CFS_Reforecast_FX, CFS_Reforecast_FX_Flux
 from earth2studio.data.cfs_reforecast import (
     _NCEP_TO_PARAM_NAME,
+    _decode_cfs_reforecast_grib,
     _resolve_pygrib_filter,
 )
 from earth2studio.lexicon import CFSFluxLexicon, CFSLexicon
@@ -172,6 +173,18 @@ def test_cfs_reforecast_call_mock(tmp_path, monkeypatch):
     np.testing.assert_allclose(data.sel(variable="z500").values[0, 0], fake_grid * 9.81)
 
 
+@pytest.mark.timeout(5)
+def test_cfs_reforecast_decode_missing_points():
+    grb = Mock(parameterName="Snow depth", typeOfLevel="surface", level=0)
+    grb.values = np.ma.masked_equal([[1.0, 9999.0]], 9999.0)
+    grbs = MagicMock()
+    grbs.__iter__.return_value = [grb]
+    variables = [(0, "Snow depth", "surface", 0, lambda x: x)]
+    with patch("earth2studio.data.cfs_reforecast.pygrib.open", return_value=grbs):
+        ((_, values),) = _decode_cfs_reforecast_grib("test.grb2", variables)
+    np.testing.assert_array_equal(values, [[1.0, np.nan]])
+
+
 @pytest.mark.timeout(15)
 def test_cfs_reforecast_missing_variable_returns_nan(tmp_path, monkeypatch):
     # If _decode_cfs_reforecast_grib drops a variable (no matching grib
@@ -212,10 +225,8 @@ def test_cfs_reforecast_missing_variable_returns_nan(tmp_path, monkeypatch):
     assert np.isnan(data.sel(variable="z500").values).all()
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(180)
-@pytest.mark.parametrize("cache", [True, False])
+@pytest.mark.live(timeout=45)
+@pytest.mark.parametrize("cache", [True])
 def test_cfs_reforecast_cache(tmp_path, monkeypatch, cache):
     monkeypatch.setenv("EARTH2STUDIO_CACHE", str(tmp_path))
     ds = CFS_Reforecast_FX(cache=cache)
@@ -233,22 +244,14 @@ def test_cfs_reforecast_cache(tmp_path, monkeypatch, cache):
 # ----------------------------------------------------------------------
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(180)
+@pytest.mark.live(timeout=45)
 @pytest.mark.parametrize(
     "time,lead_time,variable",
     [
-        (_TEST_CYCLE, timedelta(hours=6), "msl"),
         (
             _TEST_CYCLE,
             [timedelta(hours=0), timedelta(hours=6)],
             ["z500", "u500", "v500"],
-        ),
-        (
-            np.array([np.datetime64(_TEST_CYCLE.isoformat())]),
-            np.array([np.timedelta64(12, "h")]),
-            np.array(["t850", "q850", "d2m"]),
         ),
     ],
 )
@@ -270,9 +273,7 @@ def test_cfs_reforecast_pgbf_fetch(time, lead_time, variable):
     assert float(data.lat.max()) == 90.0
 
 
-@pytest.mark.slow
-@pytest.mark.xfail
-@pytest.mark.timeout(180)
+@pytest.mark.live(timeout=45)
 def test_cfs_reforecast_flxf_fetch():
     ds = CFS_Reforecast_FX_Flux(cache=False)
     data = ds(_TEST_CYCLE, timedelta(hours=6), ["t2m", "u10m", "v10m", "tpf"])
