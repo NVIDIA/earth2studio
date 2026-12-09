@@ -126,7 +126,6 @@ def test_isd_schema_fields():
     assert list(df_subset.columns) == subset_fields
 
 
-@pytest.mark.live(timeout=10)
 def test_isd_exceptions():
     # Throw key error for invalid variable
     ds = ISD(
@@ -136,19 +135,7 @@ def test_isd_exceptions():
         verbose=False,
     )
     with pytest.raises(KeyError):
-        df = ds(np.array([np.datetime64("2025-01-01T12:00:00")]), ["invalid"])
-
-    # For a invalid station / one that it cannot find data for should return empty
-    ds = ISD(stations=["invalid"], cache=False, verbose=False)
-    df = ds(np.array(["2025-01-01T12:00:00"], dtype=np.datetime64), ["u10m"])
-    assert df.empty
-
-    # Time that there is no data for, should return empty
-    ds = ISD(stations=["72781024243"], cache=False, verbose=True)
-    df = ds(np.array(["2050-01-01T12:00:00"], dtype=np.datetime64), ["t2m"])
-    assert df.empty
-    assert list(df.columns) == ds.SCHEMA.names
-    assert (df["variable"] == "t2m").all()
+        ds(np.array([np.datetime64("2025-01-01T12:00:00")]), ["invalid"])
 
     with pytest.raises(KeyError):
         ds(
@@ -176,6 +163,19 @@ def test_isd_exceptions():
     )
     with pytest.raises(TypeError):
         ds(np.datetime64("2025-01-01T12:00:00"), ["t2m"], fields=wrong_type_schema)
+
+
+@pytest.mark.live(timeout=10)
+def test_isd_missing_data():
+    ds = ISD(stations=["invalid"], cache=False, verbose=False)
+    df = ds(np.array(["2025-01-01T12:00:00"], dtype=np.datetime64), ["u10m"])
+    assert df.empty
+
+    ds = ISD(stations=["72781024243"], cache=False, verbose=True)
+    df = ds(np.array(["2050-01-01T12:00:00"], dtype=np.datetime64), ["t2m"])
+    assert df.empty
+    assert list(df.columns) == ds.SCHEMA.names
+    assert (df["variable"] == "t2m").all()
 
 
 @pytest.mark.live(timeout=10)

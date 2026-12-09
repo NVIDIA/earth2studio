@@ -45,7 +45,7 @@ def test_mrms_time_tolerance():
     request_time = datetime(2024, 7, 1, 0, 0, 17)
     ds = MRMS(cache=False, max_offset_minutes=15)
     data = ds(request_time, "refc")
-    resolved = data["time"].isel(time=0).values.astype("datetime64[s]")
+    resolved = data["actual_time_refc"].isel(time=0).values.astype("datetime64[s]")
     diff = np.abs(resolved - np.datetime64(request_time, "s"))
     assert diff <= np.timedelta64(15, "m")
 
