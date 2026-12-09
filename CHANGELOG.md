@@ -56,16 +56,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `IBTrACS` rounds observation times to the nearest second so exact-time
-  requests find matching tracks.
-- `IBTrACS` excludes observations between requested tolerance windows when
-  querying multiple times.
-- `energy_score` avoids precision loss above 25 members when ensemble spread is
-  small relative to the mean.
-- `split_coords` returns an empty tensor list when splitting a zero-length
-  coordinate axis.
+- `IBTrACS` matches exact observation times and excludes rows between requested
+  tolerance windows.
+- `energy_score` preserves float32 precision above 25 members when the mean is
+  large relative to spread.
+- `split_coords` returns an empty tensor list when the selected axis has no
+  labels.
 - `normalize_time_tolerance` raises `ValueError` for negative symmetric
-  tolerances or `NaT` in any bound.
+  tolerances or `NaT` bounds.
 - `crps` (non-fair) returns NaN for NaN observations and NaN ensemble members, like
   `crps(fair=True)`, instead of a finite score (0.0 for a NaN observation).
 - `OISST(device="cuda")` returns a CuPy-backed array on the requested device instead
