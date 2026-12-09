@@ -1186,6 +1186,8 @@ def _drop_wide(table: pa.Table, variables: Collection[str]) -> list[str]:
 
 
 def _stack_variables(table: pa.Table, variables: Sequence[str]) -> list[pa.Table]:
+    # Exclude custom-label quality columns (e.g. DWD quality_t2m) from shared
+    # metadata so they are selected only once with their observation below.
     shared = _drop_wide(table, (*CONV_VARIABLES, *variables))
     parts = []
     for variable in variables:
