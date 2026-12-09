@@ -324,32 +324,6 @@ def test_dwd_synop_compile_coalesces_null_id_stations():
 
 
 @pytest.mark.timeout(15)
-def test_dwd_synop_compile_name_fallback_needs_coordinates():
-    ds = DWDSynop(cache=False, verbose=False)
-    windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
-    # Two distinct stations share a generic fallback name (non-WMO id) but sit
-    # at different coordinates; they must not be merged into one.
-    wide = pd.DataFrame(
-        {
-            "station": ["Auto Station", "Auto Station"],
-            "_is_wmo": [False, False],
-            "time": pd.to_datetime(["2024-06-01 12:00", "2024-06-01 12:00"]),
-            "lat": [54.0, 48.0],
-            "lon": [8.0, 11.0],
-            "station_elev": [10.0, 500.0],
-            "airTemperature": [288.0, 293.0],
-            "dewpointTemperature": [np.nan, np.nan],
-            "windSpeed": [np.nan, np.nan],
-            "windDirection": [np.nan, np.nan],
-            "pressureReducedToMeanSeaLevel": [np.nan, np.nan],
-        }
-    )
-    df = ds._compile_dataframe(wide, ["t2m"], windows, None)
-    assert set(zip(df["lat"], df["lon"])) == {(54.0, 8.0), (48.0, 11.0)}
-    assert len(df) == 2
-
-
-@pytest.mark.timeout(15)
 def test_dwd_synop_compile_numeric_fallback_name_not_merged():
     ds = DWDSynop(cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
@@ -1359,6 +1333,76 @@ def test_dwd_synop_repeated_sensor_heights():
     frame = mod._synop_frame(batch)
     assert "windSpeed" not in frame
     assert frame.airTemperature.iloc[0] == 289.44
+
+
+@pytest.mark.parametrize("second_direction", [90.0, None])
+def test_dwd_synop_wind_sensor_pair(second_direction):
+    batch = pa.RecordBatch.from_pydict(
+        {
+            "sensors": [
+                [
+                    {"B007032": 10.0, "B011002": 5.0, "B011001": None},
+                    {"B007032": 10.0, "B011002": 8.0, "B011001": second_direction},
+                ]
+            ]
+        }
+    )
+    frame = mod._synop_frame(batch)
+    assert frame.windSpeed.iloc[0] == (8 if second_direction is not None else 5)
+    assert frame.windDirection.iloc[0] == second_direction
+
+
+def test_dwd_synop_wigos_corrected_coordinates(bulletin, monkeypatch):
+    raw = bulletin.batch.to_pydict()
+    for code in ("B001001", "B001002"):
+        raw.pop(code)
+    raw = {key: value * 2 for key, value in raw.items()}
+    raw.update(
+        B001125=[0, 0],
+        B001126=[276, 276],
+        B001127=[0, 0],
+        B001128=["LOCAL-01", "LOCAL-01"],
+        B005001=[54.0, 48.0],
+        B006001=[8.0, 11.0],
+    )
+    monkeypatch.setattr(
+        mod, "_read_synop_batches", lambda path: [pa.RecordBatch.from_pydict(raw)]
+    )
+    wide = mod._decode_synop_bufr("unused")
+    wide["_bulletin"] = [bulletin.time, bulletin.time + timedelta(minutes=5)]
+    ds = DWDSynop(verbose=False)
+    windows = [(bulletin.time, bulletin.time)]
+    df = ds._compile_dataframe(wide, ["t2m"], windows, None)
+    assert len(df) == 1
+    assert df.lat.iloc[0] == 48
+    assert ds._compile_dataframe(wide, ["t2m"], windows, (53, 5, 56, 10)).empty
+
+
+@pytest.mark.parametrize("current", [None, 288.0])
+def test_dwd_synop_excludes_period_maximum(bulletin, monkeypatch, current):
+    raw = bulletin.batch.to_pydict()
+    for code in ("B012101", "B011001", "B011002"):
+        raw.pop(code, None)
+    batch = pa.RecordBatch.from_pydict(raw)
+    for code, value in (
+        ("B007032", 2),
+        ("B012101", current),
+        ("B004025", -60),
+        ("B008023", 2),
+        ("B012101", 299.15),
+        ("B008023", None),
+        ("B007032", 10),
+        ("B008021", 2),
+        ("B004025", -10),
+        ("B011001", 90),
+        ("B011002", 5),
+    ):
+        batch = batch.append_column(code, pa.array([value], type=pa.float64()))
+    monkeypatch.setattr(mod, "_read_synop_batches", lambda path: [batch])
+    df = DWDSynop(verbose=False)(bulletin.time, ["t2m", "ws10m"])
+    temperatures = df.loc[df.variable == "t2m", "observation"].tolist()
+    assert temperatures == ([] if current is None else [current])
+    assert df.loc[df.variable == "ws10m", "observation"].tolist() == [5]
 
 
 def test_dwd_synop_shutdown_cleanup(bulletin, tmp_path, monkeypatch):

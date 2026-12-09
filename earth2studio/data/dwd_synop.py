@@ -188,10 +188,10 @@ _DWD_LOCAL_TABLES = json.dumps(
 
 
 def _station_ids(raw: pd.DataFrame) -> tuple[list[str | None], list[bool]]:
-    """Build station ids: WMO block+station number when present, else name.
+    """Build station ids: WMO block+station, complete WIGOS id, or fallback name.
 
     Returns the ids alongside a per-row flag that is True only when the id is a
-    real WMO block+station number (not a fallback name). A fallback name may
+    real WMO block+station number or WIGOS id (not a fallback name). A fallback name may
     itself be five digits, so this flag -- not a ``\\d{5}`` check -- is what lets
     coalescing group true WMO ids without coordinates while keying fallback
     names on coordinates.
@@ -226,7 +226,7 @@ def _station_ids(raw: pd.DataFrame) -> tuple[list[str | None], list[bool]]:
                     [*(str(int(part)) for part in wigos[:3]), str(wigos[3]).strip()]
                 )
             )
-            is_wmo.append(False)
+            is_wmo.append(True)
             continue
         nm = name.iloc[i] if name is not None else None
         ids.append(nm.strip() if isinstance(nm, str) and nm.strip() else None)
@@ -300,6 +300,27 @@ def _synop_frame(batch: pa.RecordBatch) -> pd.DataFrame:
         values: dict[str, Any] = {}
         explicit: dict[str, Any] = {}
         height = None
+        statistics: dict[str, Any] = {}
+        winds: list[tuple[bool, dict[str, Any]]] = []
+        wind: dict[str, Any] = {}
+        wind_explicit = False
+
+        def finish_wind() -> None:
+            nonlocal wind
+            if wind:
+                winds.append((wind_explicit, wind))
+                wind = {}
+
+        def retain(target: dict[str, Any], key: str, value: Any) -> None:
+            nonlocal wind_explicit
+            if key in ("windSpeed", "windDirection"):
+                qualified = target is explicit
+                if key in wind or (wind and qualified != wind_explicit):
+                    finish_wind()
+                wind_explicit = qualified
+                wind[key] = value
+            elif value is not None:
+                target.setdefault(key, value)
 
         def visit(name: str, scalar: pa.Scalar) -> None:
             nonlocal height
@@ -315,16 +336,26 @@ def _synop_frame(batch: pa.RecordBatch) -> pd.DataFrame:
             ):
                 if scalar.is_valid:
                     for child in scalar.values:
+                        finish_wind()
                         visit(name, child)
+                        finish_wind()
                 return
             code = name.split("_")[0]
             value = scalar.as_py()
             if code == "B007032":
+                finish_wind()
                 height = value
-            elif value is not None and code in _HEIGHT_QUALIFIED:
-                explicit.setdefault(_HEIGHT_QUALIFIED[code], value)
-            elif value is not None and code in _BUFR_COLUMNS:
+            elif code in ("B008023", "B008024"):
+                statistics[code] = value
+            elif code in _HEIGHT_QUALIFIED:
+                if not any(v is not None for v in statistics.values()):
+                    retain(explicit, _HEIGHT_QUALIFIED[code], value)
+            elif code in _BUFR_COLUMNS:
                 key = _BUFR_COLUMNS[code]
+                if key in _BUFR_ELEMENTS and any(
+                    v is not None for v in statistics.values()
+                ):
+                    return
                 nominal = {
                     "airTemperature": 2,
                     "dewpointTemperature": 2,
@@ -332,10 +363,21 @@ def _synop_frame(batch: pa.RecordBatch) -> pd.DataFrame:
                     "windDirection": 10,
                 }.get(key)
                 if nominal is None or height is None or height == nominal:
-                    values.setdefault(key, value)
+                    retain(values, key, value)
 
         for index, field in enumerate(batch.schema):
             visit(field.name, batch.column(index)[row])
+        finish_wind()
+        if winds:
+
+            def rank(candidate: tuple[bool, dict[str, Any]]) -> tuple[bool, bool]:
+                qualified, pair = candidate
+                complete = pair.get("windSpeed") is not None and (
+                    pair.get("windDirection") is not None or pair["windSpeed"] == 0
+                )
+                return complete, qualified
+
+            values.update(max(winds, key=rank)[1])
         values.update(
             {key: value for key, value in explicit.items() if value is not None}
         )
