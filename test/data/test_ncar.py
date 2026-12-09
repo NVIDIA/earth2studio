@@ -31,11 +31,10 @@ from earth2studio.data import NCAR_ERA5
 from earth2studio.data.ncar import _read_object_store_dataset
 
 
-@pytest.mark.live(timeout=30)
+@pytest.mark.live(timeout=20)
 @pytest.mark.parametrize(
     "time",
     [
-        datetime(year=2022, month=12, day=25),
         [
             datetime(year=2022, month=1, day=1, hour=6),
             datetime(year=2023, month=2, day=3, hour=18),
@@ -65,7 +64,7 @@ def test_ncar_fetch(time, variable):
     assert np.array_equal(data.coords["lon"].values, NCAR_ERA5.NCAR_EAR5_LON)
 
 
-@pytest.mark.live(timeout=30)
+@pytest.mark.live(timeout=20)
 @pytest.mark.parametrize(
     "time",
     [

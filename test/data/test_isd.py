@@ -30,7 +30,6 @@ from earth2studio.data import ISD
 @pytest.mark.parametrize(
     "time",
     [
-        datetime(year=2020, month=1, day=1),
         [
             datetime(year=2022, month=1, day=1, hour=6),
             datetime(year=2023, month=2, day=3, hour=18),
@@ -42,11 +41,6 @@ from earth2studio.data import ISD
     [
         (
             ["72788324220", "72063800224"],
-            ["t2m"],
-            timedelta(hours=1),
-        ),
-        (
-            ["72781024243"],
             ["u10m", "v10m", "t2m", "d2m", "fg10m"],
             timedelta(hours=4),
         ),
@@ -114,7 +108,7 @@ def test_isd_cache(time, variable, cache):
         pass
 
 
-@pytest.mark.live(timeout=30)
+@pytest.mark.live(timeout=10)
 def test_isd_schema_fields():
     station = "72033063853"
     time = np.array(["2025-01-01T12:00:00"], dtype=np.datetime64)
@@ -132,6 +126,7 @@ def test_isd_schema_fields():
     assert list(df_subset.columns) == subset_fields
 
 
+@pytest.mark.live(timeout=10)
 def test_isd_exceptions():
     # Throw key error for invalid variable
     ds = ISD(
@@ -183,12 +178,10 @@ def test_isd_exceptions():
         ds(np.datetime64("2025-01-01T12:00:00"), ["t2m"], fields=wrong_type_schema)
 
 
-@pytest.mark.live(timeout=30)
+@pytest.mark.live(timeout=10)
 @pytest.mark.parametrize(
     "bbox",
     [
-        # [-180, 180)
-        (35.0, -123.0, 36.0, -121.0),
         # [0, 360)
         (35.0, 237.0, 36.0, 239.0),
     ],

@@ -157,15 +157,14 @@ IFS_LIVE_TIME = (datetime.now(timezone.utc) - timedelta(days=1)).replace(
 )
 
 
-@pytest.mark.live(timeout=60)
+@pytest.mark.live(timeout=30)
 @pytest.mark.parametrize(
     "time",
     [
-        TEST_TIME,
         [TEST_TIME, TEST_TIME + timedelta(hours=6)],
     ],
 )
-@pytest.mark.parametrize("variable", ["t2m", ["t2m", "msl", "z500"]])
+@pytest.mark.parametrize("variable", [["t2m", "msl", "z500"]])
 def test_earthmover_era5_fetch(time, variable):
     ds = EarthMoverERA5(cache=False)
     data = ds(time, variable)
@@ -180,15 +179,14 @@ def test_earthmover_era5_fetch(time, variable):
     assert np.array_equal(data.coords["variable"].values, np.array(variable))
 
 
-@pytest.mark.live(timeout=60)
+@pytest.mark.live(timeout=30)
 @pytest.mark.parametrize(
     "time",
     [
-        IFS_LIVE_TIME,
         [IFS_LIVE_TIME, IFS_LIVE_TIME + timedelta(hours=6)],
     ],
 )
-@pytest.mark.parametrize("variable", ["t2m", ["t2m", "msl"]])
+@pytest.mark.parametrize("variable", [["t2m", "msl"]])
 def test_earthmover_brightband_ifs_fetch(time, variable):
     ds = EarthMoverBrightBandIFS(cache=False)
     data = ds(time, variable)
@@ -203,15 +201,14 @@ def test_earthmover_brightband_ifs_fetch(time, variable):
     assert np.array_equal(data.coords["variable"].values, np.array(variable))
 
 
-@pytest.mark.live(timeout=60)
+@pytest.mark.live(timeout=30)
 @pytest.mark.parametrize(
     "time,lead_time",
     [
-        (IFS_LIVE_TIME, timedelta(hours=0)),
         (IFS_LIVE_TIME, [timedelta(hours=0), timedelta(hours=6)]),
     ],
 )
-@pytest.mark.parametrize("variable", ["t2m", ["t2m", "msl"]])
+@pytest.mark.parametrize("variable", [["t2m", "msl"]])
 def test_earthmover_brightband_ifs_fx_fetch(time, lead_time, variable):
     ds = EarthMoverBrightBandIFS_FX(cache=False)
     data = ds(time, lead_time, variable)

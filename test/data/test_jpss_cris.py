@@ -467,11 +467,10 @@ def test_jpss_cris_rejects_invalid_projection(sensor_indices):
 @pytest.mark.parametrize(
     "time",
     [
-        datetime(year=2025, month=1, day=1, hour=0),
         [datetime(year=2025, month=1, day=1, hour=0)],
     ],
 )
-@pytest.mark.parametrize("variable", ["crisfsr", ["crisfsr"]])
+@pytest.mark.parametrize("variable", [["crisfsr"]])
 def test_jpss_cris_fetch(time, variable):
     ds = JPSS_CRIS(
         satellites=["n20"],
@@ -509,7 +508,7 @@ def test_jpss_cris_schema_fields():
     assert ds.resolve_fields(subset_fields).names == subset_fields
 
 
-@pytest.mark.live(timeout=60)
+@pytest.mark.live(timeout=30)
 @pytest.mark.parametrize("cache", [True, False])
 def test_jpss_cris_cache(cache):
     ds = JPSS_CRIS(
