@@ -180,8 +180,8 @@ def test_ghcn_exceptions():
 @pytest.mark.parametrize(
     "bbox",
     [
-        # [0, 360)
-        (35.0, 280.0, 36.0, 282.0),
+        # [-180, 180)
+        (35.0, -80.0, 36.0, -78.0),
     ],
 )
 def test_ghcn_station_bbox(bbox):

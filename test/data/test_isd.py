@@ -182,8 +182,8 @@ def test_isd_exceptions():
 @pytest.mark.parametrize(
     "bbox",
     [
-        # [0, 360)
-        (35.0, 237.0, 36.0, 239.0),
+        # [-180, 180)
+        (35.0, -123.0, 36.0, -121.0),
     ],
 )
 def test_isd_station_bbox(bbox):
