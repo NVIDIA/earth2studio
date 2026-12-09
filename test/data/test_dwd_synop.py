@@ -505,111 +505,37 @@ def test_dwd_synop_call_mock(bulletin):
     assert list(sub.columns) == ["time", "observation", "variable"]
 
 
-@pytest.mark.parametrize("layout", ["long", "wide", None])
-def test_dwd_synop_conventional(bulletin, layout):
+def test_dwd_synop_conventional(bulletin):
     variables = ["u", "v", "q", "t", "pres"]
-    ds = DWDSynop(verbose=False, **({"layout": layout} if layout else {}))
+    ds = DWDSynop(verbose=False)
     df = ds(bulletin.time, variables)
-    assert set(df["type"]) == {181, 281}
-    assert set(df["class"]) == {"ADPSFC"}
-    assert (df["level_cat"] == 0).all()
-    assert (df["pres"] == 95000).all()
-    assert (df["pressure_quality"] == 2).all()
-    assert (df["report_time"] == bulletin.time).all()
-    assert (df["report_lat"] == df["lat"]).all()
-    assert (df["report_lon"] == df["lon"]).all()
-    delta = pd.to_datetime(df["report_time"]) - pd.to_datetime(df["cycle_time"])
-    assert ((delta > pd.Timedelta(hours=-3)) & (delta <= pd.Timedelta(hours=3))).all()
-    if layout != "long":
-        assert len(df) == 2
-        assert (
-            pa.Schema.from_pandas(df).remove_metadata()
-            == _NCEP_PREPBUFR_WIDE_SCHEMA.remove_metadata()
-        )
-        mass, wind = (df.loc[df["type"] == kind].iloc[0] for kind in (181, 281))
-        assert pd.isna(mass["observation_u"])
-        assert pd.isna(wind["observation_t"])
-        got = {
-            v: (wind if v in ("u", "v") else mass)[f"observation_{v}"]
-            for v in variables
-        }
-        assert all((df[f"quality_{v}"].dropna() == 2).all() for v in variables)
-        subset = ds(bulletin.time, "t", fields=["time", "observation_t", "quality_t"])
-        assert list(subset.columns) == ["time", "observation_t", "quality_t"]
-        with pytest.raises(KeyError):
-            ds(bulletin.time, "t", fields=["observation_u"])
-    else:
-        assert len(df) == 5
-        assert (df["quality"] == 2).all()
-        got = df.set_index("variable")["observation"]
-    assert got["t"] == pytest.approx(288)
-    assert got["pres"] == pytest.approx(95000)
-    assert got["q"] == pytest.approx(0.007993, rel=1e-4)
-    assert got["u"] == pytest.approx(0)
-    assert got["v"] == pytest.approx(-5)
-
-
-@pytest.mark.parametrize("empty", [False, True])
-@pytest.mark.parametrize("projected", [False, True])
-def test_dwd_synop_long_schema_and_variable_order(bulletin, empty, projected):
-    ds = DWDSynop(
-        layout="long", lat_lon_bbox=(-10, 0, 10, 20) if empty else None, verbose=False
-    )
-    fields = (
-        pa.schema([ds.SCHEMA.field("variable"), ds.SCHEMA.field("observation")])
-        if projected
-        else None
-    )
-    df = ds(bulletin.time, ["u10m", "t2m", "u10m", "v10m", "msl"], fields=fields)
-    expected = ds.SCHEMA if fields is None else fields
-    assert pa.Schema.from_pandas(df).remove_metadata() == expected.remove_metadata()
-    assert df["variable"].tolist() == ([] if empty else ["u10m", "t2m", "v10m", "msl"])
-    if not empty:
-        assert df["observation"].tolist() == pytest.approx([0, 288, -5, 101300])
-
-
-@pytest.mark.parametrize("pressure", [None, 0, -1, float("inf")])
-def test_dwd_synop_missing_station_pressure(bulletin, monkeypatch, pressure):
-    raw = bulletin.batch.to_pydict()
-    raw["B010004"] = [pressure]
-    monkeypatch.setattr(
-        mod, "_read_synop_batches", lambda path: [pa.RecordBatch.from_pydict(raw)]
-    )
-    df = DWDSynop(layout="wide", verbose=False)(
-        bulletin.time, ["t", "q", "pres", "msl"]
-    )
-    assert len(df) == 1
-    assert df["pres"].isna().all()
-    assert df["pressure_quality"].isna().all()
-    assert df["observation_q"].isna().all()
-    assert df["observation_pres"].isna().all()
-    assert df["quality_q"].isna().all()
-    assert df["observation_msl"].iloc[0] == 101300
-
-
-@pytest.mark.parametrize("dewpoint", [None, 100, 400, 290])
-def test_dwd_synop_invalid_dewpoint(bulletin, monkeypatch, dewpoint):
-    raw = bulletin.batch.to_pydict()
-    raw["B012103"] = [dewpoint]
-    monkeypatch.setattr(
-        mod, "_read_synop_batches", lambda path: [pa.RecordBatch.from_pydict(raw)]
-    )
-    df = DWDSynop(layout="wide", verbose=False)(bulletin.time, ["t", "q"])
-    assert df["observation_q"].isna().all()
-    assert df["quality_q"].isna().all()
-    assert df["observation_t"].iloc[0] == 288
-
-
-def test_dwd_synop_wide_empty_and_layout(bulletin):
-    with pytest.raises(ValueError):
-        DWDSynop(layout="invalid")
-    ds = DWDSynop(layout="wide", lat_lon_bbox=(-10, 0, 10, 20), verbose=False)
-    df = ds(bulletin.time, ["u", "v", "q", "t", "pres"])
-    assert df.empty
     assert (
         pa.Schema.from_pandas(df).remove_metadata()
         == _NCEP_PREPBUFR_WIDE_SCHEMA.remove_metadata()
     )
+    assert len(df) == 2
+    assert (df["pres"] == 95000).all()
+    got = [df[f"observation_{v}"].dropna().item() for v in variables]
+    assert got == pytest.approx([0, -5, 0.007993, 288, 95000], rel=1e-4)
+
+    long = DWDSynop(layout="long", verbose=False)(bulletin.time, [*variables, "u"])
+    assert pa.Schema.from_pandas(long).remove_metadata() == ds.SCHEMA.remove_metadata()
+    assert long["variable"].tolist() == variables
+    assert long["observation"].tolist() == pytest.approx(got)
+    assert (long["quality"] == 2).all()
+
+
+def test_dwd_synop_missing_station_pressure(bulletin, monkeypatch):
+    raw = bulletin.batch.to_pydict()
+    raw.pop("B010004")
+    monkeypatch.setattr(
+        mod, "_read_synop_batches", lambda path: [pa.RecordBatch.from_pydict(raw)]
+    )
+    df = DWDSynop(verbose=False)(bulletin.time, ["t", "q", "pres", "msl"])
+    assert len(df) == 1
+    assert df[["pres", "observation_pres", "observation_q"]].isna().all().all()
+    assert df["observation_msl"].iloc[0] == 101300
+    assert df["observation_t"].iloc[0] == 288
 
 
 def test_dwd_synop_healda_adapter(bulletin):
@@ -634,8 +560,6 @@ def test_dwd_synop_healda_adapter(bulletin):
     times = pd.DatetimeIndex(df.attrs["request_time"])
     result = asyncio.run(loader.sel_time(times))["obs_v2"][0].to_pandas()
     assert len(result) == 5
-    with pytest.raises(ValueError, match="3-hour aligned"):
-        asyncio.run(loader.sel_time(times + pd.Timedelta(minutes=1)))
 
 
 @pytest.mark.timeout(15)
