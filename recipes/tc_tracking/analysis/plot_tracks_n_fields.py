@@ -36,6 +36,16 @@
 # `store_type: "netcdf"` and cyclone tracking switched on, as e.g. done
 # in `cfg/reproduce_helene.yaml`.
 #
+# ### Running the notebook
+# With the analysis environment (`analysis/pyproject.toml`, see section 3 of
+# the recipe's README) activated, from the `analysis` directory:
+#
+# ```bash
+# cd analysis
+# jupytext --to notebook plot_tracks_n_fields.py
+# jupyter lab
+# ```
+#
 # ### Configuration
 #
 # **Path Settings**
@@ -158,7 +168,8 @@ display(ds)
 # frame-by-frame plotting without index errors.
 
 # %%
-from src.plt.data_handling import extract_tracks_from_file  # noqa: E402
+from plotting.data_handling import extract_tracks_from_file  # noqa: E402
+from src.tc_hunt_utils import parse_track_file_name  # noqa: E402
 
 track_dir = os.path.abspath(track_dir)
 
@@ -169,8 +180,7 @@ time_stamps = ds.time.values + ds.lead_time.values
 track_file = [
     f
     for f in os.listdir(track_dir)
-    if f.endswith(".csv")
-    and int(f.split("_mem_")[-1].split("_seed_")[0]) == ensemble_member
+    if f.endswith(".csv") and parse_track_file_name(f)[1] == ensemble_member
 ][0]
 track_file = os.path.join(track_dir, track_file)
 

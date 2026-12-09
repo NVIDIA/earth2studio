@@ -306,7 +306,8 @@ class TestGHCNMock:
             ("t2m", "TAVG", 200, 293.15),  # 20.0 C -> K
             ("d2m", "ADPT", 150, 288.15),  # 15.0 C -> K
             ("tp", "PRCP", 100, 0.01),  # 10.0 mm -> 0.01 m
-            ("sd", "SNWD", 500, 0.5),  # 500 mm -> 0.5 m
+            ("sd", "WESD", 500, 0.05),  # 50.0 mm -> 0.05 m
+            ("sde", "SNWD", 500, 0.5),  # 500 mm -> 0.5 m
             ("ws10m", "AWND", 50, 5.0),  # 50 tenths m/s -> 5 m/s
             ("tcc", "ACMH", 80, 0.8),  # 80% -> 0.8 fraction
         ],

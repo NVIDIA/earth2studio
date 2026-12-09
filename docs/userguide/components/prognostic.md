@@ -122,7 +122,7 @@ For example:
 Use the earth2studio-create-prognostic skill to wrap my existing model in
 my_project/models/my_model.py for local use with Earth2Studio. Follow the model
 contract and relevant rules from this checkout. Scope the work to my project;
-skip package exports, dependency extras, changelog, and pull-request steps.
+skip package exports, dependency extras, and pull-request steps.
 
 Reference inference: <script>; weights/configuration: <paths>.
 Variables/units/grid: <details>; history and forecast step: <details>.
