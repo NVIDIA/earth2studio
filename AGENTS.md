@@ -102,7 +102,7 @@ Repository make targets are defined in [Makefile](./Makefile). See the
 - [Issues and support](https://github.com/NVIDIA/earth2studio/issues)
 
 [install]: ./docs/userguide/about/install.md
-[repo-lint]: ./docs/userguide/developer/repo_lint.md
+[repo-lint]: ./docs/userguide/developer/style.md#linting
 [get-started]: ./skills/earth2studio-get-started/SKILL.md
 [install-options]: ./docs/userguide/about/install_options.yml
 [prognostics]: ./docs/modules/models_px.md

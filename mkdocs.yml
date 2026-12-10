@@ -540,7 +540,6 @@ nav:
     - Software Maturity: userguide/developer/software_maturity.md
     - Dependencies: userguide/developer/dependency.md
     - Style: userguide/developer/style.md
-    - Lint Rules: userguide/developer/repo_lint.md
     - Documentation: userguide/developer/documentation.md
     - Testing: userguide/developer/testing.md
     - Build: userguide/developer/build.md

@@ -26,7 +26,21 @@ Linting is performed by [ruff](https://github.com/astral-sh/ruff), which include
 processes to ensure code between files is as consistent as possible.
 Ruff is configured in the project's [pyproject.toml](https://github.com/NVIDIA/earth2studio/blob/main/pyproject.toml).
 Pre-commit will run linting for you or you can run `make lint` to run ruff on all files.
-Project-specific checks are implemented as [repository lint rules](repo_lint.md).
+
+Project-specific checks also run with `make lint` locally and in CI; use
+`make lint-repo` to run only these checks:
+
+| ID | Style rule |
+| --- | --- |
+| E2S101 / E2S102 | Model and data-source import boundaries. |
+| E2S201 | Use names or docstrings instead of test comments. |
+| E2S202 | No `*args` / `**kwargs` in public functions. |
+| E2S301 | Name suppressed codes in `type: ignore` / `noqa`. |
+
+Add `@register`-decorated `Rule` subclasses in `test/_lint/e2s_lint/rules/`
+(`check_file` for cached per-file checks, `check` for repository-wide checks),
+with tests in `test/_lint/test_lint_framework.py`. Exceptions and debt baselines live
+in `test/_lint/exceptions/<ID>.toml`. Run `python test/_lint/lint.py --help` for options.
 
 ## Type Hints
 
