@@ -24,10 +24,38 @@ from collections.abc import Iterator
 
 from e2s_lint.core import Rule, SourceFile, Violation, register
 
-HEADER_LINES = 15
+APACHE_LICENSE = """# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.""".splitlines()
 DIRECTIVE_RE = re.compile(
-    r"#\s*(?:type:|noqa|pragma|fmt:|pylint:|mypy:|ruff:|isort:|pyright:)"
+    r"#\s*(?:type:|noqa|pragma|fmt:|pylint:|mypy:|ruff:|flake8:|isort:|pyright:)",
+    re.IGNORECASE,
 )
+
+
+def _license_end(file: SourceFile) -> int:
+    lines = file.lines
+    end = 0
+    while end < len(lines) and lines[end].startswith(
+        ("# SPDX-FileCopyrightText:", "# SPDX-License-Identifier:")
+    ):
+        end += 1
+    start = end
+    while start < len(lines) and lines[start].strip() in ("", "#"):
+        start += 1
+    if [
+        s.removeprefix("#").strip() for s in lines[start : start + len(APACHE_LICENSE)]
+    ] == [s.removeprefix("#").strip() for s in APACHE_LICENSE]:
+        return start + len(APACHE_LICENSE)
+    return end
 
 
 @register
@@ -41,8 +69,9 @@ class NoTestComments(Rule):
 
     def check_file(self, file: SourceFile) -> Iterator[Violation]:
         """Yield comments other than the license header and tool directives."""
+        header_end = _license_end(file)
         for comment in file.comments:
-            if comment.line <= HEADER_LINES or DIRECTIVE_RE.match(comment.text):
+            if comment.line <= header_end or DIRECTIVE_RE.match(comment.text):
                 continue
             yield self.violation(
                 file.path,
@@ -53,7 +82,7 @@ class NoTestComments(Rule):
 
 
 def _public_functions(tree: ast.Module) -> Iterator[tuple[str, ast.AST]]:
-    def visit(body: list[ast.stmt], prefix: str) -> Iterator[tuple[str, ast.AST]]:
+    def visit(body: list[ast.AST], prefix: str) -> Iterator[tuple[str, ast.AST]]:
         for node in body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 name = node.name
@@ -61,8 +90,11 @@ def _public_functions(tree: ast.Module) -> Iterator[tuple[str, ast.AST]]:
                     name.startswith("__") and name.endswith("__")
                 ):
                     yield f"{prefix}{name}", node
-            elif isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
-                yield from visit(node.body, f"{prefix}{node.name}.")
+            elif isinstance(node, ast.ClassDef):
+                if not node.name.startswith("_"):
+                    yield from visit(node.body, f"{prefix}{node.name}.")
+            else:
+                yield from visit(list(ast.iter_child_nodes(node)), prefix)
 
     yield from visit(tree.body, "")
 

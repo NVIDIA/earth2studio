@@ -64,16 +64,27 @@ class RuleExceptions:
         if unknown:
             raise LintError(f"{path}: unknown tables {sorted(unknown)}")
         out = cls(rule)
-        for entry in data.get("exception", []):
+        entries = data.get("exception", [])
+        baseline = data.get("baseline", {})
+        if not isinstance(entries, list) or any(
+            not isinstance(e, dict) for e in entries
+        ):
+            raise LintError(f"{path}: expected [[exception]] tables")
+        if not isinstance(baseline, dict):
+            raise LintError(f"{path}: expected a [baseline] table")
+        for entry in entries:
             key, reason = entry.get("key"), entry.get("reason")
             if set(entry) != {"key", "reason"} or not (
-                isinstance(key, str) and isinstance(reason, str) and reason.strip()
+                isinstance(key, str)
+                and key.strip()
+                and isinstance(reason, str)
+                and reason.strip()
             ):
                 raise LintError(f"{path}: exceptions need only a key and a reason")
             if key in out.exceptions:
                 raise LintError(f"{path}: duplicate exception {key!r}")
             out.exceptions[key] = reason
-        for key, count in data.get("baseline", {}).items():
+        for key, count in baseline.items():
             if not isinstance(count, int) or isinstance(count, bool) or count < 1:
                 raise LintError(f"{path}: baseline {key!r} must be a positive int")
             out.baseline[key] = count
@@ -124,9 +135,10 @@ class RuleExceptions:
         return out
 
     def updated(self, violations: Iterable[Violation]) -> RuleExceptions:
-        """Return a copy whose baseline matches current findings from a full run."""
+        """Shrink existing allowances without accepting new paths or findings."""
         found = Counter(v.path for v in violations if v.key not in self.exceptions)
-        return RuleExceptions(self.rule, dict(self.exceptions), dict(found))
+        baseline = {p: min(n, found[p]) for p, n in self.baseline.items() if found[p]}
+        return RuleExceptions(self.rule, dict(self.exceptions), baseline)
 
     def dump(self) -> str:
         """Serialize to TOML."""

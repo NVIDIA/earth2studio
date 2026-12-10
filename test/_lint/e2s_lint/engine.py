@@ -19,15 +19,15 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import multiprocessing
 import os
-import pickle
 import subprocess
 import time
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from e2s_lint.core import (
@@ -105,6 +105,47 @@ class FileResult:
     violations: dict[str, list[Violation]]
     imports: list[Import] | None
 
+    @classmethod
+    def decode(cls, data: dict) -> FileResult:
+        """Validate data-only cache records before constructing typed results."""
+        digest = data["digest"]
+        if not isinstance(digest, str) or not isinstance(data["violations"], dict):
+            raise ValueError("invalid cached result")
+        violations = {}
+        for rule, items in data["violations"].items():
+            if not isinstance(items, list):
+                raise ValueError("invalid cached violations")
+            found = [Violation(**item) for item in items]
+            for v in found:
+                if (
+                    type(v.line) is not int
+                    or v.line < 0
+                    or not all(
+                        isinstance(s, str)
+                        for s in (v.path, v.rule, v.message, v.key, v.hint)
+                    )
+                    or v.rule != rule
+                ):
+                    raise ValueError("invalid cached violation")
+            violations[rule] = found
+        imports = data["imports"]
+        if imports is not None:
+            if not isinstance(imports, list):
+                raise ValueError("invalid cached imports")
+            imports = [Import(*item) for item in imports]
+            for i in imports:
+                if (
+                    type(i.line) is not int
+                    or i.line < 1
+                    or not isinstance(i.base, str)
+                    or not all(
+                        s is None or isinstance(s, str) for s in (i.name, i.exposed)
+                    )
+                    or type(i.module_scope) is not bool
+                ):
+                    raise ValueError("invalid cached import")
+        return cls(digest, violations, imports)
+
 
 def _check_file(
     path: str, data: bytes, digest: str, rules: Sequence[type[Rule]], index: bool
@@ -143,7 +184,7 @@ class Engine:
     Args:
         root: Repository root.
         exceptions_dir: Directory holding ``<ID>.toml`` exception files.
-        cache_path: Pickle cache for per-file results, or ``None`` to disable.
+        cache_path: JSON cache for per-file results, or ``None`` to disable.
         jobs: Worker processes for file checks; ``None`` uses the CPU count.
     """
 
@@ -163,19 +204,35 @@ class Engine:
         if self.cache_path is None or not self.cache_path.is_file():
             return {}
         try:
-            with self.cache_path.open("rb") as f:
-                cached_version, entries = pickle.load(f)  # noqa: S301
-        except Exception:  # noqa: BLE001  (corrupt caches are rebuilt)
+            data = json.loads(self.cache_path.read_text(encoding="utf-8"))
+            if data["version"] != version:
+                return {}
+            entries = data["entries"]
+            if not isinstance(entries, dict):
+                return {}
+        except (OSError, ValueError, TypeError, KeyError):
             return {}
-        return entries if cached_version == version else {}
+        decoded = {}
+        for path, entry in entries.items():
+            try:
+                decoded[path] = FileResult.decode(entry)
+            except (ValueError, TypeError, KeyError, AttributeError):
+                continue
+        return decoded
 
     def _save_cache(self, version: str, entries: dict[str, FileResult]) -> None:
         if self.cache_path is None:
             return
         self.cache_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.cache_path.with_suffix(f".{os.getpid()}.tmp")
-        with tmp.open("wb") as f:
-            pickle.dump((version, entries), f, protocol=pickle.HIGHEST_PROTOCOL)
+        with tmp.open("w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "version": version,
+                    "entries": {p: asdict(r) for p, r in entries.items()},
+                },
+                f,
+            )
         tmp.replace(self.cache_path)
 
     def _run_files(
@@ -183,6 +240,7 @@ class Engine:
         rules: Sequence[type[Rule]],
         index_globs: tuple[str, ...],
         paths: list[str],
+        all_paths: list[str],
         report: Report,
     ) -> dict[str, FileResult]:
         version = engine_version() + ",".join(sorted(r.id for r in rules))
@@ -224,7 +282,7 @@ class Engine:
                 results[path] = result
         if not report.errors:
             cache.update(results)
-            self._save_cache(version, {p: cache[p] for p in paths if p in cache})
+            self._save_cache(version, {p: cache[p] for p in all_paths if p in cache})
         return results
 
     def run(
@@ -246,18 +304,19 @@ class Engine:
         chosen: set[str] | None = None
         if selected is not None:
             prefixes = tuple(p.rstrip("/") for p in selected)
-            chosen = {
-                p
-                for p in paths
-                if any(p == s or p.startswith(s + "/") for s in prefixes)
-            }
+            if "." not in prefixes:
+                chosen = {
+                    p
+                    for p in paths
+                    if any(p == s or p.startswith(s + "/") for s in prefixes)
+                }
         report.files = len(paths) if chosen is None else len(chosen)
 
         index_globs = tuple(g for r in rules for g in getattr(r, "index", ()))
         file_paths = [
             p for p in paths if chosen is None or p in chosen or matches(p, index_globs)
         ]
-        results = self._run_files(rules, index_globs, file_paths, report)
+        results = self._run_files(rules, index_globs, file_paths, paths, report)
 
         imports = {
             module: r.imports

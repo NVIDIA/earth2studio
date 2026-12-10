@@ -61,7 +61,8 @@ class ImportBoundary(Rule):
             base: str, name: str | None, seen: frozenset = frozenset()
         ) -> set[str]:
             if (base, name) in seen:
-                return {base}
+                child = f"{base}.{name}"
+                return {base, child} if child in project.packages else {base}
             seen = seen | {(base, name)}
             if name and base in project.modules:
                 targets = set()

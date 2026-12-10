@@ -24,7 +24,12 @@ from collections.abc import Iterator
 from e2s_lint.core import Rule, SourceFile, Violation, register
 
 SUPPRESSION_RE = re.compile(
-    r"#\s*(?P<kind>type:\s*ignore|noqa)(?P<codes>\[[^\]]*\]|:\s*[A-Z]+[0-9]+(?:\s*,\s*[A-Z]+[0-9]+)*)?",
+    r"#\s*(?P<kind>type:\s*ignore\b|(?:(?:ruff|flake8):\s*)?noqa\b)",
+    re.IGNORECASE,
+)
+TYPE_CODES_RE = re.compile(r"\[\s*[a-z][a-z0-9-]*(?:\s*,\s*[a-z][a-z0-9-]*)*\s*\]")
+NOQA_CODES_RE = re.compile(
+    r":\s*[A-Z]+[0-9]+(?:\s*,\s*[A-Z]+[0-9]+)*(?=\s|$)", re.IGNORECASE
 )
 
 
@@ -41,9 +46,10 @@ class SuppressionCodes(Rule):
         """Yield bare ``# type: ignore`` and ``# noqa`` comments."""
         for comment in file.comments:
             for match in SUPPRESSION_RE.finditer(comment.text):
-                if match.group("codes"):
+                kind = re.sub(r"\s+", " ", match.group("kind")).lower()
+                codes = TYPE_CODES_RE if kind.startswith("type:") else NOQA_CODES_RE
+                if codes.match(comment.text[match.end() :]):
                     continue
-                kind = re.sub(r"\s+", " ", match.group("kind"))
                 example = (
                     "type: ignore[attr-defined]" if "type" in kind else "noqa: E402"
                 )

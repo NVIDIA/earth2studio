@@ -14,6 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -25,6 +26,7 @@ sys.path.insert(0, str(LINT_DIR))
 
 from e2s_lint import (  # noqa: E402
     Engine,
+    LintError,
     Rule,
     SourceFile,
     glob_match,
@@ -123,6 +125,7 @@ def test_engine_respects_gitignore_and_paths(tmp_path):
     assert [v.path for v in lint(root, [FlagTodo], ["src/b.py"]).violations] == [
         "src/b.py"
     ]
+    assert lint(root, [FlagTodo], ["."]).violations == lint(root, [FlagTodo]).violations
 
 
 def test_engine_reports_parse_errors(tmp_path):
@@ -140,15 +143,28 @@ def test_engine_reports_parse_errors(tmp_path):
 def test_engine_cache_and_parallel(tmp_path):
     files = {f"src/m{i}.py": "# TODO\n" if i % 2 else "x = 1\n" for i in range(64)}
     root = repo(tmp_path, files)
-    cache = tmp_path / ".cache/results.pickle"
+    cache = tmp_path / ".cache/results.json"
     serial = lint(root, [FlagTodo], cache=cache)
     assert serial.checked == 64 and len(serial.violations) == 32
     warm = lint(root, [FlagTodo], cache=cache)
     assert warm.checked == 0 and warm.violations == serial.violations
+    assert lint(root, [FlagTodo], ["src/m1.py"], cache=cache).checked == 0
+    assert lint(root, [FlagTodo], cache=cache).checked == 0
+    (root / "src/m63.py").unlink()
+    lint(root, [FlagTodo], ["src/m1.py"], cache=cache)
+    assert "src/m63.py" not in json.loads(cache.read_text())["entries"]
+    (root / "src/m63.py").write_text("# TODO\n")
     (root / "src/m0.py").write_text("# TODO\n")
-    assert lint(root, [FlagTodo], cache=cache).checked == 1
+    assert lint(root, [FlagTodo], cache=cache).checked == 2
     parallel = Engine(root, root / "exceptions", None, jobs=4).run([FlagTodo])
     assert len(parallel.violations) == 33
+    data = json.loads(cache.read_text())
+    data["entries"]["src/m0.py"]["violations"] = {"E2S900": [{"line": "bad"}]}
+    cache.write_text(json.dumps(data))
+    rebuilt = lint(root, [FlagTodo], cache=cache)
+    assert rebuilt.checked == 1 and rebuilt.violations == parallel.violations
+    cache.write_bytes(b"\x80\x04not a JSON cache")
+    assert lint(root, [FlagTodo], cache=cache).checked == 64
 
 
 def test_exceptions_and_baseline(tmp_path):
@@ -179,7 +195,50 @@ def test_exception_file_validation(tmp_path):
     assert RuleExceptions.load(tmp_path, "E2S900") == waivers
 
 
-def test_register_validation():
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[exception]\nkey = "a"\nreason = "why"\n',
+        'exception = ["a"]\n',
+        "baseline = [1]\n",
+        'baseline = "a"\n',
+    ],
+)
+def test_malformed_exception_containers(tmp_path, text, capsys):
+    path = tmp_path / "test/_lint/exceptions/E2S301.toml"
+    write(tmp_path, {str(path.relative_to(tmp_path)): text})
+    with pytest.raises(LintError, match=str(path)):
+        RuleExceptions.load(path.parent, "E2S301")
+    assert main(["--root", str(tmp_path), "--select", "E2S301", "--no-cache"]) == 2
+    assert str(path) in capsys.readouterr().err
+
+
+def test_baseline_updates_only_shrink(tmp_path):
+    root = repo(
+        tmp_path,
+        {
+            "a.py": "x = 1  # noqa\n" * 2,
+            "b.py": "x = 1  # noqa\n",
+            "c.py": "x = 1  # noqa\n",
+            "gone.py": "x = 1\n",
+        },
+    )
+    args = ["--root", str(root), "--select", "E2S301", "--update-baseline"]
+    assert main(args) == 1
+    directory = root / "test/_lint/exceptions"
+    assert not (directory / "E2S301.toml").exists()
+    waivers = RuleExceptions("E2S301", baseline={"a.py": 1, "b.py": 2, "gone.py": 1})
+    write(root, {"test/_lint/exceptions/E2S301.toml": waivers.dump()})
+    assert main(args) == 1
+    assert RuleExceptions.load(directory, "E2S301").baseline == {"a.py": 1, "b.py": 1}
+    (root / "a.py").write_text("x = 1  # noqa\n")
+    (root / "c.py").unlink()
+    assert main(args) == 0
+
+
+def test_register_validation(monkeypatch):
+    monkeypatch.setattr("e2s_lint.core._REGISTRY", {})
+
     class BadId(FlagTodo):
         id = "X1"
 
@@ -190,6 +249,13 @@ def test_register_validation():
         register(BadId)
     with pytest.raises(ValueError):
         register(BadName)
+    first = type("SameName", (FlagTodo,), {"__module__": "rules.first"})
+    register(first)
+    assert register(first) is first
+    for attrs in ({"name": "other-name"}, {"id": "E2S999"}):
+        second = type("SameName", (FlagTodo,), {"__module__": "rules.second", **attrs})
+        with pytest.raises(ValueError, match="duplicates"):
+            register(second)
 
 
 def test_registry_rules_are_well_formed():
@@ -221,6 +287,11 @@ def test_import_boundary(tmp_path):
         "pkg.models.d -> pkg.models.c",
         "pkg.models.e -> pkg.models",
     }
+    (root / "pkg/models/b.py").write_text("from . import a\n")
+    before = {v.key for v in lint(root, [Boundary]).violations}
+    (root / "pkg/models/__init__.py").write_text("from . import a\n")
+    assert {v.key for v in lint(root, [Boundary]).violations} == before
+    assert "pkg.models.b -> pkg.models.a" in before
 
 
 def test_style_rules():
@@ -238,6 +309,65 @@ def test_style_rules():
 
 
 @pytest.mark.parametrize(
+    "header",
+    [
+        "",
+        "\n\n",
+        "# SPDX-License-Identifier: Apache-2.0\n",
+        "\n".join(Path(__file__).read_text().splitlines()[:3]) + "\n",
+        "\n".join(Path(__file__).read_text().splitlines()[:15]) + "\n",
+        ("\n".join(Path(__file__).read_text().splitlines()[:15]) + "\n").replace(
+            "# http:", "#     http:"
+        ),
+    ],
+)
+def test_comments_after_actual_license(header):
+    source = SourceFile("test/test_a.py", header + "import os  # explanation\n")
+    assert [v.line for v in NoTestComments().check_file(source)] == [
+        header.count("\n") + 1
+    ]
+
+
+def test_conditional_public_functions():
+    source = SourceFile(
+        "earth2studio/a.py",
+        """
+if True:
+    def load(**kwargs): ...
+else:
+    async def fallback(*args): ...
+try:
+    pass
+except ImportError:
+    def optional(**kwargs): ...
+finally:
+    def cleanup(*args): ...
+with context():
+    class Public:
+        if True:
+            def method(self, **kwargs): ...
+class _Private:
+    if True:
+        def hidden(*args): ...
+def outer():
+    if True:
+        def local(*args): ...
+match value:
+    case 0:
+        def matched(*args): ...
+""",
+    )
+    assert [v.key.split("::")[1] for v in NoPublicVarargs().check_file(source)] == [
+        "load",
+        "fallback",
+        "optional",
+        "cleanup",
+        "Public.method",
+        "matched",
+    ]
+
+
+@pytest.mark.parametrize(
     "line,bare",
     [
         ("x = 1  # type: ignore", True),
@@ -245,6 +375,17 @@ def test_style_rules():
         ("x = 1  # noqa", True),
         ("x = 1  # noqa: E402", False),
         ("x = 1  # noqa:E402,F401", False),
+        ("# type: ignore[]", True),
+        ("# type: ignore[  ]", True),
+        ("# type: ignore: E402", True),
+        ("# noqa[]", True),
+        ("# noqa[E402]", True),
+        ("# NOQA", True),
+        ("# ruff: noqa", True),
+        ("# flake8: noqa", True),
+        ("# ruff: noqa: E402", False),
+        ("# FLAKE8: NOQA: F401, E402", False),
+        ("# type: ignore[attr-defined, misc]", False),
     ],
 )
 def test_suppression_codes(line, bare):
@@ -252,13 +393,21 @@ def test_suppression_codes(line, bare):
     assert bool(found) is bare
 
 
-def test_cli(tmp_path, capsys):
+def test_cli(tmp_path, capsys, monkeypatch):
     assert main(["--list"]) == 0
     assert "E2S101" in capsys.readouterr().out
     assert main(["--select", "missing-rule"]) == 2
     root = repo(tmp_path, {"a.py": "x = 1  # noqa\n"})
     assert main(["--root", str(root), "--no-cache", "--format", "json"]) == 1
     assert '"rule": "E2S301"' in capsys.readouterr().out
+    monkeypatch.chdir(root)
+    args = ["--root", str(root), "--select", "E2S301", "--no-cache"]
+    assert main([*args, "."]) == 1
+    assert main([*args, str(root)]) == 1
+    monkeypatch.setattr("e2s_lint.cli.changed_files", lambda root, base: ["a.py"])
+    assert main([*args, ".", "--changed", "HEAD"]) == 1
+    monkeypatch.setattr("e2s_lint.cli.changed_files", lambda root, base: [])
+    assert main([*args, ".", "--changed", "HEAD"]) == 0
 
 
 def test_repository_is_clean():

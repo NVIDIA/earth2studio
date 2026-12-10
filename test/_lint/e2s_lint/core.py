@@ -364,7 +364,7 @@ def register(cls: type[Rule]) -> type[Rule]:
     if not RULE_NAME_RE.match(cls.name):
         raise ValueError(f"{cls.__name__}: rule name {cls.name!r} must be kebab-case")
     for other in _REGISTRY.values():
-        if other is not cls and other.__qualname__ != cls.__qualname__:
+        if other is not cls:
             if other.id == cls.id or other.name == cls.name:
                 raise ValueError(f"{cls.__name__} duplicates rule {other.id}")
     _REGISTRY[cls.id] = cls

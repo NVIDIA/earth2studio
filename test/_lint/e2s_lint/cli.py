@@ -57,7 +57,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--update-baseline",
         action="store_true",
-        help="rewrite baselines in test/_lint/exceptions/ to current counts",
+        help="shrink existing baselines to current counts; never accept new findings",
     )
     p.add_argument("--no-cache", action="store_true", help="ignore the result cache")
     p.add_argument("--jobs", type=int, default=None, help="worker processes")
@@ -95,6 +95,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 Path(os.path.relpath(Path(p).resolve(), root)).as_posix()
                 for p in args.paths
             ]
+            if "." in selected:
+                selected = None
         if args.changed:
             changed = changed_files(root, args.changed)
             selected = (
@@ -115,7 +117,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("error: --update-baseline needs a full run", file=sys.stderr)
         return 2
 
-    cache = None if args.no_cache else root / ".cache/e2s_lint/results.pickle"
+    cache = None if args.no_cache else root / ".cache/e2s_lint/results.json"
     engine = Engine(root, cache_path=cache, jobs=args.jobs)
     report = engine.run(chosen, selected)
 
