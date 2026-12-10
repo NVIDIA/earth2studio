@@ -115,9 +115,14 @@ _FIELDS = {
     1128: "wigos_local",
     2003: "equipment",
 }
-_LAND = {307080, 307090, 307091, 307092, 307096}
-_SEA = {308009, 315008, 315009}
-_TEMP = {309052, 309056, 309057}
+# Templates, NNJA class, mass/wind report types, level structure.
+_REPORTS = (
+    ({307080, 307090, 307091, 307092, 307096}, "ADPSFC", (181, 281), "surface"),
+    ({308009, 315008, 315009}, "SFCSHP", (180, 280), "surface"),
+    ({309052, 309056, 309057}, "ADPUPA", (120, 220), "sounding"),
+    ({311001}, "AIRCFT", (131, 231), "aircraft"),
+    ({321022}, "PROFLR", (None, 223), "profiler"),
+)
 
 
 @check_optional_dependencies(BUFR_DEPENDENCY_KEY)
@@ -207,17 +212,11 @@ def _entries(name: str, scalar: pa.Scalar) -> Iterator[tuple[int, Any]]:
 
 def _classification(templates: set[int]) -> tuple[str, tuple[int | None, int], str]:
     """Assign only report families whose template semantics are qualified here."""
-    matches: list[tuple[str, tuple[int | None, int], str]] = []
-    if templates & _LAND:
-        matches.append(("ADPSFC", (181, 281), "surface"))
-    if templates & _SEA:
-        matches.append(("SFCSHP", (180, 280), "surface"))
-    if templates & _TEMP:
-        matches.append(("ADPUPA", (120, 220), "sounding"))
-    if 311001 in templates:
-        matches.append(("AIRCFT", (131, 231), "aircraft"))
-    if 321022 in templates:
-        matches.append(("PROFLR", (None, 223), "profiler"))
+    matches = [
+        (family, types, kind)
+        for codes, family, types, kind in _REPORTS
+        if templates & codes
+    ]
     if len(matches) != 1:
         raise ValueError(
             f"Unsupported or ambiguous BUFR templates: {sorted(templates)}"
@@ -288,15 +287,15 @@ def _station(header: dict[str, Any]) -> str | None:
     return None
 
 
-def _subset(
-    templates: set[int], entries: list[tuple[int, Any]]
-) -> list[dict[str, Any]]:
-    """Separate header/levels and emit independently typed mass and wind rows."""
-    family, types, kind = _classification(templates)
+def _report_levels(
+    entries: list[tuple[int, Any]], kind: str
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Group ordered descriptors into a report header and observation levels."""
     header: dict[str, Any] = {}
     levels: list[dict[str, Any]] = []
-    current: dict[str, Any] | None = None
+    target = header
     pending: dict[str, Any] = {}
+    level_start = {"sounding": 7004, "profiler": 7007}.get(kind)
     sensor_height = sea_height = None
     for code, value in entries:
         if kind == "surface":
@@ -315,18 +314,14 @@ def _subset(
         if kind == "sounding" and code in (4086, 8042):
             pending[_FIELDS[code]] = value
             continue
-        if (kind == "sounding" and code == 7004) or (
-            kind == "profiler" and code == 7007
-        ):
-            current = dict(pending)
-            pending.clear()
-            current["pres" if kind == "sounding" else "elev"] = value
-            levels.append(current)
+        if code == level_start:
+            target, pending = pending, {}
+            target["pres" if kind == "sounding" else "elev"] = value
+            levels.append(target)
             continue
         name = _FIELDS.get(code)
         if name is None:
             continue
-        target = current if current is not None else header
         if name in target:
             if kind == "surface":
                 # Ordinary observations precede statistics/extra averaging periods.
@@ -334,91 +329,107 @@ def _subset(
             raise ValueError(f"Ambiguous repeated {name} in {kind} group")
         target[name] = value
     if kind in ("surface", "aircraft"):
-        levels = [header.copy()]
+        levels = [header]
     if kind == "profiler" and header.get("equipment") != 6:
         raise ValueError("Only wind profilers with equipment code 6 are qualified")
+    return header, levels
+
+
+def _level_coords(
+    level: dict[str, Any], report: dict[str, Any], kind: str
+) -> dict[str, Any] | None:
+    """Resolve one level's pressure, height, time and position relative to its report."""
+    lat = _valid(level.get("lat", report["report_lat"]), -90, 90)
+    lon = _valid(level.get("lon", report["report_lon"]), -180, 360)
+    dlat = _valid(level.get("dlat") or 0, -180, 180)
+    dlon = _valid(level.get("dlon") or 0, -360, 360)
+    dt = _valid(level.get("dt") or 0, -86400, 86400)
+    if lat is None or lon is None or dlat is None or dlon is None or dt is None:
+        return None
+    if not -90 <= lat + dlat <= 90:
+        return None
+
+    pressure = _valid(level.get("pres"), 30000 if kind == "surface" else 1, 120000)
+    height = _valid(level.get("elev"), -500, 60000)
+    if kind == "surface":
+        height = report["station_elev"]
+    elif kind == "aircraft":
+        height = _valid(level.get("geometric_altitude"), -500, 32000)
+    significance = int(_valid(level.get("significance"), 0, (1 << 18) - 2) or 0)
+    surface = kind == "surface" or (
+        kind == "sounding" and bool(significance & (1 << 17))
+    )
+    return dict(
+        time=report["report_time"] + pd.Timedelta(seconds=dt),
+        pres=pressure,
+        pressure_quality=2 if pressure is not None else None,
+        elev=height,
+        level_cat=0 if surface else (1 if significance & (1 << 16) else None),
+        lat=lat + dlat,
+        lon=(lon + dlon) % 360,
+    )
+
+
+def _subset(
+    templates: set[int], entries: list[tuple[int, Any]]
+) -> list[dict[str, Any]]:
+    """Normalize a report, then emit separate NNJA mass/wind rows for each level."""
+    family, types, kind = _classification(templates)
+    header, levels = _report_levels(entries, kind)
     if not any(
         level.get(k) is not None
         for level in levels
         for k in ("t", "td", "q", "r", "rh", "speed", "u", "v", "pres")
     ):
         return []  # NIL subset
-    parts: list[Any] = [
-        header.get(k) for k in ("year", "month", "day", "hour", "minute")
-    ]
-    if any(v is None for v in parts):
+    if any(header.get(k) is None for k in ("year", "month", "day", "hour", "minute")):
         raise ValueError("Missing decoded report time")
     report_time = pd.Timestamp(
         datetime(
-            int(parts[0]), int(parts[1]), int(parts[2]), int(parts[3]), int(parts[4])
+            year=int(header["year"]),
+            month=int(header["month"]),
+            day=int(header["day"]),
+            hour=int(header["hour"]),
+            minute=int(header["minute"]),
         )
     ) + pd.Timedelta(seconds=_valid(header.get("second"), 0, 60) or 0)
-    report_lat = _valid(header.get("lat"), -90, 90)
     report_lon = _valid(header.get("lon"), -180, 360)
     station_elev = _valid(header.get("station_elev"), -500, 9000)
+    report = dict(
+        report_time=report_time,
+        cycle_time=(report_time - pd.Timedelta(hours=3)).ceil("6h"),
+        report_lat=_valid(header.get("lat"), -90, 90),
+        report_lon=report_lon % 360 if report_lon is not None else None,
+        station=_station(header),
+        station_elev=station_elev,
+        radius_curvature=None,
+        geoid_undulation=None,
+    )
+    report["class"] = family
+    wind_elev = header.get("wind_sea_height") if family == "SFCSHP" else None
+    if wind_elev is None and station_elev is not None:
+        sensor_height = header.get("wind_height")
+        wind_elev = station_elev + (10 if sensor_height is None else sensor_height)
+
     rows = []
     for level in levels:
-        lat = _valid(level.get("lat", report_lat), -90, 90)
-        lon = _valid(level.get("lon", report_lon), -180, 360)
-        if lat is None or lon is None:
+        coords = _level_coords(level, report, kind)
+        if coords is None:
             continue
-        dlat = _valid(level.get("dlat", 0) or 0, -180, 180)
-        dlon = _valid(level.get("dlon", 0) or 0, -360, 360)
-        if dlat is None or dlon is None or not -90 <= lat + dlat <= 90:
-            continue
-        pressure = _valid(level.get("pres"), 30000 if kind == "surface" else 1, 120000)
-        height = _valid(level.get("elev"), -500, 60000)
-        if kind == "surface":
-            height = station_elev
-        elif kind == "aircraft":
-            height = _valid(level.get("geometric_altitude"), -500, 32000)
-        significance = int(_valid(level.get("significance"), 0, (1 << 18) - 2) or 0)
-        surface = kind == "surface" or (
-            kind == "sounding" and bool(significance & (1 << 17))
-        )
-        cat = 0 if surface else (1 if significance & (1 << 16) else None)
+        pressure = coords["pres"]
         values = _values(level, pressure)
-        if surface and pressure is not None and pressure >= 50000:
+        if coords["level_cat"] == 0 and pressure is not None and pressure >= 50000:
             values["pres"] = pressure
-        dt = _valid(level.get("dt", 0) or 0, -86400, 86400)
-        if dt is None:
-            continue
-        common = dict(
-            time=report_time + pd.Timedelta(seconds=dt),
-            report_time=report_time,
-            cycle_time=(report_time - pd.Timedelta(hours=3)).ceil("6h"),
-            pres=pressure,
-            elev=height,
-            level_cat=cat,
-            lat=lat + dlat,
-            lon=(lon + dlon) % 360,
-            report_lat=report_lat,
-            report_lon=report_lon % 360 if report_lon is not None else None,
-            station=_station(header),
-            station_elev=station_elev,
-            pressure_quality=2 if pressure is not None else None,
-            radius_curvature=None,
-            geoid_undulation=None,
-        )
-        common["class"] = family
         for typ, variables in zip(types, (("t", "q", "pres"), ("u", "v"))):
-            if typ is None:
+            present = {v: values[v] for v in variables if values.get(v) is not None}
+            if typ is None or not present:
                 continue
-            row = dict(common, type=typ)
+            row = dict(report, **coords, type=typ)
             if kind == "surface" and "u" in variables:
-                if header.get("wind_sea_height") is not None and family == "SFCSHP":
-                    row["elev"] = header["wind_sea_height"]
-                elif station_elev is not None:
-                    wind_height = header.get("wind_height")
-                    row["elev"] = station_elev + (
-                        10 if wind_height is None else wind_height
-                    )
-            for variable in variables:
-                if values.get(variable) is not None:
-                    row[f"observation_{variable}"] = values[variable]
-                    row[f"quality_{variable}"] = 2
-            if any(f"observation_{variable}" in row for variable in variables):
-                rows.append(row)
+                row["elev"] = wind_elev
+            row.update({f"observation_{v}": value for v, value in present.items()})
+            row.update({f"quality_{v}": 2 for v in present})
+            rows.append(row)
     return rows
 
 
