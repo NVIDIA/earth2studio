@@ -38,6 +38,7 @@ from e2s_lint.exceptions import RuleExceptions  # noqa: E402
 from e2s_lint.rules.import_boundaries import ImportBoundary  # noqa: E402
 from e2s_lint.rules.style import NoPublicVarargs, NoTestComments  # noqa: E402
 from e2s_lint.rules.suppressions import SuppressionCodes  # noqa: E402
+from e2s_lint.rules.test_layout import ComponentTestLayout  # noqa: E402
 
 
 class FlagTodo(Rule):
@@ -262,6 +263,64 @@ def test_registry_rules_are_well_formed():
     rules = registry()
     assert rules and len({r.name for r in rules.values()}) == len(rules)
     assert all(r.summary for r in rules.values())
+
+
+@pytest.mark.parametrize("area", ComponentTestLayout.areas)
+def test_component_test_layout(tmp_path, area):
+    source = f"earth2studio/{area}/cbottle.py"
+    test = f"test/{area}/test_cbottle.py"
+    root = repo(tmp_path, {source: "", test: ""})
+    assert lint(root, [ComponentTestLayout]).violations == []
+    split = f"test/{area}/test_cbottle_package.py"
+    write(root, {split: ""})
+    assert {v.key for v in lint(root, [ComponentTestLayout]).violations} == {
+        f"unmatched:{split}"
+    }
+    (root / test).unlink()
+    assert {v.key for v in lint(root, [ComponentTestLayout]).violations} == {
+        f"missing:{source}",
+        f"unmatched:{split}",
+    }
+
+
+def test_component_test_layout_shared_and_wrong_directory(tmp_path):
+    root = repo(
+        tmp_path,
+        {
+            "earth2studio/models/px/a.py": "",
+            "earth2studio/models/dx/a.py": "",
+            "earth2studio/models/px/b.py": "",
+            "test/models/px/test_a.py": "",
+            "test/models/px/test_combined.py": "",
+            "test/models/px/b_test.py": "",
+        },
+    )
+    assert {v.key for v in lint(root, [ComponentTestLayout]).violations} == {
+        "missing:earth2studio/models/dx/a.py",
+        "missing:earth2studio/models/px/b.py",
+        "unmatched:test/models/px/test_combined.py",
+        "unmatched:test/models/px/b_test.py",
+    }
+
+
+def test_component_test_layout_nested_and_helpers(tmp_path):
+    root = repo(
+        tmp_path,
+        {
+            "earth2studio/io/nested/__init__.py": "",
+            "earth2studio/io/nested/_helper.py": "",
+            "test/io/nested/test__helper.py": "",
+            "test/io/nested/conftest.py": "",
+            "test/io/nested/fixtures.py": "",
+            "earth2studio/models/nn/network.py": "",
+            "earth2studio/models/auto/package.py": "",
+        },
+    )
+    assert lint(root, [ComponentTestLayout]).violations == []
+    (root / "earth2studio/io/nested/_helper.py").unlink()
+    assert {v.key for v in lint(root, [ComponentTestLayout]).violations} == {
+        "unmatched:test/io/nested/test__helper.py"
+    }
 
 
 def test_import_boundary(tmp_path):

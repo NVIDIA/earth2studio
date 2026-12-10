@@ -35,6 +35,7 @@ Project-specific checks also run with `make lint` locally and in CI; use
 | E2S101 / E2S102 | Model and data-source import boundaries. |
 | E2S201 | Use names or docstrings instead of test comments. |
 | E2S202 | No `*args` / `**kwargs` in public functions. |
+| E2S203 | Model wrappers, data and IO: one mirrored `test_<filename>.py`; no split/shared files. |
 | E2S301 | Name suppressed codes in `type: ignore` / `noqa`. |
 
 Add `@register`-decorated `Rule` subclasses in `test/_lint/e2s_lint/rules/`
