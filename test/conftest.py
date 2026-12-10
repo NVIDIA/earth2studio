@@ -48,6 +48,7 @@ def _package_available(package: str) -> bool:
 _TEST_DEPENDENCIES: dict[str, list[str]] = {
     # Data tests
     "test/data/test_cbottle.py": ["cbottle"],
+    "test/data/test_cbottle_package.py": ["cbottle"],
     "test/data/test_goes_glm.py": ["netCDF4"],
     "test/data/test_nnja.py": ["earth2bufr"],
     "test/data/test_ecmwf.py": ["data"],
