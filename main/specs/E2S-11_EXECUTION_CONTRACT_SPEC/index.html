@@ -4506,9 +4506,8 @@ optional runner capability built on <code>(y, state)</code> (open decision 3).</
    <code>run/pipeline.py</code>. Next: replace the eval <code>forecast</code>, <code>diagnostic</code> and
    <code>dlesym</code> pipelines with built-in runners.</li>
 <li><strong>Coupled runner.</strong> <code>CoupledRunner</code> is done
-   (<a href="../E2S-12_COUPLING_SPEC/">E2S-12_COUPLING_SPEC.md</a>), and <code>dev/examples/11_stormscope_coupling.py</code>
-   runs the Flash StormScope GOES and MRMS models as coupled components (GPU
-   check pending). Next: compare against the eval <code>stormscope</code> pipeline and
+   (<a href="../E2S-12_COUPLING_SPEC/">E2S-12_COUPLING_SPEC.md</a>).
+   Next: compare against the eval <code>stormscope</code> pipeline and
    replace it.</li>
 <li><strong>Workflows.</strong> <code>run.deterministic</code>, <code>run.diagnostic</code> and <code>run.ensemble</code> become
    thin wrappers over <code>Pipeline.from_model</code>.</li>
@@ -4538,8 +4537,7 @@ optional runner capability built on <code>(y, state)</code> (open decision 3).</
 <h3 id="integration-checks">Integration checks<a class="headerlink" href="#integration-checks" title="Permanent link">&para;</a></h3>
 <ol>
 <li><code>PrognosticRunner</code> matches <code>run.deterministic</code> — <code>test/run/test_runner.py</code>.</li>
-<li>A hand-written runner stops early and returns <code>None</code> data requests —
-   <code>dev/examples/06_runner.py</code>.</li>
+<li>A hand-written runner stops early and returns <code>None</code> data requests.</li>
 <li><code>Pipeline</code> drives <code>PrognosticRunner</code> and <code>DiagnosticRunner</code> identically,
    writing one store per stream — <code>test/run/test_pipeline.py</code>; <code>CoupledRunner</code>
    too — <code>test/coupling/test_coupled_pipeline.py</code>.</li>

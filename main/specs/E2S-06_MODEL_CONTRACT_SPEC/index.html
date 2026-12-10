@@ -4159,9 +4159,7 @@ those coordinates.</p>
 <p>Runtime protocol membership checks method presence, not signatures, so it does not
 detect the execution API or whether <code>initialize</code>/<code>step</code> are implemented.
 <code>models.conformance</code> checks native DataArray signatures and the explicit-state
-execution API; dictionary signatures and initial-condition-first iterators fail. See
-<code>dev/examples/03_coordinate_signatures.py</code> for signature planning and
-<code>dev/examples/04_xarray_model_execution.py</code> for DataArray execution.</p>
+execution API; dictionary signatures and initial-condition-first iterators fail.</p>
 <h3 id="model-interface">Model Interface<a class="headerlink" href="#model-interface" title="Permanent link">&para;</a></h3>
 <p><code>earth2studio/models/px/base.py</code> and <code>earth2studio/models/dx/base.py</code> declare the
 protocols. <code>PrognosticMixin</code> supplies <code>forcing_coords()</code> (no forcing),
@@ -4460,8 +4458,7 @@ Forcing, <code>initialize</code>, <code>step</code> and hooks do not apply.</p>
 <p>A model whose spatial domain can be chosen implements the optional <code>DomainAdaptable</code>
 protocol (<code>earth2studio.models.base</code>) in addition to <code>PrognosticModel</code> or
 <code>DiagnosticModel</code>. Generic callers detect it with <code>isinstance</code>; fixed-domain models do
-not implement it. Design notes and wrapper guidance are in
-<a href="../../dev/scratch/flexible_domain.md">flexible_domain.md</a>.</p>
+not implement it.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="nd">@runtime_checkable</span>
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="k">class</span><span class="w"> </span><span class="nc">DomainAdaptable</span><span class="p">(</span><span class="n">Protocol</span><span class="p">):</span>
 <a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">with_region</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">region</span><span class="p">:</span> <span class="n">Region</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Self</span><span class="p">:</span> <span class="o">...</span>
@@ -4959,9 +4956,8 @@ dependencies; a dependency skip is not evidence of conformance.</p>
   its construction-time <code>hrrr_lat_lim</code> / <code>hrrr_lon_lim</code>; cBottleSR's constructor
   and <code>load_model</code> take a <code>region</code>.
   <code>StormCast</code> stays fixed-domain: its additive positional embedding and invariants
-  cover only its 512×640 window. See
-  <a href="../../dev/scratch/flexible_domain.md">flexible_domain.md</a>.</li>
-<li><strong>Examples and drivers.</strong> <code>earth2studio.run</code>, <code>examples/</code> and <code>dev/examples/</code> call
+  cover only its 512×640 window.</li>
+<li><strong>Examples and drivers.</strong> <code>earth2studio.run</code> and <code>examples/</code> call
   <code>create_iterator</code> and count <code>nsteps + 1</code> yields; they move to <code>nsteps</code> yields,
   writing <code>initial_condition(x)</code> where they publish the initial condition.</li>
 </ul>
