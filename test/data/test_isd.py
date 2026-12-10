@@ -17,6 +17,7 @@
 import pathlib
 import shutil
 from datetime import datetime, timedelta
+from unittest.mock import AsyncMock, patch
 
 import numpy as np
 import pandas as pd
@@ -410,3 +411,18 @@ def test_isd_window_selection(time, tol, expected):
     df = ds(time, ["t2m"])
     assert len(df) == expected
     assert not df.duplicated(subset=["time", "station", "variable"]).any()
+
+
+def test_isd_station_id_keeps_leading_zero():
+    csv = (
+        '"STATION","DATE","SOURCE","REPORT_TYPE","LATITUDE","LONGITUDE","ELEVATION",'
+        '"TMP"\n"03772099999","2024-01-01T06:00:00","4","FM-15","51.47","-0.46",'
+        '"25.3","+0080,1"\n'
+    )
+    ds = ISD(stations=["03772099999"], cache=False, verbose=False)
+    with patch(
+        "earth2studio.data.isd.obstore_read_range",
+        AsyncMock(return_value=csv.encode()),
+    ):
+        df = ds(datetime(2024, 1, 1, 6), ["t2m"])
+    assert df["station"].tolist() == ["03772099999"]

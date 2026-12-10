@@ -375,6 +375,7 @@ class ISD:
                     pd.read_csv,
                     io.BytesIO(data),
                     parse_dates=["DATE"],
+                    dtype={"STATION": str},
                     low_memory=False,  # Mixed types
                 )
                 await asyncio.to_thread(df.to_parquet, parquet_path, index=False)
