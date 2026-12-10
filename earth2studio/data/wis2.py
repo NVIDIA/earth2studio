@@ -540,13 +540,17 @@ class _WIS2Base(ABC):
     Parameters
     ----------
     time_tolerance : TimeTolerance, optional
-        Closed report-time window, default +/-30 minutes. Profile levels are
+        Closed report-time window, default (-30 minutes, 0). Profile levels are
         selected by their decoded report header, not their individual times.
     layout : {"wide", "long"}, optional
         Output layout, default "wide", suitable for HealDAv2.
     topic : str, optional
-        Replay topic prefix, default "origin/a/wis2". A publisher-specific prefix
-        reduces index traffic. Conventional families are selected locally.
+        Notification topic prefix: "origin/a/wis2" (default) searches globally;
+        "origin/a/wis2/uk-metoffice" or "origin/a/wis2/ma-marocmeteo" selects a
+        publisher, not a geographic region. Append a published category path to
+        narrow further. Discover current topics in notification properties at
+        https://wis2-grep.weather.gc.ca/collections/wis2-notification-messages/items.
+        Prefixes are not a fixed enum; each subclass also selects its own family.
     cache : bool, optional
         Retain payloads between calls, default True.
     verbose : bool, optional
@@ -561,12 +565,19 @@ class _WIS2Base(ABC):
     errors : {"warn", "raise"}, optional
         Individual payload failure handling, default "warn". Index errors always
         propagate. The decoder warns and skips unsupported BUFR templates.
+    search_tolerance : TimeTolerance, optional
+        Publication-time search offsets relative to the requested time, default
+        (-30 minutes, 0). A single timedelta gives a symmetric window; a pair
+        specifies (lower, upper) offsets. For example, (timedelta(hours=-1),
+        timedelta(minutes=15)) searches one hour before through 15 minutes after.
+        The upper bound is capped at now; time_tolerance independently filters
+        decoded observation times.
 
     Notes
     -----
-    Publication discovery extends the report window by 3 hours before and 24 hours
-    after, capped at the current time, to allow for publication lag and corrections.
-    Returned observations are always filtered by the requested report-time window.
+    Search bounds have no additional padding. Reports published outside the
+    search window are not fetched, including late arrivals; widen search_tolerance
+    to include them without widening the observation window.
     Latest publication wins per (metadata_id, data_id); repeated payloads decode once.
     Quality mark 2 denotes unchecked observations; six-hour cycles and report
     types are assigned for NNJA compatibility. Humidity uses NCEP Tetens vapor
@@ -606,7 +617,10 @@ class _WIS2Base(ABC):
 
     def __init__(
         self,
-        time_tolerance: TimeTolerance = np.timedelta64(30, "m"),
+        time_tolerance: TimeTolerance = (
+            np.timedelta64(-30, "m"),
+            np.timedelta64(0, "m"),
+        ),
         layout: Literal["wide", "long"] = "wide",
         topic: str = "origin/a/wis2",
         cache: bool = True,
@@ -615,8 +629,13 @@ class _WIS2Base(ABC):
         async_timeout: float = 600,
         retries: int = 3,
         errors: Literal["warn", "raise"] = "warn",
+        search_tolerance: TimeTolerance = (
+            np.timedelta64(-30, "m"),
+            np.timedelta64(0, "m"),
+        ),
     ) -> None:
         self.time_tolerance = _bounds(time_tolerance)
+        self.search_tolerance = _bounds(search_tolerance)
         self._layout = _validate_layout(layout)
         if not isinstance(topic, str) or not topic.strip():
             raise ValueError("topic must be a nonempty prefix")
@@ -686,8 +705,8 @@ class _WIS2Base(ABC):
         cutoff = _utc(pd.Timestamp.now(tz="UTC"))
         windows: list[tuple[pd.Timestamp, pd.Timestamp]] = []
         for t in times:
-            lower = t + self.time_tolerance[0] - pd.Timedelta(hours=3)
-            upper = min(cutoff, t + self.time_tolerance[1] + pd.Timedelta(hours=24))
+            lower = t + self.search_tolerance[0]
+            upper = min(cutoff, t + self.search_tolerance[1])
             if lower > upper:
                 continue
             if windows and lower <= windows[-1][1]:
