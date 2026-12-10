@@ -30,6 +30,7 @@ import shutil
 import tempfile
 import uuid
 import warnings
+from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
@@ -51,11 +52,7 @@ from earth2studio.data.utils import (
     datasource_cache_dir,
     prep_data_inputs,
 )
-from earth2studio.data.utils_bufr import (
-    BUFR_DEPENDENCY_KEY,
-    default_decode_threads,
-    earth2bufr,
-)
+from earth2studio.data.utils_bufr import default_decode_threads
 from earth2studio.data.utils_ncep import (
     NCEP_CONVENTIONAL_PUBLIC_SCHEMA,
     _conv_stream_schema,
@@ -64,9 +61,18 @@ from earth2studio.data.utils_ncep import (
     resolve_output_schema,
 )
 from earth2studio.lexicon.wis2 import WIS2ObsConvLexicon
-from earth2studio.utils.imports import check_optional_dependencies
+from earth2studio.utils.imports import (
+    OptionalDependencyFailure,
+    check_optional_dependencies,
+)
 from earth2studio.utils.time import normalize_time_tolerance
 from earth2studio.utils.type import TimeArray, TimeTolerance, VariableArray
+
+try:
+    import earth2bufr
+except ImportError:
+    OptionalDependencyFailure("data")
+    earth2bufr = None  # type: ignore[assignment]
 
 # WMO Table B semantics, independent of decoder display names. In particular,
 # 010051 (MSLP) is deliberately absent: it is never station/level pressure.
@@ -116,15 +122,9 @@ _FIELDS = {
     1128: "wigos_local",
     2003: "equipment",
 }
-# Templates, NNJA class, mass/wind report types, level structure.
-_REPORTS = (
-    ({307080, 307090, 307091, 307092, 307096}, "ADPSFC", (181, 281), "surface"),
-    ({308009, 315008, 315009}, "SFCSHP", (180, 280), "surface"),
-    ({309052, 309056, 309057}, "ADPUPA", (120, 220), "sounding"),
-    ({311001}, "AIRCFT", (131, 231), "aircraft"),
-    ({321022}, "PROFLR", (None, 223), "profiler"),
-)
 _MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
+_INDEX_TIMEOUT = 120
+_MAX_INDEX_PAGES = 10000
 
 
 def _public_address(host: str) -> None:
@@ -190,27 +190,13 @@ def _expand_payload(data: bytes, compressed: bool = False) -> bytes:
     return data
 
 
-@check_optional_dependencies(BUFR_DEPENDENCY_KEY)
-def decode_wis2(path: str) -> list[dict[str, Any]]:
-    """Decode qualified conventional BUFR messages into mass/wind row dictionaries.
+@check_optional_dependencies()
+def decode_wis2(path: str, templates: set[int] | None = None) -> list[dict[str, Any]]:
+    """Decode BUFR into NNJA mass/wind rows in SI units and naive UTC.
 
-    Decode through earth2bufr only into the NNJA conventional wide layout.
-    Values use SI units and naive UTC timestamps. Quality 2 means unchecked,
-    not assimilation quality control. Unsupported messages and malformed subsets
-    are warned about and skipped; a file without BUFR raises. There is no download,
-    deduplication, temporal filtering, or source-specific state in this decoder.
-
-    Qualified templates: SYNOP 307080/090/091/092/096 (181/281), marine
-    308009 and 315008/009 (180/280), TEMP 309052/056/057 (120/220), AMDAR
-    311001 (131/231), and 321022 wind-profiler levels with equipment code 6
-    (223). Aircraft pressure is used only when measured: generic height is
-    not pressure altitude. No report type is inferred from a filename or topic.
-
-    Missing observations/qualities are omitted; missing metadata is ``None``.
-    Message decode failures and unsupported templates emit ``RuntimeWarning``;
-    usable messages in the same file are retained. File/metadata errors propagate.
-    Templates using string-width operators (notably 307092 and 315009) require
-    earth2bufr support for those operators; older decoders warn and skip them.
+    Optional template selection skips unrelated messages before decoding.
+    Unsupported messages and malformed subsets warn and skip; file errors raise.
+    Quality 2 denotes unchecked data. Operator support depends on earth2bufr.
     """
     default_decode_threads()
     messages = earth2bufr.get_metadata(path).messages
@@ -221,8 +207,10 @@ def decode_wis2(path: str) -> list[dict[str, Any]]:
         for message in messages:
             context = f"{path}, message {message.source_message_index}"
             try:
-                templates = {int(d.replace("-", "")) for d in message.descriptors}
-                _classification(templates)
+                descriptors = {int(d.replace("-", "")) for d in message.descriptors}
+                if templates is not None and not descriptors & templates:
+                    continue
+                _classification(descriptors)
                 # Isolate messages so unrelated templates cannot share a schema.
                 with tempfile.NamedTemporaryFile(suffix=".bufr") as selected:
                     stream.seek(message.offset)
@@ -240,7 +228,7 @@ def decode_wis2(path: str) -> list[dict[str, Any]]:
                                             field.name, batch.column(index)[subset]
                                         )
                                     ]
-                                    rows.extend(_subset(templates, entries))
+                                    rows.extend(_subset(descriptors, entries))
                                 except (ValueError, TypeError, OverflowError) as exc:
                                     warnings.warn(
                                         f"{context}, subset {subset}: {exc}",
@@ -279,7 +267,13 @@ def _classification(templates: set[int]) -> tuple[str, tuple[int | None, int], s
     """Assign only report families whose template semantics are qualified here."""
     matches = [
         (family, types, kind)
-        for codes, family, types, kind in _REPORTS
+        for codes, family, types, kind in (
+            WIS2Synop._REPORT,
+            WIS2Marine._REPORT,
+            WIS2Temp._REPORT,
+            ({311001}, "AIRCFT", (131, 231), "aircraft"),
+            ({321022}, "PROFLR", (None, 223), "profiler"),
+        )
         if templates & codes
     ]
     if len(matches) != 1:
@@ -539,20 +533,15 @@ def _conventional(notice: dict[str, Any]) -> bool:
     ) or heading.startswith(("IS", "IO", "IU"))
 
 
-@check_optional_dependencies(BUFR_DEPENDENCY_KEY)
-class WIS2ObsConv:
-    """Fetch WIS2 BUFR in the NNJA conventional schema using Earth2BUFR.
+@check_optional_dependencies()
+class _WIS2Base(ABC):
+    """Shared WIS2 discovery, transport and NNJA frame assembly.
 
     Parameters
     ----------
     time_tolerance : TimeTolerance, optional
         Closed report-time window, default +/-30 minutes. Profile levels are
         selected by their decoded report header, not their individual times.
-    publication_tolerance : TimeTolerance, optional
-        Publication search extension beyond the report window, default
-        (-3 hours, +24 hours). Publication time is not observation time.
-    as_of : datetime, optional
-        UTC publication cutoff, default the start of each fetch.
     layout : {"wide", "long"}, optional
         Output layout, default "wide", suitable for HealDAv2.
     topic : str, optional
@@ -569,30 +558,24 @@ class WIS2ObsConv:
         before temporary cache cleanup, including on cancellation.
     retries : int, optional
         Request retries, default 3.
-    index_timeout : float, optional
-        Per-request HTTP timeout in seconds, default 120.
-    max_pages : int, optional
-        Maximum index requests per merged publication window, default 10000.
-        Incomplete or non-advancing pagination raises instead of returning a subset.
     errors : {"warn", "raise"}, optional
         Individual payload failure handling, default "warn". Index errors always
         propagate. The decoder warns and skips unsupported BUFR templates.
 
     Notes
     -----
-    Latest publication wins for each (metadata_id, data_id), with notification ID
-    breaking publication-time ties. Exact repeated payloads are decoded once.
-    Distinct profile levels are never deduplicated by their observation values.
+    Publication discovery extends the report window by 3 hours before and 24 hours
+    after, capped at the current time, to allow for publication lag and corrections.
+    Returned observations are always filtered by the requested report-time window.
+    Latest publication wins per (metadata_id, data_id); repeated payloads decode once.
     Quality mark 2 denotes unchecked observations; six-hour cycles and report
     types are assigned for NNJA compatibility. Humidity uses NCEP Tetens vapor
     pressure with measured station/level pressure, never mean sea-level pressure.
-    An unavailable latest correction is skipped, without reviving its predecessor.
 
     Warning
     -------
     Global Replay is a rolling feed, not an archive or an assimilation QC service.
-    Broad publication windows can contain many thousands of bulletins. Coverage
-    depends on notification retention, producer links and supported BUFR templates.
+    Coverage depends on retention, producer links and supported BUFR templates.
 
     Note
     ----
@@ -603,7 +586,7 @@ class WIS2ObsConv:
     region:global dataclass:observation product:wind product:temp product:atmos product:insitu
     """
 
-    SOURCE_ID = "earth2studio.data.WIS2ObsConv"
+    SOURCE_ID: str
     SCHEMA = NCEP_CONVENTIONAL_PUBLIC_SCHEMA
     LEXICON = WIS2ObsConvLexicon
     lexicon = WIS2ObsConvLexicon
@@ -611,52 +594,43 @@ class WIS2ObsConv:
         "https://wis2-grep.weather.gc.ca/collections/wis2-notification-messages/items"
     )
 
+    @classmethod
+    @abstractmethod
+    def _accept_notice(cls, notice: dict[str, Any]) -> bool:
+        """Select candidate notifications before downloading their payloads."""
+
+    @classmethod
+    @abstractmethod
+    def _decode(cls, path: str) -> list[dict[str, Any]]:
+        """Decode the report families supported by this concrete source."""
+
     def __init__(
         self,
         time_tolerance: TimeTolerance = np.timedelta64(30, "m"),
-        publication_tolerance: TimeTolerance = (
-            np.timedelta64(-3, "h"),
-            np.timedelta64(24, "h"),
-        ),
-        as_of: datetime | None = None,
         layout: Literal["wide", "long"] = "wide",
         topic: str = "origin/a/wis2",
         cache: bool = True,
         verbose: bool = True,
-        async_workers: int | None = None,
+        async_workers: int = 16,
         async_timeout: float = 600,
         retries: int = 3,
-        index_timeout: float = 120,
-        max_pages: int = 10000,
         errors: Literal["warn", "raise"] = "warn",
     ) -> None:
         self.time_tolerance = _bounds(time_tolerance)
-        self.publication_tolerance = _bounds(publication_tolerance)
-        self.as_of = _utc(as_of) if as_of is not None else None
         self._layout = _validate_layout(layout)
         if not isinstance(topic, str) or not topic.strip():
             raise ValueError("topic must be a nonempty prefix")
         if errors not in ("warn", "raise"):
             raise ValueError("errors must be 'warn' or 'raise'")
-        workers = 16 if async_workers is None else async_workers
-        for name, value in (("async_workers", workers), ("max_pages", max_pages)):
-            if type(value) is not int or value < 1:
-                raise ValueError(f"{name} must be a positive integer")
+        if type(async_workers) is not int or async_workers < 1:
+            raise ValueError("async_workers must be a positive integer")
         if type(retries) is not int or retries < 0:
             raise ValueError("retries must be a nonnegative integer")
-        for name, deadline in (
-            ("async_timeout", async_timeout),
-            ("index_timeout", index_timeout),
-        ):
-            if not np.isfinite(deadline) or deadline <= 0:
-                raise ValueError(f"{name} must be finite and positive")
+        if not np.isfinite(async_timeout) or async_timeout <= 0:
+            raise ValueError("async_timeout must be finite and positive")
         self.topic, self.errors, self.verbose = topic, errors, verbose
-        self.max_concurrent_downloads, self.max_pages = workers, max_pages
-        self.async_timeout, self.index_timeout, self.retries = (
-            async_timeout,
-            index_timeout,
-            retries,
-        )
+        self.max_concurrent_downloads = async_workers
+        self.async_timeout, self.retries = async_timeout, retries
         self._cache = cache
         self._tmp_cache_hash = uuid.uuid4().hex
         self._cleanup = _CleanupAfterLastCall(self)
@@ -709,15 +683,11 @@ class WIS2ObsConv:
         output = resolve_output_schema(full, fields, class_name=type(self).__name__)
         if len(set(output.names)) != len(output):
             raise ValueError("fields must be unique")
-        cutoff = (
-            self.as_of if self.as_of is not None else _utc(pd.Timestamp.now(tz="UTC"))
-        )
+        cutoff = _utc(pd.Timestamp.now(tz="UTC"))
         windows: list[tuple[pd.Timestamp, pd.Timestamp]] = []
         for t in times:
-            lower = t + self.time_tolerance[0] + self.publication_tolerance[0]
-            upper = min(
-                cutoff, t + self.time_tolerance[1] + self.publication_tolerance[1]
-            )
+            lower = t + self.time_tolerance[0] - pd.Timedelta(hours=3)
+            upper = min(cutoff, t + self.time_tolerance[1] + pd.Timedelta(hours=24))
             if lower > upper:
                 continue
             if windows and lower <= windows[-1][1]:
@@ -725,7 +695,7 @@ class WIS2ObsConv:
             else:
                 windows.append((lower, upper))
         pieces: list[tuple[None, pa.Table]] = []
-        async with _http_session(self.index_timeout) as client:
+        async with _http_session(_INDEX_TIMEOUT) as client:
             notices = {}
             for lower, upper in windows:
                 for notice in await self._records(client, lower, upper):
@@ -758,7 +728,7 @@ class WIS2ObsConv:
                     if digest in seen:
                         return None
                     seen.add(digest)
-                    decoded = await asyncio.to_thread(decode_wis2, str(path))
+                    decoded = await asyncio.to_thread(self._decode, str(path))
                     rows = [
                         row
                         for row in decoded
@@ -844,9 +814,9 @@ class WIS2ObsConv:
             previous = query_start
             while True:
                 calls += 1
-                if calls > self.max_pages:
+                if calls > _MAX_INDEX_PAGES:
                     raise RuntimeError(
-                        "WIS2 index exceeded max_pages; result is incomplete"
+                        "WIS2 index exceeded pagination limit; result is incomplete"
                     )
 
                 async def request() -> dict[str, Any]:
@@ -908,7 +878,7 @@ class WIS2ObsConv:
                             "WIS2 index did not honor publication bounds/order"
                         )
                     previous = stamp
-                    if start <= stamp <= end and _conventional(notice):
+                    if start <= stamp <= end and self._accept_notice(notice):
                         records[_notice_key(notice)] = notice
                 count += len(features)
                 links = [
@@ -1013,25 +983,16 @@ class WIS2ObsConv:
 
     @classmethod
     def available(cls, time: datetime | np.datetime64) -> bool:
-        """Check for conventional notifications within 30 minutes of publication.
+        """Check for family notifications within 30 minutes of UTC publication time.
 
-        Parameters
-        ----------
-        time : datetime | np.datetime64
-            UTC publication time, not a decoded observation time.
-
-        Returns
-        -------
-        bool
-            Whether candidate notifications exist. Payload availability and
-            supported decoded observations are not guaranteed; index errors raise.
+        This probes candidate notifications, not decoded data; index errors raise.
         """
         stamp = _utc(time)
 
         async def probe() -> bool:
             """Query the replay index within the bounded publication interval."""
             source = cls(verbose=False)
-            async with _http_session(source.index_timeout) as client:
+            async with _http_session(_INDEX_TIMEOUT) as client:
                 return bool(
                     await source._records(
                         client,
@@ -1041,3 +1002,102 @@ class WIS2ObsConv:
                 )
 
         return _sync_async(probe)
+
+
+def _matches_notice(
+    notice: dict[str, Any], topics: tuple[str, ...], headings: tuple[str, ...]
+) -> bool:
+    """Match native topic segments or GTS bulletin headings without decoding."""
+    props = notice["properties"]
+    segments = props.get("topic", "").lower().split("/")
+    heading = props.get("gts", {}).get("ttaaii", "")
+    return any(topic in segments for topic in topics) or heading.startswith(headings)
+
+
+class WIS2Synop(_WIS2Base):
+    """Land SYNOP observations in NNJA wide format by default.
+
+    Selects native SYNOP topics and GTS IS bulletins before downloading. Only
+    qualified land SYNOP BUFR templates are decoded, with mass/wind types 181/281.
+    """
+
+    SOURCE_ID = "earth2studio.data.WIS2Synop"
+    _REPORT = (
+        {307080, 307090, 307091, 307092, 307096},
+        "ADPSFC",
+        (181, 281),
+        "surface",
+    )
+
+    @classmethod
+    def _accept_notice(cls, notice: dict[str, Any]) -> bool:
+        """Select land SYNOP notifications."""
+        return _matches_notice(notice, ("synop",), ("IS",))
+
+    @classmethod
+    def _decode(cls, path: str) -> list[dict[str, Any]]:
+        """Decode land SYNOP messages only."""
+        return decode_wis2(path, templates=cls._REPORT[0])
+
+
+class WIS2Marine(_WIS2Base):
+    """Marine ship/buoy observations in NNJA wide format by default.
+
+    Selects marine, ship and buoy topics and GTS IO bulletins before downloading.
+    Qualified marine templates use mass/wind types 180/280 and marine sensor heights.
+    """
+
+    SOURCE_ID = "earth2studio.data.WIS2Marine"
+    _REPORT = ({308009, 315008, 315009}, "SFCSHP", (180, 280), "surface")
+
+    @classmethod
+    def _accept_notice(cls, notice: dict[str, Any]) -> bool:
+        """Select marine notifications."""
+        return _matches_notice(notice, ("marine", "ship", "buoy"), ("IO",))
+
+    @classmethod
+    def _decode(cls, path: str) -> list[dict[str, Any]]:
+        """Decode marine messages only."""
+        return decode_wis2(path, templates=cls._REPORT[0])
+
+
+class WIS2Temp(_WIS2Base):
+    """Radiosonde TEMP profiles in NNJA wide format by default.
+
+    Selects TEMP, radiosonde and upper-air topics and GTS IU bulletins before
+    downloading. Qualified TEMP templates use mass/wind types 120/220, retaining
+    level pressure, balloon drift and level time. Selection uses report time.
+    """
+
+    SOURCE_ID = "earth2studio.data.WIS2Temp"
+    _REPORT = ({309052, 309056, 309057}, "ADPUPA", (120, 220), "sounding")
+
+    @classmethod
+    def _accept_notice(cls, notice: dict[str, Any]) -> bool:
+        """Select candidate radiosonde notifications."""
+        return _matches_notice(notice, ("temp", "radiosonde", "upper-air"), ("IU",))
+
+    @classmethod
+    def _decode(cls, path: str) -> list[dict[str, Any]]:
+        """Decode TEMP profiles only."""
+        return decode_wis2(path, templates=cls._REPORT[0])
+
+
+class WIS2ObsConv(_WIS2Base):
+    """Combined conventional WIS2 observations in the NNJA schema.
+
+    Includes qualified SYNOP, marine, TEMP, AMDAR and profiler reports. Use
+    WIS2Synop, WIS2Marine or WIS2Temp for family-specific selection and decoding.
+    """
+
+    SOURCE_ID = "earth2studio.data.WIS2ObsConv"
+
+    @classmethod
+    def _accept_notice(cls, notice: dict[str, Any]) -> bool:
+        """Select all supported conventional notification families."""
+        return _conventional(notice)
+
+    @classmethod
+    def _decode(cls, path: str) -> list[dict[str, Any]]:
+        """Decode the combined conventional stream."""
+        return decode_wis2(path)

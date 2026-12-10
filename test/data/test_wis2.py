@@ -29,7 +29,13 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
-from earth2studio.data import WIS2ObsConv, fetch_dataframe
+from earth2studio.data import (
+    WIS2Marine,
+    WIS2ObsConv,
+    WIS2Synop,
+    WIS2Temp,
+    fetch_dataframe,
+)
 from earth2studio.data import wis2 as mod
 from earth2studio.data.utils_ncep import _NCEP_PREPBUFR_WIDE_SCHEMA
 from earth2studio.data.wis2 import _subset
@@ -132,12 +138,13 @@ def replay(monkeypatch, tmp_path):
             content=SimpleNamespace(iter_chunked=chunks),
         )
 
-    def decode(path):
+    def decode(path, templates=None):
         payload = Path(path).read_bytes()
         decoded.append(payload)
         return [
             row
             for template, entries in json.loads(payload)
+            if templates is None or template in templates
             for row in _subset({template}, entries)
         ]
 
@@ -189,6 +196,39 @@ def test_wis2_call_layouts_projection_and_cache(replay):
         source(TIME, "t", fields=["not_a_field"])
 
 
+def test_wis2_family_sources_select_before_download(replay):
+    families = [
+        (WIS2Synop, "synop", "IS", 307080, 181, "ADPSFC"),
+        (WIS2Marine, "buoy", "IO", 315008, 180, "SFCSHP"),
+        (WIS2Temp, "upper-air", "IU", 309052, 120, "ADPUPA"),
+    ]
+    notices = []
+    for source_type, topic, heading, template, _, _ in families:
+        notice = _notice(topic)
+        notice["properties"]["topic"] += "/" + topic
+        notices.append(notice)
+        # Each payload also contains an unrelated report: template filtering
+        # must still apply after notification selection.
+        pressure_code = 7004 if source_type is WIS2Temp else 10004
+        entries = _header() + [(pressure_code, 95000), (12101, 280)]
+        replay.routes[notice["links"][0]["href"]] = json.dumps(
+            [[template, entries], [311001, entries]]
+        ).encode()
+        gts = _notice("gts")
+        gts["properties"]["gts"] = {"ttaaii": heading + "XX01"}
+        assert source_type._accept_notice(gts)
+    replay.routes[WIS2ObsConv.BASE_URL] = _page(notices)
+    for source_type, topic, _, _, report_type, family in families:
+        replay.requests.clear()
+        frame = source_type(cache=False, verbose=False)(TIME, "t")
+        assert frame["type"].tolist() == [report_type]
+        assert frame["class"].tolist() == [family]
+        assert frame.attrs["source"] == source_type.SOURCE_ID
+        assert [url for url, _ in replay.requests[1:]] == [
+            _notice(topic)["links"][0]["href"]
+        ]
+
+
 def test_wis2_closed_report_window_keeps_profile_levels(replay):
     reports = []
     for station, minute, drift in [
@@ -223,7 +263,7 @@ def test_wis2_pagination_corrections_and_retransmissions(replay):
     old = _notice("old", data_id="report", url=url)
     replay.routes[WIS2ObsConv.BASE_URL] = _page([old])
     replay.routes[url] = _surface(280)
-    source = WIS2ObsConv(as_of=TIME + timedelta(minutes=10), verbose=False)
+    source = WIS2ObsConv(verbose=False)
     assert source(TIME, "t")["observation_t"].tolist() == [280]
 
     correction = _notice("correction-a", 5, "report")
@@ -231,8 +271,8 @@ def test_wis2_pagination_corrections_and_retransmissions(replay):
     duplicate = _notice("retransmission", 6)
     failed_old = _notice("failed-old", 7, "failed-report")
     failed_new = _notice("failed-new", 8, "failed-report")
-    after_cutoff = _notice("after-cutoff", 10)
-    after_cutoff["properties"]["pubtime"] = "2026-11-30T12:10:00.000001Z"
+    after_cutoff = _notice("after-cutoff")
+    after_cutoff["properties"]["pubtime"] = "2026-12-01T12:30:00.000001Z"
     notices = [old, correction, winner, duplicate, failed_old, failed_new, after_cutoff]
     replay.routes[WIS2ObsConv.BASE_URL] = _page(notices[:2], 7, "?offset=2")
     next_url = WIS2ObsConv.BASE_URL + "?offset=2"
@@ -256,7 +296,7 @@ def test_wis2_pagination_corrections_and_retransmissions(replay):
                     "limit": 10000,
                     "topic": source.topic,
                     "sortby": "pubtime",
-                    "datetime": "2026-11-30T08:30:00Z/2026-11-30T12:10:00Z",
+                    "datetime": "2026-11-30T08:30:00Z/2026-12-01T12:30:00Z",
                 },
             },
         ),

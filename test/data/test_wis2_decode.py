@@ -20,6 +20,7 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
+from earth2studio.data import WIS2Marine, WIS2Synop, WIS2Temp
 from earth2studio.data.wis2 import (
     _classification,
     _entries,
@@ -56,6 +57,9 @@ def test_real_wis2_synop_bufr(tmp_path):
     path = tmp_path / "synop.bufr"
     path.write_bytes(payload)
     rows = decode_wis2(str(path))
+    assert WIS2Synop._decode(str(path)) == rows
+    assert WIS2Marine._decode(str(path)) == []
+    assert WIS2Temp._decode(str(path)) == []
     assert len(rows) == 2
     mass, wind = rows
     assert (mass["type"], wind["type"]) == (181, 281)
