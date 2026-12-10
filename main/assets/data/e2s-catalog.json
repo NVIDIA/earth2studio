@@ -1885,7 +1885,7 @@
     },
     "group": "DataFrame Source",
     "kind": "data",
-    "signature": "DWDSynop(feed: Literal['germany', 'international'] = 'germany', time_tolerance: TimeTolerance = np.timedelta64(30, 'm'), lat_lon_bbox: tuple[float, float, float, float] | None = None, cache: bool = True, verbose: bool = True, async_timeout: int = 600, async_workers: int = 16, retries: int = 3)",
+    "signature": "DWDSynop(feed: Literal['germany', 'international'] = 'germany', time_tolerance: TimeTolerance = np.timedelta64(30, 'm'), lat_lon_bbox: tuple[float, float, float, float] | None = None, cache: bool = True, verbose: bool = True, async_timeout: int = 600, async_workers: int = 16, retries: int = 3, layout: Literal['long', 'wide'] = 'wide')",
     "summary": "DWD live SYNOP surface observations from the DWD Open Data server.",
     "title": "DWDSynop",
     "tone": "observation",

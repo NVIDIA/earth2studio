@@ -3669,7 +3669,7 @@
 <p><span class="mkdocs-badge-list"><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="region:eu" data-badge-group="region" style="--badge-color:#1976d2;--badge-text-color:#fff" title="Europe"><span class="mkdocs-badge__icon"><i class="fa-solid fa-earth-europe"></i></span><span class="mkdocs-badge__label">EU</span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="region:global" data-badge-group="region" style="--badge-color:#0d47a1;--badge-text-color:#fff"><span class="mkdocs-badge__icon"><i class="fa-solid fa-globe"></i></span><span class="mkdocs-badge__label">Global</span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="dataclass:observation" data-badge-group="dataclass" style="--badge-color:#15803d;--badge-text-color:#fff" title="Direct Observations"><span class="mkdocs-badge__icon"><i class="fa-solid fa-binoculars"></i></span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="product:wind" data-badge-group="product" style="--badge-color:#4dabf7;--badge-text-color:#fff" title="Surface Winds"><span class="mkdocs-badge__icon"><i class="fa-solid fa-wind"></i></span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="product:temp" data-badge-group="product" style="--badge-color:#fd7e14;--badge-text-color:#fff" title="Surface Temperature"><span class="mkdocs-badge__icon"><i class="fa-solid fa-temperature-half"></i></span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="product:atmos" data-badge-group="product" style="--badge-color:#74c0fc;--badge-text-color:#fff" title="Atmosphere"><span class="mkdocs-badge__icon"><i class="fa-solid fa-cloud"></i></span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="product:insitu" data-badge-group="product" style="--badge-color:#2f9e44;--badge-text-color:#fff" title="In-Situ Observations"><span class="mkdocs-badge__icon"><i class="fa-solid fa-tower-observation"></i></span></span></span></p>
 <p><strong>Import path:</strong> <code>earth2studio.data.DWDSynop</code></p>
 <p><a href="" id="earth2studio.data.DWDSynop"></a></p>
-<p><a class="e2s-source-link" href="https://github.com/NVIDIA/earth2studio/blob/main/earth2studio/data/dwd_synop.py#L472-L1329" title="earth2studio/data/dwd_synop.py:472">View source on GitHub</a></p>
+<p><a class="e2s-source-link" href="https://github.com/NVIDIA/earth2studio/blob/main/earth2studio/data/dwd_synop.py#L481-L1408" title="earth2studio/data/dwd_synop.py:481">View source on GitHub</a></p>
 <h2 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">&para;</a></h2>
 
 
@@ -3686,6 +3686,13 @@
 <p>Decodes BUFR bulletins from the German or international feed; non-BUFR (TAC)
 bulletins are skipped. Data is retained for approximately two days, and reports
 arriving over 90 minutes late may be omitted. Longitudes use <code>[0, 360)</code>.</p>
+<p>Supports NNJA labels <code>u</code>, <code>v</code>, <code>q</code>, <code>t</code>, <code>pres</code> and existing surface
+variable names. HealDAv2 requires wide output and station pressure (Pa), also
+used as the vertical coordinate. Specific humidity (kg/kg) is derived from
+dewpoint and station pressure using NCEP's Tetens liquid-water saturation.
+Compatibility metadata uses mass/wind types 181/281, class ADPSFC, surface
+category 0, and unchecked quality marks of 2. <code>cycle_time</code> is synthetic
+(six-hour cycles, <code>(cycle - 3h, cycle + 3h]</code>); report times are unchanged.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -3774,6 +3781,17 @@ active decoder thread before removing its temporary files.</p>
             <p>Retries per transient connection or I/O failure, by default 3.</p>
           </div>
         </li>
+        <li class="doc-section-item field-body">
+            <b><code>layout</code></b>
+              (<code><a class="autorefs autorefs-external" title="typing.Literal" href="https://docs.python.org/3/library/typing.html#typing.Literal">Literal</a>[&#39;long&#39;, &#39;wide&#39;]</code>, default:
+                  <code>&#39;wide&#39;</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>NNJA-compatible output layout, by default <code>"wide"</code>. Wide output has
+<code>observation_&lt;variable&gt;</code> and <code>quality_&lt;variable&gt;</code> columns.</p>
+          </div>
+        </li>
     </ul>
 
 
@@ -3860,7 +3878,8 @@ active decoder thread before removing its temporary files.</p>
               <code><a class="autorefs autorefs-external" title="pandas.DataFrame" href="https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.html#pandas.DataFrame">DataFrame</a></code>
           –
           <div class="doc-md-description">
-            <p>Long-format observation data frame following <code>SCHEMA</code>.</p>
+            <p>Observation frame in the selected layout. Long output follows
+<code>SCHEMA</code>; wide output uses per-variable observation/quality columns.</p>
           </div>
         </li>
     </ul>
