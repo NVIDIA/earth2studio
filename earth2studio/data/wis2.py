@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Live WIS2 conventional observations from the Canadian Global Replay service."""
+"""Global weather observations published through the WMO WIS2 network."""
 
 from __future__ import annotations
 
@@ -1047,10 +1047,11 @@ def _matches_notice(
 
 
 class WIS2Synop(_WIS2Base):
-    """Land SYNOP weather observations published through WMO WIS2.
+    """Global land surface observations published through WMO WIS2.
 
-    Retrieves notifications from Canada's Global Replay and decodes supported
-    SYNOP BUFR reports into wind, temperature, humidity and station pressure.
+    Retrieves SYNOP station reports of wind, temperature, humidity and pressure
+    from publishers worldwide. Discovery uses the WIS2 Global Replay service
+    hosted by Environment and Climate Change Canada.
 
     Parameters
     ----------
@@ -1082,14 +1083,6 @@ class WIS2Synop(_WIS2Base):
         extra padding. Accepts a timedelta or pair, e.g. (timedelta(hours=-1),
         timedelta(minutes=15)); future bounds are capped at now. Widen this window
         to include late publications without widening the observation window.
-
-    Notes
-    -----
-    Coverage depends on rolling retention, producer links and supported BUFR
-    templates; unsupported messages are skipped with a warning. Quality 2 means
-    unchecked. Humidity uses NCEP Tetens with measured pressure, never MSLP.
-    Template 307092 is excluded because earth2bufr lacks its string-width operator.
-    Messages with unqualified master-table versions are skipped.
 
     Badges
     ------
@@ -1116,10 +1109,11 @@ class WIS2Synop(_WIS2Base):
 
 
 class WIS2Marine(_WIS2Base):
-    """Ship and buoy weather observations published through WMO WIS2.
+    """Global ship and buoy weather observations published through WMO WIS2.
 
-    Retrieves notifications from Canada's Global Replay and decodes supported
-    marine BUFR reports, preserving platform locations and sensor heights.
+    Retrieves marine reports of wind, temperature, humidity and pressure from
+    publishers worldwide. Discovery uses the WIS2 Global Replay service hosted
+    by Environment and Climate Change Canada.
 
     Parameters
     ----------
@@ -1152,14 +1146,6 @@ class WIS2Marine(_WIS2Base):
         timedelta(minutes=15)); future bounds are capped at now. Widen this window
         to include late publications without widening the observation window.
 
-    Notes
-    -----
-    Coverage depends on rolling retention, producer links and supported BUFR
-    templates; unsupported messages are skipped with a warning. Quality 2 means
-    unchecked. Humidity uses NCEP Tetens with measured pressure, never MSLP.
-    Template 315009 is excluded because earth2bufr lacks its string-width operator.
-    Messages with unqualified master-table versions are skipped.
-
     Badges
     ------
     region:global dataclass:observation product:wind product:temp product:atmos product:insitu
@@ -1180,10 +1166,12 @@ class WIS2Marine(_WIS2Base):
 
 
 class WIS2Temp(_WIS2Base):
-    """Radiosonde TEMP profiles published through WMO WIS2.
+    """Global radiosonde upper-air observations published through WMO WIS2.
 
-    Retrieves notifications from Canada's Global Replay and decodes supported
-    TEMP BUFR reports, retaining level pressure, balloon drift and level time.
+    TEMP is the meteorological report category for balloon soundings containing
+    vertical profiles of temperature, humidity and wind at measured pressures.
+    Retrieves reports from publishers worldwide through the WIS2 Global Replay
+    service hosted by Environment and Climate Change Canada.
 
     Parameters
     ----------
@@ -1217,12 +1205,6 @@ class WIS2Temp(_WIS2Base):
         timedelta(minutes=15)); future bounds are capped at now. Widen this window
         to include late publications without widening the observation window.
 
-    Notes
-    -----
-    Coverage depends on rolling retention, producer links and supported BUFR
-    templates; unsupported messages are skipped with a warning. Quality 2 means
-    unchecked. Humidity uses NCEP Tetens with measured level pressure.
-
     Badges
     ------
     region:global dataclass:observation product:wind product:temp product:atmos product:insitu
@@ -1243,10 +1225,12 @@ class WIS2Temp(_WIS2Base):
 
 
 class WIS2ObsConv(_WIS2Base):
-    """Conventional weather observations published through WMO WIS2.
+    """Global conventional weather observations published through WMO WIS2.
 
-    Retrieves supported SYNOP, marine, TEMP, AMDAR and profiler BUFR reports via
-    Canada's Global Replay. WIS2Synop, WIS2Marine and WIS2Temp select single families.
+    Combines land stations, ships, buoys, radiosondes, aircraft and wind profilers
+    from publishers worldwide. Discovery uses the WIS2 Global Replay service
+    hosted by Environment and Climate Change Canada. WIS2Synop, WIS2Marine and
+    WIS2Temp select land surface, marine and radiosonde observations respectively.
 
     Parameters
     ----------
@@ -1279,13 +1263,6 @@ class WIS2ObsConv(_WIS2Base):
         extra padding. Accepts a timedelta or pair, e.g. (timedelta(hours=-1),
         timedelta(minutes=15)); future bounds are capped at now. Widen this window
         to include late publications without widening the observation window.
-
-    Notes
-    -----
-    Coverage depends on rolling retention, producer links and supported BUFR
-    templates; unsupported messages are skipped with a warning. Quality 2 means
-    unchecked. Humidity uses NCEP Tetens with measured pressure, never MSLP.
-    Templates 307092/315009 and unqualified master-table versions are excluded.
 
     Badges
     ------
