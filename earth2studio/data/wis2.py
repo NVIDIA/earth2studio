@@ -535,67 +535,7 @@ def _conventional(notice: dict[str, Any]) -> bool:
 
 @check_optional_dependencies()
 class _WIS2Base(ABC):
-    """Shared WIS2 discovery, transport and NNJA frame assembly.
-
-    Parameters
-    ----------
-    time_tolerance : TimeTolerance, optional
-        Closed report-time window, default (-30 minutes, 0). Profile levels are
-        selected by their decoded report header, not their individual times.
-    layout : {"wide", "long"}, optional
-        Output layout, default "wide", suitable for HealDAv2.
-    topic : str, optional
-        Notification topic prefix: "origin/a/wis2" (default) searches globally;
-        "origin/a/wis2/uk-metoffice" or "origin/a/wis2/ma-marocmeteo" selects a
-        publisher, not a geographic region. Append a published category path to
-        narrow further. Discover current topics in notification properties at
-        https://wis2-grep.weather.gc.ca/collections/wis2-notification-messages/items.
-        Prefixes are not a fixed enum; each subclass also selects its own family.
-    cache : bool, optional
-        Retain payloads between calls, default True.
-    verbose : bool, optional
-        Log returned row counts, default True.
-    async_workers : int, optional
-        Maximum simultaneous payload requests, default 16.
-    async_timeout : float, optional
-        Fetch deadline in seconds, default 600. In-flight payload work is drained
-        before temporary cache cleanup, including on cancellation.
-    retries : int, optional
-        Request retries, default 3.
-    errors : {"warn", "raise"}, optional
-        Individual payload failure handling, default "warn". Index errors always
-        propagate. The decoder warns and skips unsupported BUFR templates.
-    search_tolerance : TimeTolerance, optional
-        Publication-time search offsets relative to the requested time, default
-        (-30 minutes, 0). A single timedelta gives a symmetric window; a pair
-        specifies (lower, upper) offsets. For example, (timedelta(hours=-1),
-        timedelta(minutes=15)) searches one hour before through 15 minutes after.
-        The upper bound is capped at now; time_tolerance independently filters
-        decoded observation times.
-
-    Notes
-    -----
-    Search bounds have no additional padding. Reports published outside the
-    search window are not fetched, including late arrivals; widen search_tolerance
-    to include them without widening the observation window.
-    Latest publication wins per (metadata_id, data_id); repeated payloads decode once.
-    Quality mark 2 denotes unchecked observations; six-hour cycles and report
-    types are assigned for NNJA compatibility. Humidity uses NCEP Tetens vapor
-    pressure with measured station/level pressure, never mean sea-level pressure.
-
-    Warning
-    -------
-    Global Replay is a rolling feed, not an archive or an assimilation QC service.
-    Coverage depends on retention, producer links and supported BUFR templates.
-
-    Note
-    ----
-    https://wis2-grep.weather.gc.ca/collections/wis2-notification-messages
-
-    Badges
-    ------
-    region:global dataclass:observation product:wind product:temp product:atmos product:insitu
-    """
+    """Shared WIS2 notification discovery, payload transport and frame assembly."""
 
     SOURCE_ID: str
     SCHEMA = NCEP_CONVENTIONAL_PUBLIC_SCHEMA
@@ -1034,10 +974,51 @@ def _matches_notice(
 
 
 class WIS2Synop(_WIS2Base):
-    """Land SYNOP observations in NNJA wide format by default.
+    """Land SYNOP weather observations published through WMO WIS2.
 
-    Selects native SYNOP topics and GTS IS bulletins before downloading. Only
-    qualified land SYNOP BUFR templates are decoded, with mass/wind types 181/281.
+    Retrieves notifications from Canada's Global Replay and decodes supported
+    SYNOP BUFR reports into wind, temperature, humidity and station pressure.
+
+    Parameters
+    ----------
+    time_tolerance : TimeTolerance, optional
+        Observation-time offsets from the requested time, default (-30 minutes, 0).
+        A timedelta gives symmetric bounds; a pair gives (lower, upper) offsets.
+    layout : {"wide", "long"}, optional
+        Output layout, default "wide", with observation/quality columns per variable.
+    topic : str, optional
+        Topic prefix: "origin/a/wis2" (default) searches all publishers;
+        "origin/a/wis2/uk-metoffice" or "origin/a/wis2/ma-marocmeteo" selects one
+        publisher, not a region. Published category paths can narrow it further.
+        Discover prefixes in notification properties at
+        https://wis2-grep.weather.gc.ca/collections/wis2-notification-messages/items.
+    cache : bool, optional
+        Retain downloaded payloads, default True.
+    verbose : bool, optional
+        Log returned row counts, default True.
+    async_workers : int, optional
+        Maximum simultaneous payload requests, default 16.
+    async_timeout : float, optional
+        Fetch deadline in seconds, default 600; in-flight work drains on exit.
+    retries : int, optional
+        Request retries, default 3.
+    errors : {"warn", "raise"}, optional
+        Payload failure handling, default "warn". Index errors always propagate.
+    search_tolerance : TimeTolerance, optional
+        Independent publication-time offsets, default (-30 minutes, 0), without
+        extra padding. Accepts a timedelta or pair, e.g. (timedelta(hours=-1),
+        timedelta(minutes=15)); future bounds are capped at now. Widen this window
+        to include late publications without widening the observation window.
+
+    Notes
+    -----
+    Coverage depends on rolling retention, producer links and supported BUFR
+    templates; unsupported messages are skipped with a warning. Quality 2 means
+    unchecked. Humidity uses NCEP Tetens with measured pressure, never MSLP.
+
+    Badges
+    ------
+    region:global dataclass:observation product:wind product:temp product:atmos product:insitu
     """
 
     SOURCE_ID = "earth2studio.data.WIS2Synop"
@@ -1060,10 +1041,51 @@ class WIS2Synop(_WIS2Base):
 
 
 class WIS2Marine(_WIS2Base):
-    """Marine ship/buoy observations in NNJA wide format by default.
+    """Ship and buoy weather observations published through WMO WIS2.
 
-    Selects marine, ship and buoy topics and GTS IO bulletins before downloading.
-    Qualified marine templates use mass/wind types 180/280 and marine sensor heights.
+    Retrieves notifications from Canada's Global Replay and decodes supported
+    marine BUFR reports, preserving platform locations and sensor heights.
+
+    Parameters
+    ----------
+    time_tolerance : TimeTolerance, optional
+        Observation-time offsets from the requested time, default (-30 minutes, 0).
+        A timedelta gives symmetric bounds; a pair gives (lower, upper) offsets.
+    layout : {"wide", "long"}, optional
+        Output layout, default "wide", with observation/quality columns per variable.
+    topic : str, optional
+        Topic prefix: "origin/a/wis2" (default) searches all publishers;
+        "origin/a/wis2/uk-metoffice" or "origin/a/wis2/ma-marocmeteo" selects one
+        publisher, not a region. Published category paths can narrow it further.
+        Discover prefixes in notification properties at
+        https://wis2-grep.weather.gc.ca/collections/wis2-notification-messages/items.
+    cache : bool, optional
+        Retain downloaded payloads, default True.
+    verbose : bool, optional
+        Log returned row counts, default True.
+    async_workers : int, optional
+        Maximum simultaneous payload requests, default 16.
+    async_timeout : float, optional
+        Fetch deadline in seconds, default 600; in-flight work drains on exit.
+    retries : int, optional
+        Request retries, default 3.
+    errors : {"warn", "raise"}, optional
+        Payload failure handling, default "warn". Index errors always propagate.
+    search_tolerance : TimeTolerance, optional
+        Independent publication-time offsets, default (-30 minutes, 0), without
+        extra padding. Accepts a timedelta or pair, e.g. (timedelta(hours=-1),
+        timedelta(minutes=15)); future bounds are capped at now. Widen this window
+        to include late publications without widening the observation window.
+
+    Notes
+    -----
+    Coverage depends on rolling retention, producer links and supported BUFR
+    templates; unsupported messages are skipped with a warning. Quality 2 means
+    unchecked. Humidity uses NCEP Tetens with measured pressure, never MSLP.
+
+    Badges
+    ------
+    region:global dataclass:observation product:wind product:temp product:atmos product:insitu
     """
 
     SOURCE_ID = "earth2studio.data.WIS2Marine"
@@ -1081,11 +1103,52 @@ class WIS2Marine(_WIS2Base):
 
 
 class WIS2Temp(_WIS2Base):
-    """Radiosonde TEMP profiles in NNJA wide format by default.
+    """Radiosonde TEMP profiles published through WMO WIS2.
 
-    Selects TEMP, radiosonde and upper-air topics and GTS IU bulletins before
-    downloading. Qualified TEMP templates use mass/wind types 120/220, retaining
-    level pressure, balloon drift and level time. Selection uses report time.
+    Retrieves notifications from Canada's Global Replay and decodes supported
+    TEMP BUFR reports, retaining level pressure, balloon drift and level time.
+
+    Parameters
+    ----------
+    time_tolerance : TimeTolerance, optional
+        Report-time offsets from the requested time, default (-30 minutes, 0).
+        A timedelta gives symmetric bounds; a pair gives (lower, upper) offsets.
+        Selection uses the profile header time, retaining all its levels.
+    layout : {"wide", "long"}, optional
+        Output layout, default "wide", with observation/quality columns per variable.
+    topic : str, optional
+        Topic prefix: "origin/a/wis2" (default) searches all publishers;
+        "origin/a/wis2/uk-metoffice" or "origin/a/wis2/ma-marocmeteo" selects one
+        publisher, not a region. Published category paths can narrow it further.
+        Discover prefixes in notification properties at
+        https://wis2-grep.weather.gc.ca/collections/wis2-notification-messages/items.
+    cache : bool, optional
+        Retain downloaded payloads, default True.
+    verbose : bool, optional
+        Log returned row counts, default True.
+    async_workers : int, optional
+        Maximum simultaneous payload requests, default 16.
+    async_timeout : float, optional
+        Fetch deadline in seconds, default 600; in-flight work drains on exit.
+    retries : int, optional
+        Request retries, default 3.
+    errors : {"warn", "raise"}, optional
+        Payload failure handling, default "warn". Index errors always propagate.
+    search_tolerance : TimeTolerance, optional
+        Independent publication-time offsets, default (-30 minutes, 0), without
+        extra padding. Accepts a timedelta or pair, e.g. (timedelta(hours=-1),
+        timedelta(minutes=15)); future bounds are capped at now. Widen this window
+        to include late publications without widening the observation window.
+
+    Notes
+    -----
+    Coverage depends on rolling retention, producer links and supported BUFR
+    templates; unsupported messages are skipped with a warning. Quality 2 means
+    unchecked. Humidity uses NCEP Tetens with measured level pressure.
+
+    Badges
+    ------
+    region:global dataclass:observation product:wind product:temp product:atmos product:insitu
     """
 
     SOURCE_ID = "earth2studio.data.WIS2Temp"
@@ -1103,10 +1166,52 @@ class WIS2Temp(_WIS2Base):
 
 
 class WIS2ObsConv(_WIS2Base):
-    """Combined conventional WIS2 observations in the NNJA schema.
+    """Conventional weather observations published through WMO WIS2.
 
-    Includes qualified SYNOP, marine, TEMP, AMDAR and profiler reports. Use
-    WIS2Synop, WIS2Marine or WIS2Temp for family-specific selection and decoding.
+    Retrieves supported SYNOP, marine, TEMP, AMDAR and profiler BUFR reports via
+    Canada's Global Replay. WIS2Synop, WIS2Marine and WIS2Temp select single families.
+
+    Parameters
+    ----------
+    time_tolerance : TimeTolerance, optional
+        Report-time offsets from the requested time, default (-30 minutes, 0).
+        A timedelta gives symmetric bounds; a pair gives (lower, upper) offsets.
+        Profiles are selected by header time, retaining all their levels.
+    layout : {"wide", "long"}, optional
+        Output layout, default "wide", with observation/quality columns per variable.
+    topic : str, optional
+        Topic prefix: "origin/a/wis2" (default) searches all publishers;
+        "origin/a/wis2/uk-metoffice" or "origin/a/wis2/ma-marocmeteo" selects one
+        publisher, not a region. Published category paths can narrow it further.
+        Discover prefixes in notification properties at
+        https://wis2-grep.weather.gc.ca/collections/wis2-notification-messages/items.
+    cache : bool, optional
+        Retain downloaded payloads, default True.
+    verbose : bool, optional
+        Log returned row counts, default True.
+    async_workers : int, optional
+        Maximum simultaneous payload requests, default 16.
+    async_timeout : float, optional
+        Fetch deadline in seconds, default 600; in-flight work drains on exit.
+    retries : int, optional
+        Request retries, default 3.
+    errors : {"warn", "raise"}, optional
+        Payload failure handling, default "warn". Index errors always propagate.
+    search_tolerance : TimeTolerance, optional
+        Independent publication-time offsets, default (-30 minutes, 0), without
+        extra padding. Accepts a timedelta or pair, e.g. (timedelta(hours=-1),
+        timedelta(minutes=15)); future bounds are capped at now. Widen this window
+        to include late publications without widening the observation window.
+
+    Notes
+    -----
+    Coverage depends on rolling retention, producer links and supported BUFR
+    templates; unsupported messages are skipped with a warning. Quality 2 means
+    unchecked. Humidity uses NCEP Tetens with measured pressure, never MSLP.
+
+    Badges
+    ------
+    region:global dataclass:observation product:wind product:temp product:atmos product:insitu
     """
 
     SOURCE_ID = "earth2studio.data.WIS2ObsConv"
