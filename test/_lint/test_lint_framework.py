@@ -33,7 +33,7 @@ from e2s_lint import (  # noqa: E402
     register,
     registry,
 )
-from e2s_lint.cli import main  # noqa: E402
+from e2s_lint.cli import _cache_path, main  # noqa: E402
 from e2s_lint.exceptions import RuleExceptions  # noqa: E402
 from e2s_lint.rules.import_boundaries import ImportBoundary  # noqa: E402
 from e2s_lint.rules.style import NoPublicVarargs, NoTestComments  # noqa: E402
@@ -190,7 +190,7 @@ def test_exception_file_validation(tmp_path):
     (tmp_path / "E2S900.toml").write_text('[[exception]]\nkey = "a"\nreason = ""\n')
     with pytest.raises(Exception, match="reason"):
         RuleExceptions.load(tmp_path, "E2S900")
-    waivers = RuleExceptions("E2S900", {"k": "why"}, {"a.py": 3})
+    waivers = RuleExceptions("E2S900", {"k📝": "why 📝"}, {"a📝.py": 3})
     (tmp_path / "E2S900.toml").write_text(waivers.dump())
     assert RuleExceptions.load(tmp_path, "E2S900") == waivers
 
@@ -292,6 +292,9 @@ def test_import_boundary(tmp_path):
     (root / "pkg/models/__init__.py").write_text("from . import a\n")
     assert {v.key for v in lint(root, [Boundary]).violations} == before
     assert "pkg.models.b -> pkg.models.a" in before
+    (root / "pkg/models/__init__.py").write_text("from .base import *\n")
+    (root / "pkg/models/base.py").write_text("SHARED = 1\n")
+    assert {v.key for v in lint(root, [Boundary]).violations} == before
 
 
 def test_style_rules():
@@ -386,6 +389,9 @@ match value:
         ("# ruff: noqa: E402", False),
         ("# FLAKE8: NOQA: F401, E402", False),
         ("# type: ignore[attr-defined, misc]", False),
+        ("# type: ignore [assignment]", False),
+        ("# type: ignore\t[misc]", False),
+        ("# type: ignore []", True),
     ],
 )
 def test_suppression_codes(line, bare):
@@ -414,3 +420,61 @@ def test_repository_is_clean():
     report = Engine(LINT_DIR.parents[1], jobs=None).run(registry().values())
     assert report.errors == []
     assert [v.format() for v in report.violations] == []
+
+
+def test_cli_ignores_checkout_cache(tmp_path, monkeypatch):
+    root = repo(tmp_path / "checkout", {"a.py": "x = 1  # noqa\n"})
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    supplied = root / ".cache/e2s_lint/results.json"
+    Engine(root, cache_path=supplied).run([SuppressionCodes])
+    data = json.loads(supplied.read_text())
+    data["entries"]["a.py"]["violations"]["E2S301"] = []
+    supplied.write_text(json.dumps(data))
+    assert Engine(root, cache_path=supplied).run([SuppressionCodes]).violations == []
+    args = ["--root", str(root), "--select", "E2S301"]
+    assert main(args) == 1
+    cache = _cache_path(root)
+    assert cache.is_file() and not cache.is_relative_to(root)
+    assert cache != _cache_path(tmp_path / "other")
+    warm = Engine(root, cache_path=cache).run([SuppressionCodes])
+    assert warm.checked == 0 and len(warm.violations) == 1
+    for env in ("CI", "GITHUB_ACTIONS"):
+        monkeypatch.setenv(env, "true")
+        assert _cache_path(root) is None
+        assert main(args) == 1
+        monkeypatch.delenv(env)
+    monkeypatch.setattr(Path, "home", lambda: root)
+    assert _cache_path(root) is None
+
+
+def test_invalid_scan_root(tmp_path, capsys):
+    for root in (tmp_path / "missing", tmp_path / "file"):
+        if root.name == "file":
+            root.write_text("not a directory")
+        assert main(["--root", str(root)]) == 2
+        assert str(root) in capsys.readouterr().err
+        assert Engine(root).run([SuppressionCodes]).errors
+    assert not (tmp_path / "missing").exists()
+
+
+def test_unicode_waiver_update(tmp_path):
+    root = repo(tmp_path, {"a📝.py": "x = 1  # noqa\n"})
+    directory = root / "test/_lint/exceptions"
+    waivers = RuleExceptions("E2S301", {"a📝.py": "Existing debt 📝"})
+    write(root, {"test/_lint/exceptions/E2S301.toml": waivers.dump()})
+    assert (
+        main(
+            [
+                "--root",
+                str(root),
+                "--select",
+                "E2S301",
+                "--update-baseline",
+                "--no-cache",
+            ]
+        )
+        == 0
+    )
+    assert RuleExceptions.load(directory, "E2S301") == waivers

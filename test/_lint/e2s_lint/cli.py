@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -30,6 +31,17 @@ from e2s_lint.engine import Engine, changed_files
 from e2s_lint.exceptions import RuleExceptions
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _cache_path(root: Path) -> Path | None:
+    """Keep local caches caller-owned and bypass them in CI."""
+    if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
+        return None
+    identity = hashlib.blake2b(os.fsencode(root), digest_size=16).hexdigest()
+    path = (
+        Path.home() / ".cache/earth2studio-lint" / identity / "results.json"
+    ).resolve()
+    return None if path.is_relative_to(root) else path
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -88,6 +100,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     chosen -= {by_key[k] for k in ignore}
 
     root = args.root.resolve()
+    if not root.is_dir():
+        print(f"error: scan root is not a directory: {root}", file=sys.stderr)
+        return 2
     selected: list[str] | None = None
     try:
         if args.paths:
@@ -117,7 +132,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("error: --update-baseline needs a full run", file=sys.stderr)
         return 2
 
-    cache = None if args.no_cache else root / ".cache/e2s_lint/results.json"
+    cache = None if args.no_cache else _cache_path(root)
     engine = Engine(root, cache_path=cache, jobs=args.jobs)
     report = engine.run(chosen, selected)
 

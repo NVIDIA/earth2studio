@@ -300,6 +300,9 @@ class Engine:
         start = time.perf_counter()
         rules = sorted(set(rules), key=lambda r: r.id)
         report = Report()
+        if not self.root.is_dir():
+            report.errors.append(f"scan root is not a directory: {self.root}")
+            return report
         paths = git_files(self.root)
         chosen: set[str] | None = None
         if selected is not None:

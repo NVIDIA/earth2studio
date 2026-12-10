@@ -27,7 +27,9 @@ SUPPRESSION_RE = re.compile(
     r"#\s*(?P<kind>type:\s*ignore\b|(?:(?:ruff|flake8):\s*)?noqa\b)",
     re.IGNORECASE,
 )
-TYPE_CODES_RE = re.compile(r"\[\s*[a-z][a-z0-9-]*(?:\s*,\s*[a-z][a-z0-9-]*)*\s*\]")
+TYPE_CODES_RE = re.compile(
+    r"[ \t]*\[\s*[a-z][a-z0-9-]*(?:\s*,\s*[a-z][a-z0-9-]*)*\s*\]"
+)
 NOQA_CODES_RE = re.compile(
     r":\s*[A-Z]+[0-9]+(?:\s*,\s*[A-Z]+[0-9]+)*(?=\s|$)", re.IGNORECASE
 )

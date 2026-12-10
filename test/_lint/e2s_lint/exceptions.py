@@ -146,14 +146,15 @@ class RuleExceptions:
         for key, reason in sorted(self.exceptions.items()):
             lines += [
                 "[[exception]]",
-                f"key = {json.dumps(key)}",
-                f"reason = {json.dumps(reason)}",
+                f"key = {json.dumps(key, ensure_ascii=False)}",
+                f"reason = {json.dumps(reason, ensure_ascii=False)}",
                 "",
             ]
         if self.baseline:
             lines.append("[baseline]")
             lines += [
-                f"{json.dumps(p)} = {c}" for p, c in sorted(self.baseline.items())
+                f"{json.dumps(p, ensure_ascii=False)} = {c}"
+                for p, c in sorted(self.baseline.items())
             ]
             lines.append("")
         return "\n".join(lines).rstrip("\n") + "\n"

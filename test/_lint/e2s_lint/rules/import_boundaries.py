@@ -66,6 +66,7 @@ class ImportBoundary(Rule):
             seen = seen | {(base, name)}
             if name and base in project.modules:
                 targets = set()
+                wildcard = False
                 for entry in scope(base):
                     if entry.exposed == name or "*" in (name, entry.name):
                         imported = (
@@ -75,6 +76,9 @@ class ImportBoundary(Rule):
                         )
                         targets.add(entry.base)
                         targets |= resolve(entry.base, imported, seen)
+                        wildcard |= entry.name == "*"
+                if wildcard and name != "*" and f"{base}.{name}" in project.packages:
+                    targets.add(f"{base}.{name}")
                 if targets:
                     return targets
             if name and f"{base}.{name}" in project.packages:
