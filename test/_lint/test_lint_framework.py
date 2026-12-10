@@ -190,7 +190,7 @@ def test_exception_file_validation(tmp_path):
     (tmp_path / "E2S900.toml").write_text('[[exception]]\nkey = "a"\nreason = ""\n')
     with pytest.raises(Exception, match="reason"):
         RuleExceptions.load(tmp_path, "E2S900")
-    waivers = RuleExceptions("E2S900", {"k📝": "why 📝"}, {"a📝.py": 3})
+    waivers = RuleExceptions("E2S900", {"k📝\x7f": "why 📝\x7f"}, {"a📝\x7f.py": 3})
     (tmp_path / "E2S900.toml").write_text(waivers.dump())
     assert RuleExceptions.load(tmp_path, "E2S900") == waivers
 
@@ -295,6 +295,12 @@ def test_import_boundary(tmp_path):
     (root / "pkg/models/__init__.py").write_text("from .base import *\n")
     (root / "pkg/models/base.py").write_text("SHARED = 1\n")
     assert {v.key for v in lint(root, [Boundary]).violations} == before
+    (root / "pkg/models/__init__.py").write_text(
+        "from .base import *\nfrom .base import SHARED as a\n"
+    )
+    assert {v.key for v in lint(root, [Boundary]).violations} == before - {
+        "pkg.models.b -> pkg.models.a"
+    }
 
 
 def test_style_rules():
@@ -462,7 +468,7 @@ def test_invalid_scan_root(tmp_path, capsys):
 def test_unicode_waiver_update(tmp_path):
     root = repo(tmp_path, {"a📝.py": "x = 1  # noqa\n"})
     directory = root / "test/_lint/exceptions"
-    waivers = RuleExceptions("E2S301", {"a📝.py": "Existing debt 📝"})
+    waivers = RuleExceptions("E2S301", {"a📝.py": "Existing debt 📝\x7f"})
     write(root, {"test/_lint/exceptions/E2S301.toml": waivers.dump()})
     assert (
         main(
@@ -478,3 +484,28 @@ def test_unicode_waiver_update(tmp_path):
         == 0
     )
     assert RuleExceptions.load(directory, "E2S301") == waivers
+
+
+@pytest.mark.parametrize("operation", ["mkdir", "open", "replace"])
+@pytest.mark.parametrize("source, expected", [("x = 1  # noqa\n", 1), ("x = 1\n", 0)])
+def test_cache_write_failure(
+    tmp_path, monkeypatch, capsys, operation, source, expected
+):
+    root = repo(tmp_path / "checkout", {"a.py": source})
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    original = getattr(Path, operation)
+
+    def denied(path, *args, **kwargs):
+        if path.is_relative_to(home):
+            raise PermissionError("read-only cache")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, operation, denied)
+    assert main(["--root", str(root), "--select", "E2S301"]) == expected
+    output = capsys.readouterr()
+    assert "warning: cannot write lint cache" in output.err
+    assert ("E2S301" in output.out) == bool(expected)
+    assert not list(home.rglob("*.tmp"))

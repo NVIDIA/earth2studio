@@ -23,10 +23,12 @@ import json
 import multiprocessing
 import os
 import subprocess
+import sys
 import time
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -201,7 +203,7 @@ class Engine:
         self.jobs = jobs if jobs is not None else min(os.cpu_count() or 1, 16)
 
     def _load_cache(self, version: str) -> dict[str, FileResult]:
-        if self.cache_path is None or not self.cache_path.is_file():
+        if self.cache_path is None:
             return {}
         try:
             data = json.loads(self.cache_path.read_text(encoding="utf-8"))
@@ -223,17 +225,26 @@ class Engine:
     def _save_cache(self, version: str, entries: dict[str, FileResult]) -> None:
         if self.cache_path is None:
             return
-        self.cache_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.cache_path.with_suffix(f".{os.getpid()}.tmp")
-        with tmp.open("w", encoding="utf-8") as f:
-            json.dump(
-                {
-                    "version": version,
-                    "entries": {p: asdict(r) for p, r in entries.items()},
-                },
-                f,
+        try:
+            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+            with tmp.open("w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "version": version,
+                        "entries": {p: asdict(r) for p, r in entries.items()},
+                    },
+                    f,
+                )
+            tmp.replace(self.cache_path)
+        except OSError as e:
+            print(
+                f"warning: cannot write lint cache {self.cache_path}: {e}",
+                file=sys.stderr,
             )
-        tmp.replace(self.cache_path)
+        finally:
+            with suppress(OSError):
+                tmp.unlink(missing_ok=True)
 
     def _run_files(
         self,

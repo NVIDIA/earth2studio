@@ -42,6 +42,10 @@ from pathlib import Path
 from e2s_lint.core import LintError, Violation
 
 
+def _toml_string(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
 @dataclass
 class RuleExceptions:
     """Exceptions and baseline counts for one rule."""
@@ -146,15 +150,14 @@ class RuleExceptions:
         for key, reason in sorted(self.exceptions.items()):
             lines += [
                 "[[exception]]",
-                f"key = {json.dumps(key, ensure_ascii=False)}",
-                f"reason = {json.dumps(reason, ensure_ascii=False)}",
+                f"key = {_toml_string(key)}",
+                f"reason = {_toml_string(reason)}",
                 "",
             ]
         if self.baseline:
             lines.append("[baseline]")
             lines += [
-                f"{json.dumps(p, ensure_ascii=False)} = {c}"
-                for p, c in sorted(self.baseline.items())
+                f"{_toml_string(p)} = {c}" for p, c in sorted(self.baseline.items())
             ]
             lines.append("")
         return "\n".join(lines).rstrip("\n") + "\n"
