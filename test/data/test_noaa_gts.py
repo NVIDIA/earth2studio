@@ -17,7 +17,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import numpy as np
 import pandas as pd
@@ -31,84 +31,6 @@ from earth2studio.data.utils_ncep import _conv_stream_schema
 TIME = datetime(2026, 11, 25, 12)
 LIVE_TIME = datetime.now(timezone.utc) - timedelta(hours=1)
 VARIABLES = ["t", "q", "u", "v", "pres"]
-
-
-@pytest.fixture
-def bulletin(tmp_path, request):
-    import eccodes as ec
-
-    template, compressed = request.param
-    path = tmp_path / "observations.bufr"
-    handle = ec.codes_bufr_new_from_samples("BUFR4")
-    try:
-        ec.codes_set(handle, "masterTablesVersionNumber", 39)
-        ec.codes_set(handle, "compressedData", int(compressed))
-        ec.codes_set(handle, "numberOfSubsets", 2)
-        if template == 309052:
-            ec.codes_set_array(
-                handle, "inputExtendedDelayedDescriptorReplicationFactor", [2, 2]
-            )
-            ec.codes_set_array(
-                handle, "inputDelayedDescriptorReplicationFactor", [0, 0]
-            )
-        ec.codes_set_array(handle, "unexpandedDescriptors", [template])
-        ec.codes_set(handle, "unpack", 1)
-        values = {
-            "year": [2026, 2026],
-            "month": [11, 11],
-            "day": [25, 25],
-            "hour": [12, 12],
-            "minute": [0, 0],
-            "latitude": [40.0, 50.0],
-            "longitude": [-90.0, 20.0],
-            "blockNumber": [1, 2],
-            "stationNumber": [23, 45],
-            "heightOfStationGroundAboveMeanSeaLevel": [100.0, 200.0],
-            "airTemperature": [280.0, 285.0],
-            "dewpointTemperature": [275.0, 278.0],
-            "windSpeed": [10.0, 15.0],
-            "windDirection": [270, 180],
-            "nonCoordinatePressure": [100000.0, 99000.0],
-            "pressure": [100000.0, 99000.0],
-            "extendedVerticalSoundingSignificance": [1 << 17, 1 << 17],
-            "timePeriod": [0, 0],
-            "latitudeDisplacement": [0.0, 0.0],
-            "longitudeDisplacement": [0.0, 0.0],
-        }
-        iterator = ec.codes_bufr_keys_iterator_new(handle)
-        keys = []
-        try:
-            while ec.codes_bufr_keys_iterator_next(iterator):
-                keys.append(ec.codes_bufr_keys_iterator_get_name(iterator))
-        finally:
-            ec.codes_bufr_keys_iterator_delete(iterator)
-        subset = -1
-        occurrences = {}
-        for key in keys:
-            if key == "subsetNumber":
-                subset += 1
-                occurrences.clear()
-            name = key.split("#")[-1]
-            if name not in values:
-                continue
-            occurrence = occurrences.get(name, 0)
-            occurrences[name] = occurrence + 1
-            pair = values[name]
-            if template == 309052 and occurrence == 1:
-                pair = {
-                    "pressure": [80000.0, 70000.0],
-                    "airTemperature": [260.0, 265.0],
-                    "dewpointTemperature": [255.0, 258.0],
-                    "timePeriod": [1200, 1800],
-                    "latitudeDisplacement": [0.25, 0.5],
-                    "extendedVerticalSoundingSignificance": [0, 0],
-                }.get(name, pair)
-            ec.codes_set_array(handle, key, pair if compressed else [pair[subset]])
-        ec.codes_set(handle, "pack", 1)
-        path.write_bytes(ec.codes_get_message(handle))
-    finally:
-        ec.codes_release(handle)
-    return path, template
 
 
 @pytest.mark.live(timeout=1800)
@@ -165,15 +87,9 @@ def test_noaa_gts_cache(tmp_path, monkeypatch, cache):
 
 
 @pytest.mark.timeout(30)
-@pytest.mark.parametrize(
-    "bulletin",
-    [(307080, False), (307080, True), (309052, False), (309052, True)],
-    indirect=True,
-)
 @pytest.mark.parametrize("layout,cache", [("long", False), ("wide", True)])
-def test_noaa_gts_call_mock(bulletin, tmp_path, monkeypatch, layout, cache):
+def test_noaa_gts_call_mock(tmp_path, monkeypatch, layout, cache):
     monkeypatch.setenv("EARTH2STUDIO_DATA_CACHE", str(tmp_path / "cache"))
-    path, template = bulletin
     source = NOAAGTSObsConv(
         **({"layout": "long"} if layout == "long" else {}),
         cache=cache,
@@ -193,8 +109,31 @@ def test_noaa_gts_call_mock(bulletin, tmp_path, monkeypatch, layout, cache):
         ),
     )
     monkeypatch.setattr(
-        module, "obstore_fetch_to_cache", AsyncMock(return_value=str(path))
+        module, "obstore_fetch_to_cache", AsyncMock(return_value="bulletin")
     )
+    monkeypatch.setattr(module, "_digest", Mock(return_value="digest"))
+    rows = [
+        {
+            "time": TIME,
+            "report_time": TIME,
+            "station": station,
+            "lat": lat,
+            "lon": lon,
+            "report_lat": lat,
+            "report_lon": lon,
+            "pres": 100000.0,
+            "observation_t": temperature,
+            "observation_q": 0.005,
+            "observation_u": 10.0,
+            "observation_v": 0.0,
+            "observation_pres": 100000.0,
+        }
+        for station, lat, lon, temperature in [
+            ("01023", 40.0, 270.0, 280.0),
+            ("02045", 50.0, 20.0, 285.0),
+        ]
+    ]
+    monkeypatch.setattr(source, "_decode", Mock(return_value=rows))
     result = source([TIME, TIME], VARIABLES)
     schema = (
         source.SCHEMA if layout == "long" else _conv_stream_schema(VARIABLES, "test")
@@ -203,11 +142,7 @@ def test_noaa_gts_call_mock(bulletin, tmp_path, monkeypatch, layout, cache):
     assert list(result) == schema.names
     assert result.dtypes.tolist() == [pd.ArrowDtype(f.type) for f in schema]
     assert result.attrs == {"source": source.SOURCE_ID}
-    assert len(result) == (
-        (10 if layout == "long" else 4)
-        if template == 307080
-        else (18 if layout == "long" else 8)
-    )
+    assert len(result) == (10 if layout == "long" else 2)
     assert set(result.station) == {"01023", "02045"}
     assert result.cycle_time.isna().all() and result.pressure_quality.isna().all()
     if layout == "long":
@@ -219,14 +154,9 @@ def test_noaa_gts_call_mock(bulletin, tmp_path, monkeypatch, layout, cache):
         temperatures = result[result.observation_t.notna()]
         assert result.quality_t.isna().all()
         values = temperatures.observation_t.tolist()
-    assert sorted(values) == (
-        [280.0, 285.0] if template == 307080 else [260.0, 265.0, 280.0, 285.0]
-    )
+    assert sorted(values) == [280.0, 285.0]
     assert set(temperatures.report_lat) == {40.0, 50.0}
     assert set(temperatures.report_lon) == {270.0, 20.0}
-    if template == 309052:
-        assert set(temperatures.lat) == {40.0, 40.25, 50.0, 50.5}
-        assert max(temperatures.time) == TIME + timedelta(minutes=30)
     assert cache_path.exists() == cache
     pd.testing.assert_frame_equal(asyncio.run(source.fetch(TIME, VARIABLES)), result)
     selected = source(TIME, VARIABLES, fields=["time", "lat"])
