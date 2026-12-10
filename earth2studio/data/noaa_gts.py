@@ -26,7 +26,7 @@ import tempfile
 import uuid
 import warnings
 from collections.abc import Iterator
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -45,7 +45,6 @@ from earth2studio.data.utils import (
     _sync_async,
     async_retry,
     datasource_cache_dir,
-    gather_with_concurrency,
     obstore_fetch_to_cache,
     obstore_store_from_url,
     prep_data_inputs,
@@ -88,31 +87,33 @@ class _BulletinTask:
     """One immutable download/decode task from the receipt index."""
 
     key: str
+    receipt_time: pd.Timestamp
 
 
-async def _gather(coros: list[Any], workers: int) -> list[Any]:
+async def _gather(coros: list[Any]) -> list[Any]:
     """Drain cancelled/failed work before closing sessions or removing cache."""
 
-    async def capture(coro: Any) -> Any:
-        try:
-            return await coro
-        except BaseException as exc:
-            return exc
-
-    tasks = [asyncio.create_task(capture(coro)) for coro in coros]
-    group = asyncio.create_task(gather_with_concurrency(tasks, max_workers=workers))
+    tasks = [asyncio.create_task(coro) for coro in coros]
     try:
-        results = await asyncio.shield(group)
-        for result in results:
-            if isinstance(result, BaseException):
-                raise result
-        return results
+        return await asyncio.gather(*tasks)
     finally:
         for task in tasks:
             if not task.done():
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        await group
+
+
+async def _drain_work(work: asyncio.Future[Any]) -> Any:
+    """Keep worker-owned files alive until non-cancellable work completes."""
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        await asyncio.gather(work, return_exceptions=True)
+        raise
+
+
+def _receipt_time(record: dict[str, Any]) -> pd.Timestamp:
+    return pd.Timestamp(datetime.strptime(record["time"], "%Y%m%d%H%M%SZ"))
 
 
 @check_optional_dependencies(BUFR_DEPENDENCY_KEY)
@@ -134,7 +135,7 @@ class NOAAGTSObsConv:
     async_workers : int, optional
         Maximum concurrent downloads, default 16.
     decode_workers : int, optional
-        Decoder processes, default 1 (current process).
+        Decoder workers, default 1 (a worker thread); larger values use processes.
     errors : {"warn", "raise"}, optional
         Invalid bulletin handling, default "warn". Index failures always raise.
     max_pages : int, optional
@@ -142,7 +143,8 @@ class NOAAGTSObsConv:
     verbose : bool, optional
         Log returned row counts, default True.
     async_timeout : float, optional
-        Overall fetch deadline in seconds, default 600.
+        Fetch cancellation deadline in seconds, default 600. Active decoder work
+        is drained before cleanup, so returning can exceed this deadline.
     retries : int, optional
         Retries for index and payload requests, default 3.
     index_timeout : float, optional
@@ -320,6 +322,7 @@ class NOAAGTSObsConv:
                 return to_dataframe(output.empty_table(), output, self.SOURCE_ID)
             with ExitStack() as stack:
                 directory = Path(self.cache)
+                thread = stack.enter_context(ThreadPoolExecutor(max_workers=1))
                 pool = (
                     stack.enter_context(
                         ProcessPoolExecutor(
@@ -339,11 +342,21 @@ class NOAAGTSObsConv:
                         "retry_timeout": timedelta(seconds=180),
                     },
                 )
-                semaphore, decode_lock, seen = (
-                    asyncio.Semaphore(self.max_concurrent_downloads),
-                    asyncio.Lock(),
-                    set(),
-                )
+                semaphore = asyncio.Semaphore(self.max_concurrent_downloads)
+                decoded: dict[str, asyncio.Task[Any]] = {}
+                loop = asyncio.get_running_loop()
+
+                async def decode(path: str) -> list[dict[str, Any]]:
+                    if pool is None:
+                        return await _drain_work(
+                            loop.run_in_executor(thread, self._decode, path)
+                        )
+                    rows, failures = await _drain_work(
+                        loop.run_in_executor(pool, _decode_worker, path)
+                    )
+                    for message in failures:
+                        self._failure(message, ValueError(message))
+                    return rows
 
                 async def load(task: _BulletinTask) -> None:
                     """Download one resource and append its selected wide rows."""
@@ -357,22 +370,12 @@ class NOAAGTSObsConv:
                             path = await obstore_fetch_to_cache(
                                 store, key, str(directory), atomic=True
                             )
-                        digest = _digest(path)
-                        if digest in seen:
-                            return
-                        seen.add(digest)
-                        if pool is None:
-                            async with decode_lock:
-                                rows = self._decode(path)
-                        else:
-                            (
-                                rows,
-                                failures,
-                            ) = await asyncio.get_running_loop().run_in_executor(
-                                pool, _decode_worker, str(path)
-                            )
-                            for message in failures:
-                                self._failure(message, ValueError(message))
+                        digest = await _drain_work(
+                            loop.run_in_executor(thread, _digest, path)
+                        )
+                        if digest not in decoded:
+                            decoded[digest] = asyncio.create_task(decode(str(path)))
+                        rows = await _drain_work(decoded[digest])
                         rows = [
                             r
                             for r in rows
@@ -380,6 +383,16 @@ class NOAAGTSObsConv:
                                 t + self.time_tolerance[0]
                                 <= r["report_time"]
                                 <= t + self.time_tolerance[1]
+                                and t
+                                + self.time_tolerance[0]
+                                + self.receipt_tolerance[0]
+                                <= task.receipt_time
+                                <= min(
+                                    cutoff,
+                                    t
+                                    + self.time_tolerance[1]
+                                    + self.receipt_tolerance[1],
+                                )
                                 for t in times
                             )
                             and any(
@@ -400,10 +413,9 @@ class NOAAGTSObsConv:
                 for start in range(0, len(records), batch_size):
                     await _gather(
                         [
-                            load(_BulletinTask(r["s3_obj"]))
+                            load(_BulletinTask(r["s3_obj"], _receipt_time(r)))
                             for r in records[start : start + batch_size]
                         ],
-                        batch_size,
                     )
                     if self.verbose and (start // batch_size) % 10 == 0:
                         logger.info(
@@ -478,9 +490,12 @@ class NOAAGTSObsConv:
             calls = 0
             records: dict[str, dict[str, Any]] = {}
             signatures: set[tuple[str, ...]] = set()
+            fetched: dict[int, list[dict[str, Any]]] = {}
 
             async def page(offset: int) -> list[dict[str, Any]]:
                 nonlocal calls
+                if offset in fetched:
+                    return fetched[offset]
                 calls += 1
                 if calls > self.max_pages:
                     raise RuntimeError(f"NOAA {filters} index exceeded max_pages")
@@ -508,17 +523,29 @@ class NOAAGTSObsConv:
                 stamps = [f["properties"]["time"] for f in features]
                 if stamps != sorted(stamps, reverse=True):
                     raise RuntimeError("NOAA index did not honor descending time sort")
+                fetched[offset] = features
                 return features
 
             def stamp(feature: dict[str, Any]) -> pd.Timestamp:
-                return pd.Timestamp(
-                    datetime.strptime(feature["properties"]["time"], "%Y%m%d%H%M%SZ")
-                )
+                return _receipt_time(feature["properties"])
+
+            def consume(features: list[dict[str, Any]]) -> bool:
+                if not features:
+                    return True
+                signature = tuple(str(f["id"]) for f in features)
+                if signature not in signatures:
+                    signatures.add(signature)
+                    for feature in features:
+                        if lower <= stamp(feature) <= upper:
+                            records[str(feature["id"])] = feature["properties"]
+                return len(features) < 50 or stamp(features[-1]) < lower
 
             first = await page(0)
             if not first or stamp(first[0]) < lower:
                 return []
             offset = 0
+            if consume(first):
+                return list(records.values())
             if stamp(first[-1]) > upper:
                 # Exponential bracket then binary seek: no walk through newer history.
                 left, right = 0, 50
@@ -535,24 +562,20 @@ class NOAAGTSObsConv:
                     else:
                         right = mid
                 offset = max(0, left - 50)
+            else:
+                offset = 40
             # Overlapping batches, bounded globally to eight HTTP requests.
             while True:
+                while offset in fetched:
+                    if consume(fetched[offset]):
+                        return list(records.values())
+                    offset += 40
                 width = min(8, self.max_pages - calls)
                 if width < 1:
                     raise RuntimeError(f"NOAA {filters} index exceeded max_pages")
-                pages = await _gather([page(offset + 40 * i) for i in range(width)], 8)
+                pages = await _gather([page(offset + 40 * i) for i in range(width)])
                 for features in pages:
-                    if not features:
-                        return list(records.values())
-                    signature = tuple(str(f["id"]) for f in features)
-                    if signature in signatures:
-                        # Live inserts can repeat a page; bounded offsets still advance.
-                        continue
-                    signatures.add(signature)
-                    for feature in features:
-                        if lower <= stamp(feature) <= upper:
-                            records[str(feature["id"])] = feature["properties"]
-                    if stamp(features[-1]) < lower:
+                    if consume(features):
                         return list(records.values())
                 offset += 40 * width
 
@@ -565,7 +588,7 @@ class NOAAGTSObsConv:
             for b in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
         ]
         filters.append({"t1t2": "IU", "a1a2": "KN"})
-        groups = await _gather([scan(f) for f in filters], len(filters))
+        groups = await _gather([scan(f) for f in filters])
         return list({r["s3_obj"]: r for group in groups for r in group}.values())
 
     def _decode(self, path: str | Path) -> list[dict[str, Any]]:
@@ -579,11 +602,11 @@ class NOAAGTSObsConv:
                 try:
                     templates = {int(d.replace("-", "")) for d in message.descriptors}
                     _classification(templates)
-                    with tempfile.NamedTemporaryFile(suffix=".bufr") as selected:
+                    with tempfile.TemporaryDirectory() as directory:
+                        selected = Path(directory) / "message.bufr"
                         stream.seek(message.offset)
-                        selected.write(stream.read(message.size_bytes))
-                        selected.flush()
-                        with earth2bufr.open_bufr(selected.name, strict=True) as bufr:
+                        selected.write_bytes(stream.read(message.size_bytes))
+                        with earth2bufr.open_bufr(selected, strict=True) as bufr:
                             for batch in bufr.iter_batches(
                                 fixed_replication="structural"
                             ):
@@ -686,6 +709,8 @@ def _entries(name: str, scalar: pa.Scalar) -> Iterator[tuple[int, Any]]:
             value = scalar.as_py()
             if isinstance(value, str):
                 value = value.strip() or None
+            elif code in (1005, 1006, 1008, 1011, 1087) and value is not None:
+                value = str(int(value))
             yield code, value
 
 
@@ -712,7 +737,7 @@ def _classification(
     elif templates & {311001, 311008, 311009, 311010}:
         family, types, kind = "AIRCFT", (None, None), "aircraft"
     elif 321022 in templates or {7007, 11001, 11002, 2003} <= templates:
-        family, types, kind = "PROFLR", (None, 223), "profiler"
+        family, types, kind = "PROFLR", (None, None), "profiler"
     else:
         raise ValueError(f"Unsupported BUFR descriptors: {sorted(templates)}")
     return family, types, kind
@@ -771,8 +796,6 @@ def _subset(
         levels = [header.copy()]
     else:
         levels = [g for g in levels if any(k in g for k in ("t", "speed", "u", "v"))]
-    if kind == "profiler" and header.get("equipment") != 6:
-        types = (None, None)
     parts: list[Any] = [
         header.get(k) for k in ("year", "month", "day", "hour", "minute")
     ]
@@ -849,7 +872,8 @@ def _subset(
             pressure_quality=None,
         )
         common["class"] = family
-        for typ, variables in zip(types, (("t", "q", "pres"), ("u", "v"))):
+        report_types = (None, None) if kind == "surface" and pressure is None else types
+        for typ, variables in zip(report_types, (("t", "q", "pres"), ("u", "v"))):
             if kind == "profiler" and "t" in variables:
                 continue
             row = dict(common, type=typ)

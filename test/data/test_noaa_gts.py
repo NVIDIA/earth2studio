@@ -15,8 +15,11 @@
 # limitations under the License.
 
 import asyncio
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import numpy as np
@@ -31,6 +34,49 @@ from earth2studio.data.utils_ncep import _conv_stream_schema
 TIME = datetime(2026, 11, 25, 12)
 LIVE_TIME = datetime.now(timezone.utc) - timedelta(hours=1)
 VARIABLES = ["t", "q", "u", "v", "pres"]
+
+
+@pytest.fixture
+def decoded_batches(tmp_path, monkeypatch):
+    path = tmp_path / "bulletin"
+    path.touch()
+
+    def install(template, rows):
+        batch = pa.RecordBatch.from_pylist(rows)
+        message = SimpleNamespace(
+            descriptors=[str(template)], offset=0, size_bytes=0, source_message_index=0
+        )
+        monkeypatch.setattr(
+            module.earth2bufr,
+            "get_metadata",
+            Mock(return_value=SimpleNamespace(messages=[message])),
+        )
+
+        @contextmanager
+        def opened(selected, strict):
+            assert strict and Path(selected).exists()
+            yield SimpleNamespace(iter_batches=lambda **kwargs: [batch])
+
+        monkeypatch.setattr(module.earth2bufr, "open_bufr", opened)
+        monkeypatch.setattr(
+            module, "obstore_fetch_to_cache", AsyncMock(return_value=str(path))
+        )
+        return path
+
+    return install
+
+
+def report(**fields):
+    return dict(
+        B004001=2026,
+        B004002=11,
+        B004003=25,
+        B004004=12,
+        B004005=0,
+        B005001=40.0,
+        B006001=-90.0,
+        **fields,
+    )
 
 
 @pytest.mark.live(timeout=1800)
@@ -88,7 +134,7 @@ def test_noaa_gts_cache(tmp_path, monkeypatch, cache):
 
 @pytest.mark.timeout(30)
 @pytest.mark.parametrize("layout,cache", [("long", False), ("wide", True)])
-def test_noaa_gts_call_mock(tmp_path, monkeypatch, layout, cache):
+def test_noaa_gts_call_mock(tmp_path, monkeypatch, decoded_batches, layout, cache):
     monkeypatch.setenv("EARTH2STUDIO_DATA_CACHE", str(tmp_path / "cache"))
     source = NOAAGTSObsConv(
         **({"layout": "long"} if layout == "long" else {}),
@@ -103,37 +149,45 @@ def test_noaa_gts_call_mock(tmp_path, monkeypatch, layout, cache):
         "_records",
         AsyncMock(
             return_value=[
-                {"s3_obj": "wis2-data/incoming/a"},
-                {"s3_obj": "wis2-data/incoming/b"},
+                {"s3_obj": "wis2-data/incoming/a", "time": "20261125120000Z"},
+                {"s3_obj": "wis2-data/incoming/b", "time": "20261125120000Z"},
             ]
         ),
     )
-    monkeypatch.setattr(
-        module, "obstore_fetch_to_cache", AsyncMock(return_value="bulletin")
+    decoded_batches(
+        309052,
+        [
+            report(
+                B001011=station,
+                levels=[
+                    dict(
+                        B004086=0,
+                        B008042=1 << 17,
+                        B007004=100000.0,
+                        B012101=temperature,
+                        B013001=0.005,
+                        B011003=wind,
+                        B011004=0.0,
+                    ),
+                    dict(
+                        B004086=1800,
+                        B008042=0,
+                        B007004=80000.0,
+                        B012101=temperature - 20,
+                        B013001=0.003,
+                        B011003=wind + 5,
+                        B011004=2.0,
+                        B005015=drift,
+                        B006015=drift,
+                    ),
+                ],
+            )
+            for station, temperature, wind, drift in [
+                ("01023", 280.0, 10.0, 0.25),
+                ("02045", 285.0, 20.0, 0.5),
+            ]
+        ],
     )
-    monkeypatch.setattr(module, "_digest", Mock(return_value="digest"))
-    rows = [
-        {
-            "time": TIME,
-            "report_time": TIME,
-            "station": station,
-            "lat": lat,
-            "lon": lon,
-            "report_lat": lat,
-            "report_lon": lon,
-            "pres": 100000.0,
-            "observation_t": temperature,
-            "observation_q": 0.005,
-            "observation_u": 10.0,
-            "observation_v": 0.0,
-            "observation_pres": 100000.0,
-        }
-        for station, lat, lon, temperature in [
-            ("01023", 40.0, 270.0, 280.0),
-            ("02045", 50.0, 20.0, 285.0),
-        ]
-    ]
-    monkeypatch.setattr(source, "_decode", Mock(return_value=rows))
     result = source([TIME, TIME], VARIABLES)
     schema = (
         source.SCHEMA if layout == "long" else _conv_stream_schema(VARIABLES, "test")
@@ -142,7 +196,7 @@ def test_noaa_gts_call_mock(tmp_path, monkeypatch, layout, cache):
     assert list(result) == schema.names
     assert result.dtypes.tolist() == [pd.ArrowDtype(f.type) for f in schema]
     assert result.attrs == {"source": source.SOURCE_ID}
-    assert len(result) == (10 if layout == "long" else 2)
+    assert len(result) == (18 if layout == "long" else 8)
     assert set(result.station) == {"01023", "02045"}
     assert result.cycle_time.isna().all() and result.pressure_quality.isna().all()
     if layout == "long":
@@ -154,9 +208,31 @@ def test_noaa_gts_call_mock(tmp_path, monkeypatch, layout, cache):
         temperatures = result[result.observation_t.notna()]
         assert result.quality_t.isna().all()
         values = temperatures.observation_t.tolist()
-    assert sorted(values) == [280.0, 285.0]
-    assert set(temperatures.report_lat) == {40.0, 50.0}
-    assert set(temperatures.report_lon) == {270.0, 20.0}
+    assert sorted(values) == [260.0, 265.0, 280.0, 285.0]
+    assert set(
+        zip(temperatures.station, values, temperatures.lat, temperatures.time)
+    ) == {
+        ("01023", 280.0, 40.0, TIME),
+        ("01023", 260.0, 40.25, TIME + timedelta(minutes=30)),
+        ("02045", 285.0, 40.0, TIME),
+        ("02045", 265.0, 40.5, TIME + timedelta(minutes=30)),
+    }
+    winds = (
+        result[result.variable == "u"]
+        if layout == "long"
+        else result[result.observation_u.notna()]
+    )
+    wind_values = winds.observation if layout == "long" else winds.observation_u
+    assert set(zip(winds.station, wind_values)) == {
+        ("01023", 10.0),
+        ("01023", 15.0),
+        ("02045", 20.0),
+        ("02045", 25.0),
+    }
+    assert set(temperatures.report_lat) == {40.0}
+    assert set(temperatures.report_lon) == {270.0}
+    if layout == "wide":
+        assert not (result.observation_t.notna() & result.observation_u.notna()).any()
     assert cache_path.exists() == cache
     pd.testing.assert_frame_equal(asyncio.run(source.fetch(TIME, VARIABLES)), result)
     selected = source(TIME, VARIABLES, fields=["time", "lat"])
@@ -202,7 +278,11 @@ def test_noaa_gts_exceptions(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         source(pd.NaT, "t")
     monkeypatch.setattr(
-        source, "_records", AsyncMock(return_value=[{"s3_obj": "wis2-data/incoming/a"}])
+        source,
+        "_records",
+        AsyncMock(
+            return_value=[{"s3_obj": "wis2-data/incoming/a", "time": "20261125120000Z"}]
+        ),
     )
     monkeypatch.setattr(
         module,
@@ -215,6 +295,172 @@ def test_noaa_gts_exceptions(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="download failed"):
         asyncio.run(source.fetch(TIME, "t"))
     assert not cache_path.exists()
+
+
+@pytest.mark.parametrize(
+    "template,pressure,expected",
+    [
+        (315009, None, None),
+        (315009, 100000.0, 180),
+        (307080, None, None),
+        (307080, 100000.0, 181),
+        (321022, None, None),
+    ],
+)
+def test_noaa_gts_call_mock_types(decoded_batches, template, pressure, expected):
+    fields = dict(
+        B001087=6200086.0, B010004=pressure, B012101=280.0, B011003=10.0, B011004=2.0
+    )
+    if template == 321022:
+        fields = dict(
+            B001087=6200086.0,
+            B002003=6,
+            levels=[dict(B007007=1000.0, B011003=10.0, B011004=2.0)],
+        )
+    path = decoded_batches(template, [report(**fields)])
+    rows = NOAAGTSObsConv(errors="raise")._decode(path)
+    assert rows and all(row["station"] == "6200086" for row in rows)
+    assert rows[0]["type"] == expected
+    assert rows[-1]["type"] == (expected + 100 if expected is not None else None)
+    assert (
+        rows[0]["class"]
+        == {315009: "SFCSHP", 307080: "ADPSFC", 321022: "PROFLR"}[template]
+    )
+
+
+def test_noaa_gts_call_mock_receipts(tmp_path, monkeypatch):
+    monkeypatch.setenv("EARTH2STUDIO_DATA_CACHE", str(tmp_path))
+    later = TIME + timedelta(days=1)
+    source = NOAAGTSObsConv(
+        time_tolerance=timedelta(0),
+        receipt_tolerance=(timedelta(0), timedelta(hours=1)),
+        as_of=later + timedelta(hours=1),
+        verbose=False,
+    )
+    receipts = [later]
+
+    async def records(client, lower, upper):
+        return [
+            {"s3_obj": f"wis2-data/incoming/{i}", "time": t.strftime("%Y%m%d%H%M%SZ")}
+            for i, t in enumerate(receipts)
+            if lower <= t <= upper
+        ]
+
+    monkeypatch.setattr(source, "_records", records)
+    monkeypatch.setattr(
+        module, "obstore_fetch_to_cache", AsyncMock(return_value="path")
+    )
+    monkeypatch.setattr(module, "_digest", Mock(return_value="same"))
+    decode = Mock(
+        return_value=[
+            dict(report_time=TIME, time=TIME, station="A", observation_t=280.0)
+        ]
+    )
+    monkeypatch.setattr(source, "_decode", decode)
+    assert source(TIME, "t").empty
+    assert source(later, "t").empty
+    assert source([TIME, later], "t").empty
+    receipts.append(TIME)
+    decode.reset_mock()
+    assert len(source([TIME, later], "t")) == 1
+    decode.assert_called_once()
+
+
+@pytest.mark.timeout(10)
+def test_noaa_gts_cache_cancel_decoder(tmp_path, monkeypatch):
+    monkeypatch.setenv("EARTH2STUDIO_DATA_CACHE", str(tmp_path))
+    source = NOAAGTSObsConv(cache=False, verbose=False)
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    cache_path = Path(source.cache)
+    monkeypatch.setattr(
+        source,
+        "_records",
+        AsyncMock(
+            return_value=[{"s3_obj": "wis2-data/incoming/a", "time": "20261125120000Z"}]
+        ),
+    )
+    monkeypatch.setattr(
+        module, "obstore_fetch_to_cache", AsyncMock(return_value="path")
+    )
+    monkeypatch.setattr(module, "_digest", Mock(return_value="same"))
+
+    def decode(path):
+        entered.set()
+        try:
+            assert release.wait(3)
+            assert cache_path.exists()
+            return []
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(source, "_decode", decode)
+
+    async def run():
+        task = asyncio.create_task(source.fetch(TIME, "t"))
+        try:
+            while not entered.is_set():
+                await asyncio.sleep(0.001)
+            task.cancel()
+            await asyncio.sleep(0.02)
+            assert not task.done() and not finished.is_set()
+            assert cache_path.exists()
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert finished.is_set() and not cache_path.exists()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "size,budget,exhausted", [(1, 1, False), (51, 2, False), (100, 1, True)]
+)
+def test_noaa_gts_available_pages(size, budget, exhausted):
+    offsets = []
+    features = [
+        {
+            "id": i,
+            "properties": {
+                "time": "20261125120000Z",
+                "s3_obj": f"wis2-data/incoming/{i}",
+            },
+        }
+        for i in range(size)
+    ]
+
+    class Response:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        def raise_for_status(self):
+            pass
+
+        async def json(self):
+            return {"features": self.features}
+
+    class Client:
+        def get(self, url, params):
+            response = Response()
+            if params["t1t2"] == "IS":
+                offsets.append(params["offset"])
+                response.features = features[params["offset"] : params["offset"] + 50]
+            else:
+                response.features = []
+            return response
+
+    request = NOAAGTSObsConv(max_pages=budget)._records(
+        Client(), pd.Timestamp(TIME), pd.Timestamp(TIME)
+    )
+    if exhausted:
+        with pytest.raises(RuntimeError, match="max_pages"):
+            asyncio.run(request)
+    else:
+        assert len(asyncio.run(request)) == size
+    assert offsets == ([0, 40] if size == 51 else [0])
 
 
 @pytest.mark.timeout(15)
