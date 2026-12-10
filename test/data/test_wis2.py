@@ -30,7 +30,7 @@ import pytest
 from earth2studio.data import WIS2ObsConv, fetch_dataframe
 from earth2studio.data import wis2 as mod
 from earth2studio.data.utils_ncep import _NCEP_PREPBUFR_WIDE_SCHEMA
-from earth2studio.data.utils_wis2 import _subset
+from earth2studio.data.wis2 import _subset
 
 pytestmark = pytest.mark.timeout(30)
 

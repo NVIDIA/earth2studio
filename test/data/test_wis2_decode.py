@@ -18,7 +18,7 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
-from earth2studio.data.utils_wis2 import _classification, _entries, _subset, _values
+from earth2studio.data.wis2 import _classification, _entries, _subset, _values
 
 _HEADER = [
     (1001, 12),
