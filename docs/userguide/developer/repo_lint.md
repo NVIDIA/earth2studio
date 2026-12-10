@@ -1,6 +1,7 @@
 # Lint Rules
 
-Project-specific style checks run locally and in the CI Lint job:
+Project-specific style checks run with `make lint` locally and in the CI Lint job.
+To run only these checks:
 
 ```bash
 make lint-repo
