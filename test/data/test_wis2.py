@@ -15,8 +15,10 @@
 # limitations under the License.
 
 import asyncio
+import base64
 import gzip
 import json
+import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -120,7 +122,15 @@ def replay(monkeypatch, tmp_path):
         async def content():
             return body
 
-        yield SimpleNamespace(raise_for_status=lambda: None, json=content, read=content)
+        async def chunks(size):
+            for start in range(0, len(body), size):
+                yield body[start : start + size]
+
+        yield SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=content,
+            content=SimpleNamespace(iter_chunked=chunks),
+        )
 
     def decode(path):
         payload = Path(path).read_bytes()
@@ -240,16 +250,17 @@ def test_wis2_pagination_corrections_and_retransmissions(replay):
         (
             WIS2ObsConv.BASE_URL,
             {
+                "auto_decompress": True,
                 "params": {
                     "f": "json",
                     "limit": 10000,
                     "topic": source.topic,
                     "sortby": "pubtime",
                     "datetime": "2026-11-30T08:30:00Z/2026-11-30T12:10:00Z",
-                }
+                },
             },
         ),
-        (next_url, {"params": None}),
+        (next_url, {"params": None, "auto_decompress": True}),
     ]
     payload_urls = [requested for requested, _ in replay.requests[2:]]
     assert sorted(payload_urls) == sorted(
@@ -331,3 +342,76 @@ def test_wis2_healda_adapter_and_loader_retains_five_observations(replay):
     result = asyncio.run(loader.sel_time(pd.DatetimeIndex(frame.attrs["request_time"])))
     observations = result["obs_v2"][0].to_pandas()
     assert len(observations) == 5
+
+
+@pytest.mark.asyncio
+async def test_wis2_public_destinations(monkeypatch):
+    from yarl import URL
+
+    async with mod._http_session(2) as client:
+        for host in ("127.0.0.1", "169.254.169.254", "[::1]", "[::ffff:127.0.0.1]"):
+            with pytest.raises(ValueError, match="Non-public"):
+                await client.get(f"http://{host}/data")
+            params = SimpleNamespace(
+                url=URL("https://public.example/data"),
+                response=SimpleNamespace(headers={"Location": f"http://{host}/data"}),
+            )
+            with pytest.raises(ValueError, match="Non-public"):
+                await mod._check_destination(client, None, params)
+
+    async def resolve(*args, **kwargs):
+        return [{"host": "10.0.0.1"}]
+
+    monkeypatch.setattr(mod.aiohttp.resolver.ThreadedResolver, "resolve", resolve)
+    resolver = mod._PublicResolver()
+    try:
+        with pytest.raises(ValueError, match="Non-public"):
+            await resolver.resolve("publisher.example")
+    finally:
+        await resolver.close()
+
+
+def test_wis2_payload_byte_limits(replay, monkeypatch):
+    monkeypatch.setattr(mod, "_MAX_PAYLOAD_BYTES", 128)
+    source = WIS2ObsConv(errors="raise", verbose=False)
+    url = _notice()["links"][0]["href"]
+    for data in (b"x" * 129, gzip.compress(b"x" * 129)):
+        replay.routes[url] = data
+        with pytest.raises(ValueError, match="byte limit"):
+            source(TIME, "t")
+        notice = _notice()
+        notice["properties"]["content"] = {
+            "encoding": "base64",
+            "value": base64.b64encode(data).decode(),
+        }
+        replay.routes[WIS2ObsConv.BASE_URL] = _page([notice])
+        with pytest.raises(ValueError, match="byte limit"):
+            source(TIME, "t")
+        replay.routes[WIS2ObsConv.BASE_URL] = _page([_notice()])
+    assert not replay.decoded
+
+
+@pytest.mark.asyncio
+async def test_wis2_cancel_drains_decoder(replay, monkeypatch):
+    started, release = threading.Event(), threading.Event()
+    source = WIS2ObsConv(cache=False, verbose=False)
+    cache = Path(source.cache)
+
+    def decode(path):
+        started.set()
+        assert release.wait(5)
+        assert Path(path).is_file()
+        return []
+
+    monkeypatch.setattr(mod, "decode_wis2", decode)
+    task = asyncio.create_task(source.fetch(TIME, "t"))
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0.02)
+        assert not task.done() and cache.exists()
+    finally:
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert not cache.exists()

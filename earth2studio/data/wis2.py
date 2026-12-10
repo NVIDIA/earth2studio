@@ -22,6 +22,8 @@ import asyncio
 import base64
 import gzip
 import hashlib
+import io
+import ipaddress
 import json
 import math
 import shutil
@@ -29,16 +31,17 @@ import tempfile
 import uuid
 import warnings
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import aiohttp
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 from loguru import logger
+from yarl import URL
 
 from earth2studio.data.utils import (
     _CleanupAfterLastCall,
@@ -46,8 +49,6 @@ from earth2studio.data.utils import (
     async_retry,
     atomic_write_bytes,
     datasource_cache_dir,
-    obstore_fetch_to_cache,
-    obstore_store_from_url,
     prep_data_inputs,
 )
 from earth2studio.data.utils_bufr import (
@@ -123,6 +124,70 @@ _REPORTS = (
     ({311001}, "AIRCFT", (131, 231), "aircraft"),
     ({321022}, "PROFLR", (None, 223), "profiler"),
 )
+_MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
+
+
+def _public_address(host: str) -> None:
+    """Reject non-public IP literals, including IPv4 mapped into IPv6."""
+    address = ipaddress.ip_address(host)
+    address = getattr(address, "ipv4_mapped", None) or address
+    if not address.is_global or address.is_multicast:
+        raise ValueError(f"Non-public WIS2 destination: {host}")
+
+
+class _PublicResolver(aiohttp.resolver.ThreadedResolver):
+    """Validate the actual DNS answers used by the HTTP connector."""
+
+    async def resolve(self, *args: Any, **kwargs: Any) -> Any:
+        addresses = await super().resolve(*args, **kwargs)
+        for address in addresses:
+            _public_address(address["host"])
+        return addresses
+
+
+async def _check_destination(
+    session: aiohttp.ClientSession, context: Any, params: Any
+) -> None:
+    """Check URL literals on initial requests and redirects (which bypass DNS)."""
+    url = params.url
+    if hasattr(params, "response"):
+        location = params.response.headers.get(
+            "Location"
+        ) or params.response.headers.get("URI")
+        if location:
+            url = url.join(URL(location))
+    if url.scheme not in ("http", "https") or not url.host or url.user is not None:
+        raise ValueError(f"Unsupported WIS2 URL: {url}")
+    try:
+        ipaddress.ip_address(url.host)
+    except ValueError:
+        return  # DNS names are checked by _PublicResolver at connection time.
+    _public_address(url.host)
+
+
+def _http_session(timeout: float) -> aiohttp.ClientSession:
+    """Use a public-only connector for both index and producer requests."""
+    trace = aiohttp.TraceConfig()
+    trace.on_request_start.append(_check_destination)
+    trace.on_request_redirect.append(_check_destination)
+    return aiohttp.ClientSession(
+        connector=aiohttp.TCPConnector(resolver=_PublicResolver()),
+        trace_configs=[trace],
+        auto_decompress=False,
+        timeout=aiohttp.ClientTimeout(total=timeout, connect=10),
+    )
+
+
+def _expand_payload(data: bytes, compressed: bool = False) -> bytes:
+    """Bound both encoded and expanded payloads before writing the BUFR cache."""
+    if len(data) > _MAX_PAYLOAD_BYTES:
+        raise ValueError("WIS2 payload exceeds byte limit")
+    if compressed or data.startswith(b"\x1f\x8b"):
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+            data = stream.read(_MAX_PAYLOAD_BYTES + 1)
+        if len(data) > _MAX_PAYLOAD_BYTES:
+            raise ValueError("Expanded WIS2 payload exceeds byte limit")
+    return data
 
 
 @check_optional_dependencies(BUFR_DEPENDENCY_KEY)
@@ -660,9 +725,7 @@ class WIS2ObsConv:
             else:
                 windows.append((lower, upper))
         pieces: list[tuple[None, pa.Table]] = []
-        async with aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=self.index_timeout, connect=10)
-        ) as client:
+        async with _http_session(self.index_timeout) as client:
             notices = {}
             for lower, upper in windows:
                 for notice in await self._records(client, lower, upper):
@@ -681,19 +744,24 @@ class WIS2ObsConv:
                 )
                 latest[key] = notice
             records = list(latest.values())
-            stores: dict[str, Any] = {}
             seen: set[str] = set()
 
             async def load(notice: dict[str, Any]) -> tuple[str, pa.Table] | None:
                 try:
-                    path = await self._payload(client, notice, stores)
-                    with open(path, "rb") as stream:
-                        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                    path = await self._payload(client, notice)
+
+                    def fingerprint() -> str:
+                        with open(path, "rb") as stream:
+                            return hashlib.file_digest(stream, "sha256").hexdigest()
+
+                    digest = await asyncio.to_thread(fingerprint)
                     if digest in seen:
                         return None
+                    seen.add(digest)
+                    decoded = await asyncio.to_thread(decode_wis2, str(path))
                     rows = [
                         row
-                        for row in decode_wis2(str(path))
+                        for row in decoded
                         if any(
                             t + self.time_tolerance[0]
                             <= _utc(row["report_time"])
@@ -705,7 +773,6 @@ class WIS2ObsConv:
                         )
                     ]
                     table = pa.Table.from_pylist(rows, schema=wide)
-                    seen.add(digest)
                     return digest, table
                 except Exception as exc:
                     if self.errors == "raise":
@@ -783,7 +850,9 @@ class WIS2ObsConv:
                     )
 
                 async def request() -> dict[str, Any]:
-                    async with client.get(url, params=params) as response:
+                    async with client.get(
+                        url, params=params, auto_decompress=True
+                    ) as response:
                         response.raise_for_status()
                         return await response.json()
 
@@ -872,20 +941,22 @@ class WIS2ObsConv:
         self,
         client: aiohttp.ClientSession,
         notice: dict[str, Any],
-        stores: dict[str, Any],
     ) -> Path:
         directory = Path(self.cache)
         directory.mkdir(parents=True, exist_ok=True)
         key = _notice_key(notice)
         path = directory / (key + ".bufr")
         if path.is_file():
+            if path.stat().st_size > _MAX_PAYLOAD_BYTES:
+                raise ValueError("Cached WIS2 payload exceeds byte limit")
             return path
         content = notice["properties"].get("content") or {}
         encoding = content.get("encoding", "").lower()
         if encoding in ("base64", "gzip", "base64+gzip", "gzip+base64"):
+            if len(content["value"]) > 4 * ((_MAX_PAYLOAD_BYTES + 2) // 3):
+                raise ValueError("Embedded WIS2 payload exceeds byte limit")
             data = base64.b64decode(content["value"], validate=True)
-            if encoding != "base64" or data.startswith(b"\x1f\x8b"):
-                data = gzip.decompress(data)
+            data = _expand_payload(data, compressed=encoding != "base64")
             atomic_write_bytes(path, data)
             return path
         links = [
@@ -904,46 +975,24 @@ class WIS2ObsConv:
                 parsed = urlsplit(url)
                 if parsed.scheme not in ("http", "https") or not parsed.netloc:
                     raise ValueError(f"Unsupported WIS2 payload URL: {url}")
-                if parsed.query:
-                    # HttpStore object keys cannot preserve signed URL queries.
-                    async def request() -> bytes:
-                        async with client.get(url) as response:
-                            response.raise_for_status()
-                            return await response.read()
 
-                    data = await async_retry(
-                        request,
-                        retries=self.retries,
-                        exceptions=(aiohttp.ClientError, TimeoutError),
-                    )
-                else:
-                    origin = f"{parsed.scheme}://{parsed.netloc}"
-                    if origin not in stores:
-                        stores[origin] = obstore_store_from_url(
-                            origin,
-                            client_options={
-                                "timeout": f"{self.index_timeout}s",
-                                "connect_timeout": "10s",
-                                "allow_http": "true",
-                            },
-                            retry_config={
-                                "max_retries": self.retries,
-                                "retry_timeout": timedelta(seconds=self.index_timeout),
-                            },
-                        )
-                    # Keep the transport object separate: overlapping fetches must
-                    # never observe a gzip object as an already-normalized BUFR.
-                    raw_key = key + "." + hashlib.sha256(url.encode()).hexdigest()
-                    raw_path = await obstore_fetch_to_cache(
-                        stores[origin],
-                        unquote(parsed.path.lstrip("/")),
-                        str(directory),
-                        cache_key=raw_key,
-                        atomic=True,
-                    )
-                    data = Path(raw_path).read_bytes()
-                if data.startswith(b"\x1f\x8b"):
-                    data = gzip.decompress(data)
+                # One transport enforces destination and size limits on every URL,
+                # including signed URLs and redirects.
+                async def request() -> bytes:
+                    async with client.get(url) as response:
+                        response.raise_for_status()
+                        data = bytearray()
+                        async for chunk in response.content.iter_chunked(65536):
+                            data.extend(chunk)
+                            if len(data) > _MAX_PAYLOAD_BYTES:
+                                raise ValueError("WIS2 payload exceeds byte limit")
+                        return _expand_payload(bytes(data))
+
+                data = await async_retry(
+                    request,
+                    retries=self.retries,
+                    exceptions=(aiohttp.ClientError, TimeoutError),
+                )
                 atomic_write_bytes(path, data)
                 return path
             except Exception as exc:
@@ -982,9 +1031,7 @@ class WIS2ObsConv:
         async def probe() -> bool:
             """Query the replay index within the bounded publication interval."""
             source = cls(verbose=False)
-            async with aiohttp.ClientSession(
-                timeout=aiohttp.ClientTimeout(total=source.index_timeout)
-            ) as client:
+            async with _http_session(source.index_timeout) as client:
                 return bool(
                     await source._records(
                         client,

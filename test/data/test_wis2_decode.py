@@ -14,11 +14,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import base64
+
 import pandas as pd
 import pyarrow as pa
 import pytest
 
-from earth2studio.data.wis2 import _classification, _entries, _subset, _values
+from earth2studio.data.wis2 import (
+    _classification,
+    _entries,
+    _subset,
+    _values,
+    decode_wis2,
+)
 
 _HEADER = [
     (1001, 12),
@@ -32,6 +40,31 @@ _HEADER = [
     (6001, -10),
     (7030, 100),
 ]
+
+
+def test_real_wis2_synop_bufr(tmp_path):
+    # Morocco WIS2, 2026-12-09 18 UTC, templates 301150 + 307080.
+    # Retained verbatim (base64 for a small, reviewable binary fixture) from
+    # Canada's Global Replay; exercises real Earth2BUFR/Arrow/message selection.
+    payload = base64.b64decode(
+        "QlVGUgAA+gQAABYAABAAAAAAAAIAHAAH6gwJEgAAAAALAAABgMGWx1AAAM0ABOIAAANj"
+        "AxNDEAAAAAAAAAAAAAAHhGoyKpgAAAAAAAAAAAAAAAAAAAAAAv1YTIBejTShYjpiX4Ev"
+        "7K3UDz9H///////wAzdctSL/39RtZ//4AD//40AFtPKGAIIgLaAB/+R/yf/////////"
+        "///////////4/0pT9H/3/////+/oAAv+gAPADP6QAOLq/pAB///GsYJ/ZBANff2/4"
+        "EjTH/BI//9+j//f///////////////////v0f//////////////////////wNzc3Nw=="
+    )
+    path = tmp_path / "synop.bufr"
+    path.write_bytes(payload)
+    rows = decode_wis2(str(path))
+    assert len(rows) == 2
+    mass, wind = rows
+    assert (mass["type"], wind["type"]) == (181, 281)
+    assert mass["report_time"] == pd.Timestamp("2026-12-09 18:00")
+    assert 95000 < mass["pres"] < 103000
+    assert 270 < mass["observation_t"] < 310
+    assert 0 < mass["observation_q"] < 0.02
+    assert abs(wind["observation_u"]) < 20
+    assert abs(wind["observation_v"]) < 20
 
 
 def test_surface_pressure_height_and_primary_observations():
