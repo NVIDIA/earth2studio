@@ -25,6 +25,7 @@ import shutil
 import tempfile
 import uuid
 import warnings
+from bisect import bisect_right
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
@@ -114,6 +115,32 @@ async def _drain_work(work: asyncio.Future[Any]) -> Any:
 
 def _receipt_time(record: dict[str, Any]) -> pd.Timestamp:
     return pd.Timestamp(datetime.strptime(record["time"], "%Y%m%d%H%M%SZ"))
+
+
+def _select_rows(
+    rows: list[dict[str, Any]],
+    intervals: list[tuple[pd.Timestamp, pd.Timestamp]],
+    variables: list[str],
+    schema: pa.Schema,
+) -> pa.Table:
+    """Select whole reports against the union of eligible receipt intervals."""
+    merged: list[tuple[pd.Timestamp, pd.Timestamp]] = []
+    for lower, upper in intervals:
+        if merged and lower <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(upper, merged[-1][1]))
+        else:
+            merged.append((lower, upper))
+    starts = [lower for lower, _ in merged]
+    selected = []
+    for row in rows:
+        index = bisect_right(starts, row["report_time"]) - 1
+        if (
+            index >= 0
+            and row["report_time"] <= merged[index][1]
+            and any(row.get(f"observation_{v}") is not None for v in variables)
+        ):
+            selected.append(row)
+    return pa.Table.from_pylist(selected, schema=schema)
 
 
 @check_optional_dependencies(BUFR_DEPENDENCY_KEY)
@@ -298,12 +325,17 @@ class NOAAGTSObsConv:
         pieces = []
         if times:
             cutoff = self.as_of or _utc(pd.Timestamp.now(tz="UTC"))
-            windows: list[tuple[pd.Timestamp, pd.Timestamp]] = []
-            for t in sorted(times):
-                lower = t + self.time_tolerance[0] + self.receipt_tolerance[0]
-                upper = min(
-                    cutoff, t + self.time_tolerance[1] + self.receipt_tolerance[1]
+            requests = [
+                (
+                    t + self.time_tolerance[0],
+                    t + self.time_tolerance[1],
+                    t + self.time_tolerance[0] + self.receipt_tolerance[0],
+                    min(cutoff, t + self.time_tolerance[1] + self.receipt_tolerance[1]),
                 )
+                for t in sorted(set(times))
+            ]
+            windows: list[tuple[pd.Timestamp, pd.Timestamp]] = []
+            for _, _, lower, upper in requests:
                 if lower > upper:
                     continue
                 if windows and lower <= windows[-1][1]:
@@ -343,7 +375,9 @@ class NOAAGTSObsConv:
                     },
                 )
                 semaphore = asyncio.Semaphore(self.max_concurrent_downloads)
-                decoded: dict[str, asyncio.Task[Any]] = {}
+                grouped: dict[
+                    str, tuple[str, set[tuple[pd.Timestamp, pd.Timestamp]]]
+                ] = {}
                 loop = asyncio.get_running_loop()
 
                 async def decode(path: str) -> list[dict[str, Any]]:
@@ -359,7 +393,7 @@ class NOAAGTSObsConv:
                     return rows
 
                 async def load(task: _BulletinTask) -> None:
-                    """Download one resource and append its selected wide rows."""
+                    """Group identical resources and their eligible report intervals."""
                     key = task.key.lstrip("/")
                     try:
                         if not key.startswith(
@@ -373,36 +407,12 @@ class NOAAGTSObsConv:
                         digest = await _drain_work(
                             loop.run_in_executor(thread, _digest, path)
                         )
-                        if digest not in decoded:
-                            decoded[digest] = asyncio.create_task(decode(str(path)))
-                        rows = await _drain_work(decoded[digest])
-                        rows = [
-                            r
-                            for r in rows
-                            if any(
-                                t + self.time_tolerance[0]
-                                <= r["report_time"]
-                                <= t + self.time_tolerance[1]
-                                and t
-                                + self.time_tolerance[0]
-                                + self.receipt_tolerance[0]
-                                <= task.receipt_time
-                                <= min(
-                                    cutoff,
-                                    t
-                                    + self.time_tolerance[1]
-                                    + self.receipt_tolerance[1],
-                                )
-                                for t in times
-                            )
-                            and any(
-                                r.get(f"observation_{v}") is not None for v in variables
-                            )
-                        ]
-                        if rows:
-                            pieces.append(
-                                (None, pa.Table.from_pylist(rows, schema=schema))
-                            )
+                        intervals = grouped.setdefault(digest, (str(path), set()))[1]
+                        intervals.update(
+                            (start, end)
+                            for start, end, lower, upper in requests
+                            if lower <= task.receipt_time <= upper
+                        )
                     except BrokenProcessPool:
                         raise
                     except Exception as exc:
@@ -421,6 +431,55 @@ class NOAAGTSObsConv:
                         logger.info(
                             f"[{self.SOURCE_ID}] processed {min(start + batch_size, len(records))}/{len(records)} bulletins"
                         )
+
+                async def select(
+                    path: str, intervals: set[tuple[pd.Timestamp, pd.Timestamp]]
+                ) -> None:
+                    if not intervals:
+                        return
+                    try:
+                        rows = await decode(path)
+                        table = await _drain_work(
+                            loop.run_in_executor(
+                                thread,
+                                _select_rows,
+                                rows,
+                                sorted(intervals),
+                                variables,
+                                schema,
+                            )
+                        )
+                        if table.num_rows:
+                            pieces.append((None, table))
+                    except BrokenProcessPool:
+                        raise
+                    except Exception as exc:
+                        self._failure(f"{path}: {exc}", exc)
+
+                groups = list(grouped.values())
+                for start in range(0, len(groups), self.decode_workers):
+                    await _gather(
+                        [
+                            select(path, intervals)
+                            for path, intervals in groups[
+                                start : start + self.decode_workers
+                            ]
+                        ]
+                    )
+        with ThreadPoolExecutor(max_workers=1) as thread:
+            return await _drain_work(
+                asyncio.get_running_loop().run_in_executor(
+                    thread, self._assemble, pieces, variables, schema, output
+                )
+            )
+
+    def _assemble(
+        self,
+        pieces: list[Any],
+        variables: list[str],
+        schema: pa.Schema,
+        output: pa.Schema,
+    ) -> pd.DataFrame:
         full_schema = self.SCHEMA if self._layout == "long" else schema
         frame = assemble_frame(
             pieces, self._layout, variables, self.SCHEMA, full_schema, self.SOURCE_ID
@@ -491,6 +550,7 @@ class NOAAGTSObsConv:
             records: dict[str, dict[str, Any]] = {}
             signatures: set[tuple[str, ...]] = set()
             fetched: dict[int, list[dict[str, Any]]] = {}
+            terminal: set[int] = set()
 
             async def page(offset: int) -> list[dict[str, Any]]:
                 nonlocal calls
@@ -501,7 +561,7 @@ class NOAAGTSObsConv:
                     raise RuntimeError(f"NOAA {filters} index exceeded max_pages")
                 async with semaphore:
 
-                    async def request() -> list[dict[str, Any]]:
+                    async def request() -> dict[str, Any]:
                         async with client.get(
                             self.BASE_URL + "/collections/gtsdata/items",
                             params={
@@ -513,13 +573,19 @@ class NOAAGTSObsConv:
                             },
                         ) as response:
                             response.raise_for_status()
-                            return (await response.json())["features"]
+                            return await response.json()
 
-                    features = await async_retry(
+                    result = await async_retry(
                         request,
                         retries=self.retries,
                         exceptions=(aiohttp.ClientError, TimeoutError),
                     )
+                features = result["features"]
+                matched = result.get("numberMatched")
+                if len(features) < 50 or (
+                    isinstance(matched, int) and offset + len(features) >= matched
+                ):
+                    terminal.add(offset)
                 stamps = [f["properties"]["time"] for f in features]
                 if stamps != sorted(stamps, reverse=True):
                     raise RuntimeError("NOAA index did not honor descending time sort")
@@ -529,7 +595,7 @@ class NOAAGTSObsConv:
             def stamp(feature: dict[str, Any]) -> pd.Timestamp:
                 return _receipt_time(feature["properties"])
 
-            def consume(features: list[dict[str, Any]]) -> bool:
+            def consume(offset: int, features: list[dict[str, Any]]) -> bool:
                 if not features:
                     return True
                 signature = tuple(str(f["id"]) for f in features)
@@ -538,13 +604,13 @@ class NOAAGTSObsConv:
                     for feature in features:
                         if lower <= stamp(feature) <= upper:
                             records[str(feature["id"])] = feature["properties"]
-                return len(features) < 50 or stamp(features[-1]) < lower
+                return offset in terminal or stamp(features[-1]) < lower
 
             first = await page(0)
             if not first or stamp(first[0]) < lower:
                 return []
             offset = 0
-            if consume(first):
+            if consume(0, first):
                 return list(records.values())
             if stamp(first[-1]) > upper:
                 # Exponential bracket then binary seek: no walk through newer history.
@@ -566,16 +632,22 @@ class NOAAGTSObsConv:
                 offset = 40
             # Overlapping batches, bounded globally to eight HTTP requests.
             while True:
+                adjacent = sorted(p for p in fetched if offset <= p <= offset + 10)
+                if adjacent:
+                    offset = adjacent[0]
                 while offset in fetched:
-                    if consume(fetched[offset]):
+                    if consume(offset, fetched[offset]):
                         return list(records.values())
                     offset += 40
+                    adjacent = sorted(p for p in fetched if offset <= p <= offset + 10)
+                    if adjacent:
+                        offset = adjacent[0]
                 width = min(8, self.max_pages - calls)
                 if width < 1:
                     raise RuntimeError(f"NOAA {filters} index exceeded max_pages")
                 pages = await _gather([page(offset + 40 * i) for i in range(width)])
-                for features in pages:
-                    if consume(features):
+                for i, features in enumerate(pages):
+                    if consume(offset + 40 * i, features):
                         return list(records.values())
                 offset += 40 * width
 
@@ -584,10 +656,9 @@ class NOAAGTSObsConv:
         filters = [{"t1t2": family} for family in ("IS", "IO")]
         filters += [
             {"t1t2": "IU", "a1a2": a + b}
-            for a in "APSD"
+            for a in "APSDK"
             for b in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
         ]
-        filters.append({"t1t2": "IU", "a1a2": "KN"})
         groups = await _gather([scan(f) for f in filters])
         return list({r["s3_obj"]: r for group in groups for r in group}.values())
 

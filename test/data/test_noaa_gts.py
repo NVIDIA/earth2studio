@@ -16,6 +16,7 @@
 
 import asyncio
 import threading
+import weakref
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -414,15 +415,24 @@ def test_noaa_gts_cache_cancel_decoder(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "size,budget,exhausted", [(1, 1, False), (51, 2, False), (100, 1, True)]
+    "size,budget,exhausted,seek",
+    [
+        (1, 1, False, False),
+        (50, 1, False, False),
+        (51, 2, False, False),
+        (51, 2, False, True),
+        (100, 1, True, False),
+    ],
 )
-def test_noaa_gts_available_pages(size, budget, exhausted):
+def test_noaa_gts_available_pages(size, budget, exhausted, seek):
     offsets = []
     features = [
         {
             "id": i,
             "properties": {
-                "time": "20261125120000Z",
+                "time": (
+                    "20261125130000Z" if seek and i < size - 1 else "20261125120000Z"
+                ),
                 "s3_obj": f"wis2-data/incoming/{i}",
             },
         }
@@ -440,7 +450,7 @@ def test_noaa_gts_available_pages(size, budget, exhausted):
             pass
 
         async def json(self):
-            return {"features": self.features}
+            return {"features": self.features, "numberMatched": size}
 
     class Client:
         def get(self, url, params):
@@ -459,8 +469,101 @@ def test_noaa_gts_available_pages(size, budget, exhausted):
         with pytest.raises(RuntimeError, match="max_pages"):
             asyncio.run(request)
     else:
-        assert len(asyncio.run(request)) == size
-    assert offsets == ([0, 40] if size == 51 else [0])
+        assert len(asyncio.run(request)) == (1 if seek else size)
+    assert offsets == ([0, 50 if seek else 40] if size == 51 else [0])
+
+
+def test_noaa_gts_call_mock_release_rows(tmp_path, monkeypatch):
+    monkeypatch.setenv("EARTH2STUDIO_DATA_CACHE", str(tmp_path))
+    source = NOAAGTSObsConv(verbose=False, errors="raise")
+    monkeypatch.setattr(
+        source,
+        "_records",
+        AsyncMock(
+            return_value=[
+                {"s3_obj": f"wis2-data/incoming/{i}", "time": "20261125120000Z"}
+                for i in range(100)
+            ]
+        ),
+    )
+
+    async def download(store, key, *args, **kwargs):
+        return key
+
+    monkeypatch.setattr(module, "obstore_fetch_to_cache", download)
+    monkeypatch.setattr(module, "_digest", lambda path: path)
+    refs = []
+
+    class Rows(list):
+        pass
+
+    def decode(path):
+        assert all(ref() is None for ref in refs)
+        rows = Rows([dict(report_time=TIME + timedelta(days=2), observation_t=280.0)])
+        refs.append(weakref.ref(rows))
+        return rows
+
+    monkeypatch.setattr(source, "_decode", decode)
+    select, assemble = module._select_rows, source._assemble
+
+    async def run():
+        loop_thread = threading.get_ident()
+
+        def check_select(*args):
+            assert threading.get_ident() != loop_thread
+            return select(*args)
+
+        def check_assemble(*args):
+            assert threading.get_ident() != loop_thread
+            return assemble(*args)
+
+        monkeypatch.setattr(module, "_select_rows", check_select)
+        monkeypatch.setattr(source, "_assemble", check_assemble)
+        assert (await source.fetch(TIME, "t")).empty
+
+    asyncio.run(run())
+    assert len(refs) == 100 and all(ref() is None for ref in refs)
+
+
+def test_noaa_gts_call_mock_iuk_discovery(decoded_batches, monkeypatch):
+    decoded_batches(
+        309052, [report(B001011="91680", levels=[dict(B007004=80000.0, B012101=270.0)])]
+    )
+
+    class Response:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        def raise_for_status(self):
+            pass
+
+        async def json(self):
+            return {"features": self.features}
+
+    def get(self, url, params):
+        response = Response()
+        response.features = (
+            [
+                {
+                    "id": "sounding",
+                    "properties": {
+                        "s3_obj": "wis2-data/incoming/IUKS",
+                        "time": "20261125120000Z",
+                    },
+                }
+            ]
+            if params.get("a1a2") == "KS"
+            else []
+        )
+        return response
+
+    monkeypatch.setattr(module.aiohttp.ClientSession, "get", get)
+    frame = NOAAGTSObsConv(verbose=False, errors="raise")(TIME, "t")
+    assert frame.station.tolist() == ["91680"]
+    assert frame.observation_t.tolist() == [270.0]
 
 
 @pytest.mark.timeout(15)
