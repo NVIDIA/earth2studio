@@ -17,6 +17,7 @@
 import asyncio
 import base64
 import gzip
+import hashlib
 import json
 import threading
 from contextlib import asynccontextmanager
@@ -183,6 +184,8 @@ def test_humidity_tetens_precedence_and_invalid_values():
 
 def test_qualified_aircraft_and_profiler_only():
     for descriptors in (
+        {307092},
+        {315009},
         {311010},
         {311008},
         {7007, 11001, 11002, 2003},
@@ -282,8 +285,8 @@ def replay(monkeypatch, tmp_path):
         if isinstance(body, Exception):
             raise body
 
-        async def content():
-            return body
+        if isinstance(body, dict):
+            body = json.dumps(body).encode()
 
         async def chunks(size):
             for start in range(0, len(body), size):
@@ -291,7 +294,7 @@ def replay(monkeypatch, tmp_path):
 
         yield SimpleNamespace(
             raise_for_status=lambda: None,
-            json=content,
+            headers={},
             content=SimpleNamespace(iter_chunked=chunks),
         )
 
@@ -455,17 +458,16 @@ def test_wis2_pagination_corrections_and_retransmissions(replay):
         (
             WIS2ObsConv.BASE_URL,
             {
-                "auto_decompress": True,
                 "params": {
                     "f": "json",
-                    "limit": 10000,
+                    "limit": 500,
                     "topic": source.topic,
                     "sortby": "pubtime",
                     "datetime": "2026-11-30T11:30:00Z/2026-11-30T12:00:00Z",
                 },
             },
         ),
-        (next_url, {"params": None, "auto_decompress": True}),
+        (next_url, {"params": None}),
     ]
     payload_urls = [requested for requested, _ in replay.requests[2:]]
     assert sorted(payload_urls) == sorted(
@@ -554,7 +556,18 @@ async def test_wis2_public_destinations(monkeypatch):
     from yarl import URL
 
     async with mod._http_session(2) as client:
-        for host in ("127.0.0.1", "169.254.169.254", "[::1]", "[::ffff:127.0.0.1]"):
+        assert client.headers["Accept-Encoding"] == "identity"
+        for host in (
+            "127.0.0.1",
+            "169.254.169.254",
+            "[::1]",
+            "[::ffff:127.0.0.1]",
+            "127.1",
+            "2130706433",
+            "0x7f000001",
+            "0177.0.0.1",
+            "127.0.0.1.",
+        ):
             with pytest.raises(ValueError, match="Non-public"):
                 await client.get(f"http://{host}/data")
             params = SimpleNamespace(
@@ -594,6 +607,67 @@ def test_wis2_payload_byte_limits(replay, monkeypatch):
             source(TIME, "t")
         replay.routes[WIS2ObsConv.BASE_URL] = _page([_notice()])
     assert not replay.decoded
+
+    monkeypatch.setattr(mod, "_MAX_INDEX_BYTES", 128)
+    with pytest.raises(ValueError, match="byte limit"):
+        source(TIME, "t")
+
+
+def test_wis2_integrity_rejects_stale_correction(replay):
+    notice = _notice("correction")
+    expected = _surface(290)
+    notice["properties"]["integrity"] = {
+        "method": "sha256",
+        "value": base64.b64encode(hashlib.sha256(expected).digest()).decode(),
+    }
+    replay.routes[WIS2ObsConv.BASE_URL] = _page([notice])
+    url = notice["links"][0]["href"]
+    replay.routes[url] = _surface(280)
+    source = WIS2ObsConv(errors="raise", verbose=False)
+    with pytest.raises(ValueError, match="integrity mismatch"):
+        source(TIME, "t")
+    assert not list(Path(source.cache).glob("*.bufr"))
+    assert not replay.decoded
+    replay.routes[url] = expected
+    assert source(TIME, "t")["observation_t"].tolist() == [290]
+
+
+def test_wis2_real_table_version_and_buoy_heights(tmp_path):
+    # First pybufrkit tests/benchmark_data/bssh_178.bufr message, WMO v13.
+    # Independently decoded with ecCodes: 0.5 m/s at 263 degrees.
+    old = base64.b64decode(
+        "QlVGUgABUAMAABYAAGIAgACyDQEMCh8KAAAAAAAAAAA0AAGyfcp9QAAumleAOiYTADMwMjky"
+        "MjEgIAAAAAAAAAAAAVB9vCZ9uvIAAAAARgAAAAAACgAAAYDHWwAAAPAAS4AAJAWtSyGgpqgn"
+        "kCcnqyeQIiepkCggqSKh77lPqAOiYTF00rwl5BL5j////////////////////5SWer/////"
+        "//4BLf/uea5VdP////////////////////////////////////////////////////////////////////"
+        "///////////////////////////////////A+j/8T+0HAF+/t///3xP+BG/t//+AS3/74jnmucP//"
+        "74n////wCWH3xAAH///////////fE////gAn//////////////////////////////gAA3Nzc3"
+    )
+    path = tmp_path / "old.bufr"
+    path.write_bytes(old)
+    with pytest.warns(RuntimeWarning, match="Unqualified BUFR master table version 13"):
+        assert decode_wis2(str(path)) == []
+
+    # ecCodes-encoded WMO v44 template 315008: pressure 101100 Pa, T 289 K,
+    # Td 280 K, wind 3.4 m/s at 270 degrees; sensors 2.5/4.5 m above water.
+    path.write_bytes(
+        base64.b64decode(
+            "QlVGUgAAlwQAABYAAGIAAAAAAf9uLAAH3AofAAIAAAAJAAABgM8IAABsAP//////////////"
+            "////////////////+/VhUgGrPwCBsyBO/f/4DLhyNrB/At///DgIv/////////////////"
+            "///////////////////////////////////////////gH/gH/8A/AANzc3Nw=="
+        )
+    )
+    rows = WIS2Marine._decode(str(path))
+    temperature = next(row for row in rows if "observation_t" in row)
+    pressure = next(row for row in rows if "observation_pres" in row)
+    wind = next(row for row in rows if "observation_u" in row)
+    assert temperature["observation_t"] == 289
+    assert temperature["elev"] == 2.5
+    assert temperature["pressure_quality"] is None
+    assert pressure["observation_pres"] == 101100
+    assert pressure["elev"] is None and pressure["pressure_quality"] == 2
+    assert wind["observation_u"] == pytest.approx(3.4)
+    assert wind["elev"] == 4.5
 
 
 @pytest.mark.asyncio

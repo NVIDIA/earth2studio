@@ -26,6 +26,7 @@ import io
 import ipaddress
 import json
 import math
+import re
 import shutil
 import tempfile
 import uuid
@@ -123,8 +124,26 @@ _FIELDS = {
     2003: "equipment",
 }
 _MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
+_MAX_INDEX_BYTES = 16 * 1024 * 1024
+_INDEX_PAGE_SIZE = 500
 _INDEX_TIMEOUT = 120
 _MAX_INDEX_PAGES = 10000
+# Recursive Table D expansions and Table B packing match WMO v44 from these
+# versions onward (ecCodes WMO tables 13--44). Older/newer tables are unqualified.
+_TABLE_MIN_VERSION = {
+    301150: 28,
+    307080: 14,
+    307090: 14,
+    307091: 16,
+    307096: 14,
+    308009: 13,
+    315008: 22,
+    309052: 13,
+    309056: 31,
+    309057: 31,
+    311001: 13,
+    321022: 13,
+}
 
 
 def _public_address(host: str) -> None:
@@ -161,7 +180,11 @@ async def _check_destination(
     try:
         ipaddress.ip_address(url.host)
     except ValueError:
-        return  # DNS names are checked by _PublicResolver at connection time.
+        if re.fullmatch(
+            r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*\.?", url.host, re.I
+        ):
+            raise ValueError(f"Non-public or ambiguous WIS2 destination: {url.host}")
+        return
     _public_address(url.host)
 
 
@@ -174,6 +197,7 @@ def _http_session(timeout: float) -> aiohttp.ClientSession:
         connector=aiohttp.TCPConnector(resolver=_PublicResolver()),
         trace_configs=[trace],
         auto_decompress=False,
+        headers={"Accept-Encoding": "identity"},
         timeout=aiohttp.ClientTimeout(total=timeout, connect=10),
     )
 
@@ -188,6 +212,31 @@ def _expand_payload(data: bytes, compressed: bool = False) -> bytes:
         if len(data) > _MAX_PAYLOAD_BYTES:
             raise ValueError("Expanded WIS2 payload exceeds byte limit")
     return data
+
+
+async def _read_bounded(response: Any, limit: int) -> bytes:
+    """Read a response incrementally, failing before an oversized body is parsed."""
+    if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+        raise ValueError("Unexpected WIS2 HTTP Content-Encoding")
+    data = bytearray()
+    async for chunk in response.content.iter_chunked(65536):
+        if len(data) + len(chunk) > limit:
+            raise ValueError("WIS2 response exceeds byte limit")
+        data.extend(chunk)
+    return bytes(data)
+
+
+def _verify_integrity(data: bytes, notice: dict[str, Any]) -> None:
+    """Verify the WNM base64 digest of the published file, when supplied."""
+    integrity = notice["properties"].get("integrity")
+    if integrity is None:
+        return
+    method = integrity["method"]
+    if method not in ("sha256", "sha384", "sha512", "sha3-256", "sha3-384", "sha3-512"):
+        raise ValueError(f"Unsupported WIS2 integrity method: {method}")
+    expected = base64.b64decode(integrity["value"], validate=True)
+    if hashlib.new(method.replace("-", "_"), data).digest() != expected:
+        raise ValueError("WIS2 payload integrity mismatch")
 
 
 @check_optional_dependencies()
@@ -211,13 +260,20 @@ def decode_wis2(path: str, templates: set[int] | None = None) -> list[dict[str, 
                 if templates is not None and not descriptors & templates:
                     continue
                 _classification(descriptors)
-                # Isolate messages so unrelated templates cannot share a schema.
-                with tempfile.NamedTemporaryFile(suffix=".bufr") as selected:
+                version = message.master_table_version
+                if any(
+                    d not in _TABLE_MIN_VERSION
+                    or not _TABLE_MIN_VERSION[d] <= version <= 44
+                    for d in descriptors
+                ):
+                    raise ValueError(
+                        f"Unqualified BUFR master table version {version} for {sorted(descriptors)}"
+                    )
+                with tempfile.TemporaryDirectory() as directory:
+                    selected = Path(directory) / "message.bufr"
                     stream.seek(message.offset)
-                    selected.write(stream.read(message.size_bytes))
-                    selected.flush()
-                    # WIS2 producers use NUL-padded IA5 station identifiers.
-                    with earth2bufr.open_bufr(selected.name, strict=False) as bufr:
+                    selected.write_bytes(stream.read(message.size_bytes))
+                    with earth2bufr.open_bufr(selected, strict=False) as bufr:
                         for batch in bufr.iter_batches(fixed_replication="structural"):
                             for subset in range(batch.num_rows):
                                 try:
@@ -320,7 +376,6 @@ def _values(level: dict[str, Any], pressure: float | None) -> dict[str, float | 
     if td is not None and (t is None or td <= t + 0.5):
         vapor = 610.78 * math.exp(17.269 * (td - 273.16) / (td - 35.86))
     elif level.get("td") is None and t is not None:
-        # A present but invalid dewpoint must not silently turn into an RH report.
         rh = _valid(level.get("rh"), 0, 100)
         if rh is not None:
             vapor = rh / 100 * 610.78 * math.exp(17.269 * (t - 273.16) / (t - 35.86))
@@ -358,7 +413,6 @@ def _report_levels(
     sensor_height = sea_height = None
     for code, value in entries:
         if kind == "surface":
-            # Standard pressure/geopotential pairs are not station observations.
             if code in (7004, 10009, 7009):
                 continue
             if code in (7032, 7033):
@@ -370,6 +424,9 @@ def _report_levels(
             if code in (11001, 11002, 11003, 11004) and "wind_height" not in header:
                 header["wind_height"] = sensor_height
                 header["wind_sea_height"] = sea_height
+            name = _FIELDS.get(code)
+            if name in ("t", "td", "q", "r", "rh", "pres") and name not in header:
+                header[f"{name}_sea_height"] = sea_height
         if kind == "sounding" and code in (4086, 8042):
             pending[_FIELDS[code]] = value
             continue
@@ -383,7 +440,6 @@ def _report_levels(
             continue
         if name in target:
             if kind == "surface":
-                # Ordinary observations precede statistics/extra averaging periods.
                 continue
             raise ValueError(f"Ambiguous repeated {name} in {kind} group")
         target[name] = value
@@ -440,7 +496,7 @@ def _subset(
         for level in levels
         for k in ("t", "td", "q", "r", "rh", "speed", "u", "v", "pres")
     ):
-        return []  # NIL subset
+        return []
     if any(header.get(k) is None for k in ("year", "month", "day", "hour", "minute")):
         raise ValueError("Missing decoded report time")
     report_time = pd.Timestamp(
@@ -483,12 +539,40 @@ def _subset(
             present = {v: values[v] for v in variables if values.get(v) is not None}
             if typ is None or not present:
                 continue
-            row = dict(report, **coords, type=typ)
-            if kind == "surface" and "u" in variables:
-                row["elev"] = wind_elev
-            row.update({f"observation_{v}": value for v, value in present.items()})
-            row.update({f"quality_{v}": 2 for v in present})
-            rows.append(row)
+            heights: dict[float | None, dict[str, float | None]] = {}
+            for v, value in present.items():
+                height = coords["elev"]
+                if kind == "surface" and v in ("u", "v"):
+                    height = wind_elev
+                elif family == "SFCSHP":
+                    sensor = v
+                    if v == "q":
+                        sensor = next(
+                            (
+                                k
+                                for k in ("q", "r", "td", "rh")
+                                if level.get(k) is not None
+                            ),
+                            "q",
+                        )
+                    height = level.get(f"{sensor}_sea_height")
+                    if height is None:
+                        height = coords["elev"]
+                heights.setdefault(height, {})[v] = value
+            for height, observations in heights.items():
+                row = dict(report, **coords, type=typ)
+                row["elev"] = height
+                row.update(
+                    {f"observation_{v}": value for v, value in observations.items()}
+                )
+                row.update({f"quality_{v}": 2 for v in observations})
+                if (
+                    family == "SFCSHP"
+                    and "pres" in present
+                    and "pres" not in observations
+                ):
+                    row["pressure_quality"] = None
+                rows.append(row)
     return rows
 
 
@@ -514,13 +598,13 @@ def _notice_key(notice: dict[str, Any]) -> str:
         for k in ("data_id", "metadata_id", "pubtime", "integrity", "content")
     }
     identity["id"] = notice.get("id")
+    identity["cache_version"] = 2
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 
 def _conventional(notice: dict[str, Any]) -> bool:
     props = notice["properties"]
     topic = props.get("topic", "")
-    # Include GTS-to-WIS2 bulletins as well as native WIS2 topic hierarchies.
     heading = props.get("gts", {}).get("ttaaii", "")
     return any(
         family in topic
@@ -659,7 +743,6 @@ class _WIS2Base(ABC):
             for lower, upper in windows:
                 for notice in await self._records(client, lower, upper):
                     notices[_notice_key(notice)] = notice
-            # Resolve corrections before downloads, in explicit publication order.
             latest = {}
             for notice in sorted(
                 notices.values(),
@@ -713,7 +796,6 @@ class _WIS2Base(ABC):
                     )
                     return None
 
-            # Bounded task count; drain even on failure/cancellation before cleanup.
             for start in range(0, len(records), self.max_concurrent_downloads):
                 tasks = [
                     asyncio.create_task(load(n))
@@ -729,7 +811,6 @@ class _WIS2Base(ABC):
                         raise result
                     if result is not None and result[1].num_rows:
                         pieces.append((None, result[1]))
-        # Stack once so long output preserves requested variable order globally.
         if pieces:
             pieces = [(None, pa.concat_tables([table for _, table in pieces]))]
         frame = assemble_frame(
@@ -754,13 +835,11 @@ class _WIS2Base(ABC):
         calls = 0
         while pending:
             start, end = pending.pop()
-            # Replay includes the entire final second for second-precision bounds.
-            # Query a superset and apply the exact closed bounds locally.
             query_start = start.floor("s")
             query_end = end.floor("s") + pd.Timedelta(seconds=1)
             params: dict[str, Any] | None = {
                 "f": "json",
-                "limit": 10000,
+                "limit": _INDEX_PAGE_SIZE,
                 "datetime": f"{start:%Y-%m-%dT%H:%M:%SZ}/{end:%Y-%m-%dT%H:%M:%SZ}",
                 "topic": self.topic,
                 "sortby": "pubtime",
@@ -779,11 +858,11 @@ class _WIS2Base(ABC):
                     )
 
                 async def request() -> dict[str, Any]:
-                    async with client.get(
-                        url, params=params, auto_decompress=True
-                    ) as response:
+                    async with client.get(url, params=params) as response:
                         response.raise_for_status()
-                        return await response.json()
+                        return json.loads(
+                            await _read_bounded(response, _MAX_INDEX_BYTES)
+                        )
 
                 page = await async_retry(
                     request,
@@ -829,8 +908,6 @@ class _WIS2Base(ABC):
                 seen_pages.add(signature)
                 for notice in features:
                     stamp = _utc(notice["properties"]["pubtime"])
-                    # Elasticsearch sorts dates at millisecond precision, while
-                    # the returned notification can contain microseconds.
                     ordered = stamp.floor("ms") >= previous.floor("ms")
                     if not query_start <= stamp < query_end or not ordered:
                         raise RuntimeError(
@@ -852,7 +929,7 @@ class _WIS2Base(ABC):
                 if not links:
                     if expected is not None and count != expected:
                         raise RuntimeError("WIS2 pagination ended before numberMatched")
-                    if expected is None and len(features) >= 10000:
+                    if expected is None and len(features) >= _INDEX_PAGE_SIZE:
                         raise RuntimeError(
                             "WIS2 full page has no completeness information"
                         )
@@ -885,7 +962,10 @@ class _WIS2Base(ABC):
             if len(content["value"]) > 4 * ((_MAX_PAYLOAD_BYTES + 2) // 3):
                 raise ValueError("Embedded WIS2 payload exceeds byte limit")
             data = base64.b64decode(content["value"], validate=True)
-            data = _expand_payload(data, compressed=encoding != "base64")
+            if encoding != "base64":
+                data = _expand_payload(data, compressed=True)
+            _verify_integrity(data, notice)
+            data = _expand_payload(data)
             atomic_write_bytes(path, data)
             return path
         links = [
@@ -895,7 +975,6 @@ class _WIS2Base(ABC):
         ]
         if not links:
             raise ValueError("No embedded payload or canonical/update link")
-        # A correction's update link takes precedence; canonical is a fallback.
         links.sort(key=lambda link: link["rel"] != "update")
         failure: Exception | None = None
         for link in links:
@@ -905,24 +984,18 @@ class _WIS2Base(ABC):
                 if parsed.scheme not in ("http", "https") or not parsed.netloc:
                     raise ValueError(f"Unsupported WIS2 payload URL: {url}")
 
-                # One transport enforces destination and size limits on every URL,
-                # including signed URLs and redirects.
                 async def request() -> bytes:
                     async with client.get(url) as response:
                         response.raise_for_status()
-                        data = bytearray()
-                        async for chunk in response.content.iter_chunked(65536):
-                            data.extend(chunk)
-                            if len(data) > _MAX_PAYLOAD_BYTES:
-                                raise ValueError("WIS2 payload exceeds byte limit")
-                        return _expand_payload(bytes(data))
+                        return await _read_bounded(response, _MAX_PAYLOAD_BYTES)
 
                 data = await async_retry(
                     request,
                     retries=self.retries,
                     exceptions=(aiohttp.ClientError, TimeoutError),
                 )
-                atomic_write_bytes(path, data)
+                _verify_integrity(data, notice)
+                atomic_write_bytes(path, _expand_payload(data))
                 return path
             except Exception as exc:
                 failure = exc
@@ -1015,6 +1088,8 @@ class WIS2Synop(_WIS2Base):
     Coverage depends on rolling retention, producer links and supported BUFR
     templates; unsupported messages are skipped with a warning. Quality 2 means
     unchecked. Humidity uses NCEP Tetens with measured pressure, never MSLP.
+    Template 307092 is excluded because earth2bufr lacks its string-width operator.
+    Messages with unqualified master-table versions are skipped.
 
     Badges
     ------
@@ -1023,7 +1098,7 @@ class WIS2Synop(_WIS2Base):
 
     SOURCE_ID = "earth2studio.data.WIS2Synop"
     _REPORT = (
-        {307080, 307090, 307091, 307092, 307096},
+        {307080, 307090, 307091, 307096},
         "ADPSFC",
         (181, 281),
         "surface",
@@ -1082,6 +1157,8 @@ class WIS2Marine(_WIS2Base):
     Coverage depends on rolling retention, producer links and supported BUFR
     templates; unsupported messages are skipped with a warning. Quality 2 means
     unchecked. Humidity uses NCEP Tetens with measured pressure, never MSLP.
+    Template 315009 is excluded because earth2bufr lacks its string-width operator.
+    Messages with unqualified master-table versions are skipped.
 
     Badges
     ------
@@ -1089,7 +1166,7 @@ class WIS2Marine(_WIS2Base):
     """
 
     SOURCE_ID = "earth2studio.data.WIS2Marine"
-    _REPORT = ({308009, 315008, 315009}, "SFCSHP", (180, 280), "surface")
+    _REPORT = ({308009, 315008}, "SFCSHP", (180, 280), "surface")
 
     @classmethod
     def _accept_notice(cls, notice: dict[str, Any]) -> bool:
@@ -1208,6 +1285,7 @@ class WIS2ObsConv(_WIS2Base):
     Coverage depends on rolling retention, producer links and supported BUFR
     templates; unsupported messages are skipped with a warning. Quality 2 means
     unchecked. Humidity uses NCEP Tetens with measured pressure, never MSLP.
+    Templates 307092/315009 and unqualified master-table versions are excluded.
 
     Badges
     ------
