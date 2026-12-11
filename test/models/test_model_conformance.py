@@ -79,6 +79,7 @@ def test_model_seeding_only_through_set_rng(model: type) -> None:
         "StormScopeMRMS",
         "StormScopeMeteosatEU",
         "UCast",
+        "WeatherNext2",
         "WeatherNext2Cyclones",
         "WeatherNext2CyclonesMini",
         "CBottleInfill",
@@ -145,6 +146,7 @@ _PROGNOSTIC_CONFORMANT: set[str] = {
     "StormScopeMRMS",
     "StormScopeMeteosatEU",
     "UCast",
+    "WeatherNext2",
     "WeatherNext2Cyclones",
     "WeatherNext2CyclonesMini",
 }
