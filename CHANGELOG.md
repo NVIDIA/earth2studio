@@ -62,6 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `DerivedTCWV` ignores undefined (NaN) specific humidity at pressure levels below the
+  surface instead of returning NaN for the whole column.
 - `CFS_FX_Flux`, `CFS_Reforecast_FX_Flux` and `IFS_ENS_FX` return NaN instead of
   9999 for masked GRIB points.
 - `ISD` returns the largest cloud fraction across all reported layers and total

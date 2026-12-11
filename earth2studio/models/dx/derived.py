@@ -652,10 +652,10 @@ class DerivedTCWV(_DerivedDiagnostic):
             if i == 0:
                 # First layer: from surface pressure to first pressure level
                 # Use q at first level for both endpoints (assume constant in this layer)
-                dp = torch.where(
-                    surface_mask[..., i, :, :], sp - p_level, torch.zeros_like(sp)
+                contribution = q_levels[..., i, :, :] * (sp - p_level)
+                tcwv = tcwv + torch.where(
+                    surface_mask[..., i, :, :], contribution, torch.zeros_like(sp)
                 )
-                tcwv = tcwv + q_levels[..., i, :, :] * dp
             else:
                 # Subsequent layers: use trapezoidal rule between levels
                 level_mask = surface_mask[..., i, :, :] & surface_mask[..., i - 1, :, :]
