@@ -29,8 +29,9 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
-from earth2studio.data import DWDSynop
+from earth2studio.data import DWDSynop, fetch_dataframe
 from earth2studio.data import dwd_synop as mod
+from earth2studio.data.utils_ncep import _NCEP_PREPBUFR_WIDE_SCHEMA
 from earth2studio.lexicon import DWDSynopLexicon
 
 
@@ -65,7 +66,9 @@ def _wide_frame() -> pd.DataFrame:
 
 @pytest.mark.live(timeout=120)
 def test_dwd_synop_fetch():
-    ds = DWDSynop(time_tolerance=timedelta(minutes=45), cache=False, verbose=False)
+    ds = DWDSynop(
+        layout="long", time_tolerance=timedelta(minutes=45), cache=False, verbose=False
+    )
     # Query a recent synoptic hour within the retention window.
     t = datetime.now(timezone.utc).replace(
         tzinfo=None, minute=0, second=0, microsecond=0
@@ -102,7 +105,7 @@ def test_dwd_synop_cache(cache, tmp_path, monkeypatch):
         "earth2studio.data.dwd_synop.datasource_cache_root",
         lambda: str(tmp_path),
     )
-    ds = DWDSynop(cache=cache, verbose=False)
+    ds = DWDSynop(layout="long", cache=cache, verbose=False)
     t = datetime.now(timezone.utc).replace(
         tzinfo=None, minute=0, second=0, microsecond=0
     ) - timedelta(hours=2)
@@ -184,7 +187,7 @@ def test_dwd_synop_prune_cache(tmp_path, monkeypatch):
 
 @pytest.mark.timeout(15)
 def test_dwd_synop_compile():
-    ds = DWDSynop(cache=False, verbose=False)
+    ds = DWDSynop(layout="long", cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
     df = ds._compile_dataframe(
         _wide_frame(), ["t2m", "u10m", "v10m", "msl"], windows, None
@@ -206,7 +209,7 @@ def test_dwd_synop_compile():
 
 @pytest.mark.timeout(15)
 def test_dwd_synop_compile_bbox_and_window():
-    ds = DWDSynop(cache=False, verbose=False)
+    ds = DWDSynop(layout="long", cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
     # bbox excludes Berlin (lat 52.5), keeps station 10015 (lat 54.0).
     df = ds._compile_dataframe(_wide_frame(), ["t2m"], windows, (53.0, 5.0, 56.0, 10.0))
@@ -243,7 +246,7 @@ def _wide_pair(stations, at_values, msl_values):
 
 @pytest.mark.timeout(15)
 def test_dwd_synop_compile_coalesces_retransmission():
-    ds = DWDSynop(cache=False, verbose=False)
+    ds = DWDSynop(layout="long", cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
     # Same station and time twice with complementary fields (t2m vs msl).
     wide = _wide_pair(["10015", "10015"], [288.0, np.nan], [np.nan, 101300.0])
@@ -267,7 +270,7 @@ def test_dwd_synop_compile_keeps_colocated_stations():
 
 @pytest.mark.timeout(15)
 def test_dwd_synop_compile_newest_bulletin_wins():
-    ds = DWDSynop(cache=False, verbose=False)
+    ds = DWDSynop(layout="long", cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
     # Same station and time, conflicting t2m; the later bulletin holds the
     # corrected value and must win.
@@ -280,7 +283,7 @@ def test_dwd_synop_compile_newest_bulletin_wins():
 
 @pytest.mark.timeout(15)
 def test_dwd_synop_compile_calm_wind_zero_components():
-    ds = DWDSynop(cache=False, verbose=False)
+    ds = DWDSynop(layout="long", cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
     # Calm wind: zero speed with a missing direction (SYNOP omits direction when
     # calm) must still yield u10m = v10m = 0, not be dropped as undefined.
@@ -295,7 +298,7 @@ def test_dwd_synop_compile_calm_wind_zero_components():
 
 @pytest.mark.timeout(15)
 def test_dwd_synop_compile_coalesces_null_id_stations():
-    ds = DWDSynop(cache=False, verbose=False)
+    ds = DWDSynop(layout="long", cache=False, verbose=False)
     windows = [(datetime(2024, 6, 1, 11, 30), datetime(2024, 6, 1, 12, 30))]
     # Null-id (unnamed) stations coalesce by (lat, lon, time): two rows at the
     # same coordinates with complementary fields merge to one; a third null-id
@@ -421,11 +424,12 @@ def bulletin(tmp_path, monkeypatch):
         "earth2studio.data.dwd_synop.datasource_cache_root",
         lambda: str(tmp_path),
     )
-    # A recent synoptic hour within the retention window; bulletin published a
+    # A recent six-hour cycle within the retention window; bulletin published a
     # few minutes earlier so it falls in the padded discovery window.
     t = datetime.now(timezone.utc).replace(
         tzinfo=None, minute=0, second=0, microsecond=0
     ) - timedelta(hours=2)
+    t = t.replace(hour=t.hour // 6 * 6)
     bulletin = t - timedelta(minutes=10)
     filename = f"Z__C_EDZW_{bulletin:%Y%m%d%H%M%S}_synop.bin"
     listings = []
@@ -456,6 +460,7 @@ def bulletin(tmp_path, monkeypatch):
             "B011002": [5.0],
             "B011001": [0.0],
             "B010051": [101300.0],
+            "B010004": [95000.0],
         }
     )
     monkeypatch.setattr(mod, "_read_synop_batches", lambda path: [batch])
@@ -468,7 +473,7 @@ def bulletin(tmp_path, monkeypatch):
 @pytest.mark.timeout(15)
 def test_dwd_synop_call_mock(bulletin):
     t = bulletin.time
-    ds = DWDSynop(time_tolerance=timedelta(minutes=30), verbose=False)
+    ds = DWDSynop(layout="long", time_tolerance=timedelta(minutes=30), verbose=False)
 
     df = ds(t, ["t2m", "d2m", "ws10m", "u10m", "v10m", "msl"])
 
@@ -484,7 +489,8 @@ def test_dwd_synop_call_mock(bulletin):
     assert set(df["station"].unique()) == {"10001"}
     assert df.attrs["source"] == ds.SOURCE_ID
     assert (df["station_elev"] == 500).all()
-    assert "elev" not in df
+    assert (df.loc[df["type"] == 181, "elev"] == 500).all()
+    assert (df.loc[df["type"] == 281, "elev"] == 510).all()
     got = df.set_index("variable")["observation"]
     assert np.isclose(got["t2m"], 288.0)
     assert np.isclose(got["d2m"], 283.0)
@@ -497,6 +503,63 @@ def test_dwd_synop_call_mock(bulletin):
     # Requesting a subset of fields narrows the returned columns.
     sub = ds(t, ["t2m"], fields=["time", "observation", "variable"])
     assert list(sub.columns) == ["time", "observation", "variable"]
+
+
+def test_dwd_synop_conventional(bulletin):
+    variables = ["u", "v", "q", "t", "pres"]
+    ds = DWDSynop(verbose=False)
+    df = ds(bulletin.time, variables)
+    assert (
+        pa.Schema.from_pandas(df).remove_metadata()
+        == _NCEP_PREPBUFR_WIDE_SCHEMA.remove_metadata()
+    )
+    assert len(df) == 2
+    assert (df["pres"] == 95000).all()
+    got = [df[f"observation_{v}"].dropna().item() for v in variables]
+    assert got == pytest.approx([0, -5, 0.00799218078, 288, 95000], rel=1e-6)
+
+    long = DWDSynop(layout="long", verbose=False)(bulletin.time, [*variables, "u"])
+    assert pa.Schema.from_pandas(long).remove_metadata() == ds.SCHEMA.remove_metadata()
+    assert long["variable"].tolist() == variables
+    assert long["observation"].tolist() == pytest.approx(got)
+    assert (long["quality"] == 2).all()
+
+
+def test_dwd_synop_missing_station_pressure(bulletin, monkeypatch):
+    raw = bulletin.batch.to_pydict()
+    raw.pop("B010004")
+    monkeypatch.setattr(
+        mod, "_read_synop_batches", lambda path: [pa.RecordBatch.from_pydict(raw)]
+    )
+    df = DWDSynop(verbose=False)(bulletin.time, ["t", "q", "pres", "msl"])
+    assert len(df) == 1
+    assert df[["pres", "observation_pres", "observation_q"]].isna().all().all()
+    assert df["observation_msl"].iloc[0] == 101300
+    assert df["observation_t"].iloc[0] == 288
+
+
+def test_dwd_synop_healda_adapter(bulletin):
+    adapter = pytest.importorskip("healda.observations.adapters.e2s_nnja")
+    conv = pytest.importorskip("healda.observations.loaders.nnja_conventional")
+    ds = DWDSynop(verbose=False)
+    df = fetch_dataframe(
+        ds,
+        np.array([bulletin.time], dtype="datetime64[ns]"),
+        np.array(["u", "v", "q", "t", "pres"]),
+    )
+    assert df.attrs["request_time"][0] == np.datetime64(bulletin.time)
+    tables = adapter.analysis_tables(prepbufr=df, ir_channels=None)["prepbufr_tables"]
+    for table in tables.values():
+        assert table["POB"].to_pylist() == [950, 950]
+    loader = conv.NNJAConvLoader(
+        normalize=False,
+        include_gpsro=False,
+        obs_context_hours=(-45, 3),
+        prepbufr_table_source=tables,
+    )
+    times = pd.DatetimeIndex(df.attrs["request_time"])
+    result = asyncio.run(loader.sel_time(times))["obs_v2"][0].to_pandas()
+    assert len(result) == 5
 
 
 @pytest.mark.timeout(15)
@@ -659,7 +722,7 @@ def test_dwd_synop_feed_listing_failure_raises():
 
 @pytest.mark.timeout(15)
 def test_dwd_synop_empty_when_no_files(monkeypatch):
-    ds = DWDSynop(cache=False, verbose=False)
+    ds = DWDSynop(layout="long", cache=False, verbose=False)
 
     async def _no_tasks(*args, **kwargs):
         return []
@@ -731,7 +794,7 @@ def test_dwd_synop_available():
 def test_dwd_synop_timezone_aware_request(bulletin):
     t_utc = bulletin.time.replace(tzinfo=timezone.utc)
     t_aware = t_utc.astimezone(timezone(timedelta(hours=-5)))
-    ds = DWDSynop(time_tolerance=timedelta(minutes=45), verbose=False)
+    ds = DWDSynop(layout="long", time_tolerance=timedelta(minutes=45), verbose=False)
     df = ds(t_aware, "t2m")  # non-UTC tz-aware input must normalize to naive UTC
     assert set(df["station"]) == {"10001"}
     assert np.isclose(df.set_index("variable")["observation"]["t2m"], 288.0)
@@ -837,7 +900,7 @@ def test_dwd_synop_all_pruned_returns_empty(tmp_path, monkeypatch):
         async def _cat_file(self, url):
             raise FileNotFoundError(url)
 
-    ds = DWDSynop(time_tolerance=timedelta(minutes=30), verbose=False)
+    ds = DWDSynop(layout="long", time_tolerance=timedelta(minutes=30), verbose=False)
     monkeypatch.setattr(
         "fsspec.implementations.http.HTTPFileSystem", lambda **kw: _FS()
     )
@@ -934,7 +997,7 @@ def test_dwd_synop_all_decodes_failed(monkeypatch):
 @pytest.mark.timeout(15)
 def test_dwd_synop_partial_decode(monkeypatch):
 
-    ds = DWDSynop(cache=False, verbose=False)
+    ds = DWDSynop(layout="long", cache=False, verbose=False)
     t = datetime.now(timezone.utc).replace(
         tzinfo=None, minute=0, second=0, microsecond=0
     ) - timedelta(hours=1)
@@ -951,7 +1014,7 @@ def test_dwd_synop_partial_decode(monkeypatch):
     good = pd.DataFrame(
         {c: [] for c in list(mod._META_COLUMNS) + list(mod._BUFR_ELEMENTS)}
     )
-    good.loc[0] = ["10015", pd.Timestamp(t), 54.0, 8.0, 10.0, 288.0, *[np.nan] * 4]
+    good.loc[0] = ["10015", pd.Timestamp(t), 54.0, 8.0, 10.0, 288.0, *[np.nan] * 5]
     good["_is_wmo"] = True
 
     # One file decodes, the other fails -> partial result returned (no raise).
@@ -1002,7 +1065,10 @@ def test_dwd_synop_atomic_write_cleanup(tmp_path, monkeypatch):
 @pytest.mark.timeout(15)
 def test_dwd_synop_international_bufr_call(bulletin):
     ds = DWDSynop(
-        feed="international", time_tolerance=timedelta(minutes=30), verbose=False
+        layout="long",
+        feed="international",
+        time_tolerance=timedelta(minutes=30),
+        verbose=False,
     )
     df = ds(bulletin.time, ["t2m", "msl"])
     assert bulletin.listings == [mod.INTERNATIONAL_URL]
@@ -1028,7 +1094,7 @@ def test_dwd_synop_decode_paths_skips_tac(tmp_path, monkeypatch):
     junk_path.write_bytes(b"<html><body>503 Service Unavailable</body></html>")
 
     good = pd.DataFrame(
-        [["10870", pd.Timestamp(t), 48.1, 11.5, 500.0, 290.0, *[np.nan] * 4]],
+        [["10870", pd.Timestamp(t), 48.1, 11.5, 500.0, 290.0, *[np.nan] * 5]],
         columns=list(mod._META_COLUMNS) + list(mod._BUFR_ELEMENTS),
     )
     monkeypatch.setattr(mod, "_decode_synop_bufr", lambda p: good.copy())
@@ -1086,8 +1152,8 @@ def test_dwd_synop_coarse_coordinates(bulletin, tmp_path, monkeypatch, coordinat
     monkeypatch.setattr(
         mod, "_read_synop_batches", lambda path: [pa.RecordBatch.from_pydict(raw)]
     )
-    ds = DWDSynop(verbose=False)
-    df = ds(bulletin.time, list(mod.DWDSynopLexicon.VOCAB))
+    ds = DWDSynop(layout="long", verbose=False)
+    df = ds(bulletin.time, ["t2m", "d2m", "msl", "ws10m", "u10m", "v10m"])
     if coordinates == "coarse":
         assert df["lat"].iloc[0] == pytest.approx(48.1)
         assert df["lon"].iloc[0] == pytest.approx(11.5)
@@ -1097,7 +1163,9 @@ def test_dwd_synop_coarse_coordinates(bulletin, tmp_path, monkeypatch, coordinat
             {"t2m": 289, "d2m": 283, "msl": 101300, "ws10m": 5, "u10m": -5, "v10m": 0}
         )
     else:
-        pd.testing.assert_frame_equal(df, ds.SCHEMA.empty_table().to_pandas())
+        pd.testing.assert_frame_equal(
+            df, ds.SCHEMA.empty_table().to_pandas(types_mapper=pd.ArrowDtype)
+        )
 
 
 @pytest.mark.parametrize("failed_group", [None, b"dwd!", b"ecmw", b"bad!"])
@@ -1307,7 +1375,9 @@ def test_dwd_synop_heights_and_mobile_ids(bulletin, monkeypatch, wigos):
     monkeypatch.setattr(
         mod, "_read_synop_batches", lambda path: [pa.RecordBatch.from_pydict(raw)]
     )
-    df = DWDSynop(verbose=False)(bulletin.time, ["t2m", "ws10m", "u10m", "v10m"])
+    df = DWDSynop(layout="long", verbose=False)(
+        bulletin.time, ["t2m", "ws10m", "u10m", "v10m"]
+    )
     assert set(df.station) == set(identifiers)
     first = df[df.station == identifiers[0]].set_index("variable").observation
     assert first.to_dict() == {"t2m": 288}
@@ -1399,7 +1469,7 @@ def test_dwd_synop_excludes_period_maximum(bulletin, monkeypatch, current):
     ):
         batch = batch.append_column(code, pa.array([value], type=pa.float64()))
     monkeypatch.setattr(mod, "_read_synop_batches", lambda path: [batch])
-    df = DWDSynop(verbose=False)(bulletin.time, ["t2m", "ws10m"])
+    df = DWDSynop(layout="long", verbose=False)(bulletin.time, ["t2m", "ws10m"])
     temperatures = df.loc[df.variable == "t2m", "observation"].tolist()
     assert temperatures == ([] if current is None else [current])
     assert df.loc[df.variable == "ws10m", "observation"].tolist() == [5]

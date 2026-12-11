@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `DWDSynop` reads live SYNOP surface observations from DWD’s German and
+  international BUFR feeds.
+- `DWDSynop` defaults to wide NNJA-style observation frames for `HealDAv2` and
+  supports `layout="long"`.
 - `Pipeline` lead-time reductions per stream, such as weekly means with `LeadWindow`.
 - `earth2studio.run.stored_coords` returns the coordinates a `Pipeline` will store
   for each stream, so a scorer or verification store can be set up before the
@@ -58,6 +62,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `CFS_FX_Flux`, `CFS_Reforecast_FX_Flux` and `IFS_ENS_FX` return NaN instead of
+  9999 for masked GRIB points.
+- `ISD` returns the largest cloud fraction across all reported layers and total
+  cover for `tcc`.
+- `CorrelatedSphericalGaussian` draws spatially correlated noise independently
+  for each batched ensemble member.
+- `ISD` preserves leading zeros in station IDs when reading observations.
 - `IBTrACS` matches exact observation times and excludes rows between requested
   tolerance windows.
 - `energy_score` preserves float32 precision above 25 members when the mean is
@@ -98,6 +109,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 ### Dependencies
+
+- The `data` extra now requires `earth2bufr` version 0.1.2 or later.
 
 ## [1.0.0] - 2026-11-18
 
