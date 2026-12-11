@@ -63,8 +63,9 @@ By default "aws".
 </ParamField>
 
 <ParamField path="member" type="int" default="0">
-Ensemble member id to use. If 0 the control forecast will be requested, if
-greater than 0 perturbed ensemble member will be requested, by default 0.
+Ensemble member id to use when a request names no ``member``. If
+0 the control forecast will be requested, if greater than 0 perturbed
+ensemble member will be requested, by default 0.
 </ParamField>
 
 <ParamField path="cache" type="bool" default="True">
@@ -105,13 +106,14 @@ to your local machine for large requests.
 
 <Anchor id="earth2studio-data-ecmwf-AIFS_ENS_FX-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.LeadTimeArray":"../utils/type.mdx#earth2studio-utils-type-LeadTimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.LeadTimeArray":"../utils/type.mdx#earth2studio-utils-type-LeadTimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray","earth2studio.utils.type.MemberArray":"../utils/type.mdx#earth2studio-utils-type-MemberArray"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.data.ecmwf.AIFS_ENS_FX.__call__(
     time: datetime.datetime | list[datetime.datetime] | earth2studio.utils.type.TimeArray,
     lead_time: datetime.timedelta | list[datetime.timedelta] | earth2studio.utils.type.LeadTimeArray,
-    variable: str | list[str] | earth2studio.utils.type.VariableArray
+    variable: str | list[str] | earth2studio.utils.type.VariableArray,
+    member: int | list[int] | earth2studio.utils.type.MemberArray | None = None
 ) -> xarray.DataArray
 ```
 
@@ -137,6 +139,13 @@ Retrieve AIFS ENS forecast data.
 return. Must be in the data lexicon.
 </ParamField>
 
+<ParamField path="member" type="int | list[int] | MemberArray" default="None">
+`int | list[int] |` [`MemberArray`](../utils/type.mdx#earth2studio-utils-type-MemberArray) — Ensemble members to fetch, ``0`` for the control and ``1`` and up
+for perturbed members, returned on a leading ``ensemble`` dimension in
+this order, by default None, which fetches the member the source was
+built with and drops the dimension.
+</ParamField>
+
 **Returns:** `xr.DataArray`
 
 AIFS ENS forecast data array
@@ -144,13 +153,14 @@ AIFS ENS forecast data array
 </Indent>
 <Anchor id="earth2studio-data-ecmwf-AIFS_ENS_FX-fetch">
 
-<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.LeadTimeArray":"../utils/type.mdx#earth2studio-utils-type-LeadTimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.LeadTimeArray":"../utils/type.mdx#earth2studio-utils-type-LeadTimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray","earth2studio.utils.type.MemberArray":"../utils/type.mdx#earth2studio-utils-type-MemberArray"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.data.ecmwf.AIFS_ENS_FX.fetch(
     time: datetime.datetime | list[datetime.datetime] | earth2studio.utils.type.TimeArray,
     lead_time: datetime.timedelta | list[datetime.timedelta] | earth2studio.utils.type.LeadTimeArray,
-    variable: str | list[str] | earth2studio.utils.type.VariableArray
+    variable: str | list[str] | earth2studio.utils.type.VariableArray,
+    member: int | list[int] | earth2studio.utils.type.MemberArray | None = None
 ) -> xarray.DataArray
 ```
 
@@ -176,6 +186,13 @@ Async method to retrieve AIFS ENS forecast data.
 <ParamField path="variable" type="str | list[str] | VariableArray">
 `str | list[str] |` [`VariableArray`](../utils/type.mdx#earth2studio-utils-type-VariableArray) — String, list of strings or array of strings that refer to variables to
 return. Must be in the data lexicon.
+</ParamField>
+
+<ParamField path="member" type="int | list[int] | MemberArray" default="None">
+`int | list[int] |` [`MemberArray`](../utils/type.mdx#earth2studio-utils-type-MemberArray) — Ensemble members to fetch, ``0`` for the control and ``1`` and up
+for perturbed members, returned on a leading ``ensemble`` dimension in
+this order, by default None, which fetches the member the source was
+built with and drops the dimension.
 </ParamField>
 
 **Returns:** `xr.DataArray`
@@ -552,8 +569,9 @@ By default "aws".
 </ParamField>
 
 <ParamField path="member" type="int" default="1">
-Ensemble member id to use. If 0 the control forecast will be requested, if
-greater than 0 perturbed ensemble member will be requested, by default 1.
+Ensemble member id to use when a request names no ``member``. If
+0 the control forecast will be requested, if greater than 0 perturbed
+ensemble member will be requested, by default 1.
 </ParamField>
 
 <ParamField path="cache" type="bool" default="True">
@@ -597,12 +615,13 @@ to your local machine for large requests.
 
 <Anchor id="earth2studio-data-ecmwf-IFS_ENS-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray","earth2studio.utils.type.MemberArray":"../utils/type.mdx#earth2studio-utils-type-MemberArray"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.data.ecmwf.IFS_ENS.__call__(
     time: datetime.datetime | list[datetime.datetime] | earth2studio.utils.type.TimeArray,
-    variable: str | list[str] | earth2studio.utils.type.VariableArray
+    variable: str | list[str] | earth2studio.utils.type.VariableArray,
+    member: int | list[int] | earth2studio.utils.type.MemberArray | None = None
 ) -> xarray.DataArray
 ```
 
@@ -624,6 +643,13 @@ Retrieve IFS ENS data.
 return. Must be in the data lexicon.
 </ParamField>
 
+<ParamField path="member" type="int | list[int] | MemberArray" default="None">
+`int | list[int] |` [`MemberArray`](../utils/type.mdx#earth2studio-utils-type-MemberArray) — Ensemble members to fetch, ``0`` for the control and ``1`` and up
+for perturbed members, returned on a leading ``ensemble`` dimension in
+this order, by default None, which fetches the member the source was
+built with and drops the dimension.
+</ParamField>
+
 **Returns:** `xr.DataArray`
 
 IFS ENS initial state data array.
@@ -631,12 +657,13 @@ IFS ENS initial state data array.
 </Indent>
 <Anchor id="earth2studio-data-ecmwf-IFS_ENS-fetch">
 
-<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray","earth2studio.utils.type.MemberArray":"../utils/type.mdx#earth2studio-utils-type-MemberArray"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.data.ecmwf.IFS_ENS.fetch(
     time: datetime.datetime | list[datetime.datetime] | earth2studio.utils.type.TimeArray,
-    variable: str | list[str] | earth2studio.utils.type.VariableArray
+    variable: str | list[str] | earth2studio.utils.type.VariableArray,
+    member: int | list[int] | earth2studio.utils.type.MemberArray | None = None
 ) -> xarray.DataArray
 ```
 
@@ -658,6 +685,13 @@ Async method to retrieve IFS ENS initial state data.
 <ParamField path="variable" type="str | list[str] | VariableArray">
 `str | list[str] |` [`VariableArray`](../utils/type.mdx#earth2studio-utils-type-VariableArray) — String, list of strings or array of strings that refer to variables to
 return. Must be in the data lexicon.
+</ParamField>
+
+<ParamField path="member" type="int | list[int] | MemberArray" default="None">
+`int | list[int] |` [`MemberArray`](../utils/type.mdx#earth2studio-utils-type-MemberArray) — Ensemble members to fetch, ``0`` for the control and ``1`` and up
+for perturbed members, returned on a leading ``ensemble`` dimension in
+this order, by default None, which fetches the member the source was
+built with and drops the dimension.
 </ParamField>
 
 **Returns:** `xr.DataArray`
@@ -705,8 +739,9 @@ By default "aws".
 </ParamField>
 
 <ParamField path="member" type="int" default="1">
-Ensemble member id to use. If 0 the control forecast will be requested, if
-greater than 0 perturbed ensemble member will be requested, by default 1.
+Ensemble member id to use when a request names no ``member``. If
+0 the control forecast will be requested, if greater than 0 perturbed
+ensemble member will be requested, by default 1.
 </ParamField>
 
 <ParamField path="cache" type="bool" default="True">
@@ -747,13 +782,14 @@ to your local machine for large requests.
 
 <Anchor id="earth2studio-data-ecmwf-IFS_ENS_FX-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.LeadTimeArray":"../utils/type.mdx#earth2studio-utils-type-LeadTimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.LeadTimeArray":"../utils/type.mdx#earth2studio-utils-type-LeadTimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray","earth2studio.utils.type.MemberArray":"../utils/type.mdx#earth2studio-utils-type-MemberArray"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.data.ecmwf.IFS_ENS_FX.__call__(
     time: datetime.datetime | list[datetime.datetime] | earth2studio.utils.type.TimeArray,
     lead_time: datetime.timedelta | list[datetime.timedelta] | earth2studio.utils.type.LeadTimeArray,
-    variable: str | list[str] | earth2studio.utils.type.VariableArray
+    variable: str | list[str] | earth2studio.utils.type.VariableArray,
+    member: int | list[int] | earth2studio.utils.type.MemberArray | None = None
 ) -> xarray.DataArray
 ```
 
@@ -779,6 +815,13 @@ Retrieve IFS ENS forecast data.
 return. Must be in the data lexicon.
 </ParamField>
 
+<ParamField path="member" type="int | list[int] | MemberArray" default="None">
+`int | list[int] |` [`MemberArray`](../utils/type.mdx#earth2studio-utils-type-MemberArray) — Ensemble members to fetch, ``0`` for the control and ``1`` and up
+for perturbed members, returned on a leading ``ensemble`` dimension in
+this order, by default None, which fetches the member the source was
+built with and drops the dimension.
+</ParamField>
+
 **Returns:** `xr.DataArray`
 
 IFS ENS forecast data array
@@ -786,13 +829,14 @@ IFS ENS forecast data array
 </Indent>
 <Anchor id="earth2studio-data-ecmwf-IFS_ENS_FX-fetch">
 
-<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.LeadTimeArray":"../utils/type.mdx#earth2studio-utils-type-LeadTimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.LeadTimeArray":"../utils/type.mdx#earth2studio-utils-type-LeadTimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray","earth2studio.utils.type.MemberArray":"../utils/type.mdx#earth2studio-utils-type-MemberArray"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.data.ecmwf.IFS_ENS_FX.fetch(
     time: datetime.datetime | list[datetime.datetime] | earth2studio.utils.type.TimeArray,
     lead_time: datetime.timedelta | list[datetime.timedelta] | earth2studio.utils.type.LeadTimeArray,
-    variable: str | list[str] | earth2studio.utils.type.VariableArray
+    variable: str | list[str] | earth2studio.utils.type.VariableArray,
+    member: int | list[int] | earth2studio.utils.type.MemberArray | None = None
 ) -> xarray.DataArray
 ```
 
@@ -818,6 +862,13 @@ Async method to retrieve IFS ENS forecast data.
 <ParamField path="variable" type="str | list[str] | VariableArray">
 `str | list[str] |` [`VariableArray`](../utils/type.mdx#earth2studio-utils-type-VariableArray) — String, list of strings or array of strings that refer to variables to
 return. Must be in the data lexicon.
+</ParamField>
+
+<ParamField path="member" type="int | list[int] | MemberArray" default="None">
+`int | list[int] |` [`MemberArray`](../utils/type.mdx#earth2studio-utils-type-MemberArray) — Ensemble members to fetch, ``0`` for the control and ``1`` and up
+for perturbed members, returned on a leading ``ensemble`` dimension in
+this order, by default None, which fetches the member the source was
+built with and drops the dimension.
 </ParamField>
 
 **Returns:** `xr.DataArray`
@@ -1060,3 +1111,15 @@ Earliest available datetime.
 </ParamField>
 
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="WeatherMesh5CDA and WeatherMesh-5c" icon="fa-solid fa-flask" href="/earth2studio/examples/05_data_assimilation/05_weathermesh5c_da">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

@@ -1,5 +1,6 @@
 ---
-title: Extending Diagnostic Models
+title: "Extending Diagnostic Models"
+description: "Run the Extending Diagnostic Models example with Earth2Studio."
 ---
 
 Implementing a custom diagnostic model
@@ -13,11 +14,34 @@ In this example you will learn:
 - Implementing a custom diagnostic model
 - Running this custom model in a workflow with built in prognostic
 
+<img src="/assets/examples/thumbnails/08_extend/02_custom_diagnostic.svg" alt="Illustration for the Extending Diagnostic Models example" />
+
 <Info>
 
 Source: [`examples/08_extend/02_custom_diagnostic.py`](https://github.com/NVIDIA/earth2studio/blob/main/examples/08_extend/02_custom_diagnostic.py)
 
 </Info>
+
+<CardGroup cols={3}>
+  <Card title="Documentation Build" icon="fa-solid fa-file-code">
+    Source conversion; the example is not executed during the docs build.
+  </Card>
+  <Card title="Declared Dependencies" icon="fa-solid fa-boxes-stacked">
+    2 inline dependencies
+  </Card>
+  <Card title="Hardware" icon="fa-solid fa-microchip">
+    GPU recommended
+  </Card>
+</CardGroup>
+
+<div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", margin: "1rem 0" }}>
+  <Download src="/assets/examples/downloads/08_extend/02_custom_diagnostic.py">
+    <Button intent="primary">Download Python</Button>
+  </Download>
+  <Download src="/assets/examples/downloads/08_extend/02_custom_diagnostic.ipynb">
+    <Button outlined>Download Notebook</Button>
+  </Download>
+</div>
 
 <Accordion title="Script dependencies">
 
@@ -55,14 +79,12 @@ from dotenv import load_dotenv
 
 load_dotenv()  # TODO: make common example prep function
 
-from collections import OrderedDict
-
 import numpy as np
 import torch
+import xarray as xr
 
-from earth2studio.models.batch import batch_coords, batch_func
-from earth2studio.utils import handshake_coords, handshake_dim
-from earth2studio.utils.type import CoordSystem
+from earth2studio.utils.coords import coord_array, coord_array_like, handshake_dataarray
+from earth2studio.utils.cupy import from_torch
 
 class CustomDiagnostic(torch.nn.Module):
     """Custom dianostic model"""
@@ -70,73 +92,52 @@ class CustomDiagnostic(torch.nn.Module):
     def __init__(self):
         super().__init__()
 
-    def input_coords(self) -> CoordSystem:
+    def input_coords(self) -> xr.DataArray:
         """Input coordinate system of the prognostic model
 
         Returns
         -------
-        CoordSystem
-            Coordinate system dictionary
+        xr.DataArray
+            Allocation-free coordinate signature
         """
-        return OrderedDict(
-            {
-                "batch": np.empty(0),
-                "variable": np.array(["t2m"]),
-                "lat": np.linspace(90, -90, 721),
-                "lon": np.linspace(0, 360, 1440, endpoint=False),
-            }
+        return coord_array(
+            ("batch", "variable", "lat", "lon"),
+            {"variable": np.array(["t2m"])},
+            dynamic=("batch",),
+            grid="latlon-0.25deg",
         )
 
-    @batch_coords()
-    def output_coords(self, input_coords: CoordSystem) -> CoordSystem:
+    def output_coords(self, input_coords: xr.DataArray) -> xr.DataArray:
         """Output coordinate system of the prognostic model
 
         Parameters
         ----------
-        input_coords : CoordSystem
+        input_coords : xr.DataArray
             Input coordinate system to transform into output_coords
 
         Returns
         -------
-        CoordSystem
-            Coordinate system dictionary
+        xr.DataArray
+            Allocation-free coordinate signature
         """
         # Check input coordinates are valid
-        target_input_coords = self.input_coords()
-        for i, (key, value) in enumerate(target_input_coords.items()):
-            if key != "batch":
-                handshake_dim(input_coords, key, i)
-                handshake_coords(input_coords, target_input_coords, key)
+        handshake_dataarray(input_coords, self.input_coords())
+        return coord_array_like(input_coords, {"variable": np.array(["t2m_c"])})
 
-        output_coords = OrderedDict(
-            {
-                "batch": np.empty(0),
-                "variable": np.array(["t2m_c"]),
-                "lat": np.linspace(90, -90, 721),
-                "lon": np.linspace(0, 360, 1440, endpoint=False),
-            }
-        )
-        output_coords["batch"] = input_coords["batch"]
-        return output_coords
-
-    @batch_func()
     def __call__(
         self,
-        x: torch.Tensor,
-        coords: CoordSystem,
-    ) -> tuple[torch.Tensor, CoordSystem]:
+        x: xr.DataArray,
+    ) -> xr.DataArray:
         """Runs diagnostic model
 
         Parameters
         ----------
-        x : torch.Tensor
-            Input tensor
-        coords : CoordSystem
-            Input coordinate system
+        x : xr.DataArray
+            Input field carrying its coordinates and grid metadata
         """
-        out_coords = self.output_coords(coords)
-        out = x - 273.15  # To celcius
-        return out, out_coords
+        out_coords = self.output_coords(x)
+        tensor, _ = x.e2s.to_torch()
+        return from_torch(tensor - 273.15, out_coords)
 ```
 
 ### Input/Output Coordinates
@@ -144,7 +145,7 @@ class CustomDiagnostic(torch.nn.Module):
 Defining the input/output coordinate systems is essential for any model in
 Earth2Studio since this is how both the package and users can learn what type of data
 the model expects. This requires the definition of  `input_coords` and
-`output_coords`. Have a look at [Coordinate Systems](/earth2studio/overview#coordinate-systems) for details on
+`output_coords`. Have a look at [Data and Metadata](/earth2studio/components/coordinates) for details on
 coordinate system.
 
 For this diagnostic model, we simply define the input coordinates
@@ -170,7 +171,7 @@ section of the user guide.
 ## Set Up
 
 With the custom diagnostic model defined, the next step is to set up and run a
-workflow. We will use the built in workflow [`earth2studio.run.diagnostic`](/earth2studio/api/workflows#earth2studio-run-diagnostic).
+workflow. We will use the built in workflow [`earth2studio.run.diagnostic`](/earth2studio/api/other/run_index#earth2studio-run-diagnostic).
 
 Lets instantiate the components needed.
 

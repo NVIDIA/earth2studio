@@ -8,7 +8,13 @@ title: earth2studio.models.px.utils
 
 | Name | Description |
 |------|-------------|
-| [`PrognosticMixin`](#earth2studio-models-px-utils-PrognosticMixin) | This utility adds the ability to call hooks into a prognostic iterator. |
+| [`PrognosticMixin`](#earth2studio-models-px-utils-PrognosticMixin) | DataArray iterator hooks around core advances and forecast outputs. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+| [`initial_condition`](#earth2studio-models-px-utils-initial_condition) | Initial condition of a rollout: each input slot at its final lead time. |
 
 ### API
 
@@ -25,6 +31,129 @@ class earth2studio.models.px.utils.PrognosticMixin()
 
 <Indent>
 
-This utility adds the ability to call hooks into a prognostic iterator.
+DataArray iterator hooks around core advances and forecast outputs.
+
+Hooks take and return the model's output payload (``y``) in the original
+leading dimensions. Hooks belong to the iterator, which is the only path that
+owns a rollout loop. ``__call__`` is the single-step primitive and does not apply
+them: a caller holding a single step can transform the DataArray itself, whereas
+nothing outside ``create_iterator`` can reach the outputs fed back between
+steps.
+
+``front_hook``/``rear_hook`` are single callable slots, not a registration
+list: a caller with more than one transformation to apply composes them into
+one function and assigns that, so the order they run in is visible at the
+assignment site rather than spread across every place that registered one.
+
+Wrappers must declare explicit, fixed signatures for ``__call__``,
+``initialize``, ``step`` and ``create_iterator``.
+This mixin supplies no public execution methods; their fixed signatures belong
+to the concrete wrappers. The variadic methods below are private helpers.
+Explicit ``__call__`` and ``create_iterator`` methods may delegate to
+``_default_call`` and ``_default_create_iterator``, respectively. These helpers
+use ``initialize``/``step``; the iterator yields forecasts only and accepts
+time-varying forcing through ``send``. Static forcing is initialization-only.
+Inheriting this mixin is optional; implementations must satisfy the prognostic
+protocol regardless of how their methods are implemented.
+
+<Anchor id="earth2studio-models-px-utils-PrognosticMixin-clear_hooks">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.utils.PrognosticMixin.clear_hooks() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Remove every registered hook, restoring the default pass-through.
 
 </Indent>
+<Anchor id="earth2studio-models-px-utils-PrognosticMixin-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource","earth2studio.data.base.ForecastSource":"../../data/base.mdx#earth2studio-data-base-ForecastSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.utils.PrognosticMixin.default_sources() -> earth2studio.data.base.DataSource | earth2studio.data.base.ForecastSource | tuple[earth2studio.data.base.DataSource | earth2studio.data.base.ForecastSource | None, ...] | None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend no source for any input or forcing slot.
+
+**Returns:** `None`
+
+No source recommendation; models may override with raw sources.
+
+</Indent>
+<Anchor id="earth2studio-models-px-utils-PrognosticMixin-forcing_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.utils.PrognosticMixin.forcing_coords() -> earth2studio.utils.type.CoordinateSystem | tuple[earth2studio.utils.type.CoordinateSystem, ...] | None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Declare no forcing.
+
+**Returns:** `None`
+
+No forcing slots; forced models override this declaration.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-models-px-utils-initial_condition">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.utils.initial_condition(
+    x: xarray.DataArray | tuple[xarray.DataArray, ...]
+) -> xarray.DataArray | tuple[xarray.DataArray, ...]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Initial condition of a rollout: each input slot at its final lead time.
+
+``create_iterator`` yields forecasts only; drivers that publish the starting
+fields take them from the inputs with this helper.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray | tuple[xr.DataArray, ...]">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `xr.DataArray | tuple[xr.DataArray, ...]`
+
+``x`` reduced to its final ``lead_time`` entry, keeping the dimension.
+
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Model Hook Injection: Perturbation" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/02_model_perturbation_hook">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

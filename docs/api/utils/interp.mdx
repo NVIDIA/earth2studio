@@ -15,6 +15,8 @@ title: earth2studio.utils.interp
 
 | Name | Description |
 |------|-------------|
+| [`hybrid_pressure`](#earth2studio-utils-interp-hybrid_pressure) | Pressure on hybrid sigma-pressure levels, ``p = a + b * surface_pressure``. |
+| [`interpolate_vertical`](#earth2studio-utils-interp-interpolate_vertical) | Interpolate ``x`` linearly along a vertical coordinate onto ``target`` levels. |
 | [`latlon_interpolation_regular`](#earth2studio-utils-interp-latlon_interpolation_regular) | Specialized form of bilinear interpolation intended for optimal use on GPU. |
 
 ### API
@@ -192,6 +194,119 @@ Interpolated values with shape [..., H_tgt, W_tgt]. Any targets without
 a valid neighbor within the distance threshold are filled with NaN.
 
 </Indent>
+</Indent>
+
+<Anchor id="earth2studio-utils-interp-hybrid_pressure">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.interp.hybrid_pressure(
+    a: numpy.typing.ArrayLike,
+    b: numpy.typing.ArrayLike,
+    surface_pressure: torch.Tensor,
+    interfaces: bool = False
+) -> torch.Tensor
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Pressure on hybrid sigma-pressure levels, ``p = a + b * surface_pressure``.
+
+**Parameters:**
+
+<ParamField path="a" type="ArrayLike">
+Pressure coefficient of each level in Pa.
+</ParamField>
+
+<ParamField path="b" type="ArrayLike">
+Dimensionless surface-pressure coefficient of each level.
+</ParamField>
+
+<ParamField path="surface_pressure" type="Tensor">
+Surface pressure in Pa, any shape.
+</ParamField>
+
+<ParamField path="interfaces" type="bool" default="False">
+Whether ``a`` and ``b`` are given at the ``n + 1`` layer interfaces, as
+ECMWF publishes them, by default False. Each of the ``n`` levels then takes
+the mean of the pressures at its two interfaces.
+</ParamField>
+
+**Returns:** `Tensor`
+
+Pressure in Pa with a trailing level dimension,
+``(*surface_pressure.shape, level)``, in ``surface_pressure``'s dtype.
+
+</Indent>
+
+<Anchor id="earth2studio-utils-interp-interpolate_vertical">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.interp.interpolate_vertical(
+    x: torch.Tensor,
+    coordinate: torch.Tensor,
+    target: torch.Tensor,
+    dim: int = -1,
+    log: bool = False,
+    fill_value: float | None = None
+) -> torch.Tensor
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Interpolate ``x`` linearly along a vertical coordinate onto ``target`` levels.
+
+The coordinate can be anything monotonic within a column: pressure (with
+``log=True``, for interpolation linear in log pressure), height or depth.
+
+**Parameters:**
+
+<ParamField path="x" type="Tensor">
+Field with a level dimension ``dim``.
+</ParamField>
+
+<ParamField path="coordinate" type="Tensor">
+Coordinate of each of ``x``'s levels: either one value per level, shape
+``(level,)`` in any order without repeats, or one column per point, shaped
+like ``x`` (or broadcastable to it) and monotonic along ``dim`` in the same
+direction in every column. Columns that are not strictly monotonic, such
+as hybrid levels under an implausible surface pressure, are filled with
+``fill_value``, or NaN without one, rather than interpolated.
+</ParamField>
+
+<ParamField path="target" type="Tensor">
+Coordinate of each output level, shape ``(target,)``, in the same units.
+</ParamField>
+
+<ParamField path="dim" type="int" default="-1">
+Level dimension of ``x`` and ``coordinate``, by default -1
+</ParamField>
+
+<ParamField path="log" type="bool" default="False">
+Interpolate linearly in the logarithm of the coordinate, as for pressure,
+by default False
+</ParamField>
+
+<ParamField path="fill_value" type="float | None" default="None">
+Value for targets outside a column's range, by default None, which takes
+the nearest level's value instead.
+</ParamField>
+
+**Returns:** `Tensor`
+
+``x`` with dimension ``dim`` replaced by the target levels, in ``x``'s
+dtype. Coordinates and weights are computed in at least single precision,
+as pressures in Pa overflow half precision.
+
 </Indent>
 
 <Anchor id="earth2studio-utils-interp-latlon_interpolation_regular">

@@ -1,0 +1,140 @@
+---
+layout: overview
+title: earth2studio.grids.regrid_nearest
+---
+Nearest-neighbor regridding between grid definitions.
+
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`NearestRegridder`](#earth2studio-grids-regrid_nearest-NearestRegridder) | Map each target point to its nearest source point. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-grids-regrid_nearest-NearestRegridder">
+
+<CodeBlock links={{"earth2studio.grids.base.GridDefinition":"./base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.grids.NearestRegridder(
+    source_grid: str | earth2studio.grids.base.GridDefinition,
+    target_grid: str | earth2studio.grids.base.GridDefinition,
+    max_dist_km: float | typing.Literal['auto'] | None = None,
+    fill_value: float | None = np.nan,
+    source_mask: typing.Any | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `_IndexRegridder`
+
+Map each target point to its nearest source point.
+
+Distances are great-circle, so the regridder is indifferent to the longitude
+convention of either grid. Source points without finite coordinates, such as
+off-disk satellite pixels, are never selected.
+
+**Parameters:**
+
+<ParamField path="source_grid" type="str | GridDefinition">
+`str |` [`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid of the fields to regrid, or a registered grid name.
+</ParamField>
+
+<ParamField path="target_grid" type="str | GridDefinition">
+`str |` [`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid to produce, or a registered grid name. A name is recorded in the
+output's ``earth2studio_grid_id``.
+</ParamField>
+
+<ParamField path="max_dist_km" type="float | 'auto' | None" default="None">
+Targets farther than this from their nearest source point are outside
+coverage. ``"auto"`` uses the source grid's resolution, estimated from the
+spacing of its points, so targets beyond the source are never filled by
+extrapolation.
+By default None, which accepts every target.
+</ParamField>
+
+<ParamField path="fill_value" type="float | None" default="np.nan">
+Value for targets outside coverage, by default NaN. None raises
+``ValueError`` at construction if any target is outside coverage.
+</ParamField>
+
+<ParamField path="source_mask" type="array-like of bool" default="None">
+Validity of each source point, shaped like ``source_grid`` (an
+``xr.DataArray`` is transposed to the grid's dimensions). Masked points
+are never selected, so every target takes the value of its nearest
+*valid* source point: a land-masked SST field fills coastal and inland
+targets from the nearest ocean point. By default every point is valid.
+</ParamField>
+
+<Note>
+
+Needs SciPy (the ``utils`` extra) to build the search tree.
+
+</Note>
+
+<ParamField path="source_mask" type="NDArray[bool_] | None">
+Validity of each source point, shaped like ``source_grid``, or None.
+</ParamField>
+<Anchor id="earth2studio-grids-regrid_nearest-NearestRegridder-supports">
+
+<CodeBlock links={{"earth2studio.grids.base.GridDefinition":"./base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.NearestRegridder.supports(
+    source_grid: earth2studio.grids.base.GridDefinition,
+    target_grid: earth2studio.grids.base.GridDefinition
+) -> bool
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Whether both grids provide geographic coordinates.
+
+**Parameters:**
+
+<ParamField path="source_grid" type="GridDefinition">
+[`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid of the fields to regrid.
+</ParamField>
+
+<ParamField path="target_grid" type="GridDefinition">
+[`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid to produce.
+</ParamField>
+
+**Returns:** `bool`
+
+True for every built-in grid topology.
+
+</Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Running DLESyM Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/06_seasonal/02_dlesym_example">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running the DLESyM ISCCP-ERA5 Model" icon="fa-solid fa-flask" href="/earth2studio/examples/06_seasonal/03_dlesym_climate">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

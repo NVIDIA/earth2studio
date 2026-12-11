@@ -1,9 +1,47 @@
-# Core Components
+---
+title: Core Components
+description: Understand the interchangeable components that make up Earth2Studio workflows.
+---
 
-- [Prognostic Models](/earth2studio/components/prognostic)
-- [Diagnostic Models](/earth2studio/components/diagnostic)
-- [Data Assimilation Models](/earth2studio/components/data_assimilation)
-- [Data Sources](/earth2studio/components/datasources)
-- [Perturbations](/earth2studio/components/perturbation)
-- [IO Backends](/earth2studio/components/io)
-- [Statistics](/earth2studio/components/statistics)
+Earth2Studio workflows compose small, interchangeable components. Fetch physical
+fields, run a model, and pass its labeled outputs to another model, a statistic,
+or an output backend.
+
+<CardGroup cols={2}>
+  <Card title="Data and Metadata" icon="fa-solid fa-table" href="/earth2studio/components/coordinates">
+    Describe fields, grids, times, and tabular schemas.
+  </Card>
+  <Card title="Prognostic Models" icon="fa-solid fa-forward" href="/earth2studio/components/prognostic">
+    Advance a forecast through time.
+  </Card>
+  <Card title="Diagnostic Models" icon="fa-solid fa-chart-area" href="/earth2studio/components/diagnostic">
+    Derive or transform fields in a single call.
+  </Card>
+  <Card title="Data Assimilation Models" icon="fa-solid fa-arrows-to-circle" href="/earth2studio/components/data_assimilation">
+    Combine observations and background states.
+  </Card>
+  <Card title="Data Sources" icon="fa-solid fa-database" href="/earth2studio/components/datasources">
+    Fetch gridded fields or tabular observations.
+  </Card>
+  <Card title="Perturbations" icon="fa-solid fa-wave-square" href="/earth2studio/components/perturbation">
+    Generate perturbed fields for ensembles.
+  </Card>
+  <Card title="IO Backends" icon="fa-solid fa-hard-drive" href="/earth2studio/components/io">
+    Store labeled outputs in memory or on disk.
+  </Card>
+  <Card title="Statistics" icon="fa-solid fa-chart-column" href="/earth2studio/components/statistics">
+    Reduce fields and compare predictions with observations.
+  </Card>
+  <Card title="Pipelines and Runners" icon="fa-solid fa-diagram-project" href="/earth2studio/components/execution">
+    Run components over many forecasts and stream outputs to storage.
+  </Card>
+</CardGroup>
+
+Start with [Data and Metadata](/earth2studio/components/coordinates) for the data
+exchanged between components. Refer to
+[Pipelines and Runners](/earth2studio/components/execution) for running them at
+scale.
+
+Each component page introduces its interface, shows usage, and explains how to
+implement a component. Complete requirements live in the
+[Earth2Studio specifications](https://github.com/NVIDIA/earth2studio/tree/main/docs/specs).

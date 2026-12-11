@@ -19,8 +19,7 @@ title: earth2studio.models.px.fcn3
 ```python
 class earth2studio.models.px.fcn3.FCN3(
     core_model: torch.nn.Module,
-    variables: numpy.array = np.array(VARIABLES),
-    seed: int = 333
+    variables: numpy.array = np.array(VARIABLES)
 )
 ```
 
@@ -38,7 +37,7 @@ spatially correlated probabilistic nature of the problem, resulting in stable
 spectra and realistic dynamics across multiple scales.
 
 FourCastNet 3 is a global probabilistic prognostic model.
-It operates on a 0.25 degree lat-lon grid (south-pole excluding)
+It operates on a 0.25 degree lat-lon grid (both poles included)
 equirectangular grid with 72 variables.
 
 **Badges:** `region:global` `class:medium-range` `product:wind` `product:temp` `product:atmos` `year:2025` `gpu:80gb` `provider:nvidia` `backend:pytorch`
@@ -51,10 +50,6 @@ Core PyTorch model with loaded weights
 
 <ParamField path="variables" type="np.array" default="np.array(VARIABLES)">
 Variables associated with model, by default 72 variable model.
-</ParamField>
-
-<ParamField path="seed" type="int" default="333">
-Seed of the underlying FCN3 model's random generators, by default 333
 </ParamField>
 
 <Note>
@@ -70,13 +65,12 @@ For more information see the following references:
 
 <Anchor id="earth2studio-models-px-fcn3-FCN3-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.fcn3.FCN3.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -84,32 +78,28 @@ earth2studio.models.px.fcn3.FCN3.__call__(
 
 <Indent>
 
-Runs prognostic model 1 step
+Sample a six-hour forecast with freshly initialized core noise states.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Output tensor and coordinate system
+First forecast matching ``output_coords(x)``, without iterator
+hooks. Use ``initialize`` to retain noise state for continuation.
 
 </Indent>
 <Anchor id="earth2studio-models-px-fcn3-FCN3-create_iterator">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.fcn3.FCN3.create_iterator(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> collections.abc.Iterator[tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]]
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, None, None]
 ```
 
 </CodeBlock>
@@ -117,26 +107,70 @@ earth2studio.models.px.fcn3.FCN3.create_iterator(
 
 <Indent>
 
-Creates a iterator which can be used to perform time-integration of the
-prognostic model. Will return the initial condition first (0th step).
+Yield six-hour forecasts starting with the first prediction.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
+</Indent>
+<Anchor id="earth2studio-models-px-fcn3-FCN3-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fcn3.FCN3.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend ARCO ERA5 initial conditions.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+Raw ARCO ERA5 source for the input slot.
+
+</Indent>
+<Anchor id="earth2studio-models-px-fcn3-FCN3-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fcn3.FCN3.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, dict[str, typing.Any]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first prediction and capture core noise and rollout RNG state.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
 </ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict[str, Any]]`
+
+First six-hour forecast and continuation seed and core noise fields.
+Iterator hooks are not applied.
 
 </Indent>
 <Anchor id="earth2studio-models-px-fcn3-FCN3-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.fcn3.FCN3.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.px.fcn3.FCN3.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -144,11 +178,12 @@ earth2studio.models.px.fcn3.FCN3.input_coords() -> earth2studio.utils.type.Coord
 
 <Indent>
 
-Input coordinate system of the prognostic model
+Input coordinate system of the prognostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray input signature for one frame on the
+registered 0.25 degree grid.
 
 </Indent>
 <Anchor id="earth2studio-models-px-fcn3-FCN3-load_default_package">
@@ -206,12 +241,12 @@ Prognostic model
 </Indent>
 <Anchor id="earth2studio-models-px-fcn3-FCN3-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.fcn3.FCN3.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -219,18 +254,18 @@ earth2studio.models.px.fcn3.FCN3.output_coords(
 
 <Indent>
 
-Output coordinate system of the prognostic model
+Output coordinate system of the prognostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
-by default None, will use self.input_coords.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature for the next six-hour
+forecast.
 
 </Indent>
 <Anchor id="earth2studio-models-px-fcn3-FCN3-set_rng">
@@ -239,7 +274,7 @@ Coordinate system dictionary
 
 ```python
 earth2studio.models.px.fcn3.FCN3.set_rng(
-    seed: int = 333,
+    seed: int,
     reset: bool = True
 ) -> None
 ```
@@ -253,13 +288,46 @@ Set the underlying FCN3 model's RNG
 
 **Parameters:**
 
-<ParamField path="seed" type="int" default="333">
-Seed for the RNG, by default 333
+<ParamField path="seed" type="int">
+Seed for the RNG
 </ParamField>
 
 <ParamField path="reset" type="bool" default="True">
 Whether to reset the state of the RNG, by default True
 </ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-fcn3-FCN3-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fcn3.FCN3.step(
+    y: xarray.DataArray,
+    state: dict[str, typing.Any]
+) -> tuple[xarray.DataArray, dict[str, typing.Any]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance from a forecast and explicit noise state, without altering either.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="state" type="dict[str, Any]">
+Continuation seed and core noise fields from ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict[str, Any]]`
+
+Next six-hour forecast and updated state, without iterator hooks.
 
 </Indent>
 </Indent>

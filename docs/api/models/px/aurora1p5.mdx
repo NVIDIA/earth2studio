@@ -71,9 +71,9 @@ The open-data IFS does not publish sea ice concentration (``sic``).
 `earth2studio.data.NCAR_ERA5` or `earth2studio.data.ARCO_ERA5`
 may be used instead. GFS is not supported due to missing surface variables.
 
-The iterator yields the initial condition first. Its output-only variables
-(``i10fg``, ``blh``, ``uvb1h``, ``ssrd1h``, ``ttr1h``, ``tp1h``, ``sf1h``)
-contain ``NaN`` at that step; subsequent steps contain model predictions.
+The iterator yields six-hour forecast chunks with hourly frames, including
+output-only diagnostic variables from the first yield. Hourly accumulations use
+qualified labels such as ``tp:sum:1h`` and retain their physical units.
 Use `Aurora1p5_6h` for six-hourly output.
 
 </Note>
@@ -94,8 +94,7 @@ of this model's checkpoints.
 ```python
 class earth2studio.models.px.aurora1p5.Aurora1p5Ensemble(
     core_model: torch.nn.Module,
-    static_vars: dict[str, torch.Tensor],
-    seed: int | None = None
+    static_vars: dict[str, torch.Tensor]
 )
 ```
 
@@ -130,12 +129,6 @@ Dictionary of static field tensors (e.g., lsm, z, slt_*, tvh_*, tvl_*, ...).
 Each tensor should have shape (720, 1440).
 </ParamField>
 
-<ParamField path="seed" type="int | None" default="None">
-If specified, sets the random seed via `set_rng` at the start of
-each `create_iterator` call for reproducible stochastic noise.
-By default None (non-reproducible).
-</ParamField>
-
 <Note>
 
 This model uses the ensemble checkpoint from the microsoft/aurora
@@ -158,30 +151,6 @@ this model's checkpoints.
 
 </Warning>
 
-<Anchor id="earth2studio-models-px-aurora1p5-Aurora1p5Ensemble-set_rng">
-
-<CodeBlock showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.models.px.aurora1p5.Aurora1p5Ensemble.set_rng(
-    seed: int | None
-) -> None
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-Seed the global RNG and reset the model's internal noise cache.
-
-**Parameters:**
-
-<ParamField path="seed" type="int | None">
-Seed for `torch.manual_seed`. If None, only resets the noise cache.
-</ParamField>
-
-</Indent>
 </Indent>
 
 <Anchor id="earth2studio-models-px-aurora1p5-Aurora1p5Ensemble_6h">
@@ -191,8 +160,7 @@ Seed for `torch.manual_seed`. If None, only resets the noise cache.
 ```python
 class earth2studio.models.px.aurora1p5.Aurora1p5Ensemble_6h(
     core_model: torch.nn.Module,
-    static_vars: dict[str, torch.Tensor],
-    seed: int | None = None
+    static_vars: dict[str, torch.Tensor]
 )
 ```
 
@@ -228,37 +196,8 @@ Core Aurora1p5Ensemble model (stochastic=True)
 Static field tensors, each with shape (720, 1440).
 </ParamField>
 
-<ParamField path="seed" type="int | None" default="None">
-Seed applied at the start of each iterator for reproducible stochastic
-noise, by default None
-</ParamField>
-
 <ParamField path="_STEP_HOURS" type="= 6">
 </ParamField>
-<Anchor id="earth2studio-models-px-aurora1p5-Aurora1p5Ensemble_6h-set_rng">
-
-<CodeBlock showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.models.px.aurora1p5.Aurora1p5Ensemble_6h.set_rng(
-    seed: int | None
-) -> None
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-Seed the global RNG and reset the model's internal noise cache.
-
-**Parameters:**
-
-<ParamField path="seed" type="int | None">
-Seed for `torch.manual_seed`. If None, only resets the noise cache.
-</ParamField>
-
-</Indent>
 </Indent>
 
 <Anchor id="earth2studio-models-px-aurora1p5-Aurora1p5_6h">

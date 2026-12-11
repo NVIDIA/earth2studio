@@ -9,7 +9,6 @@ title: earth2studio.data.hrrr
 | Name | Description |
 |------|-------------|
 | [`HRRR`](#earth2studio-data-hrrr-HRRR) | High-Resolution Rapid Refresh (HRRR) data source provides hourly North-American |
-| [`HRRRAsyncTask`](#earth2studio-data-hrrr-HRRRAsyncTask) | Small helper struct for Async tasks |
 | [`HRRR_FX`](#earth2studio-data-hrrr-HRRR_FX) | High-Resolution Rapid Refresh (HRRR) forecast source provides a North-American |
 
 ### API
@@ -40,7 +39,7 @@ weather analysis data developed by NOAA (used to initialize the HRRR forecast
 model). This data source is provided on a Lambert conformal 3km grid at 1-hour
 intervals. The spatial dimensionality of HRRR data is [1059, 1799].
 
-The `hrrr_x` and `hrrr_y` coordinates of the resulting `DataArray` are the native
+The `x` and `y` coordinates of the resulting `DataArray` are the native
 coordinates of the HRRR model. The corresponding CRS can be set up with cartopy:
 
 <CodeBlock showLineNumbers={false}>
@@ -95,6 +94,9 @@ Number of retries for each download task on transient errors, by default 3
 
 <Note>
 
+Temporal statistics: ``mean``, ``sum``, ``min`` and ``max`` at hourly cadence
+(see the time statistics spec). ``tp`` is the lead-0 record, not an hourly
+accumulation; use `HRRR_FX` for precipitation totals.
 Additional information on the data repository can be referenced here:
 
 - https://www.nco.ncep.noaa.gov/pmb/products/hrrr/
@@ -260,27 +262,6 @@ Variables to fetch
 HRRR array for given time and lead time
 
 </Indent>
-<Anchor id="earth2studio-data-hrrr-HRRR-fetch_wrapper">
-
-<CodeBlock links={{"earth2studio.data.hrrr.HRRRAsyncTask":"#earth2studio-data-hrrr-HRRRAsyncTask"}} showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.data.hrrr.HRRR.fetch_wrapper(
-    task: earth2studio.data.hrrr.HRRRAsyncTask,
-    xr_array: xarray.DataArray
-) -> xarray.DataArray
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-<Badge>async</Badge>
-
-Small wrapper to pack arrays into the DataArray
-
-</Indent>
 <Anchor id="earth2studio-data-hrrr-HRRR-grid">
 
 <CodeBlock showLineNumbers={false} wordWrap={true}>
@@ -312,31 +293,6 @@ For more information about the HRRR grid see:
 </Note>
 
 </Indent>
-</Indent>
-
-<Anchor id="earth2studio-data-hrrr-HRRRAsyncTask">
-
-<CodeBlock showLineNumbers={false} wordWrap={true}>
-
-```python
-class earth2studio.data.hrrr.HRRRAsyncTask(
-    data_array_indices: tuple[int, int, int],
-    hrrr_file_uri: str,
-    hrrr_byte_offset: int,
-    hrrr_byte_length: int,
-    hrrr_modifier: collections.abc.Callable
-)
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-<Badge>Dataclass</Badge>
-
-Small helper struct for Async tasks
-
 </Indent>
 
 <Anchor id="earth2studio-data-hrrr-HRRR_FX">
@@ -404,6 +360,9 @@ Number of retries for each download task on transient errors, by default 3
 
 <Note>
 
+Temporal statistics: ``mean``, ``sum``, ``min`` and ``max`` at hourly lead-time
+cadence (see the time statistics spec). ``tp:sum:6h`` at lead ``L`` is the
+accumulation over the six hours ending at ``L``.
 48 hour forecasts are provided on 6 hour intervals. 18 hour forecasts are generated
 hourly.
 Additional information on the data repository can be referenced here:
@@ -502,3 +461,18 @@ HRRR forecast data array
 
 </Indent>
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Running StormCast Ensemble Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/04_nowcasting/02_stormcast_ensemble_example">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="StormCast-CONUS Score-Based Data Assimilation" icon="fa-solid fa-flask" href="/earth2studio/examples/05_data_assimilation/01_stormcast_sda">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

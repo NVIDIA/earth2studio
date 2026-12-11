@@ -14,12 +14,12 @@ title: earth2studio.models.px.persistence
 
 <Anchor id="earth2studio-models-px-persistence-Persistence">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem","earth2studio.grids.GridDefinition":"../../grids/base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 class earth2studio.models.px.persistence.Persistence(
     variable: str | list[str],
-    domain_coords: earth2studio.utils.type.CoordSystem,
+    domain_coords: earth2studio.utils.type.CoordSystem | earth2studio.grids.GridDefinition | str,
     history: int = 1,
     dt: numpy.timedelta64 = np.timedelta64(6, 'h')
 )
@@ -44,8 +44,8 @@ testing.
 The variable or list of variables predicted by the model.
 </ParamField>
 
-<ParamField path="domain_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — The coordinates representing the domain for this model to operate on.
+<ParamField path="domain_coords" type="CoordSystem | GridDefinition | str">
+[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `|` [`GridDefinition`](../../grids/base.mdx#earth2studio-grids-base-GridDefinition) `| str` — Domain coordinates, grid definition, or registered grid name.
 </ParamField>
 
 <ParamField path="history" type="int" default="1">
@@ -60,20 +60,16 @@ Time-step size of model between inputs and output, by default np.timedelta64(6, 
 <ParamField path="_input_coords">
 </ParamField>
 
-<ParamField path="_output_coords">
-</ParamField>
-
 <ParamField path="checkpoint">
 </ParamField>
 <Anchor id="earth2studio-models-px-persistence-Persistence-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.persistence.Persistence.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -81,30 +77,28 @@ earth2studio.models.px.persistence.Persistence.__call__(
 
 <Indent>
 
-Runs prognostic model 1 step.
+Persist the final history field for one time step without hooks.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Coordinate system, should have dimensions ``[time, lead_time, variable, *domain_dims]``
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `torch.Tensor`
+Owned copy of the final history field on the same device, with
+lead time advanced by the configured time step.
 
 </Indent>
 <Anchor id="earth2studio-models-px-persistence-Persistence-create_iterator">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.persistence.Persistence.create_iterator(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> collections.abc.Iterator[tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]]
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, None, None]
 ```
 
 </CodeBlock>
@@ -112,26 +106,52 @@ earth2studio.models.px.persistence.Persistence.create_iterator(
 
 <Indent>
 
-Creates a iterator which can be used to perform time-integration of the
-prognostic model. Will return the initial condition first (0th step).
+Yield forecasts starting with the first prediction after the input.
+
+With a level 2 checkpoint, the latest forecast is saved after each yield and
+a resumed run continues from it instead of re-initializing from ``x``.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
+</Indent>
+<Anchor id="earth2studio-models-px-persistence-Persistence-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.persistence.Persistence.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the first prediction and no additional continuation state.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields with the configured history.
 </ParamField>
+
+**Returns:** `tuple[xr.DataArray, None]`
+
+First forecast and empty state; persistence needs only its latest output.
 
 </Indent>
 <Anchor id="earth2studio-models-px-persistence-Persistence-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.persistence.Persistence.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.px.persistence.Persistence.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -139,21 +159,22 @@ earth2studio.models.px.persistence.Persistence.input_coords() -> earth2studio.ut
 
 <Indent>
 
-Input coordinate system of the prognostic model
+Input coordinate system of the prognostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray input signature for the configured
+history and domain.
 
 </Indent>
 <Anchor id="earth2studio-models-px-persistence-Persistence-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.persistence.Persistence.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -161,17 +182,51 @@ earth2studio.models.px.persistence.Persistence.output_coords(
 
 <Indent>
 
-Output coordinate system of the prognostic model
+Output coordinate system of the prognostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature one step after the
+final input lead time.
+
+</Indent>
+<Anchor id="earth2studio-models-px-persistence-Persistence-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.persistence.Persistence.step(
+    y: xarray.DataArray,
+    state: None
+) -> tuple[xarray.DataArray, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Persist a previous prediction for one more time step.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast.
+</ParamField>
+
+<ParamField path="state" type="None">
+Empty continuation state returned by initialization.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, None]`
+
+Next forecast and empty state.
 
 </Indent>
 </Indent>

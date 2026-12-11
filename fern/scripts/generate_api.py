@@ -24,6 +24,7 @@ Pipeline
 2. Run ``fern docs md generate --local`` in a throw-away Fern project
    (``.api-build/fern``) so the real ``fern/docs.yml`` needs no ``libraries:`` block.
 3. Clean the generated MDX (see ``clean_page``) and write it to ``docs/api``.
+4. Refresh the generated Fern catalog records from the cleaned API pages.
 
 Requirements: Node >= 20 with ``fern`` on PATH (``npm i -g fern-api``) and Docker.
 The snap build of Docker cannot read ``/tmp``, so everything is kept under the repo.
@@ -450,6 +451,9 @@ def clean_all() -> int:
         ROOT / "fern" / "pages" / "index.yml",
         ROOT / "fern" / "scripts" / "api_urls.json",
     )
+    import generate_catalog
+
+    generate_catalog.main()
     return len(pages)
 
 

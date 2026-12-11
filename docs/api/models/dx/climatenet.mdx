@@ -65,13 +65,12 @@ following references:
 
 <Anchor id="earth2studio-models-dx-climatenet-ClimateNet-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.ClimateNet.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -79,15 +78,46 @@ earth2studio.models.dx.ClimateNet.__call__(
 
 <Indent>
 
-Forward pass of diagnostic
+Classify atmospheric rivers, tropical cyclones and background conditions.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Atmospheric fields matching ``input_coords()`` on the ERA5 grid.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Classification fields matching ``output_coords(x)`` with labelled
+spatial and leading dimensions.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-climatenet-ClimateNet-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.ClimateNet.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the ARCO ERA5 data source.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+``ARCO_ERA5`` data source for the input slot.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-climatenet-ClimateNet-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.ClimateNet.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.ClimateNet.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -95,11 +125,12 @@ earth2studio.models.dx.ClimateNet.input_coords() -> earth2studio.utils.type.Coor
 
 <Indent>
 
-Input coordinate system of diagnostic model
+Input coordinate system of the diagnostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray input signature for atmospheric fields
+on the ERA5 grid.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-climatenet-ClimateNet-load_default_package">
@@ -142,12 +173,12 @@ Load diagnostic from package
 </Indent>
 <Anchor id="earth2studio-models-dx-climatenet-ClimateNet-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.ClimateNet.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -155,18 +186,18 @@ earth2studio.models.dx.ClimateNet.output_coords(
 
 <Indent>
 
-Output coordinate system of diagnostic model
+Output coordinate system of the diagnostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
-by default None, will use self.input_coords.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature for classification,
+preserving metadata and grid.
 
 </Indent>
 </Indent>

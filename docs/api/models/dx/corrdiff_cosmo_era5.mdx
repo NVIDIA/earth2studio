@@ -19,10 +19,10 @@ Domain handling:
 * The package ships the **native** trained grid + static invariants verbatim, plus
   an **extended** grid + invariants covering a margin around it. Full-domain
   ``__call__`` takes input regridded onto ``input_coords()`` (the native footprint);
-  sub-regions -- including into the extended margin -- are reached via `set_domain`
-  (next bullet).
-* A **sub-region** is obtained with `set_domain`, which slices the grid +
-  exact invariants to a bounding box (no aggregation). The bbox may lie inside the
+  sub-regions -- including into the extended margin -- are reached via
+  `with_region` (next bullet).
+* A **sub-region** is a view returned by `with_region`, which slices the grid + exact invariants to a
+  bounding box (no aggregation). The bbox may lie inside the
   native trained footprint, or reach into the extended invariant margin -- the
   latter proceeds with a one-time out-of-distribution warning; beyond the extended
   extent raises. Both the mean and diffusion models are DiT-RoPE (crop-size
@@ -76,7 +76,6 @@ class earth2studio.models.dx.CorrDiffCosmoEra5(
     sigma_max: float = 800.0,
     rho: float = 7.0,
     solver: typing.Literal['heun', 'euler'] = 'heun',
-    seed: int | None = None,
     amp: bool = False,
     hub_heights: collections.abc.Sequence[float] | None = None,
     hub_interp: typing.Literal['linear', 'log'] = 'linear',
@@ -109,13 +108,14 @@ downscale an ERA5 analysis directly or run behind a global forecast model
   reproducibility) that also captures the spread the mean cannot represent.
 
 Both networks are PhysicsNeMo DiTs at a fixed grid resolution but crop-size
-agnostic, so `set_domain` returns an instance restricted to any lat/lon
-sub-region without retraining (bounded to the trained footprint). Each
-resolution ships an extended grid beyond its native footprint; for COSMO-REA2
--- whose native footprint is central-European -- the extended grid reaches a
-broad European domain, enabling 2.2 km downscaling across it. Outputs are
-surface and model-level (3D) fields -- winds,
-temperature, humidity, precipitation, cloud cover, fluxes, TKE, PBL height;
+agnostic, so the model is `DomainAdaptable`:
+`with_region` returns a view restricted to any lat/lon box without
+retraining (bounded to the supported footprint), configured by
+``region_halo`` and ``region_margin_deg``. Each resolution ships an extended
+grid beyond its native footprint; for COSMO-REA2 -- whose native footprint is
+central-European -- the extended grid reaches a broad European domain,
+enabling 2.2 km downscaling across it. Outputs are surface and model-level
+(3D) fields -- winds, temperature, humidity, precipitation, cloud cover, fluxes, TKE, PBL height;
 variables with a canonical Earth2Studio name are relabelled via
 [`CosmoLexicon`](../../lexicon/cosmo.mdx#earth2studio-lexicon-cosmo-CosmoLexicon) and COSMO-specific fields keep a
 descriptive name. Optionally emits derived hub-height wind components (see
@@ -242,11 +242,6 @@ Diffusion ODE solver: ``"heun"`` (2nd-order, default) or ``"euler"``
 (1st-order).
 </ParamField>
 
-<ParamField path="seed" type="int | None" default="None">
-Base RNG seed for diffusion sampling (a per-sample offset is added).
-``None`` (default) leaves sampling unseeded.
-</ParamField>
-
 <ParamField path="amp" type="bool" default="False">
 Run the network forward passes (regression patches and the diffusion
 denoiser) under ``torch.autocast`` bf16. Roughly halves inference time
@@ -318,15 +313,17 @@ are intentionally ignored here: they run later (postprocessing) and are a
 separate concern. Consumed by ``CorrDiffCosmoEra5SDA``.
 </ParamField>
 
+<ParamField path="stochastic" type="bool">
+Whether diffusion sampling is enabled.
+</ParamField>
 <Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.CorrDiffCosmoEra5.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -334,16 +331,47 @@ earth2studio.models.dx.CorrDiffCosmoEra5.__call__(
 
 <Indent>
 
-Run the model. ``x`` is [batch, time, variable, lat, lon]; ``coords``
-carries a ``time`` axis (validity times) driving the solar-zenith channel.
+Downscale labelled ERA5 frames on the configured domain.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+ERA5 conditioning fields matching ``input_coords()`` on the native
+footprint; select a supported subdomain with `with_region`.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Downscaled samples matching ``output_coords(x)`` on the rotated-pole
+target grid. Sample dimensions follow time.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.CorrDiffCosmoEra5.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the ARCO ERA5 data source.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+``ARCO_ERA5`` data source for the input slot.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.CorrDiffCosmoEra5.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.CorrDiffCosmoEra5.input_coords() -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -351,8 +379,13 @@ earth2studio.models.dx.CorrDiffCosmoEra5.input_coords() -> earth2studio.utils.ty
 
 <Indent>
 
-Input coordinate system. ``time`` is a dynamic leading dim; lat/lon
-are the native ERA5 footprint (regrid the ERA5 input onto this grid).
+Input coordinate system of the diagnostic model.
+
+**Returns:** `xr.DataArray`
+
+Allocation-free DataArray input signature with a dynamic leading
+time dimension and the native ERA5 footprint. Regrid ERA5 input
+onto this grid before execution.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-load_default_package">
@@ -414,12 +447,12 @@ package to carry a ``wind_levels`` metadata block (else requesting
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.CorrDiffCosmoEra5.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -427,11 +460,25 @@ earth2studio.models.dx.CorrDiffCosmoEra5.output_coords(
 
 <Indent>
 
-Output coordinate system on the rotated-pole target grid.
+Output coordinate system of the diagnostic model.
 
-The input must be on the native ERA5 grid (`input_coords`); for a
-sub-region use `set_domain` (which gives a new instance with its own
-native grid). Arbitrary/flexible domains are not supported.
+Samples follow time: ``[..., time, sample, variable, y, x]``. Batch and
+time remain a leading dynamic prefix when planning from input_coords().
+
+The input must be on this model's ERA5 grid (`input_coords`); for a
+sub-region use `with_region`, which returns a view with its own
+input and output grids.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="xr.DataArray">
+Input coordinate signature or DataArray to validate and transform.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Allocation-free DataArray output signature on the rotated-pole
+target grid.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-postprocess_output">
@@ -480,19 +527,15 @@ Assemble the normalized network background from a raw ERA5 frame.
 ``era5`` is [n_era5, H_in, W_in]. Returns [1, C_bg, H_out, W_out].
 
 </Indent>
-<Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-set_domain">
+<Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-set_rng">
 
-<CodeBlock links={{"earth2studio.models.dx.corrdiff_cosmo_era5.CorrDiffCosmoEra5":"#earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.CorrDiffCosmoEra5.set_domain(
-    lat_min: float,
-    lat_max: float,
-    lon_min: float,
-    lon_max: float,
-    margin_deg: float = 1.0,
-    halo: int = 0
-) -> earth2studio.models.dx.corrdiff_cosmo_era5.CorrDiffCosmoEra5
+earth2studio.models.dx.CorrDiffCosmoEra5.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
 ```
 
 </CodeBlock>
@@ -500,45 +543,17 @@ earth2studio.models.dx.CorrDiffCosmoEra5.set_domain(
 
 <Indent>
 
-Restrict the model to a sub-domain for a lat/lon bounding box.
+Seed the independent initial-latent draws for COSMO diffusion.
 
-Returns a NEW `CorrDiffCosmoEra5` that shares the loaded network(s)
-but whose target grid + static invariants are sliced to the smallest
-block of the (rotated) grid covering ``[lat_min, lat_max] x [lon_min,
-lon_max]``. The returned instance is a fixed-domain model with its own
-``input_coords``/``output_coords``, so it composes with the standard run
-pipelines. The ERA5 input grid is recomputed to cover it (+ ``margin_deg``).
+**Parameters:**
 
-The network is shared by reference and each forward rebinds its latent-grid
-state on it in place, so the parent and its sub-domains are safe to run
-sequentially but NOT concurrently against the same network (two threads or
-async tasks would overwrite each other's grid binding -&gt; wrong-grid output);
-run concurrent domains in separate processes.
+<ParamField path="seed" type="int">
+Seed for the diffusion sample stream.
+</ParamField>
 
-Three-tier coverage (when the package ships extended invariants):
-
-* bbox inside the **native** trained footprint -&gt; proceed (validated);
-* bbox reaching into the **extended margin** (invariants exist there but
-  it is outside the trained footprint) -&gt; proceed + a one-time OOD warning;
-* bbox beyond the **extended extent** -&gt; ``ValueError`` (no invariants).
-
-Without extended invariants only the native footprint is supported. A
-returned sub-domain keeps only its own (cropped) grid, not the full or
-extended one, so call ``set_domain`` once on the full loaded model: a
-second ``set_domain`` on a returned sub-domain cannot reach back to the
-full or extended footprint (a bbox outside the sub-domain's grid raises).
-For several sub-regions, call ``set_domain`` multiple times on the full
-model instead.
-
-``halo`` (px, default 0 = off): run on a block expanded by ``halo`` real
-cells per side and trim it off the output, keeping the returned bbox
-interior clear of the DiT's boundary artifact (~32 px); clamps + warns at
-the grid edge. Both models are DiT-RoPE (crop-size agnostic at the fixed
-resolution), so any size runs in a single forward — but the run grid is
-snapped to a multiple of
-the DiT ``patch_size`` (an odd extent would floor to extent-1) and must be
-at least ``attn_kernel*patch`` cells per side (NATTEN must fit the latent),
-so very small bboxes raise.
+<ParamField path="reset" type="bool" default="True">
+Reset an existing stream, by default True.
+</ParamField>
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-to">
@@ -564,6 +579,57 @@ is a registered submodule, so ``super().to`` moves it too).
 <ParamField path="device" type="torch.device">
 Device to move the model to
 </ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-with_region">
+
+<CodeBlock links={{"earth2studio.grids.Region":"../../grids/region.mdx#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.CorrDiffCosmoEra5.with_region(
+    region: earth2studio.grids.Region
+) -> typing.Self
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return a view of this model covering a geographic box.
+
+The view shares the loaded network(s) and runs on the smallest block of the
+footprint whose cells contain the box: the cells with centers inside it
+plus one bracketing row and column per side, grown to the DiT patch size
+and expanded by ``region_halo`` cells that are run and then trimmed (the DiT
+leaves a boundary artifact roughly 32 cells deep; the halo clamps, with a
+warning, at the grid edge). Its ERA5 input grid covers the block plus
+``region_margin_deg``. Selection uses the full supported footprint, so a
+view's ``with_region`` reaches all of it: boxes inside the native footprint
+are validated, boxes reaching into the extended margin (when the package
+ships one) run with an out-of-distribution warning, and boxes beyond it
+raise.
+
+Views share networks and rebind their latent grid on every forward, so run
+them in sequence, not concurrently. Moving one view moves the shared
+networks; the others follow on their next call. Each view starts from a
+copy of this model's `set_rng` stream.
+
+**Parameters:**
+
+<ParamField path="region" type="Region">
+[`Region`](../../grids/region.mdx#earth2studio-grids-region-Region) — Box (`box`) inside the footprint, not
+crossing the antimeridian.
+</ParamField>
+
+**Returns:** `Self`
+
+View whose coordinate signatures describe the selected grids.
+
+**Raises:**
+
+- `ValueError`: If the region is not a box, crosses the antimeridian, is not inside
+the footprint, selects no cell, or is too small for the network.
 
 </Indent>
 </Indent>

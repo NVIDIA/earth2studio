@@ -41,17 +41,21 @@ this must be broadcastable with the input data.
 Reddening in Fourier space, by default 2
 </ParamField>
 
-<ParamField path="noise_amplitude">
-</ParamField>
+<Note>
+
+Draws from the global Torch RNG until `set_rng` seeds it, after which
+draws come from an isolated stream that leaves global RNG state untouched.
+
+</Note>
+
 <Anchor id="earth2studio-perturbation-brown-Brown-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.perturbation.brown.Brown.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -63,18 +67,44 @@ Apply perturbation method
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor intended to apply perturbation on
+<ParamField path="x" type="xr.DataArray">
+xarray DataArray intended to apply perturbation on, must contain "lat" and
+"lon" dimensions in the last two dims
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the tensor, must
-contain "lat" and "lon" coordinates in last two dims
+**Returns:** `xr.DataArray`
+
+Perturbed DataArray with the coordinates of the input
+
+</Indent>
+<Anchor id="earth2studio-perturbation-brown-Brown-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.perturbation.brown.Brown.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Initialize or reset the perturbation's isolated random stream.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for the noise draws
 </ParamField>
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]:`
-
-Output tensor and respective coordinate system dictionary
+<ParamField path="reset" type="bool" default="True">
+Reset an existing stream, by default True. If False, an already
+seeded stream is kept.
+</ParamField>
 
 </Indent>
 </Indent>

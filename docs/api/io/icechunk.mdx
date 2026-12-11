@@ -45,14 +45,17 @@ for ``add_array`` / ``write`` / ``read``, using an Icechunk writable session's
 store in place of a plain Zarr store. Since Icechunk snapshots are immutable,
 call `commit` to persist accumulated writes; uncommitted writes are still
 visible to this backend but are lost if the process exits before committing
-(a warning is logged if the backend is destroyed with pending writes).
+(`close` commits them with a generic message, and a warning is logged if
+the backend is destroyed with pending writes).
 
 By default, ``write`` is non-blocking: the actual store write for a call runs in
 a background thread so the inference loop can move on to the next step while the
-previous step's write is still in flight. ``read``, ``__getitem__`` and
-``commit`` all flush pending writes first, so they always observe the latest
-data; pass ``blocking=True`` to write synchronously instead, e.g. if a `commit`
-on every step makes the flush unconditional anyway.
+previous step's write is still in flight. The payload is copied before ``write``
+returns, so callers may reuse or release it immediately. ``flush``, ``read``,
+``to_xarray``, ``__getitem__``, ``commit`` and ``close`` all wait for pending
+writes first, so they always observe the latest data; pass ``blocking=True`` to
+write synchronously instead, e.g. if a `commit` on every step makes the flush
+unconditional anyway.
 
 **Parameters:**
 
@@ -137,6 +140,31 @@ Gets item in Zarr Group, flushing pending non-blocking writes first.
 </ParamField>
 
 </Indent>
+<Anchor id="earth2studio-io-icechunk-IceChunkBackend-close">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.icechunk.IceChunkBackend.close() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Flush pending writes, commit them to the branch, and reject later writes.
+
+Repeated calls are a no-op. Call `commit` first to choose the commit
+message or resolve conflicts; ``close`` then has nothing left to commit.
+
+**Raises:**
+
+- `icechunk.ConflictError`: If another writer committed to the branch first. The backend is closed
+regardless; persist the pending writes with
+``commit(message, rebase_with=...)``.
+
+</Indent>
 <Anchor id="earth2studio-io-icechunk-IceChunkBackend-commit">
 
 <CodeBlock showLineNumbers={false} wordWrap={true}>
@@ -199,39 +227,16 @@ Re-raises the first exception encountered by a background write, if any.
 No-op in blocking mode or if there are no in-flight writes.
 
 </Indent>
-<Anchor id="earth2studio-io-icechunk-IceChunkBackend-read">
-
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.io.icechunk.IceChunkBackend.read(
-    coords: earth2studio.utils.type.CoordSystem,
-    array_name: str,
-    device: torch.device = 'cpu'
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-Read data from the current zarr group, flushing pending non-blocking
-writes first.
-
-**Parameters:**
-
-<ParamField path="coords" type="OrderedDict">
-Coordinates of the data to be read.
-</ParamField>
-
-<ParamField path="array_name" type="str | list[str]">
-Name(s) of the array(s) to read from.
-</ParamField>
-
-<ParamField path="device" type="torch.device" default="'cpu'">
-device to place the read data from, by default 'cpu'
-</ParamField>
-
 </Indent>
-</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="IO Backend Performance" icon="fa-solid fa-flask" href="/earth2studio/examples/07_misc/03_io_performance">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

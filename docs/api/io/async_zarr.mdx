@@ -10,6 +10,11 @@ title: earth2studio.io.async_zarr
 |------|-------------|
 | [`AsyncZarrBackend`](#earth2studio-io-async_zarr-AsyncZarrBackend) | Async Zarr v3 IO Backend |
 
+### Functions
+
+| Name | Description |
+|------|-------------|
+
 ### API
 
 <Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend">
@@ -19,7 +24,7 @@ title: earth2studio.io.async_zarr
 ```python
 class earth2studio.io.async_zarr.AsyncZarrBackend(
     file_name: str | None,
-    parallel_coords: earth2studio.utils.type.CoordSystem,
+    parallel_dims: collections.abc.Sequence[str] | earth2studio.utils.type.CoordSystem | typing.Literal['auto'] = 'auto',
     fs_factory: collections.abc.Callable[..., fsspec.spec.AbstractFileSystem] | None = None,
     blocking: bool = True,
     pool_size: int = 8,
@@ -30,7 +35,8 @@ class earth2studio.io.async_zarr.AsyncZarrBackend(
     shard_coords: dict[str, int] = {},
     max_inflight_shards: int = 4,
     store: str | zarr.abc.store.Store | obstore.store.ObjectStore | None = None,
-    store_kwargs: dict[str, typing.Any] = {}
+    store_kwargs: dict[str, typing.Any] = {},
+    parallel_coords: earth2studio.utils.type.CoordSystem | None = None
 )
 ```
 
@@ -43,10 +49,11 @@ Async Zarr v3 IO Backend
 
 An asynchronous Zarr backend for inference pipelines that produce
 data faster than a store can absorb it synchronously. Iteratively generated dimensions
-(time, lead_time, ensemble) go into `parallel_coords` with their complete value sets,
-each inference step writes one slice along them, and `close()` is called at the end
+(ensemble, time, lead_time) are named in `parallel_dims`, `add_array` takes their
+complete labels from its template, each inference step writes one slice along them,
+and `close()` is called at the end
 to drain pending writes and write out any incomplete shard. Remote stores are supported
-through `fs_factory`, and Zarr v3 sharding via `shard_coords` keeps the file count of
+through `store`, and Zarr v3 sharding via `shard_coords` keeps the file count of
 large campaigns low.
 
 **Parameters:**
@@ -57,20 +64,19 @@ in which case it is ignored (the store then defines the output location)
 and may be None.
 </ParamField>
 
-<ParamField path="parallel_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Coordinates that enable parallel writes during inference. These coordinates
-specify which dimensions will be written in parallel via async operations,
-typically representing dimensions that are iteratively generated (such as time
-or lead_time). The chunk size for each of these dimensions will be set to 1.
-These coordinates should contain the complete set of values needed for the
-entire  inference pipeline. The remaining coordinates of a given array will be
-populated upon the first write to the respective array.
+<ParamField path="parallel_dims" type="Sequence[str] | Literal['auto']" default="'auto'">
+Dimensions written one slice at a time, possibly concurrently, typically the
+iteratively generated ones. Each is chunked with a size of 1, and a write may
+hold any subset of its labels; every other dimension is written in full. Their
+labels come from the `add_array` template like any other coordinate. Names an
+array lacks are ignored. "auto" names ("ensemble", "time", "lead_time"),
+by default "auto"
 </ParamField>
 
 <ParamField path="fs_factory" type="Callable[..., fsspec.spec.AbstractFileSystem] | None" default="None">
 Deprecated, use `store` instead. FSSpec file system factory method: a
 callable that returns an instance of the filesystem to write with.
-When None (default) the fsspec machinery is skipped entirely — output
+When ``None`` (default) the fsspec machinery is skipped entirely — output
 goes to the `store` if provided, otherwise straight to a local zarr
 store at `file_name`. Ignored (and not validated) when `store` is
 provided, by default None
@@ -95,8 +101,8 @@ expected store throughput.
 </ParamField>
 
 <ParamField path="zarr_kwargs" type="dict[str, Any]" default="&#123;'mode': 'a'&#125;">
-Additional keyword arguments to provide to the ` zarr.api.asynchronous.open`
-function, by default &#123;"mode": "a"&#125;
+Additional keyword arguments to provide to the
+`zarr.api.asynchronous.open` function, by default &#123;"mode": "a"&#125;
 </ParamField>
 
 <ParamField path="zarr_codecs" type="CompressorsLike" default="None">
@@ -105,9 +111,12 @@ compressor, by default None
 </ParamField>
 
 <ParamField path="chunked_coords" type="dict[str, int]" default="&#123;&#125;">
-Chunk sizes for coordinates that are not in `parallel_coords`. By default any
+Chunk sizes for coordinates that are not in `parallel_dims`. By default any
 such coordinate is stored as a single chunk spanning its full length. Keys not
-present in a given array are ignored, by default &#123;&#125;
+present in a given array are ignored. A coordinate in `parallel_dims` is
+always chunked with a size of 1 and raises a ValueError here unless the
+requested size is 1; use `shard_coords` to group such coordinates into larger
+shards, by default &#123;&#125;
 </ParamField>
 
 <ParamField path="shard_coords" type="dict[str, int]" default="&#123;&#125;">
@@ -141,12 +150,19 @@ Additional configuration forwarded to ``obstore.store.from_url`` when
 by default &#123;&#125;
 </ParamField>
 
+<ParamField path="parallel_coords" type="CoordSystem | None" default="None">
+[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) `| None` — Deprecated, use `parallel_dims`. Only its keys are used; the labels come from
+the `add_array` template, by default None
+</ParamField>
+
 **Raises:**
 
 - `ImportError`: If Zarr 2.0 is installed. This io backend only supports Zarr 3.0
-- `TypeError`: If a provided fs_factory is not a callable when no `store` is given
+- `TypeError`: If a provided fs_factory is not a callable when no `store` is given, or
+`parallel_dims` is not a sequence of dimension names
 - `ValueError`: If a `shard_coords` value is not positive, if neither `file_name` nor
-`store` is provided, or if `store_kwargs` is passed with a non-URL store
+`store` is provided, if `store_kwargs` is passed with a non-URL store, or if
+both `parallel_dims` and `parallel_coords` are given
 
 **Examples:**
 
@@ -161,28 +177,38 @@ Write a forecast one lead time at a time, hiding the IO behind the model steps:
 <CodeBlock showLineNumbers={false}>
 
 ```python
+>>> import numpy as np
+>>> import xarray as xr
+>>> from earth2studio.utils.coords import coord_array
 >>> times = np.array([np.datetime64("2024-01-01")])
 >>> lead_times = np.array([np.timedelta64(6 * i, "h") for i in range(4)])
 >>> io = AsyncZarrBackend(
 ...     "forecast.zarr",
-...     parallel_coords={"time": times, "lead_time": lead_times},
+...     parallel_dims=("time", "lead_time"),
 ...     blocking=False,
 ...     shard_coords={"lead_time": 4},  # optional: 4 chunks per storage object
 ... )
->>> total_coords = OrderedDict(
+>>> template = coord_array(
+...     ("time", "lead_time", "variable", "lat", "lon"),
 ...     {
 ...         "time": times,
 ...         "lead_time": lead_times,
+...         "variable": ["t2m", "z500"],
 ...         "lat": np.linspace(-90, 90, 721),
 ...         "lon": np.linspace(0, 360, 1440, endpoint=False),
-...     }
+...     },
 ... )
->>> io.add_array(total_coords, ["t2m", "z500"])
+>>> io.add_array(template)
 >>> for i in range(len(lead_times)):
-...     x = torch.randn(1, 1, 721, 1440)  # model output for this step
-...     step_coords = total_coords.copy()
-...     step_coords["lead_time"] = lead_times[i : i + 1]
-...     io.write([x, x], step_coords, ["t2m", "z500"])
+...     x = xr.DataArray(  # model output for this lead time
+...         np.random.randn(1, 1, 721, 1440).astype("float32"),
+...         dims=("time", "lead_time", "lat", "lon"),
+...         coords={
+...             "time": times,
+...             "lead_time": lead_times[i : i + 1],
+...         },
+...     )
+...     io.write(x.expand_dims("variable").assign_coords(variable=["t2m"]))
 >>> io.close()  # drain pending writes, write out any incomplete shard
 ```
 
@@ -195,8 +221,10 @@ Relation to ZarrBackend
 Exposes the same surface as `ZarrBackend` and can be used as a drop-in
 replacement, with a few behavioral differences:
 
-- `add_array` takes a `dtype` instead of a template `data` tensor and is
-  idempotent, so it is safe to call from every rank of a distributed job.
+- `add_array` accepts an `xarray.DataArray` template instead of a
+  coordinate system and tensor, and creates data arrays for each variable
+  label (or a single array named by the template). It is idempotent, so it
+  is safe to call from every rank of a distributed job.
 - In non-blocking mode a failed write raises at a later `write`, `flush` or
   `close` rather than at the failing call, and inputs are copied so callers
   may freely reuse their buffers.
@@ -207,7 +235,7 @@ replacement, with a few behavioral differences:
 
 Sharding
 
-Because every coordinate in `parallel_coords` is chunked with a size of 1, a large
+Because every dimension in `parallel_dims` is chunked with a size of 1, a large
 inference campaign can produce an enormous number of small files, which is a common
 way to exhaust an inode quota on a parallel filesystem. Sharding packs many chunks
 into a single storage object to avoid that. The chunk layout is unchanged, so
@@ -229,12 +257,18 @@ on the fast path.
 
 Sharding composes with `zarr_codecs`, which compresses the inner chunks within a
 shard, and with `chunked_coords`, which sets the chunk size of coordinates outside
-`parallel_coords`.
+`parallel_dims`.
 
 </Note>
 
 <Warning>
 
+Write restriction: a field may hold any subset of the store's labels
+along a dimension of `parallel_dims`, but every other dimension must be written
+in full. Those dimensions are a single chunk, so a partial write would make two
+writes share a chunk and race. A narrower write raises `ValueError`. The
+`variable` dimension is exempt: each label is a separate array, so any subset of
+variables may be written.
 This IO backend presently does not support overwritting existing Zarr stores. Only
 creation of new arrays or writing to existing.
 Enabling sharding via `shard_coords` buffers chunks in host memory until a shard is
@@ -254,7 +288,7 @@ hold part of the same shard they will both write it in full and the later write
 wins, silently discarding the other's data. Shard along a coordinate that each rank
 owns entirely (typically `lead_time`, since a rank runs a whole forecast), not along
 the coordinate the work is distributed over.
-[&lt;griffe._internal.docstrings.models.DocstringWarn object at 0x733ef54a8200&gt;]
+[&lt;griffe._internal.docstrings.models.DocstringWarn object at 0x73e3cff191f0&gt;, &lt;griffe._internal.docstrings.models.DocstringWarn object at 0x73e3cff181d0&gt;]
 
 </Warning>
 
@@ -268,6 +302,13 @@ created by another process.
 
 <ParamField path="store" type="Any">
 Underlying Zarr store, e.g. for `zarr.consolidate_metadata(io.store)`
+</ParamField>
+
+<ParamField path="write_blocks" type="dict[str, int]">
+Largest chunk or shard extent per dimension over the stored data arrays
+
+A shard is written as a whole, so it is the smallest unit two writers can
+update independently, and distributed writers must not share one.
 </ParamField>
 
 <Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend-__contains__">
@@ -359,14 +400,11 @@ Gets length of Zarr Group.
 </Indent>
 <Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend-add_array">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.io.async_zarr.AsyncZarrBackend.add_array(
-    coords: earth2studio.utils.type.CoordSystem,
-    array_name: str | list[str],
-    dtype: typing.Any = np.float32,
-    kwargs: typing.Any = {}
+    template: xarray.DataArray
 ) -> None
 ```
 
@@ -375,35 +413,28 @@ earth2studio.io.async_zarr.AsyncZarrBackend.add_array(
 
 <Indent>
 
-Create arrays and their coordinate arrays in the store
+Create storage for the arrays a template describes
 
-Arrays are otherwise created lazily on first write, which is per process:
-several processes writing the same array for the first time all see it as
-absent and race on creation. Creating the schema up front, from one process,
-avoids that race. It also allows arrays with different dimension sets, which
-no single first write could imply.
+Creates the dimension and auxiliary coordinate arrays, then one data array
+per ``variable`` label (or one named after the template when it has no
+``variable`` dimension). Writes never create arrays: several processes
+writing the same array for the first time would all see it as absent and
+race on creation, so the schema is created up front, from one process.
+Re-adding an identical array is a no-op, so resumed runs and every rank of
+a distributed job can call this unconditionally.
 
 **Parameters:**
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Coordinate system of the array(s).
+<ParamField path="template" type="xr.DataArray">
+Concrete coordinate signature; field values are never read. It holds
+the complete labels of every dimension, including those in
+`parallel_dims`, since they size the stored arrays.
 </ParamField>
 
-<ParamField path="array_name" type="str | list[str]">
-Name(s) of the array(s) to create.
-</ParamField>
+**Raises:**
 
-<ParamField path="dtype" type="np.dtype" default="np.float32">
-Data type of the array(s), by default np.float32 (matching
-`ZarrBackend.add_array` without data). Arrays created lazily by
-`write` instead use the written tensor's dtype.
-</ParamField>
-
-<ParamField path="kwargs" type="Any" default="&#123;&#125;">
-Accepted for `IOBackend` compatibility (e.g. `ZarrBackend`'s `data=`)
-but not supported here, array content comes from `write` and creation
-options from the constructor. Ignored with a warning.
-</ParamField>
+- `ValueError`: If the template is not concrete, names no array, collides with a
+coordinate, or disagrees with a stored coordinate or dimension
 
 </Indent>
 <Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend-async_flush">
@@ -429,13 +460,11 @@ that were never supplied, which reads back identically to an unwritten chunk.
 </Indent>
 <Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend-async_write">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.io.async_zarr.AsyncZarrBackend.async_write(
-    x: torch.Tensor | list[torch.Tensor],
-    coords: earth2studio.utils.type.CoordSystem,
-    array_name: str | list[str]
+    x: xarray.DataArray
 ) -> None
 ```
 
@@ -446,26 +475,18 @@ earth2studio.io.async_zarr.AsyncZarrBackend.async_write(
 
 <Badge>async</Badge>
 
-Async write data
+Async write of a field, the coroutine behind `write`
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor | list[torch.Tensor]">
-Tensor(s) to be written to zarr store.
-</ParamField>
-
-<ParamField path="coords" type="OrderedDict">
-Coordinates of the passed data.
-</ParamField>
-
-<ParamField path="array_name" type="str | list[str]">
-Name(s) of the array(s) that will be written to.
+<ParamField path="x" type="xr.DataArray">
+Field to write, see `write`
 </ParamField>
 
 <Warning>
 
 Unlike the non-blocking ``write``, no copy of the data is made here.
-The tensors must not be mutated or re-allocated until this coroutine
+The payload must not be mutated or re-allocated until this coroutine
 completes — scheduling it as a task while stepping a state tensor in
 place will silently store the mutated values.
 
@@ -485,13 +506,15 @@ earth2studio.io.async_zarr.AsyncZarrBackend.close() -> None
 
 <Indent>
 
-Cleans up an remaining io processes that are currently running. Should be
+Flush pending writes and reject later ones
+
+Cleans up any remaining io processes that are currently running. Should be
 called explicitly at the end of an inference workflow to ensure all data has
-been written.
+been written. Repeated calls are no-ops and the store stays readable.
 
 When sharding is enabled this also writes out any shard that never filled. Note
-that calling this mid run and then writing into the same shards again forces a
-read-modify-write of those shards.
+that calling `flush()` mid run and then writing into the same shards again
+forces a read-modify-write of those shards.
 
 </Indent>
 <Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend-flush">
@@ -515,60 +538,13 @@ them failed — a raise on the first error would abandon the rest mid write —
 and the first error is raised after the drain.
 
 </Indent>
-<Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend-prepare_inputs">
-
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.io.async_zarr.AsyncZarrBackend.prepare_inputs(
-    x: torch.Tensor | list[torch.Tensor],
-    coords: earth2studio.utils.type.CoordSystem,
-    array_name: str | list[str]
-) -> tuple[dict[str, torch.Tensor], earth2studio.utils.type.CoordSystem]
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-<Badge>async</Badge>
-
-Prepares input coordinates and tensors for writting
-
-This function is a blocking function that will run any needed input checks as
-well as handle the initialization of any arrays that are not present already
-inside the Zarr store. This function will ensure that writes of the input
-data / arrays at each index of an `index_coord` can be written in parallel.
-
-**Parameters:**
-
-<ParamField path="x" type="torch.Tensor | list[torch.Tensor]">
-Input tensors to write
-</ParamField>
-
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Tensor coordinate system
-</ParamField>
-
-<ParamField path="array_name" type="str | list[str]">
-Array name(s) to write
-</ParamField>
-
-**Returns:** `tuple[dict[str, torch.Tensor],` [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Prepared tensor list, coordinate system and array names for writting
-
-</Indent>
 <Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend-write">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.io.async_zarr.AsyncZarrBackend.write(
-    x: torch.Tensor | list[torch.Tensor],
-    coords: earth2studio.utils.type.CoordSystem,
-    array_name: str | list[str]
+    x: xarray.DataArray
 ) -> None
 ```
 
@@ -577,21 +553,39 @@ earth2studio.io.async_zarr.AsyncZarrBackend.write(
 
 <Indent>
 
-Write data
+Write a field at the positions its coordinate labels identify
+
+Along a dimension of `parallel_dims` the field may hold any subset of the
+store's labels; every other dimension must be written in full (see the write
+restriction in the class docstring). Writes are chunk aligned, so parallel
+steps never share a chunk.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor | list[torch.Tensor]">
-Tensor(s) to be written to zarr store.
+<ParamField path="x" type="xr.DataArray">
+NumPy-, CuPy- or Torch-backed field holding the dimensions of its target
+arrays in store order. It is never modified; in non-blocking mode the
+payload is copied before returning so callers may reuse their buffers.
 </ParamField>
 
-<ParamField path="coords" type="OrderedDict">
-Coordinates of the passed data.
-</ParamField>
+**Raises:**
 
-<ParamField path="array_name" type="str | list[str]">
-Name(s) of the array(s) that will be written to.
-</ParamField>
+- `ValueError`: If an array was not created by `add_array`, the dimensions differ, a
+label is unknown or duplicated, or a non-parallel dimension is written
+in part
+- `RuntimeError`: If the backend is closed
 
 </Indent>
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="IO Backend Performance" icon="fa-solid fa-flask" href="/earth2studio/examples/07_misc/03_io_performance">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

@@ -81,6 +81,9 @@ by default 600
 Additional information on the data repository can be referenced here:
 
 - https://cloud.google.com/storage/docs/public-datasets/era5
+Temporal statistics: ``mean``, ``sum``, ``min`` and ``max`` at hourly cadence
+(see the time statistics spec). Accumulations such as ``tp`` are stamped at the
+end of their hour, so ``tp:sum:6h`` equals ``tp06``.
 
 </Note>
 
@@ -187,7 +190,9 @@ Async function to get data
 
 <ParamField path="variable" type="str | list[str] | VariableArray">
 `str | list[str] |` [`VariableArray`](../utils/type.mdx#earth2studio-utils-type-VariableArray) — String, list of strings or array of strings that refer to variables to
-return. Must be in the ARCO_ERA5Lexicon.
+return. Must be in the ARCO_ERA5Lexicon. A variable may be qualified with
+a temporal statistic, such as ``"t2m:mean:24h"``; the hourly fields in
+the window are then fetched and reduced as they arrive.
 </ParamField>
 
 **Returns:** `xr.DataArray`
@@ -264,3 +269,24 @@ Output array to write into
 
 </Indent>
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Extending Data Sources" icon="fa-solid fa-flask" href="/earth2studio/examples/08_extend/03_custom_datasource">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running Atlas-CRPS Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/06_atlas_inference">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running DLESyM Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/06_seasonal/02_dlesym_example">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running StormCast-CONUS Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/04_nowcasting/01_stormcast_example">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

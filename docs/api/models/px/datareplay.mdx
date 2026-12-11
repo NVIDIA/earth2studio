@@ -14,13 +14,13 @@ title: earth2studio.models.px.datareplay
 
 <Anchor id="earth2studio-models-px-datareplay-DataReplay">
 
-<CodeBlock links={{"earth2studio.data.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource","earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.data.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource","earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem","earth2studio.grids.GridDefinition":"../../grids/base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 class earth2studio.models.px.datareplay.DataReplay(
     source: earth2studio.data.DataSource | earth2studio.data.ForecastSource,
     variable: str | list[str],
-    domain_coords: earth2studio.utils.type.CoordSystem,
+    domain_coords: earth2studio.utils.type.CoordSystem | earth2studio.grids.GridDefinition | str,
     step: numpy.timedelta64 = np.timedelta64(6, 'h')
 )
 ```
@@ -34,8 +34,8 @@ class earth2studio.models.px.datareplay.DataReplay(
 
 Replay a data source through the prognostic model interface.
 
-Data sources are queried at successive valid times. Forecast sources are queried
-at successive lead times from the initial time.
+The caller supplies successive source frames as forcing. The source is a
+recommendation for the driver; executing the model never fetches data.
 
 **Badges:** `region:global` `provider:nvidia` `backend:pytorch`
 
@@ -49,15 +49,12 @@ at successive lead times from the initial time.
 Variables to fetch.
 </ParamField>
 
-<ParamField path="domain_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Spatial coordinates expected from the source.
+<ParamField path="domain_coords" type="CoordSystem | GridDefinition | str">
+[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `|` [`GridDefinition`](../../grids/base.mdx#earth2studio-grids-base-GridDefinition) `| str` — Spatial coordinates, grid definition, or registered grid expected from the source.
 </ParamField>
 
 <ParamField path="step" type="np.timedelta64" default="np.timedelta64(6, 'h')">
 Time between frames, by default np.timedelta64(6, "h")
-</ParamField>
-
-<ParamField path="_domain_coords">
 </ParamField>
 
 <ParamField path="_input_coords">
@@ -67,13 +64,13 @@ Time between frames, by default np.timedelta64(6, "h")
 </ParamField>
 <Anchor id="earth2studio-models-px-datareplay-DataReplay-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.datareplay.DataReplay.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray,
+    forcing: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -81,32 +78,32 @@ earth2studio.models.px.datareplay.DataReplay.__call__(
 
 <Indent>
 
-Advance the source by one step.
+Publish the supplied next source frame without iterator hooks.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor.
+<ParamField path="x" type="xr.DataArray">
+Current fields matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system.
+<ParamField path="forcing" type="xr.DataArray">
+Caller-supplied next frame matching ``output_coords(x)``.
 </ParamField>
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
+**Returns:** `xr.DataArray`
 
-Source data and coordinates one step ahead.
+Owned copy of the supplied frame with the input dtype and metadata.
 
 </Indent>
 <Anchor id="earth2studio-models-px-datareplay-DataReplay-create_iterator">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.datareplay.DataReplay.create_iterator(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> collections.abc.Iterator[tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]]
+    x: xarray.DataArray,
+    forcing: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, xarray.DataArray | tuple[xarray.DataArray, ...] | None, None]
 ```
 
 </CodeBlock>
@@ -114,25 +111,101 @@ earth2studio.models.px.datareplay.DataReplay.create_iterator(
 
 <Indent>
 
-Create an iterator over source frames.
+Yield supplied forecasts, receiving each new source frame via ``send``.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Initial condition tensor.
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Initial condition coordinates.
+<ParamField path="forcing" type="xr.DataArray">
+First forecast frame, supplied by the caller.
 </ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-datareplay-DataReplay-default_sources">
+
+<CodeBlock links={{"earth2studio.data.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.datareplay.DataReplay.default_sources() -> tuple[None, earth2studio.data.DataSource | earth2studio.data.ForecastSource]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the configured source for the caller-supplied replay slot.
+
+**Returns:** `tuple[None,` [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../../data/base.mdx#earth2studio-data-base-ForecastSource) `]`
+
+No input recommendation, followed by the configured replay source.
+
+</Indent>
+<Anchor id="earth2studio-models-px-datareplay-DataReplay-forcing_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.datareplay.DataReplay.forcing_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Declare the next source frame relative to the current input.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free signature for the frame one configured time step
+ahead, which the caller supplies as forcing.
+
+</Indent>
+<Anchor id="earth2studio-models-px-datareplay-DataReplay-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.datareplay.DataReplay.initialize(
+    x: xarray.DataArray,
+    forcing: xarray.DataArray
+) -> tuple[xarray.DataArray, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Publish the first supplied forecast; replay has no private state.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+<ParamField path="forcing" type="xr.DataArray">
+Caller-supplied next frame matching ``forcing_coords()`` relative to
+the final input lead time. No data are fetched internally.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, None]`
+
+First forecast in the input dtype and ``None`` continuation state.
+Iterator hooks are not applied.
 
 </Indent>
 <Anchor id="earth2studio-models-px-datareplay-DataReplay-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.datareplay.DataReplay.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.px.datareplay.DataReplay.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -142,19 +215,20 @@ earth2studio.models.px.datareplay.DataReplay.input_coords() -> earth2studio.util
 
 Input coordinate system of the prognostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Input coordinate system.
+Allocation-free DataArray input signature with dynamic batch and
+time dimensions.
 
 </Indent>
 <Anchor id="earth2studio-models-px-datareplay-DataReplay-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.datareplay.DataReplay.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -162,17 +236,55 @@ earth2studio.models.px.datareplay.DataReplay.output_coords(
 
 <Indent>
 
-Output coordinate system one step ahead.
+Output coordinate system of the prognostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Output coordinate system.
+Allocation-free DataArray output signature one source step ahead.
+
+</Indent>
+<Anchor id="earth2studio-models-px-datareplay-DataReplay-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.datareplay.DataReplay.step(
+    y: xarray.DataArray,
+    forcing: xarray.DataArray,
+    state: None
+) -> tuple[xarray.DataArray, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Publish the next supplied forecast without fetching from the source.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast supplying the dtype and metadata for the next frame.
+</ParamField>
+
+<ParamField path="forcing" type="xr.DataArray">
+Next source frame, one model time step after ``y``.
+</ParamField>
+
+<ParamField path="state" type="None">
+Empty continuation state returned by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, None]`
+
+Next forecast and ``None``, without iterator hooks.
 
 </Indent>
 </Indent>

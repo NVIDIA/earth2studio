@@ -108,7 +108,9 @@ be referenced here:
 - https://intake-esgf.readthedocs.io/en/latest/
 By default, this data source will retrieve the closest time available using nearest
 neighbor matching. Depending on the experiment and temporal resolution, this may be
-significantly different than what was requested. Set `exact_time_match=True` to
+significantly different than what was requested. The returned data is labelled
+with the requested times and carries the snapshot times actually sampled in the
+auxiliary ``time_selected`` coordinate. Set `exact_time_match=True` to
 enforce exact time matching if precise timestamps are critical.
 
 </Note>

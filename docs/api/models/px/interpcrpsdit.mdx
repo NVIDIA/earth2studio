@@ -32,7 +32,6 @@ class earth2studio.models.px.interpcrpsdit.InterpCRPSDiT(
     px_model: earth2studio.models.px.base.PrognosticModel,
     num_interp_steps: int = 6,
     lon_pad: int = 128,
-    seed: int | None = None,
     drop_variables: list[earth2studio.models.px.interpcrpsdit.OptionalVariable] | None = None,
     amp_dtype: torch.dtype | None = None
 )
@@ -53,14 +52,15 @@ coarse interval. For interior fraction ``tau`` and per-member latent ``z`` each 
 in a single forward pass as ``out(tau) = (1 - tau) x0 + tau xT + sin(pi tau) f(x0, xT, cond, z)``,
 a linear blend plus a DiT correction ``f`` that vanishes at both endpoints. Endpoints are copied
 from the base model, only interior frames are modelled. Ensemble spread comes entirely from the
-per-member latent ``z`` (trained with a CRPS objective).
+per-member latent ``z`` (trained with a CRPS objective), seed it with `set_rng`.
 
 The model wraps a base prognostic model (``px_model``) so the pair acts as a single prognostic
-with higher temporal resolution. The coarse gap is taken from ``px_model`` (trained on 3-10 h)
-and the output resolution is
-``gap / num_interp_steps``, e.g. a 6 h gap with ``num_interp_steps=36`` gives 10 min.
-``num_interp_steps`` must divide the gap in minutes. A regional sub-domain is available via
-`set_domain`.
+with higher temporal resolution. Each step returns the interior frames and the coarse endpoint
+of one coarse interval. The coarse gap is taken from ``px_model`` (trained on 3-10 h)
+and the output resolution is ``gap / num_interp_steps``, e.g. a 6 h gap with
+``num_interp_steps=36`` gives 10 min. ``num_interp_steps`` must divide the gap in minutes.
+The base model must supply a grid containing the DiT grid (e.g. 0.25 degree global), it is
+selected without regridding. A regional view is available via `with_region`.
 
 The DiT runs on 720 latitudes (90 to -89.75). The -90 row of the 721x1440 output is filled with
 the zonal mean of the -89.75 row.
@@ -106,11 +106,6 @@ Sub-steps per coarse interval, must divide the coarse gap in minutes, by default
 Circular longitude pad (columns) to reduce the date-line seam, 0 disables, by default 128
 </ParamField>
 
-<ParamField path="seed" type="int | None" default="None">
-If set, noise is drawn from a per-device generator seeded with this value. Results depend on
-the number of ensemble members and init times, by default None (global RNG)
-</ParamField>
-
 <ParamField path="drop_variables" type="list[OptionalVariable] | None" default="None">
 `list[` [`OptionalVariable`](#earth2studio-models-px-interpcrpsdit-OptionalVariable) `] | None` — Variables the base model does not supply, a subset of ``sp, u100m, v100m, tcwv``. Dropped
 channels are flagged absent to the DiT and omitted from the output, by default None
@@ -131,13 +126,12 @@ outside 3-10 h only warns. The DiT runs in fp32 by default, see ``amp_dtype``.
 
 <Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-__call__">
 
-<CodeBlock links={{"earth2studio.utils.coords.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.coords.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.coords.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -145,32 +139,28 @@ earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.__call__(
 
 <Indent>
 
-Run one step, returning the initial condition.
+Return the complete interpolated forecast chunk without hooks.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor.
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching the base model's signature.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system.
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Initial-condition frame and its coordinate system
+Interpolated frames and the coarse endpoint of the first coarse interval,
+matching ``output_coords(x)`` for that interval.
 
 </Indent>
 <Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-create_iterator">
 
-<CodeBlock links={{"earth2studio.utils.coords.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.create_iterator(
-    x: torch.Tensor,
-    coords: earth2studio.utils.coords.CoordSystem
-) -> collections.abc.Iterator[tuple[torch.Tensor, earth2studio.utils.coords.CoordSystem]]
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, None, None]
 ```
 
 </CodeBlock>
@@ -178,25 +168,51 @@ earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.create_iterator(
 
 <Indent>
 
-Yield the initial condition, then interpolated sub-steps and coarse endpoints.
+Yield one chunk per coarse interval, beginning with initialization's.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor.
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system.
+</Indent>
+<Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-initialize">
+
+<CodeBlock links={{"earth2studio.models.px.interpcrpsdit._InterpState":"#earth2studio-models-px-interpcrpsdit-_InterpState"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, earth2studio.models.px.interpcrpsdit._InterpState]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Initialize the base forecast and interpolate its first coarse interval.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history matching the base model's ``input_coords()``.
 </ParamField>
+
+**Returns:** `tuple[xr.DataArray, _InterpState]`
+
+Interpolated frames followed by the coarse endpoint, and the continuation state
+holding the base forecast, its state and the random stream. Iterator hooks are not
+applied.
 
 </Indent>
 <Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.coords.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.input_coords() -> earth2studio.utils.coords.CoordSystem
+earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -204,11 +220,11 @@ earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.input_coords() -> earth2studi
 
 <Indent>
 
-Input coordinate system, taken from the wrapped ``px_model``.
+Input coordinate system of the prognostic model, taken from ``px_model``.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary (``batch, time, lead_time, variable, lat, lon``).
+Allocation-free DataArray input signature.
 
 </Indent>
 <Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-load_default_package">
@@ -291,12 +307,12 @@ normalization arrays are not ``len(VARIABLES)`` finite channels with positive sc
 </Indent>
 <Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.coords.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.output_coords(
-    input_coords: earth2studio.utils.coords.CoordSystem
-) -> earth2studio.utils.coords.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -304,18 +320,17 @@ earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.output_coords(
 
 <Indent>
 
-Output coordinate system at the sub-step cadence (coarse gap / ``num_interp_steps``),
-one sub-step past the input lead time.
+Output coordinate system at the sub-step cadence (coarse gap / ``num_interp_steps``).
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary.
+Allocation-free DataArray output signature.
 
 **Raises:**
 
@@ -323,24 +338,20 @@ Coordinate system dictionary.
 
 <Warning>
 
-[&lt;griffe._internal.docstrings.models.DocstringWarn object at 0x733ef4e75c10&gt;]
+[&lt;griffe._internal.docstrings.models.DocstringWarn object at 0x73e3cf82be90&gt;]
 
 </Warning>
 
 </Indent>
-<Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-set_domain">
+<Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-set_rng">
 
-<CodeBlock links={{"earth2studio.models.px.interpcrpsdit.InterpCRPSDiT":"#earth2studio-models-px-interpcrpsdit-InterpCRPSDiT"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.set_domain(
-    lat_min: float,
-    lat_max: float,
-    lon_min: float,
-    lon_max: float,
-    halo: int = 0,
-    min_cells: int | None = None
-) -> earth2studio.models.px.interpcrpsdit.InterpCRPSDiT
+earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
 ```
 
 </CodeBlock>
@@ -348,60 +359,51 @@ earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.set_domain(
 
 <Indent>
 
-Restrict the model to a regional sub-domain for a lat/lon bounding box.
-
-Returns a new `InterpCRPSDiT` sharing the loaded ``dit`` with the static maps and
-output grid sliced to the smallest block covering the box. The wrapped ``px_model`` is
-carried over and its frames are cropped to the run grid (bounding box plus halo, aligned to the
-patch size) with ``map_coords``, so it should supply a grid containing it, e.g. the global
-grid. Longitude wrap is disabled (``lon_pad=0``).
+Seed the latent noise drawn by the interpolation, and the base model if stochastic.
 
 **Parameters:**
 
-<ParamField path="lat_min" type="float">
-Bounding box in degrees, inside the current grid. Does not wrap the date line.
+<ParamField path="seed" type="int">
+Seed for the isolated random stream.
 </ParamField>
 
-<ParamField path="lat_max" type="float">
-Bounding box in degrees, inside the current grid. Does not wrap the date line.
+<ParamField path="reset" type="bool" default="True">
+Reset an existing stream, by default True.
 </ParamField>
 
-<ParamField path="lon_min" type="float">
-Bounding box in degrees, inside the current grid. Does not wrap the date line.
+</Indent>
+<Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-step">
+
+<CodeBlock links={{"earth2studio.models.px.interpcrpsdit._InterpState":"#earth2studio-models-px-interpcrpsdit-_InterpState"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.step(
+    y: xarray.DataArray,
+    state: earth2studio.models.px.interpcrpsdit._InterpState
+) -> tuple[xarray.DataArray, earth2studio.models.px.interpcrpsdit._InterpState]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance the base forecast and interpolate the next coarse interval.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous chunk. Edits at the base forecast's lead times are transferred to the base
+model's retained fields.
 </ParamField>
 
-<ParamField path="lon_max" type="float">
-Bounding box in degrees, inside the current grid. Does not wrap the date line.
+<ParamField path="state" type="_InterpState">
+Continuation state returned by ``initialize`` or ``step``.
 </ParamField>
 
-<ParamField path="halo" type="int" default="0">
-Extra cells added per side to run on, then trimmed from the output to push boundary
-artifacts off the returned box (not validated), by default 0
-</ParamField>
+**Returns:** `tuple[xr.DataArray, _InterpState]`
 
-<ParamField path="min_cells" type="int | None" default="None">
-Minimum run-grid size per side so the NATTEN kernel fits the latent grid, by default
-derived from the architecture at load
-</ParamField>
-
-**Returns:** [`InterpCRPSDiT`](#earth2studio-models-px-interpcrpsdit-InterpCRPSDiT)
-
-Sub-domain model whose ``output_coords`` cover the bounding box
-
-**Raises:**
-
-- `ValueError`: If the bounding box is degenerate, outside the grid or selects no cells, ``halo`` is
-negative, ``min_cells`` is below 1, patch snapping shrinks the window below the box, or
-the run window is below ``min_cells``.
-
-<Warning>
-
-The ``dit`` is shared and mutated in place on each forward, so a parent and its sub-domains
-can run sequentially but not concurrently. The sub-domain is placed on the parent's current
-device and does not follow later ``.to(...)`` calls on the parent. Skill outside the global
-ERA5 training distribution is unvalidated.
-
-</Warning>
+Next interpolated chunk and updated state, without hooks.
 
 </Indent>
 <Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-to">
@@ -432,4 +434,70 @@ Target device
 Model on the target device
 
 </Indent>
+<Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-with_region">
+
+<CodeBlock links={{"earth2studio.grids.Region":"../../grids/region.mdx#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.with_region(
+    region: earth2studio.grids.Region
+) -> typing.Self
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return a regional view of this model for a geographic box.
+
+The view shares the loaded DiT and slices the static maps and output grid to the smallest
+block covering the box. The wrapped ``px_model`` is carried over and its frames are
+selected to the run grid (box plus halo, aligned to the patch size), so it should supply a
+grid containing it, e.g. the global grid. Longitude wrap is disabled in the view.
+
+Set ``region_halo`` on the model before calling to run on that many extra cells per side
+and trim them from the output, pushing boundary artifacts off the box (not validated). The
+halo is clamped, with a warning, at the grid edge. Calling it on a view selects from the
+loaded model's full grid.
+
+**Parameters:**
+
+<ParamField path="region" type="Region">
+[`Region`](../../grids/region.mdx#earth2studio-grids-region-Region) — Box (`box`) inside the model grid. Does not wrap the
+date line.
+</ParamField>
+
+**Returns:** `Self`
+
+View whose coordinate signatures describe the selected grid.
+
+**Raises:**
+
+- `ValueError`: If the region is not a box, is degenerate, lies outside the model grid or selects
+no cells, ``region_halo`` is negative, patch snapping shrinks the window below the
+box, or the run window is too small for the DiT's attention kernel.
+
+<Warning>
+
+The ``dit`` is shared and mutated in place on each forward, so a parent and its views can
+run sequentially but not concurrently. The view is placed on the parent's current device
+and does not follow later ``.to(...)`` calls on the parent. Skill outside the global ERA5
+training distribution is unvalidated.
+
+</Warning>
+
 </Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Temporal Interpolation" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/04_temporal_interpolation">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

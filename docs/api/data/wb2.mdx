@@ -77,6 +77,8 @@ by default 600
 
 <Note>
 
+Temporal statistics: qualified statistic labels are not supported natively.
+This source returns precomputed climatological fields.
 Additional information on the data repository can be referenced here:
 
 - https://weatherbench2.readthedocs.io/en/latest/data-guide.html#era5-climatology
@@ -206,6 +208,10 @@ by default 600
 
 <Note>
 
+Temporal statistics: ``mean``, ``sum``, ``min`` and ``max`` at six-hourly
+cadence (see the time statistics spec). Precipitation is stored as trailing
+accumulations (``tp06``, ``tp12``, ``tp24``); request them directly rather than
+summing a window of them.
 Additional information on the data repository can be referenced here:
 
 - https://weatherbench2.readthedocs.io/en/latest/data-guide.html#era5
@@ -264,6 +270,10 @@ by default 600
 
 <Note>
 
+Temporal statistics: ``mean``, ``sum``, ``min`` and ``max`` at six-hourly
+cadence (see the time statistics spec). Precipitation is stored as trailing
+accumulations (``tp06``, ``tp12``, ``tp24``); request them directly rather than
+summing a window of them.
 Additional information on the data repository can be referenced here:
 
 - https://weatherbench2.readthedocs.io/en/latest/data-guide.html#era5
@@ -322,6 +332,10 @@ by default 600
 
 <Note>
 
+Temporal statistics: ``mean``, ``sum``, ``min`` and ``max`` at six-hourly
+cadence (see the time statistics spec). Precipitation is stored as trailing
+accumulations (``tp06``, ``tp12``, ``tp24``); request them directly rather than
+summing a window of them.
 Additional information on the data repository can be referenced here:
 
 - https://weatherbench2.readthedocs.io/en/latest/data-guide.html#era5
@@ -337,3 +351,24 @@ to your local machine for large requests.
 </Warning>
 
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="CBottle Data Generation and Infilling" icon="fa-solid fa-flask" href="/earth2studio/examples/07_misc/02_cbottle_generation">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="CBottle Super Resolution" icon="fa-solid fa-flask" href="/earth2studio/examples/03_downscaling/02_cbottle_super_resolution">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Creating a Local Data Source" icon="fa-solid fa-flask" href="/earth2studio/examples/07_misc/04_local_datasource">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Tropical Cyclone Tracking" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/05_cyclone_tracking">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

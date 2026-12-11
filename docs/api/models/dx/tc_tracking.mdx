@@ -105,8 +105,7 @@ steps.
 >>> # Process each timestep
 >>> for time in [datetime(2017, 8, 25) + timedelta(hours=6 * i) for i in range(3)]:
 ...     da = data_source(time, tracker.input_coords()["variable"])
-...     input, input_coords = prep_data_array(da, device=device)
-...     output, output_coords = model(input, input_coords)
+...     output = model(da)
 >>> # Final path_buffer shape: [batch, path_id, steps, variable]
 >>> output.shape  # torch.Size([1, 6, 3, 4])
 >>> model.path_buffer.shape  # torch.Size([1, 6, 3, 4])
@@ -127,13 +126,12 @@ For more information about this method see:
 
 <Anchor id="earth2studio-models-dx-tc_tracking-TCTrackerVitart-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.tc_tracking.TCTrackerVitart.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -141,15 +139,28 @@ earth2studio.models.dx.tc_tracking.TCTrackerVitart.__call__(
 
 <Indent>
 
-Forward pass of diagnostic
+Identify tropical cyclone tracks using the Vitart criteria.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Atmospheric fields matching ``input_coords()`` with labelled times
+and lead times for the tracking sequence.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Labelled accumulated cyclone paths with ``path_id`` and ``step``
+dimensions. Track counts depend on detections; missing points are
+represented by NaNs.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-tc_tracking-TCTrackerVitart-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.tc_tracking.TCTrackerVitart.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.tc_tracking.TCTrackerVitart.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -157,21 +168,21 @@ earth2studio.models.dx.tc_tracking.TCTrackerVitart.input_coords() -> earth2studi
 
 <Indent>
 
-Input coordinate system of diagnostic model
+Input coordinate system of the diagnostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray input signature.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-tc_tracking-TCTrackerVitart-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.tc_tracking.TCTrackerVitart.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -179,18 +190,17 @@ earth2studio.models.dx.tc_tracking.TCTrackerVitart.output_coords(
 
 <Indent>
 
-Output coordinate system of diagnostic model
+Output coordinate system of the diagnostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
-by default None, will use self.input_coords.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-tc_tracking-TCTrackerVitart-reset_path_buffer">
@@ -270,8 +280,7 @@ steps.
 >>> # Process each timestep
 >>> for time in [datetime(2017, 8, 25) + timedelta(hours=6 * i) for i in range(3)]:
 ...     da = data_source(time, tracker.input_coords()["variable"])
-...     input, input_coords = prep_data_array(da, device=device)
-...     output, output_coords = model(input, input_coords)
+...     output = model(da)
 >>> # Final path_buffer shape: [batch, path_id, steps, variable]
 >>> output.shape  # torch.Size([1, 6, 3, 4])
 >>> model.path_buffer.shape  # torch.Size([1, 6, 3, 4])
@@ -292,13 +301,12 @@ For more information about this method see:
 
 <Anchor id="earth2studio-models-dx-tc_tracking-TCTrackerWuDuan-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.tc_tracking.TCTrackerWuDuan.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -306,15 +314,28 @@ earth2studio.models.dx.tc_tracking.TCTrackerWuDuan.__call__(
 
 <Indent>
 
-Forward pass of diagnostic
+Identify tropical cyclone tracks using the Wu-Duan criteria.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Atmospheric fields matching ``input_coords()`` with labelled times
+and lead times for the tracking sequence.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Labelled accumulated cyclone paths with ``path_id`` and ``step``
+dimensions. Track counts depend on detections; missing points are
+represented by NaNs.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-tc_tracking-TCTrackerWuDuan-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.tc_tracking.TCTrackerWuDuan.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.tc_tracking.TCTrackerWuDuan.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -322,21 +343,21 @@ earth2studio.models.dx.tc_tracking.TCTrackerWuDuan.input_coords() -> earth2studi
 
 <Indent>
 
-Input coordinate system of diagnostic model
+Input coordinate system of the diagnostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray input signature.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-tc_tracking-TCTrackerWuDuan-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.tc_tracking.TCTrackerWuDuan.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -344,18 +365,17 @@ earth2studio.models.dx.tc_tracking.TCTrackerWuDuan.output_coords(
 
 <Indent>
 
-Output coordinate system of diagnostic model
+Output coordinate system of the diagnostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
-by default None, will use self.input_coords.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-tc_tracking-TCTrackerWuDuan-reset_path_buffer">
@@ -375,3 +395,15 @@ Resets the internal
 
 </Indent>
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Tropical Cyclone Tracking" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/05_cyclone_tracking">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

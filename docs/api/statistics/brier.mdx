@@ -8,7 +8,7 @@ title: earth2studio.statistics.brier
 
 | Name | Description |
 |------|-------------|
-| [`brier_score`](#earth2studio-statistics-brier-brier_score) | Statistic for calculating the Brier score (BS) of one tensors |
+| [`brier_score`](#earth2studio-statistics-brier-brier_score) | Statistic for calculating the Brier score (BS) of one array |
 
 ### API
 
@@ -30,7 +30,7 @@ class earth2studio.statistics.brier.brier_score(
 
 <Indent>
 
-Statistic for calculating the Brier score (BS) of one tensors
+Statistic for calculating the Brier score (BS) of one array
 with respect to another over a set of given dimensions.
 
 Follows the definition here:
@@ -71,15 +71,13 @@ invocation of __call__ will return the running BS.
 </ParamField>
 <Anchor id="earth2studio-statistics-brier-brier_score-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.brier.brier_score.__call__(
-    x: torch.Tensor,
-    x_coords: earth2studio.utils.type.CoordSystem,
-    y: torch.Tensor,
-    y_coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray,
+    y: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -87,44 +85,38 @@ earth2studio.statistics.brier.brier_score.__call__(
 
 <Indent>
 
-Apply metric to data `x` and `y`, checking that their coordinates
-are broadcastable. While reducing over `reduction_dims`.
+Apply metric to data `x` and `y`, reducing over `reduction_dims`.
+`y` must have every dimension of `x` except the ensemble dimension, if the
+metric has one, with matching coordinate values; it is transposed to
+`x`'s order, not broadcast.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor, typically the forecast or prediction tensor.
+<ParamField path="x" type="xr.DataArray">
+Input array, typically the forecast or prediction array.
+`reduction_dimensions` must be in the dimensions of x, as must
+`ensemble_dimension` if provided in constructor.
 </ParamField>
 
-<ParamField path="x_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the `x` tensor.
-`reduction_dimensions` must be in x_coords, as do `ensemble_dimension` and
-`spatial_dimensions` if provided in constructor.
+<ParamField path="y" type="xr.DataArray">
+Input array #2 intended to be used as validation data. Must not contain
+`ensemble_dimension`. `reduction_dimensions` must be in y.
 </ParamField>
 
-<ParamField path="y" type="torch.Tensor">
-Input tensor #2 intended to be used as validation data..
-</ParamField>
+**Returns:** `xr.DataArray`
 
-<ParamField path="y_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the `y` tensor.
-`reduction_dimensions` must be in y_coords, do `spatial_dimensions` if
-provided in constructor.
-</ParamField>
-
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Returns root mean squared error tensor with appropriate reduced coordinates.
+Returns Brier score array with appropriate reduced coordinates and
+a trailing threshold dimension.
 
 </Indent>
 <Anchor id="earth2studio-statistics-brier-brier_score-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.brier.brier_score.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -136,13 +128,13 @@ Output coordinate system of the computed statistic, corresponding to the given i
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate system to transform into output_coords
 </ParamField>
 
-**Returns:** [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Coordinate system of the statistic output
 
 </Indent>
 </Indent>

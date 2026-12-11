@@ -36,102 +36,86 @@ class earth2studio.models.px.fuxi_s2s.FuXiS2S(
 
 FuXi-S2S global daily-mean prognostic model.
 
-    FuXi-S2S consumes daily means from two consecutive UTC calendar days and
-    predicts the following daily mean. A timestamp at 00:00 UTC labels the
-    corresponding calendar-day aggregate; it is not an instantaneous midnight
-    state.
-
-**Note**
-
-This model uses the ONNX checkpoint from the original publication repository. For
-    additional information see the following resources:
-
-    - https://www.nature.com/articles/s41467-024-50714-1
-    - https://github.com/tpys/FuXi-S2S
-    - https://zenodo.org/records/15718402
-    - https://huggingface.co/datasets/FudanFuXi/FuXi-S2S
-
-**Parameters**
-
-onnx_path : str
-        Path to the FuXi-S2S ONNX graph. Its external weight file named
-        ``fuxi_s2s`` must be in the same directory.
-
-**Note**
-
-Initial conditions must contain two consecutive UTC daily means on the
-    model's 1.5-degree grid. Instantaneous fields use calendar-day averages
-    from 00--23 UTC. Accumulated ``tp`` and ``ttr`` fields use the 24
-    interval-ending values from 01 UTC through 00 UTC of the following day.
-    Their daily means retain the units of each one-hour accumulation; for
-    example, multiply predicted ``tp`` by 24 to obtain a daily total.
-    Sea-surface temperature must retain ``NaN`` values over land. The wrapper
-    does not aggregate hourly fields or regrid initial conditions; callers must
-    provide these prepared daily inputs through an Earth2Studio data source.
-
-    The official ONNX graph samples flow-dependent perturbations internally, so
-    each forecast trajectory is one stochastic ensemble member. Member ``00`` in
-    the official inference script is the first stochastic member, not a
-    deterministic control.
-
-**Warning**
-
-We encourage users to familiarize themselves with the license restrictions of this
-    model's checkpoints.
+FuXi-S2S consumes daily means from two consecutive UTC calendar days and
+predicts the following daily mean. A timestamp at 00:00 UTC labels the
+corresponding calendar-day aggregate; it is not an instantaneous midnight
+state.
 
 **Example**
 
-The following shows how to get approximate inputs from standard data
-    sources.  For formal input data consult
-https://zenodo.org/records/15718402
+Prepared daily data must carry the qualified labels returned by
+``input_coords()["variable"]``. For formal input data consult
+https://zenodo.org/records/15718402. A statistics-aware fetch layer can
+split each label at its first colon, fetch the base variable over the
+declared window, and reduce it with ``apply_time_statistic``. Use hourly
+source data to reproduce the daily sampling convention.
 
-    ```python
-    class DailyMeanARCO:
-        def __init__(self) -> None:
-            self.arco = ARCO_ERA5()
+<CodeBlock showLineNumbers={false}>
 
-        def __call__(
-            self,
-            time: datetime | list[datetime] | TimeArray,
-            variable: str | list[str] | VariableArray,
-        ) -> xr.DataArray:
-            time, variable = prep_data_inputs(time, variable)
-            daily_arrays = []
-            for day in time:
-                # Approximate daily means from 6-hourly ARCO ERA5
-                sub_daily = [day + timedelta(hours=h) for h in (0, 6, 12, 18)]
-                da_mean = self.arco(sub_daily, variable).mean("time", skipna=True)
-                daily_arrays.append(
-                    da_mean.interp(lat=S2S_LAT, lon=S2S_LON, method="linear")
-                )
-            da_out = xr.concat(daily_arrays, dim="time")
-            da_out = da_out.assign_coords(
-                time=np.array(time, dtype="datetime64[ns]")
-            )
-            return da_out
+```python
+package = FuXiS2S.load_default_package()
+model = FuXiS2S.load_model(package).to("cuda:0")
+requested_variables = model.input_coords()["variable"]
+# Includes "t2m:mean:-1h:23h" and "tp:mean:0h:24h".
+```
 
-    # Load the model
-    package = FuXiS2S.load_default_package()
-    model = FuXiS2S.load_model(package).to("cuda:0")
-
-    # Run a single deterministic step
-    import earth2studio.run as run
-    from earth2studio.io import ZarrBackend
-
-    io = run.deterministic(["2024-01-15"], 1, model, DailyMeanARCO(), ZarrBackend())
-    ```
+</CodeBlock>
 
 **Badges:** `region:global` `class:subseasonal-seasonal` `product:wind` `product:precip` `product:temp` `product:atmos` `product:ocean` `year:2024` `gpu:40gb` `backend:onnx`
 
+**Parameters:**
+
+<ParamField path="onnx_path" type="str">
+Path to the FuXi-S2S ONNX graph. Its external weight file named
+``fuxi_s2s`` must be in the same directory.
+</ParamField>
+
+<Note>
+
+This model uses the ONNX checkpoint from the original publication repository. For
+additional information see the following resources:
+
+- https://www.nature.com/articles/s41467-024-50714-1
+- https://github.com/tpys/FuXi-S2S
+- https://zenodo.org/records/15718402
+- https://huggingface.co/datasets/FudanFuXi/FuXi-S2S
+Initial conditions must contain two consecutive UTC daily means on the
+model's 1.5-degree grid. Instantaneous fields use calendar-day averages
+from 00--23 UTC. Accumulated ``tp`` and ``ttr`` fields use the 24
+interval-ending values from 01 UTC through 00 UTC of the following day.
+Their daily means retain the units of each one-hour accumulation; for
+example, multiply predicted ``tp`` by 24 to obtain a daily total.
+Public variable labels declare these windows explicitly:
+``t2m:mean:-1h:23h``, ``tp:mean:0h:24h``, and ``ttr:mean:0h:24h``
+(windows are right-closed, ``(start, end]``). The compact ``mean:24h``
+modifier instead describes the preceding day and must not be substituted
+at the same start-of-day timestamp.
+Sea-surface temperature must retain ``NaN`` values over land. The wrapper
+does not aggregate hourly fields or regrid initial conditions; callers must
+provide these prepared daily inputs through an Earth2Studio data source.
+
+The official ONNX graph samples flow-dependent perturbations internally, so
+each forecast trajectory is one stochastic ensemble member. Member ``00`` in
+the official inference script is the first stochastic member, not a
+deterministic control.
+
+</Note>
+
+<Warning>
+
+We encourage users to familiarize themselves with the license restrictions of this
+model's checkpoints.
+
+</Warning>
+
 <Anchor id="earth2studio-models-px-fuxi_s2s-FuXiS2S-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.fuxi_s2s.FuXiS2S.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -143,28 +127,24 @@ Run FuXi-S2S one daily step.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Two consecutive UTC daily means.
+<ParamField path="x" type="xr.DataArray">
+Two consecutive UTC daily means, backed by NumPy or CuPy, with
+qualified variable labels and temporal-statistics metadata.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Coordinates describing the input tensor.
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Predicted next daily mean and its coordinates.
+Predicted next daily mean on the model device.
 
 </Indent>
 <Anchor id="earth2studio-models-px-fuxi_s2s-FuXiS2S-create_iterator">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.fuxi_s2s.FuXiS2S.create_iterator(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> collections.abc.Iterator[tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]]
+    x: xarray.DataArray
+) -> collections.abc.Iterator[xarray.DataArray]
 ```
 
 </CodeBlock>
@@ -176,21 +156,68 @@ Create a daily FuXi-S2S forecast iterator.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Two consecutive UTC daily means.
+<ParamField path="x" type="xr.DataArray">
+Two consecutive prepared UTC daily means with coordinates and statistics.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Coordinates describing the input tensor.
+</Indent>
+<Anchor id="earth2studio-models-px-fuxi_s2s-FuXiS2S-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fuxi_s2s.FuXiS2S.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend hourly ARCO ERA5 for the declared daily-mean windows.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+Raw hourly source. The caller must aggregate the declared daily
+windows and regrid to the model's input grid.
+
+</Indent>
+<Anchor id="earth2studio-models-px-fuxi_s2s-FuXiS2S-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fuxi_s2s.FuXiS2S.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, xarray.DataArray]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Predict the next daily mean and retain the missing history frame.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Two prepared daily-mean fields matching ``input_coords()``, including
+the declared statistics windows and grid.
 </ParamField>
+
+**Returns:** `tuple[xr.DataArray, xr.DataArray]`
+
+First daily forecast and its preceding history frame. Iterator hooks
+are not applied.
 
 </Indent>
 <Anchor id="earth2studio-models-px-fuxi_s2s-FuXiS2S-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.fuxi_s2s.FuXiS2S.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.px.fuxi_s2s.FuXiS2S.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -200,9 +227,10 @@ earth2studio.models.px.fuxi_s2s.FuXiS2S.input_coords() -> earth2studio.utils.typ
 
 Input coordinate system of the prognostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system for two consecutive UTC daily means.
+Allocation-free DataArray input signature for two consecutive UTC
+daily means.
 
 </Indent>
 <Anchor id="earth2studio-models-px-fuxi_s2s-FuXiS2S-load_default_package">
@@ -267,12 +295,12 @@ Loaded FuXi-S2S prognostic wrapper.
 </Indent>
 <Anchor id="earth2studio-models-px-fuxi_s2s-FuXiS2S-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.fuxi_s2s.FuXiS2S.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -280,18 +308,52 @@ earth2studio.models.px.fuxi_s2s.FuXiS2S.output_coords(
 
 <Indent>
 
-Validate input coordinates and return the next daily coordinates.
+Output coordinate system of the prognostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinates with two consecutive daily lead times.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform,
+with two consecutive daily lead times.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Output coordinates for the daily mean one day after the latest
-input.
+Allocation-free DataArray output signature for the daily mean one
+day after the latest input.
+
+</Indent>
+<Anchor id="earth2studio-models-px-fuxi_s2s-FuXiS2S-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fuxi_s2s.FuXiS2S.step(
+    y: xarray.DataArray,
+    state: xarray.DataArray
+) -> tuple[xarray.DataArray, xarray.DataArray]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance from the latest daily mean and its previous history frame.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous daily forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="state" type="xr.DataArray">
+Preceding daily-mean frame returned by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, xr.DataArray]`
+
+Next daily forecast and updated history, without iterator hooks.
 
 </Indent>
 <Anchor id="earth2studio-models-px-fuxi_s2s-FuXiS2S-to">

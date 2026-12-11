@@ -8,7 +8,7 @@ title: earth2studio.models.da.healda_v2
 
 | Name | Description |
 |------|-------------|
-| [`HealDAv2`](#earth2studio-models-da-healda_v2-HealDAv2) | HealDA v2, a global machine-learning data-assimilation model that maps a 48-hour |
+| [`HealDAv2`](#earth2studio-models-da-healda_v2-HealDAv2) | HealDA v2 maps 48 hours of observations to a global, 104-channel atmospheric |
 
 ### Functions
 
@@ -35,37 +35,18 @@ class earth2studio.models.da.healda_v2.HealDAv2(
 
 **Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin)
 
-HealDA v2, a global machine-learning data-assimilation model that maps a 48-hour
-sequence of satellite and conventional observations to a 104-channel, 0.25 degree
-atmospheric analysis on a regular latitude-longitude grid.
+HealDA v2 maps 48 hours of observations to a global, 104-channel atmospheric
+analysis on a 0.25 degree latitude-longitude grid (721 x 1440).
 
-HealDA v2 is a stateless, deterministic, observation-only assimilation model. One
-analysis at time ``t`` reads an eight-frame, six-hourly window ending at ``t`` and
-every observation within three hours of each frame, i.e. observations spanning
-``[t - 45h, t + 3h]``, and returns the analysis of the last frame on the 721 x 1440
-equiangular grid.
+This stateless, deterministic model uses eight six-hourly frames ending at
+analysis time ``t``, with observations spanning ``[t - 45h, t + 3h]``.
 
-The model takes the NNJA observing system it was trained on as one wide
-DataFrame per stream, passed positionally in a fixed order,
-``model(prepbufr, gpsro, satwnd, *sensors)``: ``prepbufr`` (``u``, ``v``, ``q``,
-``t``, ``pres``), ``gpsro`` (``gps``, ``gps_refractivity``), ``satwnd`` (``u``,
-``v``), then one frame per satellite sensor in the model's sensor order (a subset
-of ``atms``, ``amsua``, ``amsub``, ``mhs``, ``airs``, ``iasi``, ``cris``).
-``input_coords()`` returns one schema per argument in the same order; a sensor
-schema's ``variable`` entry is its ``NNJAObsSat`` variable. Any source producing
-these schemas works; the NNJA sources return them with ``layout="wide"``, one
-stream per call. To reproduce training from NNJA, use
-``NNJAObsConv(original_event=True, exclude_message_types=("SATWND",),
-layout="wide")`` for ``prepbufr`` and ``gpsro``, ``NNJAObsSatwnd(layout="wide")``
-and ``NNJAObsSat(sensor_indices=model.sensor_indices, layout="wide")`` for each
-sensor; ``earth2studio.data.fetch_dataframes`` fetches them concurrently.
-
-Any stream may be ``None`` or empty, and trailing streams may be left out; the
-analysis then uses the others alone.
-Beyond the trained recipe, HealDA removes observations by its inference policy
-(``healda.observations.system.inference_filters``): channels inside dated
-denial windows, and footprints flagged by the satellite streams' provider
-quality columns.
+Pass wide DataFrames as ``model(prepbufr, gpsro, satwnd, *sensors)``, following
+the schemas and sensor order in ``input_coords()``. ``default_sources()``
+provides matching NNJA sources for use with ``earth2studio.data.fetch_dataframes``.
+Streams may be ``None`` or empty, and trailing streams may be omitted.
+HealDA filters channels in dated denial windows and satellite footprints
+flagged by provider quality columns.
 
 Recommended environment, set before Python starts:
 
@@ -75,13 +56,12 @@ Recommended environment, set before Python starts:
   from fragmentation over repeated analyses.
 - ``OMP_NUM_THREADS=1``.
 
-**Badges:** `region:global` `class:data-assimilation` `product:wind` `product:temp` `product:atmos` `product:insitu` `product:sat` `year:2026` `gpu:80gb` `provider:nvidia` `backend:pytorch`
+**Badges:** `region:global` `class:data-assimilation` `product:wind` `product:temp` `product:atmos` `product:insitu` `product:sat` `year:2026` `gpu:40gb` `provider:nvidia` `backend:pytorch`
 
 **Parameters:**
 
 <ParamField path="model" type="healda.inference.DAModel">
-The trained network with its observation pipeline, as returned by
-``healda.inference.load_da_model``
+Trained network and observation pipeline from ``healda.inference.load_da_model``
 </ParamField>
 
 <Note>
@@ -113,37 +93,35 @@ earth2studio.models.da.healda_v2.HealDAv2.__call__(
 
 Run HealDA v2 from NNJA observations.
 
-Each frame must carry a ``request_time`` entry in its ``.attrs``
-(``earth2studio.data.fetch_dataframe`` sets it) and should cover
-``[t - 45h, t + 3h]`` around each analysis time.
+Frames should cover ``[t - 45h, t + 3h]`` and share analysis times in
+``attrs["request_time"]``, as set by ``earth2studio.data.fetch_dataframe``.
 
 **Parameters:**
 
 <ParamField path="*obs" type="pd.DataFrame | None" default="()">
-Wide observation frames in ``input_coords()`` order; a stream may be
-``None`` or empty and trailing streams may be left out, but at least
-one frame must be given
+Wide frames in ``input_coords()`` order. Streams may be None or empty;
+trailing streams may be omitted. At least one frame is required.
 </ParamField>
 
 **Returns:** `xr.DataArray`
 
-Global analysis with dimensions [time, variable, lat, lon]. Data is on the
-same device as the model (cupy array for GPU, numpy for CPU).
+Global analysis with dimensions [time, variable, lat, lon], backed by
+CuPy on GPU or NumPy on CPU
 
 **Raises:**
 
-- `ValueError`: If no frame is given, more frames are given than streams, no frame
-carries ``request_time``, or a frame is in the long layout
+- `ValueError`: If frames are missing, excessive, or long-layout, or analysis times
+are missing or inconsistent
 
 </Indent>
 <Anchor id="earth2studio-models-da-healda_v2-HealDAv2-build_output">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.da.healda_v2.HealDAv2.build_output(
     analysis: torch.Tensor,
-    output_coords: earth2studio.utils.type.CoordSystem
+    output_coords: earth2studio.utils.type.CoordinateSystem
 ) -> xarray.DataArray
 ```
 
@@ -155,12 +133,12 @@ earth2studio.models.da.healda_v2.HealDAv2.build_output(
 Physical-space analyses ``[time, variable, lat, lon]`` -&gt; DataArray.
 
 </Indent>
-<Anchor id="earth2studio-models-da-healda_v2-HealDAv2-create_generator">
+<Anchor id="earth2studio-models-da-healda_v2-HealDAv2-default_sources">
 
-<CodeBlock showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.data.base.DataFrameSource":"../../data/base.mdx#earth2studio-data-base-DataFrameSource"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.da.healda_v2.HealDAv2.create_generator() -> collections.abc.Generator[xarray.DataArray, tuple[pandas.DataFrame | None, ...], None]
+earth2studio.models.da.healda_v2.HealDAv2.default_sources() -> tuple[earth2studio.data.base.DataFrameSource, ...]
 ```
 
 </CodeBlock>
@@ -168,23 +146,13 @@ earth2studio.models.da.healda_v2.HealDAv2.create_generator() -> collections.abc.
 
 <Indent>
 
-Creates a generator which accepts observations and yields the analysis.
+Return wide-layout NNJA sources for the 48-hour observation window.
 
-</Indent>
-<Anchor id="earth2studio-models-da-healda_v2-HealDAv2-init_coords">
+**Returns:** `tuple[` [`DataFrameSource`](../../data/base.mdx#earth2studio-data-base-DataFrameSource) `, ...]`
 
-<CodeBlock showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.models.da.healda_v2.HealDAv2.init_coords() -> None
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-Initialization coords (not required)
+Sources in ``input_coords()`` order: ``NNJAObsConv`` for PrepBUFR and
+GPS-RO, ``NNJAObsSatwnd`` for winds, and ``NNJAObsSat`` for sensors.
+All use a ``(-45h, +3h)`` time tolerance around each analysis time.
 
 </Indent>
 <Anchor id="earth2studio-models-da-healda_v2-HealDAv2-input_coords">
@@ -200,14 +168,13 @@ earth2studio.models.da.healda_v2.HealDAv2.input_coords() -> tuple[earth2studio.u
 
 <Indent>
 
-Input coordinate system specifying required DataFrame fields.
+Return the required observation schemas.
 
 **Returns:** `tuple[` [`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `, ...]`
 
-The wide schema of each observation stream, one per ``__call__``
-argument: ``(prepbufr, gpsro, satwnd, *sensors)`` with the satellite
-sensors in the model's sensor order. The ``variable`` entry lists the
-variables to request; the other keys are the frame's columns
+Wide schemas in ``(prepbufr, gpsro, satwnd, *sensors)`` order.
+Sensors follow the model's order. Each schema lists request variables
+under ``variable`` and DataFrame columns under the remaining keys.
 
 </Indent>
 <Anchor id="earth2studio-models-da-healda_v2-HealDAv2-load_default_package">
@@ -239,7 +206,7 @@ Model package pointing to the HuggingFace repository
 ```python
 earth2studio.models.da.healda_v2.HealDAv2.load_model(
     package: earth2studio.models.auto.Package,
-    checkpoint_name: str = 'healda_v2.checkpoint'
+    checkpoint_name: str = 'healda_v2_muon.checkpoint'
 ) -> earth2studio.models.da.base.AssimilationModel
 ```
 
@@ -250,22 +217,21 @@ earth2studio.models.da.healda_v2.HealDAv2.load_model(
 
 <Badge>classmethod</Badge>
 
-Load HealDA v2 from package.
+Load HealDA v2 from a model package.
 
-The model is built on the CPU; move it with ``.to("cuda")``, as the network
-runs on a CUDA device only, as a single unsharded process. The 0.25 degree
-recipe also fetches ERA5 static fields into the healda cache the first time it
-is built.
+Loads on CPU; use ``.to("cuda")`` for single-GPU inference. ERA5 static
+fields are downloaded to the HealDA cache on first use.
 
 **Parameters:**
 
 <ParamField path="package" type="Package">
-[`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — Package containing the ``.checkpoint`` archive written by ``healda-train``
+[`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — Package containing a ``healda-train`` checkpoint
 </ParamField>
 
-<ParamField path="checkpoint_name" type="str" default="'healda_v2.checkpoint'">
-Name of the checkpoint file inside the package, by default
-"healda_v2.checkpoint"
+<ParamField path="checkpoint_name" type="str" default="'healda_v2_muon.checkpoint'">
+Checkpoint filename, by default "healda_v2_muon.checkpoint" (trained with a
+Muon optimizer based recipe). "healda_v2.checkpoint" is the earlier,
+AdamW-trained checkpoint.
 </ParamField>
 
 **Returns:** [`AssimilationModel`](./base.mdx#earth2studio-models-da-base-AssimilationModel)
@@ -275,14 +241,13 @@ Loaded HealDA v2 assimilation model
 </Indent>
 <Anchor id="earth2studio-models-da-healda_v2-HealDAv2-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.FrameSchema":"../../utils/type.mdx#earth2studio-utils-type-FrameSchema","earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.FrameSchema":"../../utils/type.mdx#earth2studio-utils-type-FrameSchema","earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.da.healda_v2.HealDAv2.output_coords(
-    input_coords: tuple[earth2studio.utils.type.FrameSchema, ...],
-    request_time: numpy.ndarray | None = None,
-    kwargs: typing.Any = {}
-) -> tuple[earth2studio.utils.type.CoordSystem]
+    input_coords: earth2studio.utils.type.FrameSchema = (),
+    request_time: numpy.ndarray | None = None
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -290,21 +255,50 @@ earth2studio.models.da.healda_v2.HealDAv2.output_coords(
 
 <Indent>
 
-Output coordinate system for the HealDA v2 analysis.
+Return analysis coordinates on the fixed 0.25 degree grid.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="tuple[FrameSchema, ...]">
-`tuple[` [`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `, ...]` — Input coordinate system
+<ParamField path="*input_coords" type="FrameSchema" default="()">
+[`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) — Input schemas; unused for the fixed output grid
 </ParamField>
 
 <ParamField path="request_time" type="np.ndarray | None" default="None">
-Analysis valid time(s), by default None
+Analysis times, or a NaT placeholder if None, by default None
 </ParamField>
 
-**Returns:** `tuple[` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system with time, variable, lat and lon dimensions
+Analysis coordinates with dimensions [time, variable, lat, lon]
+
+</Indent>
+<Anchor id="earth2studio-models-da-healda_v2-HealDAv2-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.healda_v2.HealDAv2.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+No-op: HealDA v2 inference is deterministic.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Unused seed
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Unused reset flag, by default True
+</ParamField>
 
 </Indent>
 <Anchor id="earth2studio-models-da-healda_v2-HealDAv2-to">
@@ -345,3 +339,15 @@ earth2studio.models.da.healda_v2.channel_to_e2s(
 HealDA channel name -&gt; Earth2Studio variable name.
 
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="HealDA v2 Global Data Assimilation" icon="fa-solid fa-flask" href="/earth2studio/examples/05_data_assimilation/04_healda_v2">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

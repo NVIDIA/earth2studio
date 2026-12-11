@@ -100,13 +100,12 @@ following references:
 
 <Anchor id="earth2studio-models-dx-climatenet-ClimateNet-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.ClimateNet.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -114,15 +113,46 @@ earth2studio.models.dx.ClimateNet.__call__(
 
 <Indent>
 
-Forward pass of diagnostic
+Classify atmospheric rivers, tropical cyclones and background conditions.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Atmospheric fields matching ``input_coords()`` on the ERA5 grid.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Classification fields matching ``output_coords(x)`` with labelled
+spatial and leading dimensions.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-climatenet-ClimateNet-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.ClimateNet.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the ARCO ERA5 data source.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+``ARCO_ERA5`` data source for the input slot.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-climatenet-ClimateNet-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.ClimateNet.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.ClimateNet.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -130,11 +160,12 @@ earth2studio.models.dx.ClimateNet.input_coords() -> earth2studio.utils.type.Coor
 
 <Indent>
 
-Input coordinate system of diagnostic model
+Input coordinate system of the diagnostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray input signature for atmospheric fields
+on the ERA5 grid.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-climatenet-ClimateNet-load_default_package">
@@ -177,12 +208,12 @@ Load diagnostic from package
 </Indent>
 <Anchor id="earth2studio-models-dx-climatenet-ClimateNet-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.ClimateNet.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -190,18 +221,18 @@ earth2studio.models.dx.ClimateNet.output_coords(
 
 <Indent>
 
-Output coordinate system of diagnostic model
+Output coordinate system of the diagnostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
-by default None, will use self.input_coords.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature for classification,
+preserving metadata and grid.
 
 </Indent>
 </Indent>
@@ -233,7 +264,6 @@ class earth2studio.models.dx.CorrDiff(
     sampler_type: typing.Literal['deterministic', 'stochastic'] = 'stochastic',
     inference_mode: typing.Literal['regression', 'diffusion', 'both'] = 'both',
     hr_mean_conditioning: bool = True,
-    seed: int | None = None,
     grid_spacing_tolerance: float = 1e-05,
     grid_bounds_margin: float = 0.0,
     sigma_min: float | None = None,
@@ -340,10 +370,6 @@ Which inference mode to use, by default "both"
 Whether to use high-res mean conditioning, by default True
 </ParamField>
 
-<ParamField path="seed" type="Optional[int]" default="None">
-Random seed for reproducibility, by default None
-</ParamField>
-
 <ParamField path="grid_spacing_tolerance" type="float" default="1e-05">
 Relative tolerance for checking regular grid spacing. Allows for slight variations
 in grid spacing (e.g., for Gaussian grids). For 1D grids, raises ValueError if
@@ -377,15 +403,17 @@ For more information on the model architecture and training, please refer to:
 
 </Note>
 
+<ParamField path="stochastic" type="bool">
+Whether inference includes diffusion sampling.
+</ParamField>
 <Anchor id="earth2studio-models-dx-corrdiff-CorrDiff-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.CorrDiff.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -393,44 +421,48 @@ earth2studio.models.dx.CorrDiff.__call__(
 
 <Indent>
 
-Execute the model on input data.
+Downscale a labelled field, retaining optional per-sample validity time.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Conditioning fields matching ``input_coords()`` on the configured grid.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system. May optionally contain a ``"time"`` key with an
-array-like of numpy datetime64 values (or a ``list[datetime]``) representing
-the validity time of each sample (i.e., when the atmospheric state is
-valid, not the forecast initialization time). If present, each value is
-passed to ``preprocess_input`` as ``valid_time`` for time-dependent
-preprocessing (e.g., computing solar zenith angle). If absent, ``None`` is
-passed.
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
+Downscaled samples matching ``output_coords(x)`` on the configured
+output grid, with applicable validity-time coordinates retained.
 
-Output tensor and coordinate system
+</Indent>
+<Anchor id="earth2studio-models-dx-corrdiff-CorrDiff-default_sources">
 
-<Note>
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
 
-Subclass usage: The base class passes ``valid_time`` to ``preprocess_input``
-but does not use it. Subclasses can override ``preprocess_input`` to compute
-time-dependent features like solar zenith angle (SZA). The ``coords["time"]``
-array must have length equal to the batch size (first dimension of x).
+```python
+earth2studio.models.dx.CorrDiff.default_sources() -> earth2studio.data.base.DataSource | None
+```
 
-</Note>
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return no recommended input data source.
+
+Subclasses may override this to recommend a data source.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `| None`
+
+Input data sources are chosen by the caller.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff-CorrDiff-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.CorrDiff.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.CorrDiff.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -438,11 +470,12 @@ earth2studio.models.dx.CorrDiff.input_coords() -> earth2studio.utils.type.CoordS
 
 <Indent>
 
-Get the input coordinate system for the model.
+Input coordinate system of the diagnostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Dictionary containing the input coordinate system
+Allocation-free DataArray input signature for the configured
+variables and geographic grid.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff-CorrDiff-load_default_package">
@@ -544,12 +577,12 @@ Normalized input tensor (x - center) / scale
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff-CorrDiff-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.CorrDiff.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -557,17 +590,18 @@ earth2studio.models.dx.CorrDiff.output_coords(
 
 <Indent>
 
-Get the output coordinate system for the model.
+Output coordinate system of the diagnostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Dictionary containing the output coordinate system
+Allocation-free DataArray output signature for samples on the
+configured output grid.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff-CorrDiff-postprocess_output">
@@ -646,6 +680,35 @@ implementation ignores it; override this method if your model needs it.
 </Note>
 
 </Indent>
+<Anchor id="earth2studio-models-dx-corrdiff-CorrDiff-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.CorrDiff.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed the per-sample seeds passed to CorrDiff's diffusion backend.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for the diffusion sample stream.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset an existing stream, by default True.
+</ParamField>
+
+</Indent>
 <Anchor id="earth2studio-models-dx-corrdiff-CorrDiff-to">
 
 <CodeBlock links={{"earth2studio.models.dx.corrdiff.CorrDiff":"#earth2studio-models-dx-corrdiff-CorrDiff"}} showLineNumbers={false} wordWrap={true}>
@@ -699,7 +762,6 @@ class earth2studio.models.dx.CorrDiffCMIP6(
     sampler_type: typing.Literal['deterministic', 'stochastic'] = 'stochastic',
     inference_mode: typing.Literal['regression', 'diffusion', 'both'] = 'both',
     hr_mean_conditioning: bool = True,
-    seed: int | None = None,
     grid_spacing_tolerance: float = 1e-05,
     grid_bounds_margin: float = 0.0,
     sigma_min: float | None = None,
@@ -810,10 +872,6 @@ is not supported in CorrDiffCMIP6. Default is "both".
 Whether to use high-res mean conditioning, by default True
 </ParamField>
 
-<ParamField path="seed" type="int | None" default="None">
-Random seed for reproducibility, by default None
-</ParamField>
-
 <ParamField path="grid_spacing_tolerance" type="float" default="1e-05">
 Relative tolerance for checking regular grid spacing, by default 1e-5
 </ParamField>
@@ -863,7 +921,7 @@ Run a single forward pass to predict CMIP6->ERA5 at two lead times within input 
 ...     CorrDiffCMIP6.load_default_package(),
 ...     output_lead_times=np.array([np.timedelta64(-12, "h"), np.timedelta64(-6, "h")]),
 ... )
->>> model.seed = 1 # Set seed for reprod
+>>> model.set_rng(1) # Set seed for reproducibility
 >>> model.number_of_samples = 1 # Modify number of samples if needed
 >>> model = model.to(device)
 >>>
@@ -876,17 +934,17 @@ Run a single forward pass to predict CMIP6->ERA5 at two lead times within input 
 ... )
 >>> data = CMIP6MultiRealm([CMIP6(table_id=t, **cmip6_kwargs) for t in ("day", "Eday", "SIday")])
 >>>
->>> x, coords = fetch_data(
+>>> x = fetch_data(
 ...     source=data,
 ...     time=np.array([np.datetime64("2037-09-06T12:00")]), # Time must be 12:00 UTC
-...     lead_time=model.input_coords()["lead_time"],
-...     variable=model.input_coords()["variable"],
+...     variable=model.input_coords()["variable"].values,
 ...     device=device,
 ... )
 >>>
 >>> # Run model forward pass
->>> out, out_coords = model(x, coords)
->>> da = xr.DataArray(data=out.cpu().numpy(), coords=out_coords, dims=list(out_coords.keys()))
+>>> x = x.sel(lat=model.input_coords().lat.values, lon=model.input_coords().lon.values)
+>>> out = model(x)
+>>> da = out.e2s.as_numpy()
 ```
 
 </CodeBlock>
@@ -901,13 +959,12 @@ For more information see the following references:
 
 <Anchor id="earth2studio-models-dx-corrdiff_cmip6-CorrDiffCMIP6-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.CorrDiffCMIP6.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -915,15 +972,47 @@ earth2studio.models.dx.CorrDiffCMIP6.__call__(
 
 <Indent>
 
-Forward pass of diagnostic
+Downscale the three-day labelled conditioning history.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Three-day conditioning history matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Downscaled fields matching ``output_coords(x)``. Sample dimensions
+follow time, ahead of lead time and the fixed spatial dimensions.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-corrdiff_cmip6-CorrDiffCMIP6-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.CorrDiffCMIP6.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the CMIP6 multi-realm data source.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+``CMIP6MultiRealm`` over the day, Eday and SIday tables of the CanESM5
+ssp585 run used in the model example.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_cmip6-CorrDiffCMIP6-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.CorrDiffCMIP6.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.CorrDiffCMIP6.input_coords() -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -931,7 +1020,11 @@ earth2studio.models.dx.CorrDiffCMIP6.input_coords() -> earth2studio.utils.type.C
 
 <Indent>
 
-Input coordinate system
+Input coordinate system of the diagnostic model.
+
+**Returns:** `xr.DataArray`
+
+Allocation-free DataArray input signature.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_cmip6-CorrDiffCMIP6-load_default_package">
@@ -994,12 +1087,12 @@ Diagnostic model
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_cmip6-CorrDiffCMIP6-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.CorrDiffCMIP6.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -1007,17 +1100,20 @@ earth2studio.models.dx.CorrDiffCMIP6.output_coords(
 
 <Indent>
 
-Output coordinate system of diagnostic model
+Output coordinate system of the diagnostic model.
+
+Samples follow time: ``[..., time, sample, lead_time, variable, ...]``.
+This keeps unresolved batch/time dimensions in a leading dynamic prefix.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="xr.DataArray">
+Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** `xr.DataArray`
 
-Coordinate system dictionary
+Allocation-free DataArray output signature.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_cmip6-CorrDiffCMIP6-postprocess_output">
@@ -1101,7 +1197,6 @@ class earth2studio.models.dx.CorrDiffCosmoEra5(
     sigma_max: float = 800.0,
     rho: float = 7.0,
     solver: typing.Literal['heun', 'euler'] = 'heun',
-    seed: int | None = None,
     amp: bool = False,
     hub_heights: collections.abc.Sequence[float] | None = None,
     hub_interp: typing.Literal['linear', 'log'] = 'linear',
@@ -1134,13 +1229,14 @@ downscale an ERA5 analysis directly or run behind a global forecast model
   reproducibility) that also captures the spread the mean cannot represent.
 
 Both networks are PhysicsNeMo DiTs at a fixed grid resolution but crop-size
-agnostic, so `set_domain` returns an instance restricted to any lat/lon
-sub-region without retraining (bounded to the trained footprint). Each
-resolution ships an extended grid beyond its native footprint; for COSMO-REA2
--- whose native footprint is central-European -- the extended grid reaches a
-broad European domain, enabling 2.2 km downscaling across it. Outputs are
-surface and model-level (3D) fields -- winds,
-temperature, humidity, precipitation, cloud cover, fluxes, TKE, PBL height;
+agnostic, so the model is `DomainAdaptable`:
+`with_region` returns a view restricted to any lat/lon box without
+retraining (bounded to the supported footprint), configured by
+``region_halo`` and ``region_margin_deg``. Each resolution ships an extended
+grid beyond its native footprint; for COSMO-REA2 -- whose native footprint is
+central-European -- the extended grid reaches a broad European domain,
+enabling 2.2 km downscaling across it. Outputs are surface and model-level
+(3D) fields -- winds, temperature, humidity, precipitation, cloud cover, fluxes, TKE, PBL height;
 variables with a canonical Earth2Studio name are relabelled via
 [`CosmoLexicon`](../../lexicon/cosmo.mdx#earth2studio-lexicon-cosmo-CosmoLexicon) and COSMO-specific fields keep a
 descriptive name. Optionally emits derived hub-height wind components (see
@@ -1267,11 +1363,6 @@ Diffusion ODE solver: ``"heun"`` (2nd-order, default) or ``"euler"``
 (1st-order).
 </ParamField>
 
-<ParamField path="seed" type="int | None" default="None">
-Base RNG seed for diffusion sampling (a per-sample offset is added).
-``None`` (default) leaves sampling unseeded.
-</ParamField>
-
 <ParamField path="amp" type="bool" default="False">
 Run the network forward passes (regression patches and the diffusion
 denoiser) under ``torch.autocast`` bf16. Roughly halves inference time
@@ -1343,15 +1434,17 @@ are intentionally ignored here: they run later (postprocessing) and are a
 separate concern. Consumed by ``CorrDiffCosmoEra5SDA``.
 </ParamField>
 
+<ParamField path="stochastic" type="bool">
+Whether diffusion sampling is enabled.
+</ParamField>
 <Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.CorrDiffCosmoEra5.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -1359,16 +1452,47 @@ earth2studio.models.dx.CorrDiffCosmoEra5.__call__(
 
 <Indent>
 
-Run the model. ``x`` is [batch, time, variable, lat, lon]; ``coords``
-carries a ``time`` axis (validity times) driving the solar-zenith channel.
+Downscale labelled ERA5 frames on the configured domain.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+ERA5 conditioning fields matching ``input_coords()`` on the native
+footprint; select a supported subdomain with `with_region`.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Downscaled samples matching ``output_coords(x)`` on the rotated-pole
+target grid. Sample dimensions follow time.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.CorrDiffCosmoEra5.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the ARCO ERA5 data source.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+``ARCO_ERA5`` data source for the input slot.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.CorrDiffCosmoEra5.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.CorrDiffCosmoEra5.input_coords() -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -1376,8 +1500,13 @@ earth2studio.models.dx.CorrDiffCosmoEra5.input_coords() -> earth2studio.utils.ty
 
 <Indent>
 
-Input coordinate system. ``time`` is a dynamic leading dim; lat/lon
-are the native ERA5 footprint (regrid the ERA5 input onto this grid).
+Input coordinate system of the diagnostic model.
+
+**Returns:** `xr.DataArray`
+
+Allocation-free DataArray input signature with a dynamic leading
+time dimension and the native ERA5 footprint. Regrid ERA5 input
+onto this grid before execution.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-load_default_package">
@@ -1439,12 +1568,12 @@ package to carry a ``wind_levels`` metadata block (else requesting
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.CorrDiffCosmoEra5.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -1452,11 +1581,25 @@ earth2studio.models.dx.CorrDiffCosmoEra5.output_coords(
 
 <Indent>
 
-Output coordinate system on the rotated-pole target grid.
+Output coordinate system of the diagnostic model.
 
-The input must be on the native ERA5 grid (`input_coords`); for a
-sub-region use `set_domain` (which gives a new instance with its own
-native grid). Arbitrary/flexible domains are not supported.
+Samples follow time: ``[..., time, sample, variable, y, x]``. Batch and
+time remain a leading dynamic prefix when planning from input_coords().
+
+The input must be on this model's ERA5 grid (`input_coords`); for a
+sub-region use `with_region`, which returns a view with its own
+input and output grids.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="xr.DataArray">
+Input coordinate signature or DataArray to validate and transform.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Allocation-free DataArray output signature on the rotated-pole
+target grid.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-postprocess_output">
@@ -1505,19 +1648,15 @@ Assemble the normalized network background from a raw ERA5 frame.
 ``era5`` is [n_era5, H_in, W_in]. Returns [1, C_bg, H_out, W_out].
 
 </Indent>
-<Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-set_domain">
+<Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-set_rng">
 
-<CodeBlock links={{"earth2studio.models.dx.corrdiff_cosmo_era5.CorrDiffCosmoEra5":"#earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.CorrDiffCosmoEra5.set_domain(
-    lat_min: float,
-    lat_max: float,
-    lon_min: float,
-    lon_max: float,
-    margin_deg: float = 1.0,
-    halo: int = 0
-) -> earth2studio.models.dx.corrdiff_cosmo_era5.CorrDiffCosmoEra5
+earth2studio.models.dx.CorrDiffCosmoEra5.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
 ```
 
 </CodeBlock>
@@ -1525,45 +1664,17 @@ earth2studio.models.dx.CorrDiffCosmoEra5.set_domain(
 
 <Indent>
 
-Restrict the model to a sub-domain for a lat/lon bounding box.
+Seed the independent initial-latent draws for COSMO diffusion.
 
-Returns a NEW `CorrDiffCosmoEra5` that shares the loaded network(s)
-but whose target grid + static invariants are sliced to the smallest
-block of the (rotated) grid covering ``[lat_min, lat_max] x [lon_min,
-lon_max]``. The returned instance is a fixed-domain model with its own
-``input_coords``/``output_coords``, so it composes with the standard run
-pipelines. The ERA5 input grid is recomputed to cover it (+ ``margin_deg``).
+**Parameters:**
 
-The network is shared by reference and each forward rebinds its latent-grid
-state on it in place, so the parent and its sub-domains are safe to run
-sequentially but NOT concurrently against the same network (two threads or
-async tasks would overwrite each other's grid binding -&gt; wrong-grid output);
-run concurrent domains in separate processes.
+<ParamField path="seed" type="int">
+Seed for the diffusion sample stream.
+</ParamField>
 
-Three-tier coverage (when the package ships extended invariants):
-
-* bbox inside the **native** trained footprint -&gt; proceed (validated);
-* bbox reaching into the **extended margin** (invariants exist there but
-  it is outside the trained footprint) -&gt; proceed + a one-time OOD warning;
-* bbox beyond the **extended extent** -&gt; ``ValueError`` (no invariants).
-
-Without extended invariants only the native footprint is supported. A
-returned sub-domain keeps only its own (cropped) grid, not the full or
-extended one, so call ``set_domain`` once on the full loaded model: a
-second ``set_domain`` on a returned sub-domain cannot reach back to the
-full or extended footprint (a bbox outside the sub-domain's grid raises).
-For several sub-regions, call ``set_domain`` multiple times on the full
-model instead.
-
-``halo`` (px, default 0 = off): run on a block expanded by ``halo`` real
-cells per side and trim it off the output, keeping the returned bbox
-interior clear of the DiT's boundary artifact (~32 px); clamps + warns at
-the grid edge. Both models are DiT-RoPE (crop-size agnostic at the fixed
-resolution), so any size runs in a single forward — but the run grid is
-snapped to a multiple of
-the DiT ``patch_size`` (an odd extent would floor to extent-1) and must be
-at least ``attn_kernel*patch`` cells per side (NATTEN must fit the latent),
-so very small bboxes raise.
+<ParamField path="reset" type="bool" default="True">
+Reset an existing stream, by default True.
+</ParamField>
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-to">
@@ -1591,6 +1702,57 @@ Device to move the model to
 </ParamField>
 
 </Indent>
+<Anchor id="earth2studio-models-dx-corrdiff_cosmo_era5-CorrDiffCosmoEra5-with_region">
+
+<CodeBlock links={{"earth2studio.grids.Region":"../../grids/region.mdx#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.CorrDiffCosmoEra5.with_region(
+    region: earth2studio.grids.Region
+) -> typing.Self
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return a view of this model covering a geographic box.
+
+The view shares the loaded network(s) and runs on the smallest block of the
+footprint whose cells contain the box: the cells with centers inside it
+plus one bracketing row and column per side, grown to the DiT patch size
+and expanded by ``region_halo`` cells that are run and then trimmed (the DiT
+leaves a boundary artifact roughly 32 cells deep; the halo clamps, with a
+warning, at the grid edge). Its ERA5 input grid covers the block plus
+``region_margin_deg``. Selection uses the full supported footprint, so a
+view's ``with_region`` reaches all of it: boxes inside the native footprint
+are validated, boxes reaching into the extended margin (when the package
+ships one) run with an out-of-distribution warning, and boxes beyond it
+raise.
+
+Views share networks and rebind their latent grid on every forward, so run
+them in sequence, not concurrently. Moving one view moves the shared
+networks; the others follow on their next call. Each view starts from a
+copy of this model's `set_rng` stream.
+
+**Parameters:**
+
+<ParamField path="region" type="Region">
+[`Region`](../../grids/region.mdx#earth2studio-grids-region-Region) — Box (`box`) inside the footprint, not
+crossing the antimeridian.
+</ParamField>
+
+**Returns:** `Self`
+
+View whose coordinate signatures describe the selected grids.
+
+**Raises:**
+
+- `ValueError`: If the region is not a box, crosses the antimeridian, is not inside
+the footprint, selects no cell, or is too small for the network.
+
+</Indent>
 </Indent>
 
 <Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5Hrrr">
@@ -1604,8 +1766,8 @@ class earth2studio.models.dx.CorrDiffEra5Hrrr(
     lon_input_grid: torch.Tensor,
     lat_output_grid: torch.Tensor,
     lon_output_grid: torch.Tensor,
-    hrrr_y: torch.Tensor,
-    hrrr_x: torch.Tensor,
+    y: torch.Tensor,
+    x: torch.Tensor,
     era5_center: torch.Tensor,
     era5_scale: torch.Tensor,
     out_center: torch.Tensor,
@@ -1627,7 +1789,6 @@ class earth2studio.models.dx.CorrDiffEra5Hrrr(
     sigma_min: float = 0.01,
     sigma_max: float = 200.0,
     rho: float = 7.0,
-    seed: int | None = None,
     amp: bool = True
 )
 ```
@@ -1641,9 +1802,24 @@ class earth2studio.models.dx.CorrDiffEra5Hrrr(
 
 Generative downscaling from 0.25-degree ERA5 to 3 km HRRR over CONUS.
 
+- High-resolution (3 km) HRRR state over the Continental United States (99 vars)
+- High-resolution terrain and land-sea mask invariants
+- Coarse-resolution (0.25 degree) ERA5 input state (26 vars)
+
+The high-resolution grid is the HRRR Lambert conformal projection; the output
+crop is the HRRR index window ``hrrr_lat_lim`` x ``hrrr_lon_lim`` of
+`StormCastCONUS` (``(17, 1041)`` x ``(3, 1795)``
+for the hosted model). The coarse input arrives on the native ERA5 footprint of
+the training data; the source recommended by ``default_sources()`` serves it.
+
 By default `load_model` loads the distilled 2-step generator of the model
-(`CorrDiffEra5HrrrDistilled`); pass
+(Parallel Decoding Distillation of the teacher's DiT); pass
 ``load_model(..., distilled_model=False)`` for the 50-step teacher.
+
+The model is `DomainAdaptable`:
+`with_region` returns a view covering the part of the HRRR crop that a
+geographic box selects. The DiT is crop-size agnostic, so a view runs in one
+forward over proportionally fewer tokens.
 
 **Badges:** `region:na` `class:downscaling` `product:wind` `product:temp` `product:atmos` `product:radar` `year:2026` `gpu:80gb` `provider:nvidia` `backend:pytorch`
 
@@ -1676,11 +1852,11 @@ or the ``[-180, 180)`` convention (compared modulo 360).
 2-D HRRR latitude / longitude ``[H, W]`` of the output crop (degrees).
 </ParamField>
 
-<ParamField path="hrrr_y" type="torch.Tensor">
+<ParamField path="y" type="torch.Tensor">
 1-D native HRRR projection coordinates (m) of the output crop.
 </ParamField>
 
-<ParamField path="hrrr_x" type="torch.Tensor">
+<ParamField path="x" type="torch.Tensor">
 1-D native HRRR projection coordinates (m) of the output crop.
 </ParamField>
 
@@ -1742,8 +1918,7 @@ Ensemble members per input; settable between calls.
 
 <ParamField path="number_of_steps" type="int" default="50">
 ODE solver steps (each Heun step costs two network evaluations). For a
-`CorrDiffEra5HrrrDistilled` network this is the number of blocks of
-its rollout and must be 1 or 2.
+distilled network this is the number of blocks of its rollout, 1 or 2.
 </ParamField>
 
 <ParamField path="solver" type="(heun, euler)" default="'heun'">
@@ -1759,8 +1934,8 @@ carries its own time grid.
 </ParamField>
 
 <ParamField path="t_max" type="float" default="0.99">
-Rectified-flow start time (the noise end); kept slighly below 1 for stability.
-Unused for a distilled network.
+Rectified-flow start time (the noise end); kept slightly below 1 for
+stability. Unused for a distilled network.
 </ParamField>
 
 <ParamField path="x0v_clip" type="float" default="0.05">
@@ -1781,11 +1956,6 @@ EDM Karras schedule parameters. Ignored for rectified flow.
 EDM Karras schedule parameters. Ignored for rectified flow.
 </ParamField>
 
-<ParamField path="seed" type="int | None" default="None">
-Base RNG seed for the sampling latents; member ``i`` uses ``seed + i``.
-``None`` leaves sampling unseeded.
-</ParamField>
-
 <ParamField path="amp" type="bool" default="True">
 Run network forwards under bf16 autocast while the ODE integration stays in
 fp32 (the examples' evaluation setting; roughly halves inference time).
@@ -1799,15 +1969,26 @@ For more information see the following references:
 
 </Note>
 
+<ParamField path="hrrr_lat_lim" type="tuple[int, int]">
+HRRR grid latitude (row) index limits of the output crop, in the convention
+of `StormCastCONUS`; ``(17, 1041)`` for the
+hosted model's full crop.
+</ParamField>
+
+<ParamField path="hrrr_lon_lim" type="tuple[int, int]">
+HRRR grid longitude (column) index limits of the output crop, in the
+convention of `StormCastCONUS`; ``(3, 1795)``
+for the hosted model's full crop.
+</ParamField>
+
 <Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5Hrrr-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.CorrDiffEra5Hrrr.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -1819,26 +2000,42 @@ Downscale ERA5 states to the HRRR CONUS crop.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor ``[batch, time, variable, lat, lon]`` (the wrapper
+<ParamField path="x" type="xr.DataArray">
+Input field ``[batch, time, variable, lat, lon]`` (the wrapper
 flattens leading batch dimensions automatically).
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system.
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
+``[batch, sample, time, variable, y, x]`` forecast field.
 
-``[batch, sample, time, variable, hrrr_y, hrrr_x]`` and its coordinates.
+</Indent>
+<Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5Hrrr-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.CorrDiffEra5Hrrr.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the ARCO ERA5 data source.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+``ARCO_ERA5`` data source for the input slot.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5Hrrr-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.CorrDiffEra5Hrrr.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.CorrDiffEra5Hrrr.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -1848,9 +2045,9 @@ earth2studio.models.dx.CorrDiffEra5Hrrr.input_coords() -> earth2studio.utils.typ
 
 Input coordinate system: the native ERA5 CONUS footprint.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary; regrid ERA5 onto ``lat`` / ``lon``.
+Allocation-free signature; regrid ERA5 onto ``lat`` / ``lon``.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5Hrrr-load_default_package">
@@ -1885,7 +2082,6 @@ earth2studio.models.dx.CorrDiffEra5Hrrr.load_model(
     device: str | None = None,
     number_of_samples: int | None = None,
     number_of_steps: int | None = None,
-    seed: int | None = None,
     amp: bool | None = None,
     variant: typing.Literal['x_pred'] = 'x_pred',
     distilled_model: bool = True
@@ -1917,11 +2113,9 @@ Ensemble members per input; defaults to the package metadata.
 
 <ParamField path="number_of_steps" type="int | None" default="None">
 ODE steps for the teacher, or blocks (1 or 2) for the distilled
-generator; defaults to the package metadata.
-</ParamField>
-
-<ParamField path="seed" type="int | None" default="None">
-Base RNG seed, by default None (unseeded).
+generator; defaults to the package metadata. The rest of the sampling
+schedule (solver, time shift, ``t_max``, ``x0v_clip``) always comes
+from the package: it is tied to how the networks were trained.
 </ParamField>
 
 <ParamField path="amp" type="bool | None" default="None">
@@ -1949,12 +2143,12 @@ Loaded model.
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5Hrrr-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.CorrDiffEra5Hrrr.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -1966,13 +2160,13 @@ Output coordinate system: HRRR crop on the native projection grid.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate system to transform into output_coords.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-``[batch, sample, time, variable, hrrr_y, hrrr_x]``; the 2-D latitude
+``[batch, sample, time, variable, y, x]``; the 2-D latitude
 and longitude of the crop are available as ``lat_output_grid`` /
 ``lon_output_grid``.
 
@@ -2012,6 +2206,84 @@ the HRRR grid, cosine zenith angle, invariants) and ``cond_vec``
 ``[1, n_scalar]``.
 
 </Indent>
+<Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5Hrrr-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.CorrDiffEra5Hrrr.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Set the model-owned latent noise stream.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for reproducible sampling.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset an existing stream, by default True. If False, initialize only
+when no stream has been set.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5Hrrr-with_region">
+
+<CodeBlock links={{"earth2studio.grids.Region":"../../grids/region.mdx#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.CorrDiffEra5Hrrr.with_region(
+    region: earth2studio.grids.Region
+) -> typing.Self
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return a view of this model covering a geographic box.
+
+The view shares the loaded network and runs on the smallest block of the
+HRRR crop whose cells contain the box (the cells with centers inside it
+plus one bracketing row and column per side), based on the DiT patch size
+and at least ``attn_kernel * patch`` cells per side. It selects from the
+full HRRR grid, so a view's ``with_region`` reaches all of it; the ERA5
+input footprint is unchanged. Views are safe to run in sequence, not
+concurrently, and must live on the parent's device.
+
+The outer ~16 cells of a block lack the context of a full-domain run
+(about 10-18% higher CRPS against HRRR analyses); request a larger box
+and crop if edges matter. The sampler's time shift is inherited: 8-32
+scored alike on 128^2-512^2 cell boxes and 1-2 were clearly worse.
+
+**Parameters:**
+
+<ParamField path="region" type="Region">
+[`Region`](../../grids/region.mdx#earth2studio-grids-region-Region) — Box (`box`) inside the HRRR crop,
+not crossing the antimeridian.
+</ParamField>
+
+**Returns:** `Self`
+
+View whose ``hrrr_lat_lim`` / ``hrrr_lon_lim`` give the block on the
+full HRRR grid, with a copy of this model's `set_rng` stream.
+
+**Raises:**
+
+- `ValueError`: If the region is not a box, has no extent, is not inside the
+footprint, selects no cell, or is too small for the network.
+
+</Indent>
 </Indent>
 
 <Anchor id="earth2studio-models-dx-corrdiff-CorrDiffTaiwan">
@@ -2030,8 +2302,7 @@ class earth2studio.models.dx.CorrDiffTaiwan(
     out_lon: torch.Tensor,
     number_of_samples: int = 1,
     number_of_steps: int = 8,
-    solver: typing.Literal['euler', 'heun'] = 'euler',
-    seed: int | None = None
+    solver: typing.Literal['euler', 'heun'] = 'euler'
 )
 ```
 
@@ -2097,10 +2368,6 @@ Discretization of diffusion process. Only 'euler' and 'heun'
 are supported. Default is 'euler'
 </ParamField>
 
-<ParamField path="seed" type="int | None" default="None">
-Random seed for reproducibility. Default is None.
-</ParamField>
-
 <Note>
 
 This model and checkpoint are from Mardani, Morteza, et al. 2023. For more
@@ -2113,13 +2380,12 @@ information see the following references:
 
 <Anchor id="earth2studio-models-dx-corrdiff-CorrDiffTaiwan-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.CorrDiffTaiwan.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -2127,15 +2393,46 @@ earth2studio.models.dx.CorrDiffTaiwan.__call__(
 
 <Indent>
 
-Forward pass of diagnostic
+Downscale a labelled field to the checkpoint's curvilinear grid.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Coarse conditioning fields matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Downscaled samples matching ``output_coords(x)``, including the
+curvilinear output-grid coordinates.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-corrdiff-CorrDiffTaiwan-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.CorrDiffTaiwan.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the GFS data source.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+``GFS`` data source for the input slot.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff-CorrDiffTaiwan-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.CorrDiffTaiwan.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.CorrDiffTaiwan.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -2143,7 +2440,11 @@ earth2studio.models.dx.CorrDiffTaiwan.input_coords() -> earth2studio.utils.type.
 
 <Indent>
 
-Input coordinate system
+Input coordinate system of the diagnostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff-CorrDiffTaiwan-load_default_package">
@@ -2187,12 +2488,12 @@ Load diagnostic from package
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff-CorrDiffTaiwan-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.CorrDiffTaiwan.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -2200,18 +2501,46 @@ earth2studio.models.dx.CorrDiffTaiwan.output_coords(
 
 <Indent>
 
-Output coordinate system of diagnostic model
+Output coordinate system of the diagnostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
-by default None, will use self.input_coords.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-corrdiff-CorrDiffTaiwan-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.CorrDiffTaiwan.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed the stacked generators used by the Taiwan diffusion sampler.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for the diffusion sample stream.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset an existing stream, by default True.
+</ParamField>
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff-CorrDiffTaiwan-unet_regression">
@@ -2298,8 +2627,7 @@ Precipitation diagnostic for the DLESyMv0_ISCCP_ERA5 climate model.
 A ``HEALPixUNet`` diagnostic from the AtmosSci-DLESM/DLESyM repository
 that predicts 6-hourly accumulated precipitation (``tp06``) from the full
 coupled atmosphere/ocean state. It is designed to be chained off
-[`DLESyMv0_ISCCP_ERA5`](../px/dlesym_v0_isccp_era5.mdx#earth2studio-models-px-dlesym_v0_isccp_era5-DLESyMv0_ISCCP_ERA5) (or its lat/lon
-variant).
+[`DLESyMv0_ISCCP_ERA5`](../px/dlesym_v0_isccp_era5.mdx#earth2studio-models-px-dlesym_v0_isccp_era5-DLESyMv0_ISCCP_ERA5).
 
 The model takes 2 consecutive history timesteps of 10 variables (the 9
 atmospheric variables plus ``sst``) on a HEALPix ``nside=64`` grid and
@@ -2413,13 +2741,12 @@ For more information see:
 
 <Anchor id="earth2studio-models-dx-dlesym_v0_isccp_era5_precip-DLESyMv0_ISCCP_ERA5Precip-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.DLESyMv0_ISCCP_ERA5Precip.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -2431,27 +2758,22 @@ Run the precip diagnostic forward.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input of shape ``(B, T, LT, V, F, H, W)`` with ``LT = input_time_dim``
-history timesteps and ``V = len(variables)`` channels on HEALPix.
+<ParamField path="x" type="xr.DataArray">
+HEALPix history with arbitrary leading dimensions, followed by
+``time, lead_time, variable, face, height, width``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinates.
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Output tensor of shape ``(B, T, 1, 1, F, H, W)`` and the
-corresponding output coords with ``variable = [tp06]``.
+Precipitation at the final input lead, labelled ``tp06`` by default.
 
 </Indent>
-<Anchor id="earth2studio-models-dx-dlesym_v0_isccp_era5_precip-DLESyMv0_ISCCP_ERA5Precip-input_coords">
+<Anchor id="earth2studio-models-dx-dlesym_v0_isccp_era5_precip-DLESyMv0_ISCCP_ERA5Precip-default_sources">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.DLESyMv0_ISCCP_ERA5Precip.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.DLESyMv0_ISCCP_ERA5Precip.default_sources() -> None
 ```
 
 </CodeBlock>
@@ -2459,11 +2781,31 @@ earth2studio.models.dx.DLESyMv0_ISCCP_ERA5Precip.input_coords() -> earth2studio.
 
 <Indent>
 
-Input coordinate system of diagnostic model.
+Return no recommended input data source.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** `None`
 
-Coordinate system dictionary with 2 history timesteps and the
+Input data sources are chosen by the caller.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-dlesym_v0_isccp_era5_precip-DLESyMv0_ISCCP_ERA5Precip-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.DLESyMv0_ISCCP_ERA5Precip.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the diagnostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature with two history steps and the
 full coupled-state variable list on the HEALPix grid. When
 ``use_ttr=True``, the radiation channel is advertised as
 ``ttr`` (the wrapper converts to ``rlut`` internally).
@@ -2527,12 +2869,12 @@ Loaded ``DLESyMv0_ISCCP_ERA5Precip`` instance.
 </Indent>
 <Anchor id="earth2studio-models-dx-dlesym_v0_isccp_era5_precip-DLESyMv0_ISCCP_ERA5Precip-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.DLESyMv0_ISCCP_ERA5Precip.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -2540,17 +2882,18 @@ earth2studio.models.dx.DLESyMv0_ISCCP_ERA5Precip.output_coords(
 
 <Indent>
 
-Output coordinate system of diagnostic model.
+Output coordinate system of the diagnostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Output coords with ``lead_time = [0]`` and ``variable = [tp06]``.
+Allocation-free DataArray output signature at the final input lead
+time, with the configured precipitation variable.
 
 </Indent>
 </Indent>
@@ -2588,45 +2931,26 @@ variants.
 
 **Example**
 
-The derived inputs ``tp24``, ``t2m_max``, and ``t2m_min`` must be computed from
-hourly ERA5 fields before calling the model:
+The 24-hour accumulated precipitation and daily 2m temperature extremes are
+computed by the data source as temporal statistics:
 
 &gt;&gt;&gt; import numpy as np
-&gt;&gt;&gt; import torch
-&gt;&gt;&gt; from earth2studio.data import NCAR_ERA5, prep_data_array
+&gt;&gt;&gt; from earth2studio.data import ARCO_ERA5, fetch_data
 &gt;&gt;&gt; from earth2studio.models.dx import OrbitGlobalPrecip
 &gt;&gt;&gt; from earth2studio.utils.time import to_time_array
 &gt;&gt;&gt;
 &gt;&gt;&gt; package = OrbitGlobalPrecip.load_default_package()
 &gt;&gt;&gt; orbit = OrbitGlobalPrecip.load_model(package)
 &gt;&gt;&gt; orbit = orbit.to("cuda")
-&gt;&gt;&gt; data = NCAR_ERA5()
 &gt;&gt;&gt; time = to_time_array([np.datetime64("2023-06-01")])
 &gt;&gt;&gt;
-&gt;&gt;&gt; # Fetch base variables (all except tp24, t2m_max, t2m_min)
-&gt;&gt;&gt; base_vars = orbit.input_coords()`"variable"`
-&gt;&gt;&gt; x, coords = prep_data_array(data(time, base_vars), device="cuda")
-&gt;&gt;&gt;
-&gt;&gt;&gt; # Build past 24-hour precipitation accumulation and t2 max/min.
-&gt;&gt;&gt; batch_p = torch.zeros((len(time), 24, 4, x.shape[-2], x.shape[-1]), device="cuda")
-&gt;&gt;&gt; for i in range(24):
-...     time0 = np.array(time) - np.timedelta64(i, "h")
-...     p, _ = prep_data_array(data(time0, ["cp", "lsp", "t2m", "sst"]), device="cuda")
-...     batch_p[:, i] = p
-&gt;&gt;&gt; total_p_24hr = (batch_p[:, :, 0] + batch_p[:, :, 1]).sum(dim=1).unsqueeze(1)
-&gt;&gt;&gt; t2_sst_combined = torch.where(
-...     torch.isnan(batch_p[:, :, 3]), batch_p[:, :, 2], batch_p[:, :, 3]
+&gt;&gt;&gt; x = fetch_data(
+...     source=ARCO_ERA5(),
+...     time=time,
+...     variable=orbit.input_coords()["variable"].values,
+...     device="cuda",
 ... )
-&gt;&gt;&gt; t2_max = t2_sst_combined.max(dim=1).values.unsqueeze(1)
-&gt;&gt;&gt; t2_min = t2_sst_combined.min(dim=1).values.unsqueeze(1)
-&gt;&gt;&gt; x = torch.cat((x, total_p_24hr, t2_max, t2_min), dim=1)
-&gt;&gt;&gt;
-&gt;&gt;&gt; input_coords = OrderedDict(
-...     &#123;k: v for k, v in orbit.input_coords().items() if k != "batch"&#125;
-... )
-&gt;&gt;&gt; input_coords["time"] = time
-&gt;&gt;&gt; input_coords.move_to_end("time", last=False)
-&gt;&gt;&gt; output, output_coords = orbit(x, input_coords)
+&gt;&gt;&gt; output = orbit(x)
 
 **Badges:** `region:global` `class:medium-range` `product:precip` `year:2025` `gpu:40gb` `backend:pytorch`
 
@@ -2697,21 +3021,28 @@ following references:
 - https://huggingface.co/jychoi-hpc/ORBIT-2
 A few details regarding the model's variables:
 
-- The input variables ``t2m_min`` and ``t2m_max`` are daily minimum and maximum.
-- ``t2m`` and ``sst`` are combined to represent global surface temperature.
-- The model is fine-tuned for IMERG 24-hour accumulated precipitation (``tp24``).
+- ``t2m:max:-25h:-1h`` and ``t2m:min:-25h:-1h`` are the daily maximum and
+  minimum 2m temperature over the hourly samples ``t-24h, ..., t-1h`` (window
+  ``(t-25h, t-1h]``).
+- ``tp:sum:24h`` is the 24-hour accumulated precipitation over the window
+  ``(t-24h, t]``, the 24 hourly accumulations ending at ``t``.
+- ``t2m`` and ``sst`` are combined to represent global surface temperature, with
+  ``sst`` replacing ``t2m`` over the ocean. The same is applied to the daily
+  extremes using ``sst:max:-25h:-1h`` and ``sst:min:-25h:-1h``. The ``sst`` inputs are
+  dropped after combining, leaving 19 model input channels.
+- The model is fine-tuned for IMERG 24-hour accumulated precipitation, which is
+  also the output variable (``tp:sum:24h``).
 
 </Note>
 
 <Anchor id="earth2studio-models-dx-orbit2_precip-OrbitGlobalPrecip-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.OrbitGlobalPrecip.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -2719,7 +3050,18 @@ earth2studio.models.dx.OrbitGlobalPrecip.__call__(
 
 <Indent>
 
-Forward pass of diagnostic
+Downscale a labelled field to 24-hour precipitation in meters.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Atmospheric conditioning fields matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Daily precipitation matching ``output_coords(x)``, with labelled
+output-grid coordinates and the declared accumulation window.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-orbit2_precip-OrbitGlobalPrecip-adjust_coords_for_flip">
@@ -2764,12 +3106,12 @@ earth2studio.models.dx.OrbitGlobalPrecip.clip_replace_constant(
 Postprocess Precipitation Data to get rid of unphysical values
 
 </Indent>
-<Anchor id="earth2studio-models-dx-orbit2_precip-OrbitGlobalPrecip-input_coords">
+<Anchor id="earth2studio-models-dx-orbit2_precip-OrbitGlobalPrecip-default_sources">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.OrbitGlobalPrecip.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.OrbitGlobalPrecip.default_sources() -> earth2studio.data.base.DataSource
 ```
 
 </CodeBlock>
@@ -2777,11 +3119,32 @@ earth2studio.models.dx.OrbitGlobalPrecip.input_coords() -> earth2studio.utils.ty
 
 <Indent>
 
-Input coordinate system of diagnostic model
+Recommend the ARCO ERA5 data source, which natively supports the temporal
+statistics (24-hour sum, max and min) required by the model inputs.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
 
-Coordinate system dictionary
+``ARCO_ERA5`` data source for the input slot.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-orbit2_precip-OrbitGlobalPrecip-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.OrbitGlobalPrecip.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the diagnostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-orbit2_precip-OrbitGlobalPrecip-load_default_package">
@@ -2849,12 +3212,12 @@ Loaded ORBIT-2 precipitation diagnostic model
 </Indent>
 <Anchor id="earth2studio-models-dx-orbit2_precip-OrbitGlobalPrecip-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.OrbitGlobalPrecip.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -2862,18 +3225,17 @@ earth2studio.models.dx.OrbitGlobalPrecip.output_coords(
 
 <Indent>
 
-Output coordinate system of diagnostic model
+Output coordinate system of the diagnostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
-by default None, will use self.input_coords.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-orbit2_precip-OrbitGlobalPrecip-preprocess_input">
@@ -2893,9 +3255,10 @@ earth2studio.models.dx.OrbitGlobalPrecip.preprocess_input(
 
 Preprocess Earth2Studio data to match ORBIT-2 DATA
 
-Expects input channels ordered as VARIABLES (including trailing sst).
-Replaces t2m with sst over ocean pixels (where land_sea_mask == 0 and
-sst is not NaN), then drops the sst channel before proceeding.
+Expects input channels ordered as VARIABLES (including the sst channels).
+Replaces t2m with sst over ocean pixels (where land_sea_mask == 0 and sst is
+not NaN) and t2m_max / t2m_min with sst_max / sst_min wherever those are not
+NaN, then drops the sst channels before proceeding.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-orbit2_precip-OrbitGlobalPrecip-stitch_tiles">
@@ -2977,13 +3340,12 @@ Model scale normalization tensor of size [20,1,1]
 </ParamField>
 <Anchor id="earth2studio-models-dx-precipitation_afno-PrecipitationAFNO-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.PrecipitationAFNO.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -2991,15 +3353,45 @@ earth2studio.models.dx.PrecipitationAFNO.__call__(
 
 <Indent>
 
-Forward pass of diagnostic
+Predict six-hour accumulated precipitation from an atmospheric DataArray.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+NumPy- or CuPy-backed atmospheric input on the FCN grid.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Six-hour total precipitation with variable tp06 on the input device.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-precipitation_afno-PrecipitationAFNO-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.PrecipitationAFNO.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the WeatherBench2 ERA5 data source.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+``WB2ERA5`` data source for the input slot, including relative humidity.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-precipitation_afno-PrecipitationAFNO-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.PrecipitationAFNO.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.PrecipitationAFNO.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -3007,11 +3399,12 @@ earth2studio.models.dx.PrecipitationAFNO.input_coords() -> earth2studio.utils.ty
 
 <Indent>
 
-Input coordinate system of diagnostic model
+Input coordinate system of the diagnostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray input signature for atmospheric fields
+on the FCN grid.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-precipitation_afno-PrecipitationAFNO-load_default_package">
@@ -3054,12 +3447,12 @@ Load diagnostic from package
 </Indent>
 <Anchor id="earth2studio-models-dx-precipitation_afno-PrecipitationAFNO-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.PrecipitationAFNO.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -3067,18 +3460,19 @@ earth2studio.models.dx.PrecipitationAFNO.output_coords(
 
 <Indent>
 
-Output coordinate system of diagnostic model
+Output coordinate system of the diagnostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
-by default None, will use self.input_coords.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature for six-hour accumulated
+total precipitation, with variable ``tp06``, preserving leading
+dimensions and the FCN grid.
 
 </Indent>
 </Indent>
@@ -3150,13 +3544,12 @@ deprecated in upcoming releases.
 
 <Anchor id="earth2studio-models-dx-precipitation_afno_v2-PrecipitationAFNOv2-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.PrecipitationAFNOv2.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -3164,15 +3557,47 @@ earth2studio.models.dx.PrecipitationAFNOv2.__call__(
 
 <Indent>
 
-Forward pass of diagnostic
+Predict precipitation accumulated over the next six hours.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Atmospheric fields matching ``input_coords()``, with datetime time
+and timedelta lead-time coordinates.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Precipitation fields matching ``output_coords(x)``, including the
+six-hour accumulation window and input grid.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-precipitation_afno_v2-PrecipitationAFNOv2-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.PrecipitationAFNOv2.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the ARCO ERA5 data source.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+``ARCO_ERA5`` data source for the input slot.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-precipitation_afno_v2-PrecipitationAFNOv2-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.PrecipitationAFNOv2.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.PrecipitationAFNOv2.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -3180,11 +3605,12 @@ earth2studio.models.dx.PrecipitationAFNOv2.input_coords() -> earth2studio.utils.
 
 <Indent>
 
-Input coordinate system of diagnostic model
+Input coordinate system of the diagnostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray input signature for atmospheric fields
+on the FCN grid.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-precipitation_afno_v2-PrecipitationAFNOv2-load_default_package">
@@ -3227,12 +3653,12 @@ Load diagnostic from package
 </Indent>
 <Anchor id="earth2studio-models-dx-precipitation_afno_v2-PrecipitationAFNOv2-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.PrecipitationAFNOv2.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -3240,18 +3666,20 @@ earth2studio.models.dx.PrecipitationAFNOv2.output_coords(
 
 <Indent>
 
-Output coordinate system of diagnostic model
+Output coordinate system of the diagnostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
-by default None, will use self.input_coords.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform,
+with datetime time and timedelta lead-time labels.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature for precipitation
+accumulated over the next six hours, preserving input metadata
+and grid.
 
 </Indent>
 </Indent>
@@ -3356,9 +3784,8 @@ class earth2studio.models.dx.StormScopeDxNSRDB(
     valid_mask: torch.Tensor | None = None,
     y_coords: numpy.ndarray | None = None,
     x_coords: numpy.ndarray | None = None,
-    input_interp_max_dist_km: float = 12.0,
+    max_dist_km: float = 12.0,
     number_of_samples: int = 1,
-    seed: int | None = None,
     num_steps: int = 12,
     amp: bool = True
 )
@@ -3383,28 +3810,19 @@ independently at the input observation time.
 
 **Example**
 
-Using the diagnostic with forecasted GOES imagery from
-`earth2studio.models.px.StormScopeGOES`. A
-`earth2studio.data.GOES` data source can also be used directly
-in place of the prognostic model output:
+Estimating GHI from GOES observations, fetched onto the model grid through
+`default_sources`. Forecasts of the three-kilometer
+`earth2studio.models.px.StormScopeGOES` variants share this grid and
+can be passed in place of the observations:
 
-&gt;&gt;&gt; # Load StormScopeGOES prognostic and NSRDB diagnostic models
-&gt;&gt;&gt; package = StormScopeBase.load_default_package()
-&gt;&gt;&gt; goes_model = StormScopeGOES.load_model(package, conditioning_data_source=None)
-&gt;&gt;&gt; goes_model = goes_model.to("cuda").eval()
-&gt;&gt;&gt; nsrdb_model = StormScopeDxNSRDB.load_model(StormScopeDxNSRDB.load_default_package())
-&gt;&gt;&gt; nsrdb_model = nsrdb_model.to("cuda")
-&gt;&gt;&gt;
-&gt;&gt;&gt; # Build interpolators from GOES grid to model grid
-&gt;&gt;&gt; goes_lat, goes_lon = GOES.grid(satellite="goes16", scan_mode="C")
-&gt;&gt;&gt; goes_model.build_input_interpolator(goes_lat, goes_lon)
-&gt;&gt;&gt; nsrdb_model.build_input_interpolator(goes_lat, goes_lon)
-&gt;&gt;&gt;
-&gt;&gt;&gt; # Run one GOES forecast step then estimate GHI
-&gt;&gt;&gt; y_goes, y_coords = goes_model(x, coords)
-&gt;&gt;&gt; ghi_coords = y_coords.copy()
-&gt;&gt;&gt; del ghi_coords["lead_time"]
-&gt;&gt;&gt; ghi, ghi_coords = nsrdb_model(y_goes.squeeze(2), ghi_coords)
+&gt;&gt;&gt; model = StormScopeDxNSRDB.load_model(StormScopeDxNSRDB.load_default_package())
+&gt;&gt;&gt; model = model.to("cuda")
+&gt;&gt;&gt; x = fetch_data(
+...     model.default_sources(),
+...     time=np.array([np.datetime64("2024-07-15T18:00")]),
+...     variable=model.input_coords()["variable"].values,
+... ).isel(lead_time=0).expand_dims(batch=[0])
+&gt;&gt;&gt; ghi = model(x)
 
 **Badges:** `region:na` `class:nowcasting` `product:solar` `year:2026` `gpu:48gb` `provider:nvidia` `backend:pytorch`
 
@@ -3466,16 +3884,13 @@ Native-grid y coordinates, by default None.
 Native-grid x coordinates, by default None.
 </ParamField>
 
-<ParamField path="input_interp_max_dist_km" type="float" default="12.0">
-Maximum input interpolation distance, by default 12.0.
+<ParamField path="max_dist_km" type="float" default="12.0">
+Maximum distance (km) from a model gridpoint to the nearest GOES pixel
+regridded onto it by `default_sources`, by default 12.0.
 </ParamField>
 
 <ParamField path="number_of_samples" type="int" default="1">
 Number of GHI samples per input, by default 1.
-</ParamField>
-
-<ParamField path="seed" type="int | None" default="None">
-Base random seed, by default None.
 </ParamField>
 
 <ParamField path="num_steps" type="int" default="12">
@@ -3496,47 +3911,12 @@ For more information see the following references:
 
 <Anchor id="earth2studio-models-dx-stormscope_dx_nsrdb-StormScopeDxNSRDB-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.models.dx.StormScopeDxNSRDB.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-Generate GHI samples from GOES imagery.
-
-**Parameters:**
-
-<ParamField path="x" type="torch.Tensor">
-GOES tensor with shape ``[batch, time, variable, y, x]``.
-</ParamField>
-
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — GOES coordinates.
-</ParamField>
-
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-GHI samples and output coordinates.
-
-</Indent>
-<Anchor id="earth2studio-models-dx-stormscope_dx_nsrdb-StormScopeDxNSRDB-build_input_interpolator">
-
 <CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.StormScopeDxNSRDB.build_input_interpolator(
-    input_lats: torch.Tensor | numpy.typing.ArrayLike,
-    input_lons: torch.Tensor | numpy.typing.ArrayLike,
-    max_dist_km: float | None = None
-) -> torch.nn.Module
+earth2studio.models.dx.StormScopeDxNSRDB.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -3544,33 +3924,47 @@ earth2studio.models.dx.StormScopeDxNSRDB.build_input_interpolator(
 
 <Indent>
 
-Build an interpolator from an input grid to the model grid.
+Generate GHI samples at each input validity time on the model device.
 
 **Parameters:**
 
-<ParamField path="input_lats" type="torch.Tensor | ArrayLike">
-Input latitudes.
+<ParamField path="x" type="xr.DataArray">
+GOES observations matching ``input_coords()`` on the model grid.
 </ParamField>
 
-<ParamField path="input_lons" type="torch.Tensor | ArrayLike">
-Input longitudes.
-</ParamField>
+**Returns:** `xr.DataArray`
 
-<ParamField path="max_dist_km" type="float | None" default="None">
-Maximum nearest-neighbor distance, by default None.
-</ParamField>
+Global horizontal irradiance samples matching ``output_coords(x)``,
+with labelled sample and spatial dimensions.
 
-**Returns:** `nn.Module`
+</Indent>
+<Anchor id="earth2studio-models-dx-stormscope_dx_nsrdb-StormScopeDxNSRDB-default_sources">
 
-Input interpolation module.
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.StormScopeDxNSRDB.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend GOES-East CONUS imagery on the model grid.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+GOES input source, regridded to the model grid by nearest neighbor
+within ``max_dist_km``; uncovered gridpoints are NaN.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-stormscope_dx_nsrdb-StormScopeDxNSRDB-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.StormScopeDxNSRDB.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.StormScopeDxNSRDB.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -3578,11 +3972,11 @@ earth2studio.models.dx.StormScopeDxNSRDB.input_coords() -> earth2studio.utils.ty
 
 <Indent>
 
-Input coordinate system.
+Input coordinate system of the diagnostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-GOES input coordinates.
+Allocation-free DataArray input signature for GOES observations.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-stormscope_dx_nsrdb-StormScopeDxNSRDB-load_default_package">
@@ -3614,8 +4008,7 @@ Model package.
 ```python
 earth2studio.models.dx.StormScopeDxNSRDB.load_model(
     package: earth2studio.models.auto.Package,
-    number_of_samples: int = 1,
-    seed: int | None = None
+    number_of_samples: int = 1
 ) -> earth2studio.models.dx.base.DiagnosticModel
 ```
 
@@ -3638,10 +4031,6 @@ Load the StormScope NSRDB diagnostic.
 Number of GHI samples, by default 1.
 </ParamField>
 
-<ParamField path="seed" type="int | None" default="None">
-Base random seed, by default None.
-</ParamField>
-
 **Returns:** [`DiagnosticModel`](./base.mdx#earth2studio-models-dx-base-DiagnosticModel)
 
 Loaded diagnostic model.
@@ -3649,12 +4038,12 @@ Loaded diagnostic model.
 </Indent>
 <Anchor id="earth2studio-models-dx-stormscope_dx_nsrdb-StormScopeDxNSRDB-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.StormScopeDxNSRDB.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -3662,17 +4051,47 @@ earth2studio.models.dx.StormScopeDxNSRDB.output_coords(
 
 <Indent>
 
-Output coordinate system.
+Output coordinate system of the diagnostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Native-grid GOES input coordinates.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform,
+on the model grid.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Sampled GHI output coordinates.
+Allocation-free DataArray output signature for sampled GHI.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-stormscope_dx_nsrdb-StormScopeDxNSRDB-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.StormScopeDxNSRDB.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed the Gaussian initial noise used by the NSRDB sampler.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for the initial-noise stream.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset an existing stream, by default True.
+</ParamField>
 
 </Indent>
 </Indent>
@@ -3736,13 +4155,12 @@ For more information on the model, please refer to:
 
 <Anchor id="earth2studio-models-dx-wind_gust-WindgustAFNO-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.WindgustAFNO.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -3750,15 +4168,47 @@ earth2studio.models.dx.WindgustAFNO.__call__(
 
 <Indent>
 
-Forward pass of diagnostic
+Predict maximum wind gust over the preceding hour.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Atmospheric fields matching ``input_coords()``, with datetime time
+and timedelta lead-time coordinates.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Wind-gust fields matching ``output_coords(x)``, with the declared
+one-hour maximum statistic and input grid.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-wind_gust-WindgustAFNO-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.WindgustAFNO.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the ARCO ERA5 data source.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+``ARCO_ERA5`` data source for the input slot.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-wind_gust-WindgustAFNO-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.WindgustAFNO.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.WindgustAFNO.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -3766,11 +4216,12 @@ earth2studio.models.dx.WindgustAFNO.input_coords() -> earth2studio.utils.type.Co
 
 <Indent>
 
-Input coordinate system of diagnostic model
+Input coordinate system of the diagnostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray input signature for atmospheric fields
+on the FCN grid.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-wind_gust-WindgustAFNO-load_default_package">
@@ -3813,12 +4264,12 @@ Load diagnostic from package
 </Indent>
 <Anchor id="earth2studio-models-dx-wind_gust-WindgustAFNO-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.WindgustAFNO.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -3826,18 +4277,34 @@ earth2studio.models.dx.WindgustAFNO.output_coords(
 
 <Indent>
 
-Output coordinate system of diagnostic model
+Output coordinate system of the diagnostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
-by default None, will use self.input_coords.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform,
+with datetime time and timedelta lead-time labels.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature for maximum wind gust
+over the preceding hour, preserving input metadata and grid.
 
 </Indent>
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Ensemble Forecasting with Downscaling" icon="fa-solid fa-flask" href="/earth2studio/examples/03_downscaling/03_ensemble_downscaling">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Generative Downscaling" icon="fa-solid fa-flask" href="/earth2studio/examples/03_downscaling/01_corrdiff_inference">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

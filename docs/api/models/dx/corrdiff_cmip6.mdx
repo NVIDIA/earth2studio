@@ -39,7 +39,6 @@ class earth2studio.models.dx.CorrDiffCMIP6(
     sampler_type: typing.Literal['deterministic', 'stochastic'] = 'stochastic',
     inference_mode: typing.Literal['regression', 'diffusion', 'both'] = 'both',
     hr_mean_conditioning: bool = True,
-    seed: int | None = None,
     grid_spacing_tolerance: float = 1e-05,
     grid_bounds_margin: float = 0.0,
     sigma_min: float | None = None,
@@ -150,10 +149,6 @@ is not supported in CorrDiffCMIP6. Default is "both".
 Whether to use high-res mean conditioning, by default True
 </ParamField>
 
-<ParamField path="seed" type="int | None" default="None">
-Random seed for reproducibility, by default None
-</ParamField>
-
 <ParamField path="grid_spacing_tolerance" type="float" default="1e-05">
 Relative tolerance for checking regular grid spacing, by default 1e-5
 </ParamField>
@@ -203,7 +198,7 @@ Run a single forward pass to predict CMIP6->ERA5 at two lead times within input 
 ...     CorrDiffCMIP6.load_default_package(),
 ...     output_lead_times=np.array([np.timedelta64(-12, "h"), np.timedelta64(-6, "h")]),
 ... )
->>> model.seed = 1 # Set seed for reprod
+>>> model.set_rng(1) # Set seed for reproducibility
 >>> model.number_of_samples = 1 # Modify number of samples if needed
 >>> model = model.to(device)
 >>>
@@ -216,17 +211,17 @@ Run a single forward pass to predict CMIP6->ERA5 at two lead times within input 
 ... )
 >>> data = CMIP6MultiRealm([CMIP6(table_id=t, **cmip6_kwargs) for t in ("day", "Eday", "SIday")])
 >>>
->>> x, coords = fetch_data(
+>>> x = fetch_data(
 ...     source=data,
 ...     time=np.array([np.datetime64("2037-09-06T12:00")]), # Time must be 12:00 UTC
-...     lead_time=model.input_coords()["lead_time"],
-...     variable=model.input_coords()["variable"],
+...     variable=model.input_coords()["variable"].values,
 ...     device=device,
 ... )
 >>>
 >>> # Run model forward pass
->>> out, out_coords = model(x, coords)
->>> da = xr.DataArray(data=out.cpu().numpy(), coords=out_coords, dims=list(out_coords.keys()))
+>>> x = x.sel(lat=model.input_coords().lat.values, lon=model.input_coords().lon.values)
+>>> out = model(x)
+>>> da = out.e2s.as_numpy()
 ```
 
 </CodeBlock>
@@ -241,13 +236,12 @@ For more information see the following references:
 
 <Anchor id="earth2studio-models-dx-corrdiff_cmip6-CorrDiffCMIP6-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.CorrDiffCMIP6.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -255,15 +249,47 @@ earth2studio.models.dx.CorrDiffCMIP6.__call__(
 
 <Indent>
 
-Forward pass of diagnostic
+Downscale the three-day labelled conditioning history.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Three-day conditioning history matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Downscaled fields matching ``output_coords(x)``. Sample dimensions
+follow time, ahead of lead time and the fixed spatial dimensions.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-corrdiff_cmip6-CorrDiffCMIP6-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.CorrDiffCMIP6.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the CMIP6 multi-realm data source.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+``CMIP6MultiRealm`` over the day, Eday and SIday tables of the CanESM5
+ssp585 run used in the model example.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_cmip6-CorrDiffCMIP6-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.CorrDiffCMIP6.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.CorrDiffCMIP6.input_coords() -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -271,7 +297,11 @@ earth2studio.models.dx.CorrDiffCMIP6.input_coords() -> earth2studio.utils.type.C
 
 <Indent>
 
-Input coordinate system
+Input coordinate system of the diagnostic model.
+
+**Returns:** `xr.DataArray`
+
+Allocation-free DataArray input signature.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_cmip6-CorrDiffCMIP6-load_default_package">
@@ -334,12 +364,12 @@ Diagnostic model
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_cmip6-CorrDiffCMIP6-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.CorrDiffCMIP6.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -347,17 +377,20 @@ earth2studio.models.dx.CorrDiffCMIP6.output_coords(
 
 <Indent>
 
-Output coordinate system of diagnostic model
+Output coordinate system of the diagnostic model.
+
+Samples follow time: ``[..., time, sample, lead_time, variable, ...]``.
+This keeps unresolved batch/time dimensions in a leading dynamic prefix.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="xr.DataArray">
+Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** `xr.DataArray`
 
-Coordinate system dictionary
+Allocation-free DataArray output signature.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_cmip6-CorrDiffCMIP6-postprocess_output">

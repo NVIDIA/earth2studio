@@ -8,8 +8,8 @@ title: earth2studio.statistics.rmse
 
 | Name | Description |
 |------|-------------|
-| [`mae`](#earth2studio-statistics-rmse-mae) | Statistic for calculating the mean absolute error of two tensors |
-| [`rmse`](#earth2studio-statistics-rmse-rmse) | Statistic for calculating the root mean squared error of two tensors |
+| [`mae`](#earth2studio-statistics-rmse-mae) | Statistic for calculating the mean absolute error of two arrays |
+| [`rmse`](#earth2studio-statistics-rmse-rmse) | Statistic for calculating the root mean squared error of two arrays |
 | [`skill_spread`](#earth2studio-statistics-rmse-skill_spread) | Metric for calculating the skill/spread ratio of an ensemble forecast. |
 | [`spread_skill_ratio`](#earth2studio-statistics-rmse-spread_skill_ratio) | Metric for calculating the spread/skill ratio of an ensemble forecast. |
 
@@ -30,7 +30,7 @@ class earth2studio.statistics.rmse.mae()
 
 **Bases:** [rmse](#earth2studio-statistics-rmse-rmse)
 
-Statistic for calculating the mean absolute error of two tensors
+Statistic for calculating the mean absolute error of two arrays
 over a set of given dimensions.
 
 **Parameters:**
@@ -40,8 +40,8 @@ A list of names corresponding to dimensions to perform the
 statistical reduction over. Example: ['lat', 'lon']
 </ParamField>
 
-<ParamField path="weights" type="torch.Tensor = None" default="None">
-A tensor containing weights to assign to the reduction dimensions.
+<ParamField path="weights" type="torch.Tensor | np.ndarray | None = None" default="None">
+An array containing weights to assign to the reduction dimensions.
 Note that these weights must have the same number of dimensions
 as passed in reduction_dimensions.
 Example: if reduction_dimensions = ['lat', 'lon'] then
@@ -62,15 +62,13 @@ no reduction is performed.
 
 <Anchor id="earth2studio-statistics-rmse-mae-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.rmse.mae.__call__(
-    x: torch.Tensor,
-    x_coords: earth2studio.utils.type.CoordSystem,
-    y: torch.Tensor,
-    y_coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray,
+    y: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -78,37 +76,30 @@ earth2studio.statistics.rmse.mae.__call__(
 
 <Indent>
 
-Apply metric to data `x` and `y`, checking that their coordinates
-are broadcastable. While reducing over `reduction_dims`.
+Apply metric to data `x` and `y`, reducing over `reduction_dims`.
+`y` must have every dimension of `x` except the ensemble dimension, if the
+metric has one, with matching coordinate values; it is transposed to
+`x`'s order, not broadcast.
 
 If batch_update was passed True upon metric initialization then this method
 returns the running sample MAE over all seen batches.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor, typically the forecast or prediction tensor, but MAE is
+<ParamField path="x" type="xr.DataArray">
+Input array, typically the forecast or prediction array, but MAE is
 symmetric with respect to `x` and `y`.
+`reduction_dimensions` must be in the dimensions of x.
 </ParamField>
 
-<ParamField path="x_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the `x` tensor.
-`reduction_dimensions` must be in coords.
-</ParamField>
-
-<ParamField path="y" type="torch.Tensor">
-Input tensor #2 intended to be used as validation data, but MAE is symmetric
+<ParamField path="y" type="xr.DataArray">
+Input array #2 intended to be used as validation data, but MAE is symmetric
 with respect to `x` and `y`.
 </ParamField>
 
-<ParamField path="y_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the `y` tensor.
-`reduction_dimensions` must be in coords.
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Returns root mean squared error tensor with appropriate reduced coordinates.
+Returns mean absolute error array with appropriate reduced coordinates.
 
 </Indent>
 </Indent>
@@ -120,7 +111,7 @@ Returns root mean squared error tensor with appropriate reduced coordinates.
 ```python
 class earth2studio.statistics.rmse.rmse(
     reduction_dimensions: list[str],
-    weights: torch.Tensor | None = None,
+    weights: torch.Tensor | numpy.ndarray | None = None,
     batch_update: bool = False,
     ensemble_dimension: str | None = None
 )
@@ -131,7 +122,7 @@ class earth2studio.statistics.rmse.rmse(
 
 <Indent>
 
-Statistic for calculating the root mean squared error of two tensors
+Statistic for calculating the root mean squared error of two arrays
 over a set of given dimensions.
 
 **Parameters:**
@@ -141,8 +132,8 @@ A list of names corresponding to dimensions to perform the
 statistical reduction over. Example: ['lat', 'lon']
 </ParamField>
 
-<ParamField path="weights" type="torch.Tensor | None = None" default="None">
-A tensor containing weights to assign to the reduction dimensions.
+<ParamField path="weights" type="torch.Tensor | np.ndarray | None = None" default="None">
+An array containing weights to assign to the reduction dimensions.
 Note that these weights must have the same number of dimensions
 as passed in reduction_dimensions.
 Example: if reduction_dimensions = ['lat', 'lon'] then
@@ -171,15 +162,13 @@ no reduction is performed.
 </ParamField>
 <Anchor id="earth2studio-statistics-rmse-rmse-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.rmse.rmse.__call__(
-    x: torch.Tensor,
-    x_coords: earth2studio.utils.type.CoordSystem,
-    y: torch.Tensor,
-    y_coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray,
+    y: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -187,47 +176,40 @@ earth2studio.statistics.rmse.rmse.__call__(
 
 <Indent>
 
-Apply metric to data `x` and `y`, checking that their coordinates
-are broadcastable. While reducing over `reduction_dims`.
+Apply metric to data `x` and `y`, reducing over `reduction_dims`.
+`y` must have every dimension of `x` except the ensemble dimension, if the
+metric has one, with matching coordinate values; it is transposed to
+`x`'s order, not broadcast.
 
 If batch_update was passed True upon metric initialization then this method
 returns the running sample RMSE over all seen batches.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor, typically the forecast or prediction tensor, but RMSE is
+<ParamField path="x" type="xr.DataArray">
+Input array, typically the forecast or prediction array, but RMSE is
 symmetric with respect to `x` and `y`.
+`reduction_dimensions` must be in the dimensions of x.
 </ParamField>
 
-<ParamField path="x_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the `x` tensor.
-`reduction_dimensions` must be in coords.
-</ParamField>
-
-<ParamField path="y" type="torch.Tensor">
-Input tensor #2 intended to be used as validation data, but RMSE is symmetric
+<ParamField path="y" type="xr.DataArray">
+Input array #2 intended to be used as validation data, but RMSE is symmetric
 with respect to `x` and `y`.
 </ParamField>
 
-<ParamField path="y_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the `y` tensor.
-`reduction_dimensions` must be in coords.
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Returns root mean squared error tensor with appropriate reduced coordinates.
+Returns root mean squared error array with appropriate reduced coordinates.
 
 </Indent>
 <Anchor id="earth2studio-statistics-rmse-rmse-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.rmse.rmse.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -239,13 +221,13 @@ Output coordinate system of the computed statistic, corresponding to the given i
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate system to transform into output_coords
 </ParamField>
 
-**Returns:** [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Coordinate system of the statistic output
 
 </Indent>
 </Indent>
@@ -276,15 +258,13 @@ of the ratio, i.e. the spread and the skill.
 
 <Anchor id="earth2studio-statistics-rmse-skill_spread-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.rmse.skill_spread.__call__(
-    x: torch.Tensor,
-    x_coords: earth2studio.utils.type.CoordSystem,
-    y: torch.Tensor,
-    y_coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray,
+    y: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -292,46 +272,40 @@ earth2studio.statistics.rmse.skill_spread.__call__(
 
 <Indent>
 
-Apply metric to data `x` and `y`, checking that their coordinates
-are broadcastable. While reducing over `reduction_dims`.
+Apply metric to data `x` and `y`, reducing over `reduction_dims`.
+`y` must have every dimension of `x` except the ensemble dimension, if the
+metric has one, with matching coordinate values; it is transposed to
+`x`'s order, not broadcast.
 
 If batch_update was passed True upon metric initialization then this method
 returns the running sample MSE and variance over all seen batches.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-The ensemble forecast input tensor. This is the tensor over which the
+<ParamField path="x" type="xr.DataArray">
+The ensemble forecast input array. This is the array over which the
 ensemble mean and spread are calculated with respect to.
+`reduction_dimensions` must be in the dimensions of x.
 </ParamField>
 
-<ParamField path="x_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the `x` tensor.
-`reduction_dimensions` must be in coords.
+<ParamField path="y" type="xr.DataArray">
+The observation input array.
 </ParamField>
 
-<ParamField path="y" type="torch.Tensor">
-The observation input tensor.
-</ParamField>
+**Returns:** `xr.DataArray`
 
-<ParamField path="y_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the `y` tensor.
-`reduction_dimensions` must be in coords.
-</ParamField>
-
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Returns a tensor containing MSE and variance with appropriate reduced coordinates.
+Returns an array containing MSE and variance, stacked along a leading
+`metric` dimension, with appropriate reduced coordinates.
 
 </Indent>
 <Anchor id="earth2studio-statistics-rmse-skill_spread-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.rmse.skill_spread.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -343,13 +317,14 @@ Output coordinate system of the computed statistic, corresponding to the given i
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate system to transform into output_coords
 </ParamField>
 
-**Returns:** [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Coordinate system of the statistic output with a leading `metric`
+dimension
 
 </Indent>
 </Indent>
@@ -362,8 +337,8 @@ Coordinate system dictionary
 class earth2studio.statistics.rmse.spread_skill_ratio(
     ensemble_dimension: str,
     reduction_dimensions: list[str],
-    ensemble_weights: torch.Tensor | None = None,
-    reduction_weights: torch.Tensor = None,
+    ensemble_weights: torch.Tensor | numpy.ndarray | None = None,
+    reduction_weights: torch.Tensor | numpy.ndarray | None = None,
     ensemble_batch_update: bool = False,
     reduction_batch_update: bool = False
 )
@@ -393,13 +368,13 @@ over time but can also be the globe or some region.
 Example: ['time', 'lat', 'lon']
 </ParamField>
 
-<ParamField path="ensemble_weights" type="torch.Tensor | None" default="None">
-A one-dimensional tensor containing weights to assign to the ensemble_dimension,
+<ParamField path="ensemble_weights" type="torch.Tensor | np.ndarray | None" default="None">
+A one-dimensional array containing weights to assign to the ensemble_dimension,
 by default None.
 </ParamField>
 
-<ParamField path="reduction_weights" type="torch.Tensor" default="None">
-A tensor containing weights to assign to the reduction dimensions.
+<ParamField path="reduction_weights" type="torch.Tensor | np.ndarray | None" default="None">
+An array containing weights to assign to the reduction dimensions.
 Note that these weights must have the same number of dimensions
 as passed in reduction_dimensions.
 Example: if reduction_dimensions = ['lat', 'lon'] then
@@ -438,15 +413,13 @@ useful when time data is received in a stream of batches., by default False.
 </ParamField>
 <Anchor id="earth2studio-statistics-rmse-spread_skill_ratio-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.rmse.spread_skill_ratio.__call__(
-    x: torch.Tensor,
-    x_coords: earth2studio.utils.type.CoordSystem,
-    y: torch.Tensor,
-    y_coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray,
+    y: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -454,46 +427,39 @@ earth2studio.statistics.rmse.spread_skill_ratio.__call__(
 
 <Indent>
 
-Apply metric to data `x` and `y`, checking that their coordinates
-are broadcastable. While reducing over `reduction_dims`.
+Apply metric to data `x` and `y`, reducing over `reduction_dims`.
+`y` must have every dimension of `x` except the ensemble dimension, if the
+metric has one, with matching coordinate values; it is transposed to
+`x`'s order, not broadcast.
 
 If batch_update was passed True upon metric initialization then this method
 returns the running sample RMSE over all seen batches.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-The ensemble forecast input tensor. This is the tensor over which the
+<ParamField path="x" type="xr.DataArray">
+The ensemble forecast input array. This is the array over which the
 ensemble mean and spread are calculated with respect to.
+`reduction_dimensions` must be in the dimensions of x.
 </ParamField>
 
-<ParamField path="x_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the `x` tensor.
-`reduction_dimensions` must be in coords.
+<ParamField path="y" type="xr.DataArray">
+The observation input array.
 </ParamField>
 
-<ParamField path="y" type="torch.Tensor">
-The observation input tensor.
-</ParamField>
+**Returns:** `xr.DataArray`
 
-<ParamField path="y_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the `y` tensor.
-`reduction_dimensions` must be in coords.
-</ParamField>
-
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Returns root mean squared error tensor with appropriate reduced coordinates.
+Returns spread/skill ratio array with appropriate reduced coordinates.
 
 </Indent>
 <Anchor id="earth2studio-statistics-rmse-spread_skill_ratio-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.rmse.spread_skill_ratio.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -505,13 +471,13 @@ Output coordinate system of the computed statistic, corresponding to the given i
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate system to transform into output_coords
 </ParamField>
 
-**Returns:** [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Coordinate system of the statistic output
 
 </Indent>
 </Indent>

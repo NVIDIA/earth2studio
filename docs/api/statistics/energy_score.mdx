@@ -26,7 +26,7 @@ class earth2studio.statistics.energy_score.energy_score(
     ensemble_dimension: str,
     multivariate_dimensions: list[str],
     reduction_dimensions: list[str] | None = None,
-    weights: torch.Tensor = None,
+    weights: torch.Tensor | numpy.ndarray | None = None,
     fair: bool = False
 )
 ```
@@ -57,7 +57,7 @@ across variables and grid points.
     Setting `multivariate_dimensions` to large spatial grids (e.g.,
     `['lat', 'lon']` with 721x1440 = ~1M elements) produces a feature
     vector of that size per ensemble member. For M=50 members this requires
-    ~200 MB per tensor in float32. Prefer selecting a subset of dimensions
+    ~200 MB per array in float32. Prefer selecting a subset of dimensions
     unless full-field verification is explicitly needed.
 
 **References**
@@ -84,7 +84,7 @@ Dimensions over which to average the energy score after computation.
 By default None (no additional reduction).
 </ParamField>
 
-<ParamField path="weights" type="torch.Tensor" default="None">
+<ParamField path="weights" type="torch.Tensor | np.ndarray" default="None">
 Weights for the reduction dimensions. Must have the same number of
 dimensions as passed in reduction_dimensions. By default None.
 </ParamField>
@@ -104,15 +104,13 @@ All dimensions that will be reduced/removed from the output.
 </ParamField>
 <Anchor id="earth2studio-statistics-energy_score-energy_score-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.energy_score.energy_score.__call__(
-    x: torch.Tensor,
-    x_coords: earth2studio.utils.type.CoordSystem,
-    y: torch.Tensor,
-    y_coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray,
+    y: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -124,37 +122,29 @@ Apply the Energy Score metric to ensemble forecast `x` and observation `y`.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Ensemble forecast tensor. Must contain the ensemble dimension.
+<ParamField path="x" type="xr.DataArray">
+Ensemble forecast array. Must contain the ensemble dimension and all
+`multivariate_dimensions`.
 </ParamField>
 
-<ParamField path="x_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Coordinate system describing the `x` tensor. Must contain
-`ensemble_dimension` and all `multivariate_dimensions`.
-</ParamField>
-
-<ParamField path="y" type="torch.Tensor">
-Observation tensor. Must not contain the ensemble dimension.
-</ParamField>
-
-<ParamField path="y_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Coordinate system describing the `y` tensor. Must contain
+<ParamField path="y" type="xr.DataArray">
+Observation array. Must not contain the ensemble dimension. Must contain
 all `multivariate_dimensions`.
 </ParamField>
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
+**Returns:** `xr.DataArray`
 
-Energy Score tensor with appropriate reduced coordinates.
+Energy Score array with appropriate reduced coordinates.
 
 </Indent>
 <Anchor id="earth2studio-statistics-energy_score-energy_score-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.energy_score.energy_score.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -167,13 +157,13 @@ the given input coordinates.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate system to transform into output_coords
 </ParamField>
 
-**Returns:** [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Coordinate system of the statistic output
 
 </Indent>
 </Indent>

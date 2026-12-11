@@ -10,6 +10,11 @@ title: earth2studio.io.netcdf4
 |------|-------------|
 | [`NetCDF4Backend`](#earth2studio-io-netcdf4-NetCDF4Backend) | A backend that supports the NetCDF4 format. |
 
+### Functions
+
+| Name | Description |
+|------|-------------|
+
 ### API
 
 <Anchor id="earth2studio-io-netcdf4-NetCDF4Backend">
@@ -33,7 +38,7 @@ A backend that supports the NetCDF4 format.
 **Parameters:**
 
 <ParamField path="file_name" type="str">
-_description_
+Location of the netCDF4 file to open or create.
 </ParamField>
 
 <ParamField path="backend_kwargs" type="dict[str, Any]" default="&#123;'mode': 'r+', 'diskless': False&#125;">
@@ -44,6 +49,8 @@ Key word arguments for netCDF.Dataset root object, by default
 <Note>
 
 For keyword argument options see: https://unidata.github.io/netcdf4-python/#netCDF4.Dataset
+Attribute values netCDF cannot store natively, such as lists and
+dictionaries, are stored as JSON strings and are read back as strings.
 
 </Note>
 
@@ -124,57 +131,16 @@ earth2studio.io.netcdf4.NetCDF4Backend.__len__() -> int
 
 <Indent>
 
-Gets number of netCDF4 variables.
+Gets number of netCDF4 variables, including coordinates.
 
 </Indent>
 <Anchor id="earth2studio-io-netcdf4-NetCDF4Backend-add_array">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.io.netcdf4.NetCDF4Backend.add_array(
-    coords: earth2studio.utils.type.CoordSystem,
-    array_name: str | list[str],
-    data: torch.Tensor | list[torch.Tensor] = None
-) -> None
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-Add an array to the existing netcdf Dataset.
-
-**Parameters:**
-
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict of coordinate information.
-</ParamField>
-
-<ParamField path="array_name" type="str">
-Name to add to netcdf Dataset for the new array. Can optionally
-be a list of array_names.
-</ParamField>
-
-<ParamField path="data" type="torch.Tensor | list[torch.Tensor]" default="None">
-Optional data to initialize the array with. If None, then
-the netcdf array is initialized with zeros.
-Can also pass a list of tensors, which must match in length to the
-list of array_names passed. If a list of tensors is passed, it is assumed
-that each tensor share `coords`.
-</ParamField>
-
-</Indent>
-<Anchor id="earth2studio-io-netcdf4-NetCDF4Backend-add_dimension">
-
 <CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.io.netcdf4.NetCDF4Backend.add_dimension(
-    name: str,
-    shape: tuple | list,
-    data: numpy.ndarray
+earth2studio.io.netcdf4.NetCDF4Backend.add_array(
+    template: xarray.DataArray
 ) -> None
 ```
 
@@ -183,22 +149,12 @@ earth2studio.io.netcdf4.NetCDF4Backend.add_dimension(
 
 <Indent>
 
-Add a dimension to the existing netCDF4 group.
-
-Note that netCDF4 dimensions must be 1-dimensional.
+Create the arrays a template describes.
 
 **Parameters:**
 
-<ParamField path="name" type="str">
-name of dimension
-</ParamField>
-
-<ParamField path="shape" type="tuple">
-Shape of dimension
-</ParamField>
-
-<ParamField path="data" type="np.ndarray">
-Data to save to dimension variable
+<ParamField path="template" type="xr.DataArray">
+Concrete coordinate signature; field values are never read.
 </ParamField>
 
 </Indent>
@@ -215,19 +171,15 @@ earth2studio.io.netcdf4.NetCDF4Backend.close() -> None
 
 <Indent>
 
-Close NetCDF4 group.
+Flush and close the netCDF4 group; later writes raise.
 
 </Indent>
-<Anchor id="earth2studio-io-netcdf4-NetCDF4Backend-read">
+<Anchor id="earth2studio-io-netcdf4-NetCDF4Backend-flush">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.io.netcdf4.NetCDF4Backend.read(
-    coords: earth2studio.utils.type.CoordSystem,
-    array_name: str,
-    device: torch.device = 'cpu'
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+earth2studio.io.netcdf4.NetCDF4Backend.flush() -> None
 ```
 
 </CodeBlock>
@@ -235,32 +187,81 @@ earth2studio.io.netcdf4.NetCDF4Backend.read(
 
 <Indent>
 
-Read data from the current netcdf store using the passed array_name.
+Make every earlier write visible to readers of the file.
+
+</Indent>
+<Anchor id="earth2studio-io-netcdf4-NetCDF4Backend-read">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.netcdf4.NetCDF4Backend.read(
+    selection: xarray.DataArray | collections.abc.Mapping[collections.abc.Hashable, numpy.typing.ArrayLike],
+    device: torch.device | str = 'cpu',
+    dtype: numpy.typing.DTypeLike | None = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Read a field by coordinate label, the inverse of `write`.
 
 **Parameters:**
 
-<ParamField path="coords" type="OrderedDict">
-Coordinates of the data to be read.
+<ParamField path="selection" type="xr.DataArray | Mapping[Hashable, ArrayLike]">
+Template or field, or an ordered mapping from every dimension to its
+labels. ``variable`` labels select arrays; without a ``variable``
+dimension, a DataArray's name does. Labels may be any subset, in any
+order; field values are never read.
 </ParamField>
 
-<ParamField path="array_name" type="str | list[str]">
-Name(s) of the array(s) to read from.
+<ParamField path="device" type="torch.device | str" default="'cpu'">
+Destination: NumPy-backed on CPU, CuPy-backed on CUDA, by default "cpu"
 </ParamField>
 
-<ParamField path="device" type="torch.device" default="'cpu'">
-device to place the read data from, by default 'cpu'
+<ParamField path="dtype" type="DTypeLike" default="None">
+Output dtype, by default the stored dtype
 </ParamField>
+
+**Returns:** `xr.DataArray`
+
+Field with the selection's dimensions and label order, stored
+coordinates and the attributes of the selected arrays.
+
+</Indent>
+<Anchor id="earth2studio-io-netcdf4-NetCDF4Backend-to_xarray">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.netcdf4.NetCDF4Backend.to_xarray() -> xarray.Dataset
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Open the store as an in-memory `xarray.Dataset`.
+
+A closed store is reopened from its file, so a diskless store that was
+not persisted cannot be read after `close`.
+
+**Returns:** `xr.Dataset`
+
+Decoded copy of the store, with dimension and auxiliary coordinates.
 
 </Indent>
 <Anchor id="earth2studio-io-netcdf4-NetCDF4Backend-write">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.io.netcdf4.NetCDF4Backend.write(
-    x: torch.Tensor | list[torch.Tensor],
-    coords: earth2studio.utils.type.CoordSystem,
-    array_name: str | list[str]
+    x: xarray.DataArray
 ) -> None
 ```
 
@@ -269,21 +270,28 @@ earth2studio.io.netcdf4.NetCDF4Backend.write(
 
 <Indent>
 
-Write data to the current netCDF group using the passed array_name.
+Write a field at the positions its coordinate labels identify.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor | list[torch.Tensor]">
-Tensor(s) to be written to netCDF group.
-</ParamField>
-
-<ParamField path="coords" type="OrderedDict">
-Coordinates of the passed data.
-</ParamField>
-
-<ParamField path="array_name" type="str | list[str]">
-Name(s) of the array(s) that will be written to.
+<ParamField path="x" type="xr.DataArray">
+NumPy-, CuPy- or Torch-backed field. It is never modified.
 </ParamField>
 
 </Indent>
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="IO Backend Performance" icon="fa-solid fa-flask" href="/earth2studio/examples/07_misc/03_io_performance">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Statistical Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/06_seasonal/01_seasonal_statistics">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

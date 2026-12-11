@@ -19,12 +19,11 @@ title: earth2studio.models.px.ace2
 
 <Anchor id="earth2studio-models-px-ace2-ACE2ERA5">
 
-<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 class earth2studio.models.px.ace2.ACE2ERA5(
     stepper: fme.ace.stepper.single_module.Stepper,
-    forcing_data_source: earth2studio.data.base.DataSource = ACE2ERA5Data(mode='forcing'),
     dt: numpy.timedelta64 = np.timedelta64(6, 'h')
 )
 ```
@@ -42,9 +41,10 @@ ACE2 (Ai2 Climate Emulator v2) is a 450M-parameter autoregressive emulator
 with 6-hour time steps, 1-degree horizontal resolution, and eight vertical
 layers that exactly conserves global dry air mass and moisture and can be
 stepped stably for arbitrarily many steps. ACE2-ERA5 was trained on the ERA5
-dataset and requires forcing data during rollout (see `forcing_data_source`
-parameter). This wrapper makes use of the ``fme`` package to run model forward
-passes.
+dataset and requires forcing data during rollout, which the caller supplies
+explicitly to ``initialize`` and ``step`` (see ``default_sources`` for the
+recommended source). This wrapper makes use of the ``fme`` package to run model
+forward passes.
 
 **References**
 
@@ -58,11 +58,6 @@ passes.
 
 <ParamField path="stepper" type="Stepper">
 ACE2-ERA5 fme.ace.stepper.single_module.Stepper instance loaded from a checkpoint.
-</ParamField>
-
-<ParamField path="forcing_data_source" type="DataSource" default="ACE2ERA5Data(mode='forcing')">
-[`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) — Data source providing forcing data during rollout. Must provide all forcing
-variables described in the ACE2-ERA5 paper, by default ACE2ERA5(mode="forcing").
 </ParamField>
 
 <ParamField path="dt" type="numpy.timedelta64" default="np.timedelta64(6, 'h')">
@@ -95,13 +90,13 @@ loaded on. Specifically, the data must be on the same device as whatever
 
 <Anchor id="earth2studio-models-px-ace2-ACE2ERA5-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.ace2.ACE2ERA5.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray,
+    forcing: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -109,32 +104,32 @@ earth2studio.models.px.ace2.ACE2ERA5.__call__(
 
 <Indent>
 
-Runs one prognostic step using fme predict_paired API.
+Compute the first forecast using caller-provided forcing, without hooks.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
+<ParamField path="forcing" type="xr.DataArray">
+Complete initial window matching ``forcing_coords()``.
 </ParamField>
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
+**Returns:** `xr.DataArray`
 
-Output tensor and coordinate system 6 hours in the future
+First forecast matching ``output_coords(x)``.
 
 </Indent>
 <Anchor id="earth2studio-models-px-ace2-ACE2ERA5-create_iterator">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.ace2.ACE2ERA5.create_iterator(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> collections.abc.Iterator[tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]]
+    x: xarray.DataArray,
+    forcing: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, xarray.DataArray | tuple[xarray.DataArray, ...] | None, None]
 ```
 
 </CodeBlock>
@@ -144,31 +139,25 @@ earth2studio.models.px.ace2.ACE2ERA5.create_iterator(
 
 Creates an iterator to perform time-integration of ACE2ERA5.
 
-Yields the first forecast step, then continues autoregressively by feeding
-previous outputs as the next prognostic state while fetching/using external
-forcings under the hood via _forward.
+Yields forecasts only. Send the next forcing frame to advance.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Initial prognostic state.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
+<ParamField path="forcing" type="xr.DataArray">
+Initial forcing window on the declared grid.
 </ParamField>
-
-**Returns:** `Iterator[tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]]`
-
-Iterator of output tensors and coordinate systems
 
 </Indent>
-<Anchor id="earth2studio-models-px-ace2-ACE2ERA5-input_coords">
+<Anchor id="earth2studio-models-px-ace2-ACE2ERA5-default_sources">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.ace2.ACE2ERA5.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.px.ace2.ACE2ERA5.default_sources() -> tuple[earth2studio.data.base.DataSource, earth2studio.data.base.DataSource]
 ```
 
 </CodeBlock>
@@ -176,11 +165,88 @@ earth2studio.models.px.ace2.ACE2ERA5.input_coords() -> earth2studio.utils.type.C
 
 <Indent>
 
-Input coordinate system of the prognostic model
+Recommend ACE2 ERA5 initial conditions and forcing sources.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** `tuple[` [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `,` [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `]`
 
-Coordinate system dictionary
+Initial-condition source followed by the forcing source, which provides
+all forcing variables described in the ACE2-ERA5 paper.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ace2-ACE2ERA5-forcing_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ace2.ACE2ERA5.forcing_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Describe external forcing at the input and forecast times.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free initial forcing signature with both boundary
+frames. Subsequent steps consume only the new forecast-time frame.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ace2-ACE2ERA5-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ace2.ACE2ERA5.initialize(
+    x: xarray.DataArray,
+    forcing: xarray.DataArray
+) -> tuple[xarray.DataArray, tuple[xarray.DataArray, xarray.DataArray]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Predict and retain only missing prognostics and the forcing boundary.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial prognostic fields matching ``input_coords()``.
+</ParamField>
+
+<ParamField path="forcing" type="xr.DataArray">
+Full forcing window matching ``forcing_coords()`` at the input and
+forecast times. The caller supplies these fields on the model grid.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[xr.DataArray, xr.DataArray]]`
+
+First forecast and state containing unpublished input fields and the
+final forcing frame. Iterator hooks are not applied.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ace2-ACE2ERA5-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ace2.ACE2ERA5.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature.
 
 </Indent>
 <Anchor id="earth2studio-models-px-ace2-ACE2ERA5-load_default_package">
@@ -203,12 +269,11 @@ Load default ACE2-ERA5 package from HuggingFace.
 </Indent>
 <Anchor id="earth2studio-models-px-ace2-ACE2ERA5-load_model">
 
-<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource","earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.ace2.ACE2ERA5.load_model(
     package: earth2studio.models.auto.Package,
-    forcing_data_source: earth2studio.data.base.DataSource = ACE2ERA5Data(mode='forcing'...,
     dt: numpy.timedelta64 = np.timedelta64(6, 'h')
 ) -> earth2studio.models.px.base.PrognosticModel
 ```
@@ -228,11 +293,6 @@ Load ACE2-ERA5 prognostic model from a package.
 [`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — Package to load the model checkpoint from.
 </ParamField>
 
-<ParamField path="forcing_data_source" type="DataSource" default="ACE2ERA5Data(mode='forcing', verbose=False)">
-[`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) — External forcing data source. Must provide all forcing variables
-described in the ACE2-ERA5 paper, by default ACE2ERA5(mode="forcing").
-</ParamField>
-
 <ParamField path="dt" type="numpy.timedelta64" default="np.timedelta64(6, 'h')">
 Timestep for advancing lead time coordinates, by default 6 hours.
 </ParamField>
@@ -244,12 +304,12 @@ ACE2-ERA5 prognostic model
 </Indent>
 <Anchor id="earth2studio-models-px-ace2-ACE2ERA5-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.ace2.ACE2ERA5.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -257,18 +317,57 @@ earth2studio.models.px.ace2.ACE2ERA5.output_coords(
 
 <Indent>
 
-Output coordinate system of the prognostic model
+Output coordinate system of the prognostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
-by default None, will use self.input_coords.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ace2-ACE2ERA5-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ace2.ACE2ERA5.step(
+    y: xarray.DataArray,
+    forcing: xarray.DataArray,
+    state: tuple[xarray.DataArray, xarray.DataArray]
+) -> tuple[xarray.DataArray, tuple[xarray.DataArray, xarray.DataArray]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance from the forecast, new forcing, and missing-field state.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="forcing" type="xr.DataArray">
+New forcing frame at the next forecast time; the preceding frame is
+retained in ``state``.
+</ParamField>
+
+<ParamField path="state" type="tuple[xr.DataArray, xr.DataArray]">
+Missing prognostic fields and forcing boundary from ``initialize``
+or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[xr.DataArray, xr.DataArray]]`
+
+Next forecast and updated state, without iterator hooks.
 
 </Indent>
 </Indent>

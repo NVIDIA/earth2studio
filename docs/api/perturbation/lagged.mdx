@@ -61,13 +61,12 @@ For additional information:
 
 <Anchor id="earth2studio-perturbation-lagged-LaggedEnsemble-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.perturbation.lagged.LaggedEnsemble.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -79,17 +78,16 @@ Apply perturbation method
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor intended to apply perturbation on
+<ParamField path="x" type="xr.DataArray">
+xarray DataArray intended to apply perturbation on, must have leading
+dimensions ("ensemble", "time", "lead_time") with an ensemble size equal
+to the number of lags
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the tensor
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]:`
-
-Output tensor and respective coordinate system dictionary
+DataArray with each ensemble member filled with the initial condition from
+the respective lag of the data source
 
 </Indent>
 </Indent>

@@ -207,6 +207,13 @@ Temporal correlation scale in hours for the AR(1) process, by default 48.0
 
 - `ValueError`: If noise_amplitude is not provided
 
+<Note>
+
+Draws from the global Torch RNG until `set_rng` seeds it, after which
+draws come from an isolated stream that leaves global RNG state untouched.
+
+</Note>
+
 <Warning>
 
 Presently this method generates noise on equirectangular grid of size [N, 2*N] when
@@ -216,13 +223,12 @@ N is even or [N+1, 2*N] when N is odd.
 
 <Anchor id="earth2studio-perturbation-gaussian-CorrelatedSphericalGaussian-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.perturbation.gaussian.CorrelatedSphericalGaussian.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -234,18 +240,44 @@ Apply perturbation method
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor intended to apply perturbation on
+<ParamField path="x" type="xr.DataArray">
+xarray DataArray intended to apply perturbation on, must contain "lat" and
+"lon" dimensions in the last two dims
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the tensor, must
-contain "lat" and "lon" coordinates
+**Returns:** `xr.DataArray`
+
+Perturbed DataArray with the coordinates of the input
+
+</Indent>
+<Anchor id="earth2studio-perturbation-gaussian-CorrelatedSphericalGaussian-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.perturbation.gaussian.CorrelatedSphericalGaussian.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Initialize or reset the perturbation's isolated random stream.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for the noise draws
 </ParamField>
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]:`
-
-Output tensor and respective coordinate system dictionary
+<ParamField path="reset" type="bool" default="True">
+Reset an existing stream, by default True. If False, an already
+seeded stream is kept.
+</ParamField>
 
 </Indent>
 </Indent>
@@ -289,13 +321,12 @@ Seed for the internal generator, by default None.
 </ParamField>
 <Anchor id="earth2studio-perturbation-gaussian-Gaussian-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.perturbation.gaussian.Gaussian.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -307,17 +338,61 @@ Apply perturbation method
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor intended to apply perturbation on
+<ParamField path="x" type="xr.DataArray">
+xarray DataArray intended to apply perturbation on
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the tensor
+**Returns:** `xr.DataArray`
+
+Perturbed DataArray with the coordinates of the input
+
+</Indent>
+<Anchor id="earth2studio-perturbation-gaussian-Gaussian-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.perturbation.gaussian.Gaussian.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Initialize or reset the perturbation's isolated random stream.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for the noise draws
 </ParamField>
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]:`
-
-Output tensor and respective coordinate system dictionary
+<ParamField path="reset" type="bool" default="True">
+Reset an existing stream, by default True. If False, an already
+seeded stream is kept.
+</ParamField>
 
 </Indent>
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Huge Ensembles (HENS) Checkpoints" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/03_huge_ensembles">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="IO Backend Performance" icon="fa-solid fa-flask" href="/earth2studio/examples/07_misc/03_io_performance">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Model Hook Injection: Perturbation" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/02_model_perturbation_hook">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

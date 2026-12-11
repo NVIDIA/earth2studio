@@ -78,30 +78,24 @@ Number of steps to sample for the stochastic interpolant.
 For more information see the following references:
 
 - https://huggingface.co/nvidia/atlas-era5
+The model performs autoregressive timestepping using a full-resolution physical
+state and an internal low-resolution latent state. For rollouts longer than one
+step use ``create_iterator`` or ``initialize`` followed by repeated ``step`` calls,
+which carry the latent and random-stream state forward. Chaining ``__call__``
+does not carry this state and will not reproduce the model rollout.
 For best inference performance, set the environment variable `TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=1`.
 This is on by default in NGC containers, but other environments may need to set it manually.
 
 </Note>
 
-<Warning>
-
-This model is expected to use the iterator interface for autoregressive
-rollouts longer than one step. Iteratively using the ``__call__`` and
-``prep_next_input`` methods will not produce correct results, since the model
-performs autoregressive timestepping using a full-resolution physical state
-and an internal low-resolution latent state.
-
-</Warning>
-
 <Anchor id="earth2studio-models-px-atlas-Atlas-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.atlas.Atlas.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -109,33 +103,28 @@ earth2studio.models.px.atlas.Atlas.__call__(
 
 <Indent>
 
-Forward pass of the prognostic model, integrating a single 6h step.
+Sample a six-hour forecast from two input frames, without hooks.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor of shape (..., lead_time, variable, lat, lon) corresponding
-to the coordinate system. Lead times expected: [-6h, 0h].
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Coordinate dictionary describing `x`.
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Output tensor advanced to t+6h and its coordinate system.
+First forecast matching ``output_coords(x)``. Use ``initialize``
+to retain latent state for continuation.
 
 </Indent>
 <Anchor id="earth2studio-models-px-atlas-Atlas-create_iterator">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.atlas.Atlas.create_iterator(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> collections.abc.Iterator[tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]]
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, None, None]
 ```
 
 </CodeBlock>
@@ -143,25 +132,70 @@ earth2studio.models.px.atlas.Atlas.create_iterator(
 
 <Indent>
 
-Create an iterator that yields the initial state then successive 6h steps.
+Yield six-hour forecasts starting with the first prediction.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Initial data tensor on device representing the initial condition.
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Coordinate system for the initial data tensor.
+</Indent>
+<Anchor id="earth2studio-models-px-atlas-Atlas-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.atlas.Atlas.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend ARCO ERA5 initial conditions.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+Raw ARCO ERA5 source for the input slot.
+
+</Indent>
+<Anchor id="earth2studio-models-px-atlas-Atlas-initialize">
+
+<CodeBlock links={{"earth2studio.models.px.atlas._AtlasState":"#earth2studio-models-px-atlas-_AtlasState"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.atlas.Atlas.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, earth2studio.models.px.atlas._AtlasState]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Predict the first forecast and retain history, latent and sampling state.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Two-frame initial history matching ``input_coords()``.
 </ParamField>
+
+**Returns:** `tuple[xr.DataArray, _AtlasState]`
+
+First six-hour forecast and continuation history, latent fields and
+random-stream state. Iterator hooks are not applied.
 
 </Indent>
 <Anchor id="earth2studio-models-px-atlas-Atlas-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.atlas.Atlas.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.px.atlas.Atlas.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -169,23 +203,13 @@ earth2studio.models.px.atlas.Atlas.input_coords() -> earth2studio.utils.type.Coo
 
 <Indent>
 
-Input coordinate system expected by Atlas.
+Input coordinate system of the prognostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Ordered dictionary with keys:
-- 'lead_time' : np.ndarray[np.timedelta64] of shape (2,)
-- 'variable' : np.ndarray[str] of shape (n_variables,)
-- 'lat' : np.ndarray[float] of shape (721,)
-- 'lon' : np.ndarray[float] of shape (1440,)
-
-<Note>
-
-- Lead times are fixed to [-6h, 0h].
-- Variables are defined by the module-level `VARIABLES`.
-- Spatial grid is 0.25° lat-lon: 721 latitudes, 1440 longitudes.
-
-</Note>
+Allocation-free DataArray input signature with lead times
+``[-6h, 0h]`` and the module-level ``VARIABLES`` on the 0.25 degree
+latitude/longitude grid (721 latitudes, 1440 longitudes).
 
 </Indent>
 <Anchor id="earth2studio-models-px-atlas-Atlas-load_default_package">
@@ -228,12 +252,12 @@ Instantiate and load Atlas from a package.
 </Indent>
 <Anchor id="earth2studio-models-px-atlas-Atlas-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.atlas.Atlas.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -241,35 +265,30 @@ earth2studio.models.px.atlas.Atlas.output_coords(
 
 <Indent>
 
-Output coordinate system produced by a single Atlas step (t+6h).
+Output coordinate system of the prognostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Coordinate system associated with the input to the forward pass.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Ordered dictionary with keys:
-- 'time' : np.ndarray[np.datetime64] (copied from input if present)
-- 'lead_time' : np.timedelta64 set to +6h
-- 'variable' : np.ndarray[str] matching `VARIABLES`
-- 'lat' : np.ndarray[float] (copied from input if present, else 721 values)
-- 'lon' : np.ndarray[float] (copied from input if present, else 1440 values)
+Allocation-free DataArray output signature six hours after the
+final input lead time, preserving input variables, grid, and
+leading dimensions.
 
 </Indent>
 <Anchor id="earth2studio-models-px-atlas-Atlas-prep_next_input">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.atlas.Atlas.prep_next_input(
-    x_pred: torch.Tensor,
-    coords_pred: earth2studio.utils.type.CoordSystem,
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x_pred: xarray.DataArray,
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -277,26 +296,88 @@ earth2studio.models.px.atlas.Atlas.prep_next_input(
 
 <Indent>
 
-Prepare the next input for the Atlas model. Since the input requires two lead times
-but the model predicts one, we update a sliding window to make autoregressive predictions.
+Update the two-frame input history with the latest forecast.
+
+Atlas requires two lead times as input but predicts one, so the history is a
+sliding window. This is used internally by ``step``; callers should use
+``initialize`` and ``step`` (or ``create_iterator``) for rollouts.
 
 **Parameters:**
 
-<ParamField path="x_pred" type="torch.Tensor">
-Predicted tensor from the previous step.
+<ParamField path="x_pred" type="xr.DataArray">
+Forecast from the previous step.
 </ParamField>
 
-<ParamField path="coords_pred" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Coordinates describing `x_pred`.
+<ParamField path="x" type="xr.DataArray">
+Previous two-frame history.
 </ParamField>
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor from the previous step.
+**Returns:** `xr.DataArray`
+
+Updated two-frame history, carrying prediction metadata.
+
+</Indent>
+<Anchor id="earth2studio-models-px-atlas-Atlas-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.atlas.Atlas.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed Atlas's stochastic interpolant sampling state.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for latent sampling.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Coordinates describing `x`.
+<ParamField path="reset" type="bool" default="True">
+Reset existing sampling state, by default True.
 </ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-atlas-Atlas-step">
+
+<CodeBlock links={{"earth2studio.models.px.atlas._AtlasState":"#earth2studio-models-px-atlas-_AtlasState"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.atlas.Atlas.step(
+    y: xarray.DataArray,
+    state: earth2studio.models.px.atlas._AtlasState
+) -> tuple[xarray.DataArray, earth2studio.models.px.atlas._AtlasState]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance from explicit history, latent and RNG state without modifying them.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="state" type="_AtlasState">
+Continuation history, latent fields and random-stream state returned
+by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, _AtlasState]`
+
+Next six-hour forecast and updated state, without iterator hooks.
 
 </Indent>
 </Indent>
@@ -317,3 +398,15 @@ earth2studio.models.px.atlas.npdt64_to_naive_utc(
 <Indent>
 
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Running Atlas-CRPS Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/06_atlas_inference">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

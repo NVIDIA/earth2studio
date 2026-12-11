@@ -74,13 +74,12 @@ For additional information:
 
 <Anchor id="earth2studio-perturbation-hcbv-HemisphericCentredBredVector-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.perturbation.hcbv.HemisphericCentredBredVector.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -92,20 +91,15 @@ Apply perturbation method
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor intended to apply perturbation on, not used in this
-perturbation method
+<ParamField path="x" type="xr.DataArray">
+xarray DataArray intended to apply perturbation on, the array values are
+not used in this perturbation method. Must contain dimensions (Any, "time",
+"lead_time", "variable", "lat", "lon"). Time and lead_time must have size 1.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the tensor.
-Must contain coordinates (Any, "time", "lead_time", "variable", "lat",
-"lon"). Time and lead_time must have size 1.
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]:`
-
-Output tensor and respective coordinate system dictionary
+DataArray of bred vector perturbed states with the coordinates of the input
 
 </Indent>
 <Anchor id="earth2studio-perturbation-hcbv-HemisphericCentredBredVector-create_generator">
@@ -117,7 +111,7 @@ earth2studio.perturbation.hcbv.HemisphericCentredBredVector.create_generator(
     time: earth2studio.utils.type.TimeArray,
     generator_size: int = 1,
     device: torch.device = 'cpu'
-) -> collections.abc.Generator[torch.Tensor, None, None]
+) -> collections.abc.Generator[torch.Tensor]
 ```
 
 </CodeBlock>
@@ -193,4 +187,39 @@ earth2studio.perturbation.hcbv.HemisphericCentredBredVector.set_clip_indices() -
 If humidity and tcwv in variable set, add to list of variables to clip
 
 </Indent>
+<Anchor id="earth2studio-perturbation-hcbv-HemisphericCentredBredVector-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.perturbation.hcbv.HemisphericCentredBredVector.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed the noise stream, clearing carried paired members on reset.
+
+With reset=False, an existing stream and its paired member are retained.
+The caller owns seeding the dynamical model, which may be shared with a
+forecast runner. Seeded noise draws leave global Torch RNG unchanged.
+
 </Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Huge Ensembles (HENS) Checkpoints" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/03_huge_ensembles">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

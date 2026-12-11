@@ -9,7 +9,11 @@ title: earth2studio.models.dx.corrdiff_era5_hrrr
 | Name | Description |
 |------|-------------|
 | [`CorrDiffEra5Hrrr`](#earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5Hrrr) | Generative downscaling from 0.25-degree ERA5 to 3 km HRRR over CONUS. |
-| [`CorrDiffEra5HrrrDistilled`](#earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5HrrrDistilled) | Few-step distilled generator (Parallel Decoding Distillation) of the ERA5 -&gt; HRRR |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
 
 ### API
 
@@ -24,8 +28,8 @@ class earth2studio.models.dx.CorrDiffEra5Hrrr(
     lon_input_grid: torch.Tensor,
     lat_output_grid: torch.Tensor,
     lon_output_grid: torch.Tensor,
-    hrrr_y: torch.Tensor,
-    hrrr_x: torch.Tensor,
+    y: torch.Tensor,
+    x: torch.Tensor,
     era5_center: torch.Tensor,
     era5_scale: torch.Tensor,
     out_center: torch.Tensor,
@@ -47,7 +51,6 @@ class earth2studio.models.dx.CorrDiffEra5Hrrr(
     sigma_min: float = 0.01,
     sigma_max: float = 200.0,
     rho: float = 7.0,
-    seed: int | None = None,
     amp: bool = True
 )
 ```
@@ -61,9 +64,24 @@ class earth2studio.models.dx.CorrDiffEra5Hrrr(
 
 Generative downscaling from 0.25-degree ERA5 to 3 km HRRR over CONUS.
 
+- High-resolution (3 km) HRRR state over the Continental United States (99 vars)
+- High-resolution terrain and land-sea mask invariants
+- Coarse-resolution (0.25 degree) ERA5 input state (26 vars)
+
+The high-resolution grid is the HRRR Lambert conformal projection; the output
+crop is the HRRR index window ``hrrr_lat_lim`` x ``hrrr_lon_lim`` of
+`StormCastCONUS` (``(17, 1041)`` x ``(3, 1795)``
+for the hosted model). The coarse input arrives on the native ERA5 footprint of
+the training data; the source recommended by ``default_sources()`` serves it.
+
 By default `load_model` loads the distilled 2-step generator of the model
-(`CorrDiffEra5HrrrDistilled`); pass
+(Parallel Decoding Distillation of the teacher's DiT); pass
 ``load_model(..., distilled_model=False)`` for the 50-step teacher.
+
+The model is `DomainAdaptable`:
+`with_region` returns a view covering the part of the HRRR crop that a
+geographic box selects. The DiT is crop-size agnostic, so a view runs in one
+forward over proportionally fewer tokens.
 
 **Badges:** `region:na` `class:downscaling` `product:wind` `product:temp` `product:atmos` `product:radar` `year:2026` `gpu:80gb` `provider:nvidia` `backend:pytorch`
 
@@ -96,11 +114,11 @@ or the ``[-180, 180)`` convention (compared modulo 360).
 2-D HRRR latitude / longitude ``[H, W]`` of the output crop (degrees).
 </ParamField>
 
-<ParamField path="hrrr_y" type="torch.Tensor">
+<ParamField path="y" type="torch.Tensor">
 1-D native HRRR projection coordinates (m) of the output crop.
 </ParamField>
 
-<ParamField path="hrrr_x" type="torch.Tensor">
+<ParamField path="x" type="torch.Tensor">
 1-D native HRRR projection coordinates (m) of the output crop.
 </ParamField>
 
@@ -162,8 +180,7 @@ Ensemble members per input; settable between calls.
 
 <ParamField path="number_of_steps" type="int" default="50">
 ODE solver steps (each Heun step costs two network evaluations). For a
-`CorrDiffEra5HrrrDistilled` network this is the number of blocks of
-its rollout and must be 1 or 2.
+distilled network this is the number of blocks of its rollout, 1 or 2.
 </ParamField>
 
 <ParamField path="solver" type="(heun, euler)" default="'heun'">
@@ -179,8 +196,8 @@ carries its own time grid.
 </ParamField>
 
 <ParamField path="t_max" type="float" default="0.99">
-Rectified-flow start time (the noise end); kept slighly below 1 for stability.
-Unused for a distilled network.
+Rectified-flow start time (the noise end); kept slightly below 1 for
+stability. Unused for a distilled network.
 </ParamField>
 
 <ParamField path="x0v_clip" type="float" default="0.05">
@@ -201,11 +218,6 @@ EDM Karras schedule parameters. Ignored for rectified flow.
 EDM Karras schedule parameters. Ignored for rectified flow.
 </ParamField>
 
-<ParamField path="seed" type="int | None" default="None">
-Base RNG seed for the sampling latents; member ``i`` uses ``seed + i``.
-``None`` leaves sampling unseeded.
-</ParamField>
-
 <ParamField path="amp" type="bool" default="True">
 Run network forwards under bf16 autocast while the ODE integration stays in
 fp32 (the examples' evaluation setting; roughly halves inference time).
@@ -219,15 +231,26 @@ For more information see the following references:
 
 </Note>
 
+<ParamField path="hrrr_lat_lim" type="tuple[int, int]">
+HRRR grid latitude (row) index limits of the output crop, in the convention
+of `StormCastCONUS`; ``(17, 1041)`` for the
+hosted model's full crop.
+</ParamField>
+
+<ParamField path="hrrr_lon_lim" type="tuple[int, int]">
+HRRR grid longitude (column) index limits of the output crop, in the
+convention of `StormCastCONUS`; ``(3, 1795)``
+for the hosted model's full crop.
+</ParamField>
+
 <Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5Hrrr-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.CorrDiffEra5Hrrr.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -239,26 +262,42 @@ Downscale ERA5 states to the HRRR CONUS crop.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor ``[batch, time, variable, lat, lon]`` (the wrapper
+<ParamField path="x" type="xr.DataArray">
+Input field ``[batch, time, variable, lat, lon]`` (the wrapper
 flattens leading batch dimensions automatically).
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system.
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
+``[batch, sample, time, variable, y, x]`` forecast field.
 
-``[batch, sample, time, variable, hrrr_y, hrrr_x]`` and its coordinates.
+</Indent>
+<Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5Hrrr-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.CorrDiffEra5Hrrr.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the ARCO ERA5 data source.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+``ARCO_ERA5`` data source for the input slot.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5Hrrr-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.CorrDiffEra5Hrrr.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.CorrDiffEra5Hrrr.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -268,9 +307,9 @@ earth2studio.models.dx.CorrDiffEra5Hrrr.input_coords() -> earth2studio.utils.typ
 
 Input coordinate system: the native ERA5 CONUS footprint.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary; regrid ERA5 onto ``lat`` / ``lon``.
+Allocation-free signature; regrid ERA5 onto ``lat`` / ``lon``.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5Hrrr-load_default_package">
@@ -305,7 +344,6 @@ earth2studio.models.dx.CorrDiffEra5Hrrr.load_model(
     device: str | None = None,
     number_of_samples: int | None = None,
     number_of_steps: int | None = None,
-    seed: int | None = None,
     amp: bool | None = None,
     variant: typing.Literal['x_pred'] = 'x_pred',
     distilled_model: bool = True
@@ -337,11 +375,9 @@ Ensemble members per input; defaults to the package metadata.
 
 <ParamField path="number_of_steps" type="int | None" default="None">
 ODE steps for the teacher, or blocks (1 or 2) for the distilled
-generator; defaults to the package metadata.
-</ParamField>
-
-<ParamField path="seed" type="int | None" default="None">
-Base RNG seed, by default None (unseeded).
+generator; defaults to the package metadata. The rest of the sampling
+schedule (solver, time shift, ``t_max``, ``x0v_clip``) always comes
+from the package: it is tied to how the networks were trained.
 </ParamField>
 
 <ParamField path="amp" type="bool | None" default="None">
@@ -369,12 +405,12 @@ Loaded model.
 </Indent>
 <Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5Hrrr-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.CorrDiffEra5Hrrr.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -386,13 +422,13 @@ Output coordinate system: HRRR crop on the native projection grid.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate system to transform into output_coords.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-``[batch, sample, time, variable, hrrr_y, hrrr_x]``; the 2-D latitude
+``[batch, sample, time, variable, y, x]``; the 2-D latitude
 and longitude of the crop are available as ``lat_output_grid`` /
 ``lon_output_grid``.
 
@@ -432,21 +468,15 @@ the HRRR grid, cosine zenith angle, invariants) and ``cond_vec``
 ``[1, n_scalar]``.
 
 </Indent>
-</Indent>
-
-<Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5HrrrDistilled">
+<Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5Hrrr-set_rng">
 
 <CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-class earth2studio.models.dx.corrdiff_era5_hrrr.CorrDiffEra5HrrrDistilled(
-    dit_args: dict,
-    n_grid: int = 64,
-    shift: float = 32.0,
-    t_max: float = 1.0,
-    x0v_clip: float = 0.05,
-    time_scale: float = 999.0
-)
+earth2studio.models.dx.CorrDiffEra5Hrrr.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
 ```
 
 </CodeBlock>
@@ -454,90 +484,28 @@ class earth2studio.models.dx.corrdiff_era5_hrrr.CorrDiffEra5HrrrDistilled(
 
 <Indent>
 
-**Bases:** [_ModuleBase](#earth2studio-models-dx-corrdiff_era5_hrrr-_ModuleBase)
-
-Few-step distilled generator (Parallel Decoding Distillation) of the ERA5 -&gt; HRRR
-downscaler: the teacher's DiT backbone plus one output head per node of a fixed
-64-node time grid. One backbone evaluation at a block start yields the clean-state
-estimates of every node in the block, which the Euler rollout consumes; the trained
-block layouts are 1 step (one block of 64 intervals) and 2 steps (two blocks of 32).
+Set the model-owned latent noise stream.
 
 **Parameters:**
 
-<ParamField path="dit_args" type="dict">
-Constructor arguments of the backbone `physicsnemo.models.dit.DiT`.
+<ParamField path="seed" type="int">
+Seed for reproducible sampling.
 </ParamField>
 
-<ParamField path="n_grid" type="int" default="64">
-Number of grid intervals (heads). By default 64.
+<ParamField path="reset" type="bool" default="True">
+Reset an existing stream, by default True. If False, initialize only
+when no stream has been set.
 </ParamField>
-
-<ParamField path="shift" type="float" default="32.0">
-Resolution shift of the time grid, ``t = shift u / (1 + (shift - 1) u)``. By default 32.
-</ParamField>
-
-<ParamField path="t_max" type="float" default="1.0">
-Noise level of the first grid node (1 = pure noise). By default 1.0.
-</ParamField>
-
-<ParamField path="x0v_clip" type="float" default="0.05">
-Floor of the time denominator in ``v = (x_t - x0_hat) / max(t, x0v_clip)``. By default 0.05.
-</ParamField>
-
-<ParamField path="time_scale" type="float" default="999.0">
-Factor applied to ``t`` before the backbone's time embedding. By default 999.
-</ParamField>
-
-<ParamField path="dit" type="= DiT(**dit_args)">
-</ParamField>
-
-<ParamField path="heads">
-</ParamField>
-
-<ParamField path="n_grid" type="= int(n_grid)">
-</ParamField>
-
-<ParamField path="shift" type="= float(shift)">
-</ParamField>
-
-<ParamField path="t_max" type="= float(t_max)">
-</ParamField>
-
-<ParamField path="time_scale" type="= float(time_scale)">
-</ParamField>
-
-<ParamField path="x0v_clip" type="= float(x0v_clip)">
-</ParamField>
-<Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5HrrrDistilled-features">
-
-<CodeBlock showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.models.dx.corrdiff_era5_hrrr.CorrDiffEra5HrrrDistilled.features(
-    x: torch.Tensor,
-    t: torch.Tensor,
-    condition: tensordict.TensorDict
-) -> torch.Tensor
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-Backbone tokens ``[B, L, D]`` after the detokenizer's modulated norm.
 
 </Indent>
-<Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5HrrrDistilled-forward">
+<Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5Hrrr-with_region">
 
-<CodeBlock showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.grids.Region":"../../grids/region.mdx#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.corrdiff_era5_hrrr.CorrDiffEra5HrrrDistilled.forward(
-    noise: torch.Tensor,
-    condition: tensordict.TensorDict,
-    nfe: int = 2
-) -> torch.Tensor
+earth2studio.models.dx.CorrDiffEra5Hrrr.with_region(
+    region: earth2studio.grids.Region
+) -> typing.Self
 ```
 
 </CodeBlock>
@@ -545,50 +513,37 @@ earth2studio.models.dx.corrdiff_era5_hrrr.CorrDiffEra5HrrrDistilled.forward(
 
 <Indent>
 
-Alias of `sample`.
+Return a view of this model covering a geographic box.
 
-</Indent>
-<Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5HrrrDistilled-head">
+The view shares the loaded network and runs on the smallest block of the
+HRRR crop whose cells contain the box (the cells with centers inside it
+plus one bracketing row and column per side), based on the DiT patch size
+and at least ``attn_kernel * patch`` cells per side. It selects from the
+full HRRR grid, so a view's ``with_region`` reaches all of it; the ERA5
+input footprint is unchanged. Views are safe to run in sequence, not
+concurrently, and must live on the parent's device.
 
-<CodeBlock showLineNumbers={false} wordWrap={true}>
+The outer ~16 cells of a block lack the context of a full-domain run
+(about 10-18% higher CRPS against HRRR analyses); request a larger box
+and crop if edges matter. The sampler's time shift is inherited: 8-32
+scored alike on 128^2-512^2 cell boxes and 1-2 were clearly worse.
 
-```python
-earth2studio.models.dx.corrdiff_era5_hrrr.CorrDiffEra5HrrrDistilled.head(
-    feats: torch.Tensor,
-    k: int
-) -> torch.Tensor
-```
+**Parameters:**
 
-</CodeBlock>
-</Anchor>
+<ParamField path="region" type="Region">
+[`Region`](../../grids/region.mdx#earth2studio-grids-region-Region) — Box (`box`) inside the HRRR crop,
+not crossing the antimeridian.
+</ParamField>
 
-<Indent>
+**Returns:** `Self`
 
-Clean-state estimate of grid node ``k`` from the block-start features (fp32 head).
+View whose ``hrrr_lat_lim`` / ``hrrr_lon_lim`` give the block on the
+full HRRR grid, with a copy of this model's `set_rng` stream.
 
-</Indent>
-<Anchor id="earth2studio-models-dx-corrdiff_era5_hrrr-CorrDiffEra5HrrrDistilled-sample">
+**Raises:**
 
-<CodeBlock showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.models.dx.corrdiff_era5_hrrr.CorrDiffEra5HrrrDistilled.sample(
-    noise: torch.Tensor,
-    condition: tensordict.TensorDict,
-    nfe: int = 2
-) -> torch.Tensor
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-Few-step sample in normalized units: ``nfe`` blocks of ``n_grid / nfe`` intervals.
-
-Only the trained block layouts are allowed: ``nfe=1`` (one block) or ``nfe=2``
-(two blocks). Other values would run the heads at block starts they were never
-trained for, so they are rejected.
+- `ValueError`: If the region is not a box, has no extent, is not inside the
+footprint, selects no cell, or is too small for the network.
 
 </Indent>
 </Indent>

@@ -111,7 +111,7 @@ earth2studio.models.da.healda.HealDA.__call__(
 
 <Indent>
 
-Run HealDA inference from conventional and/or satellite observations.
+Compute an independent analysis from conventional and/or satellite observations.
 
 At least one of the two observation DataFrames must be provided. Each
 DataFrame must carry a ``request_time`` entry in its ``.attrs``.
@@ -186,12 +186,12 @@ Dictionary of tensors ready for the internal model forward call.
 </Indent>
 <Anchor id="earth2studio-models-da-healda-HealDA-build_output">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.da.healda.HealDA.build_output(
     prediction: torch.Tensor,
-    output_coords: earth2studio.utils.type.CoordSystem
+    output_coords: earth2studio.utils.type.CoordinateSystem
 ) -> xarray.DataArray
 ```
 
@@ -208,8 +208,8 @@ Convert model output tensor to xarray DataArray.
 Model output [batch, variable, 1, npix]
 </ParamField>
 
-<ParamField path="output_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Output coordinate system
+<ParamField path="output_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Output coordinate system
 </ParamField>
 
 **Returns:** `xr.DataArray`
@@ -217,12 +217,12 @@ Model output [batch, variable, 1, npix]
 Analysis field, either on HEALPix (npix) or lat-lon grid
 
 </Indent>
-<Anchor id="earth2studio-models-da-healda-HealDA-create_generator">
+<Anchor id="earth2studio-models-da-healda-HealDA-default_sources">
 
-<CodeBlock showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.data.base.DataFrameSource":"../../data/base.mdx#earth2studio-data-base-DataFrameSource"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.da.healda.HealDA.create_generator() -> collections.abc.Generator[xarray.DataArray, tuple[pandas.DataFrame | None, pandas.DataFrame | None], None]
+earth2studio.models.da.healda.HealDA.default_sources() -> tuple[earth2studio.data.base.DataFrameSource, earth2studio.data.base.DataFrameSource]
 ```
 
 </CodeBlock>
@@ -230,8 +230,13 @@ earth2studio.models.da.healda.HealDA.create_generator() -> collections.abc.Gener
 
 <Indent>
 
-Creates a generator which accepts collection of input observations and
-yields the output global assimilated data.
+Recommend the UFS observation data sources.
+
+**Returns:** `tuple[` [`DataFrameSource`](../../data/base.mdx#earth2studio-data-base-DataFrameSource) `,` [`DataFrameSource`](../../data/base.mdx#earth2studio-data-base-DataFrameSource) `]`
+
+``UFSObsConv`` for the conventional observation slot followed by
+``UFSObsSat`` for the satellite observation slot, both with the
+``(-21h, +3h)`` time tolerance window HealDA is designed for.
 
 </Indent>
 <Anchor id="earth2studio-models-da-healda-HealDA-filter_and_normalize">
@@ -282,22 +287,6 @@ Dictionary to dictionary mapping sensor name to list of data frames for each
 request time.
 
 </Indent>
-<Anchor id="earth2studio-models-da-healda-HealDA-init_coords">
-
-<CodeBlock showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.models.da.healda.HealDA.init_coords() -> None
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-Initialzation coords (not required)
-
-</Indent>
 <Anchor id="earth2studio-models-da-healda-HealDA-input_coords">
 
 <CodeBlock links={{"earth2studio.utils.type.FrameSchema":"../../utils/type.mdx#earth2studio-utils-type-FrameSchema"}} showLineNumbers={false} wordWrap={true}>
@@ -311,7 +300,7 @@ earth2studio.models.da.healda.HealDA.input_coords() -> tuple[earth2studio.utils.
 
 <Indent>
 
-Input coordinate system specifying required DataFrame fields.
+Observation input schemas of the assimilation model.
 
 Returns two FrameSchemas: one for conventional observations and one for
 satellite observations. When calling the model, either may be ``None``
@@ -319,8 +308,8 @@ but not both.
 
 **Returns:** `tuple[` [`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `,` [`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `]`
 
-(conventional_schema, satellite_schema) describing the expected
-columns for each observation DataFrame
+Conventional and satellite frame schemas, respectively, describing
+the required fields of each observation DataFrame.
 
 </Indent>
 <Anchor id="earth2studio-models-da-healda-HealDA-load_default_package">
@@ -394,14 +383,14 @@ Loaded HealDA assimilation model
 </Indent>
 <Anchor id="earth2studio-models-da-healda-HealDA-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.FrameSchema":"../../utils/type.mdx#earth2studio-utils-type-FrameSchema","earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.da.healda.HealDA.output_coords(
-    input_coords: tuple[earth2studio.utils.type.CoordSystem, earth2studio.utils.type.CoordSystem],
-    request_time: numpy.ndarray | None = None,
-    kwargs: typing.Any = {}
-) -> tuple[earth2studio.utils.type.CoordSystem]
+    conv_obs: earth2studio.utils.type.FrameSchema | None = None,
+    sat_obs: earth2studio.utils.type.FrameSchema | None = None,
+    request_time: numpy.ndarray | None = None
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -409,21 +398,26 @@ earth2studio.models.da.healda.HealDA.output_coords(
 
 <Indent>
 
-Output coordinate system for the HealDA analysis.
+Output coordinate system of the assimilation model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="tuple[CoordSystem]">
-`tuple[` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]` — Input coordinate system
+<ParamField path="conv_obs" type="FrameSchema | None" default="None">
+[`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `| None` — Conventional observation schema; output geometry is fixed.
+</ParamField>
+
+<ParamField path="sat_obs" type="FrameSchema | None" default="None">
+[`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `| None` — Satellite observation schema; output geometry is fixed.
 </ParamField>
 
 <ParamField path="request_time" type="np.ndarray | None" default="None">
 Analysis valid time(s), by default None
 </ParamField>
 
-**Returns:** `tuple[` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system with time, variable, and lat/lon or npix dimensions
+Allocation-free analysis signature,
+using time, variable, and lat/lon or npix dimensions.
 
 </Indent>
 <Anchor id="earth2studio-models-da-healda-HealDA-prep_conv">
@@ -487,4 +481,45 @@ Sensor name (atms, mhs, amsua, amsub)
 Standardized DataFrame with unified column schema
 
 </Indent>
+<Anchor id="earth2studio-models-da-healda-HealDA-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.healda.HealDA.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+No-op: HealDA inference is deterministic.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Unused seed.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Unused reset flag, by default True.
+</ParamField>
+
 </Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="HealDA Global Data Assimilation" icon="fa-solid fa-flask" href="/earth2studio/examples/05_data_assimilation/02_healda">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

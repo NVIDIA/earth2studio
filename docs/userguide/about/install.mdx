@@ -1,4 +1,14 @@
-# Install
+---
+title: Installation Guide for Earth2Studio
+description: Install Earth2Studio with the dependencies required for your models and workflows.
+---
+
+import { InstallSelector } from "@/components/InstallSelector";
+
+Use this guide to select optional dependencies, generate an installation
+command, and verify your Earth2Studio environment.
+
+## Prerequisites
 
 <Warning>
 
@@ -25,45 +35,15 @@ to the PyTorch and CUDA versions in your environment.
 
 </Info>
 
-## Install Commands
+## Installation Methods
 
-Install the base package, or add the optional dependency group (extra) for the model, data source, or workflow you want to use. Replace `EXTRA` in the commands below with a name from the tables that follow. Multiple extras can be combined, for example `earth2studio[data,aifs]`.
+Choose a package manager, source, and install target. The selector includes
+model-specific pre-install steps, compatibility warnings, and optional
+dependency groups.
 
-<Tabs>
-  <Tab title="GitHub release">
+<InstallSelector />
 
-```bash
-uv add "earth2studio @ git+https://github.com/NVIDIA/earth2studio.git@0.19.0"
-uv add "earth2studio[EXTRA] @ git+https://github.com/NVIDIA/earth2studio.git@0.19.0"
-
-pip install "earth2studio @ git+https://github.com/NVIDIA/earth2studio.git@0.19.0"
-pip install "earth2studio[EXTRA] @ git+https://github.com/NVIDIA/earth2studio.git@0.19.0"
-```
-
-  </Tab>
-  <Tab title="PyPI">
-
-```bash
-uv add "earth2studio"
-uv add "earth2studio[EXTRA]"
-
-pip install "earth2studio"
-pip install "earth2studio[EXTRA]"
-```
-
-  </Tab>
-  <Tab title="GitHub main">
-
-```bash
-uv add "earth2studio @ git+https://github.com/NVIDIA/earth2studio.git@main"
-uv add "earth2studio[EXTRA] @ git+https://github.com/NVIDIA/earth2studio.git@main"
-
-pip install "earth2studio @ git+https://github.com/NVIDIA/earth2studio.git@main"
-pip install "earth2studio[EXTRA] @ git+https://github.com/NVIDIA/earth2studio.git@main"
-```
-
-  </Tab>
-</Tabs>
+## Package Extras
 
 ### Base Package
 
@@ -378,7 +358,7 @@ the following commands:
 ```bash
 mkdir earth2studio-project && cd earth2studio-project
 uv init --python=3.13
-uv add "earth2studio @ git+https://github.com/NVIDIA/earth2studio.git@0.19.0"
+uv add "earth2studio @ git+https://github.com/NVIDIA/earth2studio.git@0.20.0"
 ```
 
 ### Docker Container
@@ -396,7 +376,7 @@ apt-get update && apt-get install -y git make curl cmake python3-dev \
 unset PIP_CONSTRAINT
 curl -LsSf https://astral.sh/uv/install.sh | sh && source $HOME/.local/bin/env
 uv pip install --system --break-system-packages \
-    "earth2studio @ git+https://github.com/NVIDIA/earth2studio.git@0.19.0"
+    "earth2studio @ git+https://github.com/NVIDIA/earth2studio.git@0.20.0"
 ```
 
 <Note>
@@ -407,7 +387,7 @@ Add extras to the `uv pip install` command in the same way you would for pip:
 
 ```bash
 uv pip install --system --break-system-packages \
-    "earth2studio[aifs,data] @ git+https://github.com/NVIDIA/earth2studio.git@0.19.0"
+    "earth2studio[aifs,data] @ git+https://github.com/NVIDIA/earth2studio.git@0.20.0"
 ```
 
 </Note>

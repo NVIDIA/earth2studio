@@ -44,13 +44,15 @@ Requested times are matched by month, day and hour (cyclic) or year, month,
 day and hour (transient); the 29th of February has no forcing and by default
 reuses the 28th.
 
-**Badges:** `region:global` `dataclass:simulation` `product:atmos` `product:ocean` `provider:ncar`
+**Badges:** `region:global` `dataclass:simulation` `product:atmos` `product:ocean` `product:solar` `provider:ncar`
 
 **Parameters:**
 
 <ParamField path="mode" type="str" default="'cyclic'">
-Either "cyclic" (climatological year) or "transient" (1980-2014), by
-default "cyclic"
+Either "cyclic" (climatological year: the 1980-2014 mean seasonal cycle
+with CO2 fixed at its year-2000 mean of 369 ppm; no published CAMulator
+result uses it) or "transient" (the 1980-2014 record), by default
+"cyclic"
 </ParamField>
 
 <ParamField path="forcing_file" type="str" default="None">

@@ -33,13 +33,12 @@ Identity diagnostic that is coordinate insensitive. Typically used for testing.
 
 <Anchor id="earth2studio-models-dx-identity-Identity-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.identity.Identity.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -47,15 +46,45 @@ earth2studio.models.dx.identity.Identity.__call__(
 
 <Indent>
 
-Forward pass of diagnostic
+Return the labelled field, preserving its device and metadata.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Input field with arbitrary labelled dimensions.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+The input field, with unchanged values, coordinates and metadata.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-identity-Identity-default_sources">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.identity.Identity.default_sources() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return no recommended data source for the input slot.
+
+**Returns:** `None`
+
+No recommended data source.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-identity-Identity-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.identity.Identity.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.identity.Identity.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -63,22 +92,22 @@ earth2studio.models.dx.identity.Identity.input_coords() -> earth2studio.utils.ty
 
 <Indent>
 
-Input coordinate system of diagnostic model, time dimension should contain
-time-delta objects
+Input coordinate system of the diagnostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray input signature accepting arbitrary
+dimensions.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-identity-Identity-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.identity.Identity.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -86,18 +115,18 @@ earth2studio.models.dx.identity.Identity.output_coords(
 
 <Indent>
 
-Output coordinate system of diagnostic model
+Output coordinate system of the diagnostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
-by default None, will use self.input_coords.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature preserving the input
+coordinates.
 
 </Indent>
 </Indent>

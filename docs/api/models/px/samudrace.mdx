@@ -45,23 +45,21 @@ prediction, masking) is owned by FME via
 ``CoupledStepper.predict``, which this wrapper calls exactly once
 per coupled cycle.
 
-The primary interface is `create_iterator`, which yields the initial
-condition followed by one atmosphere step at a time. Atmosphere output
-fields update on every step; ocean output fields update once per coupled
-cycle and are held constant between cycle boundaries. Ocean diagnostic
-(non-prognostic) fields are NaN until the first cycle boundary, as are
-atmosphere diagnostic fields at the initial condition step.
+A direct call and each `create_iterator` yield return one complete
+coupled-cycle forecast chunk. Atmosphere fields update at each frame;
+ocean fields update at the final frame and remain constant between cycle
+boundaries. Ocean diagnostic fields are NaN before the first boundary.
+The initial condition is not yielded.
 
-The model is iterator-only: it has no single-step forward call. Its
-time-step is the coupled cycle, which spans ``n_inner_steps`` atmosphere
-steps, so advancing the model is not expressible as one 6 hour forward
-pass; calling the model raises ``NotImplementedError``.
+The caller supplies the initial forcing window and sends new forcing
+frames for each subsequent cycle. The rear hook transforms every forecast
+chunk before publication; the front hook runs before subsequent cycles.
 
 Times are CM4 model years (e.g. year 151), which are outside the range of
 nanosecond-precision timestamps; provide time coordinates as
 second-precision ``np.datetime64`` values. Trajectories that cross a
 February 29 of the proleptic Gregorian time coordinate raise an error
-when the forcing is looked up, since that date has no counterpart on the
+when forcing is prepared, since that date has no counterpart on the
 no-leap forcing calendar.
 
 cuDNN autotuning (``torch.backends.cudnn.benchmark``) is left at its
@@ -71,6 +69,8 @@ GPU-timing-based algorithm search re-triggered every cycle, cuDNN can
 select a different (numerically non-identical) algorithm on different
 runs, which the coupled system's chaotic dynamics then amplify over the
 forecast.
+
+**Badges:** `region:global` `class:climate` `product:wind` `product:precip` `product:temp` `product:atmos` `product:ocean` `year:2025` `gpu:40gb`
 
 **Parameters:**
 
@@ -98,13 +98,13 @@ For more information see the following references:
 
 <Anchor id="earth2studio-models-px-samudrace-SamudrACE-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.samudrace.SamudrACE.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray,
+    forcing: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -112,44 +112,33 @@ earth2studio.models.px.samudrace.SamudrACE.__call__(
 
 <Indent>
 
-Not supported; SamudrACE is an iterator-only prognostic.
-
-The model's time-step is the coupled (ocean) step, which spans
-``n_inner_steps`` atmosphere steps, so a single-step forward call
-cannot express advancing the model: advancing a full coupled cycle to
-return one 6 hour step would discard the remainder of the cycle and
-report ocean fields that have not advanced. Use
-`create_iterator` instead, which yields one atmosphere step at a
-time and runs the coupled stepper at each cycle boundary.
+Return the complete forecast chunk for one coupled cycle, without hooks.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Coupled prognostic state with arbitrary leading dimensions.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
+<ParamField path="forcing" type="xr.DataArray">
+Complete initial forcing window including the cycle-start boundary.
 </ParamField>
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
+**Returns:** `xr.DataArray`
 
-Never returns
-
-**Raises:**
-
-- `NotImplementedError`: Always; use `create_iterator`
+All atmosphere forecasts in the cycle, with ocean fields held until
+the final frame updates them at the coupled boundary.
 
 </Indent>
 <Anchor id="earth2studio-models-px-samudrace-SamudrACE-create_iterator">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.samudrace.SamudrACE.create_iterator(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> collections.abc.Iterator[tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]]
+    x: xarray.DataArray,
+    forcing: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, xarray.DataArray | tuple[xarray.DataArray, ...] | None, None]
 ```
 
 </CodeBlock>
@@ -157,32 +146,105 @@ earth2studio.models.px.samudrace.SamudrACE.create_iterator(
 
 <Indent>
 
-Creates a iterator which can be used to perform time-integration of
-the prognostic model. Will return the initial condition first (0th
-step).
+Yield complete coupled forecast cycles, beginning with the first forecast.
 
-The iterator yields one atmosphere (6 hour) step at a time. The
-coupled stepper runs lazily at each coupled cycle boundary; ocean
-output fields update once per cycle and are held constant between
-boundaries.
+Ocean output fields update at the final frame of each cycle and are held
+constant between boundaries. Send new forcing frames for the next cycle.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Coupled initial state.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
+<ParamField path="forcing" type="xr.DataArray">
+Initial forcing window, including the cycle start.
 </ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-samudrace-SamudrACE-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.samudrace.SamudrACE.default_sources() -> tuple[None, earth2studio.data.base.DataSource]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the configured source for the external forcing slot.
+
+**Returns:** `tuple[None,` [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `]`
+
+No input recommendation, followed by the configured forcing source.
+
+</Indent>
+<Anchor id="earth2studio-models-px-samudrace-SamudrACE-forcing_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.samudrace.SamudrACE.forcing_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Describe the complete exogenous forcing window for one coupled cycle.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free signature including the cycle-start boundary and
+all atmospheric forcing times through the ocean update. Subsequent
+steps consume only the new frames beyond the retained boundary.
+
+</Indent>
+<Anchor id="earth2studio-models-px-samudrace-SamudrACE-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.samudrace.SamudrACE.initialize(
+    x: xarray.DataArray,
+    forcing: xarray.DataArray
+) -> tuple[xarray.DataArray, xarray.DataArray]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first coupled forecast chunk and retain the forcing boundary.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Coupled initial fields matching ``input_coords()``.
+</ParamField>
+
+<ParamField path="forcing" type="xr.DataArray">
+Full ``forcing_coords()`` window, including the cycle start and all
+atmospheric steps through the ocean-update boundary.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, xr.DataArray]`
+
+Complete coupled forecast chunk and its final forcing frame for
+continuation. Iterator hooks are not applied.
 
 </Indent>
 <Anchor id="earth2studio-models-px-samudrace-SamudrACE-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.samudrace.SamudrACE.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.px.samudrace.SamudrACE.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -192,9 +254,9 @@ earth2studio.models.px.samudrace.SamudrACE.input_coords() -> earth2studio.utils.
 
 Input coordinate system of the prognostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray input signature.
 
 </Indent>
 <Anchor id="earth2studio-models-px-samudrace-SamudrACE-load_default_package">
@@ -268,12 +330,12 @@ Prognostic model
 </Indent>
 <Anchor id="earth2studio-models-px-samudrace-SamudrACE-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.samudrace.SamudrACE.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -285,13 +347,53 @@ Output coordinate system of the prognostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature.
+
+</Indent>
+<Anchor id="earth2studio-models-px-samudrace-SamudrACE-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.samudrace.SamudrACE.step(
+    y: xarray.DataArray,
+    forcing: xarray.DataArray,
+    state: xarray.DataArray
+) -> tuple[xarray.DataArray, xarray.DataArray]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance one coupled cycle with newly supplied forcing frames.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous complete coupled forecast chunk, including caller edits.
+</ParamField>
+
+<ParamField path="forcing" type="xr.DataArray">
+New forcing frames for the next cycle, excluding the shared boundary
+frame retained in ``state``.
+</ParamField>
+
+<ParamField path="state" type="xr.DataArray">
+Final forcing frame returned by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, xr.DataArray]`
+
+Next coupled forecast chunk and updated forcing boundary, without
+iterator hooks.
 
 </Indent>
 </Indent>

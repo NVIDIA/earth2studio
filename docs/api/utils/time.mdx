@@ -100,7 +100,7 @@ Normalize a TimeTolerance to a tuple of (lower_bound, upper_bound) as np.timedel
 
 <ParamField path="tolerance" type="TimeTolerance">
 [`TimeTolerance`](./type.mdx#earth2studio-utils-type-TimeTolerance) — Time tolerance value. Can be:
-- A single timedelta or np.timedelta64 (interpreted as symmetric +/- bounds)
+- A nonnegative timedelta or np.timedelta64 (symmetric +/- bounds)
 - A tuple of (timedelta, timedelta) or (np.timedelta64, np.timedelta64)
   (interpreted as (lower_bound, upper_bound))
 </ParamField>

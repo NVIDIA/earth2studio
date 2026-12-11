@@ -8,7 +8,7 @@ title: earth2studio.models.px.camulator
 
 | Name | Description |
 |------|-------------|
-| [`CAMulator`](#earth2studio-models-px-camulator-CAMulator) | CAMulator: NSF NCAR's autoregressive emulator of the CAM6 atmosphere, |
+| [`CAMulator`](#earth2studio-models-px-camulator-CAMulator) | CAMulator global climate emulator prognostic model. Consists of a single |
 
 ### Functions
 
@@ -48,25 +48,39 @@ class earth2studio.models.px.camulator.CAMulator(
 
 **Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin), [PrognosticMixin](./utils.mdx#earth2studio-models-px-utils-PrognosticMixin)
 
-CAMulator: NSF NCAR's autoregressive emulator of the CAM6 atmosphere,
-trained in the CREDIT framework. A CrossFormer encoder-decoder advances a 1
-degree (192x288), 32 hybrid-sigma-level atmospheric state by 6 hours given
-prescribed sea-surface temperature, sea-ice fraction, TOA insolation and CO2
-forcing, for climate-length rollouts. The inference-time post-processing of the
-CREDIT toolbox is reproduced: tracer clipping, the jet wind-artifact filter and
-the global dry-air mass, water and total-energy conservation fixers.
+CAMulator global climate emulator prognostic model. Consists of a single
+CrossFormer model with a time-step size of 6 hours. CAMulator operates on the
+1 degree (192x288) CESM finite-volume lat-lon grid with 130 prognostic
+variables on 32 hybrid sigma-pressure levels and 17 output-only diagnostics,
+driven by prescribed sea-surface temperature, sea-ice fraction, TOA insolation
+and CO2 forcing that callers supply at the input valid time.
 
-The 130 prognostic variables are the model input; the output additionally
-holds 17 output-only diagnostics (precipitation, surface temperature, cloud
-fractions, surface stresses, 10 m wind speed, evaporation and radiative/heat
-fluxes). In `create_iterator` the initial condition is yielded in the
-output schema with the diagnostics NaN-filled, and only the prognostic slice is
-fed back at each step. Vertical levels use the ``&#123;var&#125;&#123;k&#125;k`` naming with ``k``
-the CAMulator hybrid level index (0 = top of model, 31 = lowest layer).
-Fluxes CAMulator accumulates over the 6 h step (J m-2) are returned as mean
-rates (W m-2); precipitation and evaporation are 6 h accumulations (m).
+The inference-time post-processing of the CREDIT toolbox is reproduced:
+tracer clipping, the jet wind-artifact filter and the global dry-air mass,
+water and total-energy conservation fixers. The iterator yields forecasts
+only, and only the prognostic slice is fed back at each step. Vertical
+levels use the ``&#123;var&#125;&#123;k&#125;k`` naming with ``k`` the CAMulator hybrid level
+index (0 = top of model, 31 = lowest layer). Fluxes CAMulator accumulates over
+the 6 h step (J m-2) are returned as mean rates (W m-2); precipitation and
+evaporation are 6 h accumulations (m). The CREDIT toolbox's ``Quick_Climate.py``
+uses the forcing stored in its initial-condition tensor for the first step,
+whereas this wrapper takes the supplied forcing at every step; with the same
+forcing the two agree to float32 rounding. Outputs are stamped with their valid
+time: ``time + lead_time`` of the output coordinates is the time the state is
+valid for, 6 hours after the input that produced it, whereas older CREDIT
+tooling stamps each output with its input time.
 
-**Badges:** `region:global` `class:climate` `product:wind` `product:precip` `product:temp` `product:atmos` `year:2025` `gpu:24gb` `provider:ncar` `backend:pytorch`
+``default_sources`` recommends ``forcing_data_source``, by default the cyclic
+climatological year (1980-2014 mean seasonal cycle, CO2 fixed at its
+year-2000 mean of 369 ppm), so a default rollout is a climatology run; no
+published CAMulator result uses this forcing. Pass
+``CAMulatorForcing(mode="transient")`` for the 1980-2014 record. The wrapper
+runs at PyTorch's default precision (TF32 matmul and cuDNN convolutions
+enabled on Ampere and later GPUs), as did the published checkpoint-69 runs.
+Reproducing the bitwise comparison against the CREDIT toolbox requires
+disabling TF32 and enabling deterministic algorithms on both sides.
+
+**Badges:** `region:global` `class:climate` `product:wind` `product:precip` `product:temp` `product:atmos` `product:solar` `year:2025` `gpu:24gb` `provider:ncar` `backend:pytorch`
 
 **Parameters:**
 
@@ -121,25 +135,26 @@ Surface geopotential (m^2 s-2), shape (lat, lon).
 
 <ParamField path="forcing_data_source" type="DataSource" default="None">
 [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) — Data source providing ``mtdwswrf``, ``sst``, ``sic`` and
-``global_mean_co2`` on the CAMulator grid, by default
-``CAMulatorForcing()``.
+``global_mean_co2`` on the CAMulator grid, recommended to drivers through
+``default_sources``, by default ``CAMulatorForcing()``, which serves the
+shipped climatological (cyclic) year: the 1980-2014 mean seasonal cycle
+with CO2 fixed at its year-2000 mean of 369 ppm. The forcing files use a
+365-day calendar, so leap days reuse the 28 February forcing
 </ParamField>
 
 <ParamField path="conservation_fixers" type="bool" default="True">
-Apply the global mass, water and energy fixers, by default True.
+Apply the global mass, water and energy fixers, by default True
 </ParamField>
 
 <ParamField path="wind_filter" type="bool" default="True">
-Apply the wind-artifact filter, by default True.
+Apply the wind-artifact filter, by default True
 </ParamField>
 
 <Note>
 
-Forcing is read at the input valid time from ``forcing_data_source`` on the
-CAMulator grid. The default `CAMulatorForcing`
-serves the shipped climatological (cyclic) year; the forcing files use a
-365-day calendar, so leap days reuse the 28 February forcing.
-For more information see:
+This model is NSF NCAR's autoregressive emulator of the CAM6 atmosphere,
+trained in the CREDIT framework. For more information see the following
+references:
 
 - https://arxiv.org/abs/2504.06007
 - https://huggingface.co/willychap/camulator
@@ -149,13 +164,13 @@ For more information see:
 
 <Anchor id="earth2studio-models-px-camulator-CAMulator-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.camulator.CAMulator.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray,
+    forcing: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -163,32 +178,32 @@ earth2studio.models.px.camulator.CAMulator.__call__(
 
 <Indent>
 
-Runs prognostic model 1 step (6 hours)
+Predict six hours ahead without iterator hooks.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
+<ParamField path="forcing" type="xr.DataArray">
+Forcing at the input valid time matching ``forcing_coords()``.
 </ParamField>
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
+**Returns:** `xr.DataArray`
 
-Output tensor and coordinate system 6 hours in the future
+First forecast matching ``output_coords(x)``.
 
 </Indent>
 <Anchor id="earth2studio-models-px-camulator-CAMulator-create_iterator">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.camulator.CAMulator.create_iterator(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> collections.abc.Iterator[tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]]
+    x: xarray.DataArray,
+    forcing: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, xarray.DataArray | tuple[xarray.DataArray, ...] | None, None]
 ```
 
 </CodeBlock>
@@ -196,27 +211,101 @@ earth2studio.models.px.camulator.CAMulator.create_iterator(
 
 <Indent>
 
-Creates a iterator which can be used to perform time-integration of the
-prognostic model. Will return the initial condition first (0th step) in the
-output variable schema with the diagnostic variables set to NaN.
+Yield forecasts, accepting each new forcing frame through ``send``.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
+<ParamField path="forcing" type="xr.DataArray">
+Initial forcing at the input valid time.
 </ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-camulator-CAMulator-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.camulator.CAMulator.default_sources() -> tuple[None, earth2studio.data.base.DataSource]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the configured forcing source to the driver.
+
+**Returns:** `tuple[None,` [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `]`
+
+No input recommendation, followed by the configured forcing source.
+
+</Indent>
+<Anchor id="earth2studio-models-px-camulator-CAMulator-forcing_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.camulator.CAMulator.forcing_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Declare the four external forcing fields at the input valid time.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free forcing signature on the model grid at relative
+lead time zero. Each step consumes forcing at its current valid time.
+
+</Indent>
+<Anchor id="earth2studio-models-px-camulator-CAMulator-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.camulator.CAMulator.initialize(
+    x: xarray.DataArray,
+    forcing: xarray.DataArray
+) -> tuple[xarray.DataArray, tuple[torch.Tensor, xarray.DataArray]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first prediction and retain its normalized recurrence.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+<ParamField path="forcing" type="xr.DataArray">
+Four forcing fields matching ``forcing_coords()`` at the input valid
+time, supplied on the model grid.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[torch.Tensor, xr.DataArray]]`
+
+First six-hour forecast and normalized native fields plus a published
+reference used to reconcile later edits. No iterator hooks run.
 
 </Indent>
 <Anchor id="earth2studio-models-px-camulator-CAMulator-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.camulator.CAMulator.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.px.camulator.CAMulator.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -226,9 +315,9 @@ earth2studio.models.px.camulator.CAMulator.input_coords() -> earth2studio.utils.
 
 Input coordinate system of the prognostic model
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free input signature on the CAMulator grid.
 
 </Indent>
 <Anchor id="earth2studio-models-px-camulator-CAMulator-load_default_package">
@@ -307,12 +396,12 @@ Prognostic model
 </Indent>
 <Anchor id="earth2studio-models-px-camulator-CAMulator-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.camulator.CAMulator.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -324,13 +413,54 @@ Output coordinate system of the prognostic model
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate system to transform into output_coords
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free output signature six hours ahead. ``time +
+lead_time`` is the valid time of the output, 6 hours after the input
+valid time.
+
+</Indent>
+<Anchor id="earth2studio-models-px-camulator-CAMulator-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.camulator.CAMulator.step(
+    y: xarray.DataArray,
+    forcing: xarray.DataArray,
+    state: tuple[torch.Tensor, xarray.DataArray]
+) -> tuple[xarray.DataArray, tuple[torch.Tensor, xarray.DataArray]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance the normalized state with new external forcing and public edits.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="forcing" type="xr.DataArray">
+New forcing fields at the valid time of ``y``.
+</ParamField>
+
+<ParamField path="state" type="tuple[torch.Tensor, xr.DataArray]">
+Native normalized fields and published reference from ``initialize``
+or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[torch.Tensor, xr.DataArray]]`
+
+Next six-hour forecast and updated state, without iterator hooks.
 
 </Indent>
 </Indent>

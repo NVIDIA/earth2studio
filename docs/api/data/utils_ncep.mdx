@@ -28,12 +28,14 @@ long format (one row per observation) is produced from it by `_to_long`.
 | [`cycle_windows`](#earth2studio-data-utils_ncep-cycle_windows) | Map cadence file times to the observation-time intervals requested from them. |
 | [`decode_gpsro`](#earth2studio-data-utils_ncep-decode_gpsro) | Decode an NCEP GPSRO BUFR file into a wide table. |
 | [`decode_prepbufr`](#earth2studio-data-utils_ncep-decode_prepbufr) | Decode a merged NCEP PrepBUFR file into a wide table. |
+| [`decode_raw_conventional`](#earth2studio-data-utils_ncep-decode_raw_conventional) | Decode an NNJA raw radiosonde or surface dump into wide physical fields. |
 | [`decode_satellite`](#earth2studio-data-utils_ncep-decode_satellite) | Decode an NCEP aggregate satellite file into a wide table, one row per footprint. |
 | [`decode_satwnd`](#earth2studio-data-utils_ncep-decode_satwnd) | Decode an NCEP satwnd dump into a wide table, one row per wind. |
 | [`filter_to_intervals`](#earth2studio-data-utils_ncep-filter_to_intervals) | Keep the rows whose filter time lies in at least one closed interval. |
 | [`map_aircraft_profile_types`](#earth2studio-data-utils_ncep-map_aircraft_profile_types) | Map aircraft-profile report types (33x/43x/53x) to GSI aircraft types (13x/23x). |
 | [`observation_cycle_times`](#earth2studio-data-utils_ncep-observation_cycle_times) | Return the cycle file times a request reads. |
 | [`plan_conv_tasks`](#earth2studio-data-utils_ncep-plan_conv_tasks) | Partition variables by lexicon route prefix into per-cycle conv tasks. |
+| [`raw_conv_schema`](#earth2studio-data-utils_ncep-raw_conv_schema) | Schema of a raw conventional dump, one row per report level. |
 | [`resolve_output_schema`](#earth2studio-data-utils_ncep-resolve_output_schema) | Resolve a requested field subset against a source schema. |
 | [`to_dataframe`](#earth2studio-data-utils_ncep-to_dataframe) | The columns of ``schema`` as a DataFrame of ``pd.ArrowDtype`` columns (zero-copy). |
 
@@ -423,6 +425,29 @@ or a report has no DHR (observation time offset)
 
 </Indent>
 
+<Anchor id="earth2studio-data-utils_ncep-decode_raw_conventional">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.utils_ncep.decode_raw_conventional(
+    path: str,
+    family: str,
+    variables: collections.abc.Sequence[str],
+    dt_min: datetime.datetime,
+    dt_max: datetime.datetime
+) -> pyarrow.Table
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Decode an NNJA raw radiosonde or surface dump into wide physical fields.
+
+</Indent>
+
 <Anchor id="earth2studio-data-utils_ncep-decode_satellite">
 
 <CodeBlock showLineNumbers={false} wordWrap={true}>
@@ -436,7 +461,8 @@ earth2studio.data.utils_ncep.decode_satellite(
     dt_max: datetime.datetime,
     satellites: collections.abc.Collection[str] | None = None,
     channels: collections.abc.Collection[int] | None = None,
-    decode_workers: int = 8
+    decode_workers: int = 8,
+    footprint_float64: bool = False
 ) -> pyarrow.Table
 ```
 
@@ -485,6 +511,10 @@ Channel numbers decoded for an IR sounder, by default ``SAT_CHANNELS[sensor]``
 
 <ParamField path="decode_workers" type="int" default="8">
 Threads transforming decoded batches, by default 8
+</ParamField>
+
+<ParamField path="footprint_float64" type="bool" default="False">
+Keep float footprint columns in float64 instead of float32, by default False
 </ParamField>
 
 **Returns:** `pa.Table`
@@ -695,6 +725,25 @@ Source hook returning the archive URI for a ``(route, cycle)`` pair.
 **Returns:** `list[` [`NCEPObsTask`](#earth2studio-data-utils_ncep-NCEPObsTask) `]`
 
 One task per ``(route, cycle)``.
+
+</Indent>
+
+<Anchor id="earth2studio-data-utils_ncep-raw_conv_schema">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.utils_ncep.raw_conv_schema(
+    variables: collections.abc.Sequence[str]
+) -> pyarrow.Schema
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Schema of a raw conventional dump, one row per report level.
 
 </Indent>
 

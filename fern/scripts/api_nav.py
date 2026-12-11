@@ -133,7 +133,7 @@ def build(
         if group != "overview":
             by_group[group].append(rel)
 
-    urls: dict[str, str] = {"index": f"{SITE}/api/overview"}
+    urls: dict[str, str] = {"index": f"{SITE}/api/package_index"}
     lines: list[str] = []
 
     def page_entry(rel: str, label: str, slug: str, indent: str) -> list[str]:
@@ -143,7 +143,12 @@ def build(
             f"{indent}  slug: {slug}",
         ]
 
-    lines += page_entry("index", "Overview", "overview", "      ")
+    lines += [
+        "      - page: Overview",
+        "        path: ../../docs/api-overview.mdx",
+        "        slug: overview",
+    ]
+    lines += page_entry("index", "earth2studio (package)", "package_index", "      ")
 
     for gslug, title, index_dir in GROUPS:
         members = by_group[gslug]

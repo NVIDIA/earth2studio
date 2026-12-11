@@ -207,13 +207,12 @@ N is even or [N+1, 2*N] when N is odd.
 
 <Anchor id="earth2studio-perturbation-spherical-SphericalGaussian-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.perturbation.spherical.SphericalGaussian.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -225,18 +224,29 @@ Apply perturbation method
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor intended to apply perturbation on
+<ParamField path="x" type="xr.DataArray">
+xarray DataArray intended to apply perturbation on, must contain "lat" and
+"lon" dimensions in the last two dims
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the tensor, must
-contain "lat" and "lon" coordinates
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]:`
-
-Output tensor and respective coordinate system dictionary
+Perturbed DataArray with the coordinates of the input
 
 </Indent>
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Running Ensemble Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/01_getting_started/03_ensemble_workflow">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Single Variable Perturbation Method" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/01_ensemble_workflow_extend">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

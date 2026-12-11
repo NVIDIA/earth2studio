@@ -9,7 +9,6 @@ title: earth2studio.data.gfs
 | Name | Description |
 |------|-------------|
 | [`GFS`](#earth2studio-data-gfs-GFS) | The global forecast service (GFS) initial state data source provided on an |
-| [`GFSAsyncTask`](#earth2studio-data-gfs-GFSAsyncTask) | Small helper struct for Async tasks |
 | [`GFS_FX`](#earth2studio-data-gfs-GFS_FX) | The global forecast service (GFS) forecast source provided on an equirectangular |
 
 ### API
@@ -71,9 +70,12 @@ Number of retries for each download task on transient errors, by default 3
 
 <Note>
 
-This data source only fetches the initial state of GFS and does not fetch an
-predicted time steps. See [`GFS_FX`](./gfs.mdx#earth2studio-data-gfs-GFS_FX) for fetching predicted
-data from this forecast system.
+This data source fetches the initial state of GFS. The derived ``tp06`` variable
+uses the preceding cycle's six-hour forecast accumulation ending at the requested
+time, in metres. See [`GFS_FX`](./gfs.mdx#earth2studio-data-gfs-GFS_FX) for forecast lead times.
+Temporal statistics: ``mean``, ``sum``, ``min`` and ``max`` at six-hourly
+cadence (see the time statistics spec). ``tp`` is a running bucket that resets
+every six hours, so do not sum it; use ``tp06``.
 Additional information on the data repository can be referenced here:
 
 - https://registry.opendata.aws/noaa-gfs-bdp-pds/
@@ -235,52 +237,6 @@ Variables to fetch
 GFS array for given time and lead time
 
 </Indent>
-<Anchor id="earth2studio-data-gfs-GFS-fetch_wrapper">
-
-<CodeBlock links={{"earth2studio.data.gfs.GFSAsyncTask":"#earth2studio-data-gfs-GFSAsyncTask"}} showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.data.gfs.GFS.fetch_wrapper(
-    task: earth2studio.data.gfs.GFSAsyncTask,
-    xr_array: xarray.DataArray
-) -> xarray.DataArray
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-<Badge>async</Badge>
-
-Small wrapper to pack arrays into the DataArray
-
-</Indent>
-</Indent>
-
-<Anchor id="earth2studio-data-gfs-GFSAsyncTask">
-
-<CodeBlock showLineNumbers={false} wordWrap={true}>
-
-```python
-class earth2studio.data.gfs.GFSAsyncTask(
-    data_array_indices: tuple[int, int, int],
-    gfs_file_uri: str,
-    gfs_byte_offset: int,
-    gfs_byte_length: int,
-    gfs_modifier: collections.abc.Callable
-)
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-<Badge>Dataclass</Badge>
-
-Small helper struct for Async tasks
-
 </Indent>
 
 <Anchor id="earth2studio-data-gfs-GFS_FX">
@@ -303,6 +259,10 @@ grid. GFS is a weather forecast model developed by NOAA. This data source is on 
 0.25 degree lat lon grid at 6-hour intervals spanning from Feb 26th 2021 to present
 date. Each forecast provides hourly predictions up to 16 days (384 hours).
 
+``tp06`` is the trailing six-hour precipitation total in metres, reconstructed
+across accumulation-bucket resets within the same forecast initialization.
+All requested ``tp06`` sample lead times must be at least six hours.
+
 **Badges:** `region:global` `dataclass:simulation` `dataset:gfs` `product:wind` `product:precip` `product:temp` `product:atmos` `provider:noaa`
 
 **Parameters:**
@@ -321,6 +281,9 @@ Print download progress, by default True
 
 <Note>
 
+Temporal statistics: ``mean``, ``sum``, ``min`` and ``max`` at hourly lead-time
+cadence (see the time statistics spec). ``tp`` is a running bucket that resets
+every six hours, so do not sum it; use ``tp06``.
 Additional information on the data repository can be referenced here:
 
 - https://registry.opendata.aws/noaa-gfs-bdp-pds/
@@ -416,3 +379,57 @@ GFS weather data array
 
 </Indent>
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Ensemble Forecasting with Downscaling" icon="fa-solid fa-flask" href="/earth2studio/examples/03_downscaling/03_ensemble_downscaling">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Extending Diagnostic Models" icon="fa-solid fa-flask" href="/earth2studio/examples/08_extend/02_custom_diagnostic">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Extending Prognostic Models" icon="fa-solid fa-flask" href="/earth2studio/examples/08_extend/01_custom_prognostic">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Generative Downscaling" icon="fa-solid fa-flask" href="/earth2studio/examples/03_downscaling/01_corrdiff_inference">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Huge Ensembles (HENS) Checkpoints" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/03_huge_ensembles">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="IO Backend Performance" icon="fa-solid fa-flask" href="/earth2studio/examples/07_misc/03_io_performance">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Model Hook Injection: Perturbation" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/02_model_perturbation_hook">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running Deterministic Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/01_getting_started/01_deterministic_workflow">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running Diagnostic Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/01_getting_started/02_diagnostic_workflow">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running Ensemble Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/01_getting_started/03_ensemble_workflow">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running StormCast Ensemble Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/04_nowcasting/02_stormcast_ensemble_example">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running StormCast-CONUS Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/04_nowcasting/01_stormcast_example">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Single Variable Perturbation Method" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/01_ensemble_workflow_extend">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Statistical Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/06_seasonal/01_seasonal_statistics">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Temporal Interpolation" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/04_temporal_interpolation">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

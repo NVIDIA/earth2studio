@@ -58,6 +58,8 @@ earth2studio.models.px.ucast.AttentionOp.forward(
 
 <Badge>staticmethod</Badge>
 
+Compute scaled dot-product attention weights.
+
 </Indent>
 </Indent>
 
@@ -100,6 +102,8 @@ earth2studio.models.px.ucast.Conv2d.forward(
 </Anchor>
 
 <Indent>
+
+Apply the configured convolution and resampling.
 
 </Indent>
 </Indent>
@@ -147,6 +151,8 @@ earth2studio.models.px.ucast.DhariwalUNet.forward(
 
 <Indent>
 
+Predict residuals from state, dynamical and static conditioning.
+
 </Indent>
 </Indent>
 
@@ -185,6 +191,8 @@ earth2studio.models.px.ucast.GroupNorm.forward(
 </Anchor>
 
 <Indent>
+
+Normalize channel groups using checkpoint parameters.
 
 </Indent>
 </Indent>
@@ -273,13 +281,12 @@ For additional information see the following resources:
 
 <Anchor id="earth2studio-models-px-ucast-UCast-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.ucast.UCast.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -287,18 +294,29 @@ earth2studio.models.px.ucast.UCast.__call__(
 
 <Indent>
 
-Runs the 12-hour U-CAST prognostic model one step.
+Predict twelve hours ahead without iterator hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history and any input static fields declared by
+``input_coords()``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+First forecast matching ``output_coords(x)``. Use ``initialize``
+to retain native recurrence and the SST mask for continuation.
 
 </Indent>
 <Anchor id="earth2studio-models-px-ucast-UCast-create_iterator">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.ucast.UCast.create_iterator(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> collections.abc.Iterator[tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]]
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray]
 ```
 
 </CodeBlock>
@@ -306,15 +324,70 @@ earth2studio.models.px.ucast.UCast.create_iterator(
 
 <Indent>
 
-Creates an iterator for autoregressive U-CAST inference.
+Yield twelve-hour forecasts beginning with the first prediction.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-ucast-UCast-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.UCast.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend ARCO ERA5 initial conditions.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+Raw ARCO ERA5 source for the input slot.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ucast-UCast-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.UCast.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, dict[str, typing.Any]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first forecast and retain native normalized recurrence.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history and any required static fields matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict[str, Any]]`
+
+First twelve-hour forecast and native normalized fields, SST mask,
+static conditioning, published reference and RNG state. No hooks run.
 
 </Indent>
 <Anchor id="earth2studio-models-px-ucast-UCast-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.ucast.UCast.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.px.ucast.UCast.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -323,6 +396,10 @@ earth2studio.models.px.ucast.UCast.input_coords() -> earth2studio.utils.type.Coo
 <Indent>
 
 Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature.
 
 </Indent>
 <Anchor id="earth2studio-models-px-ucast-UCast-load_default_package">
@@ -384,12 +461,12 @@ Loaded U-CAST model.
 </Indent>
 <Anchor id="earth2studio-models-px-ucast-UCast-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.ucast.UCast.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -398,6 +475,79 @@ earth2studio.models.px.ucast.UCast.output_coords(
 <Indent>
 
 Output coordinate system of the prognostic model.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray output signature.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ucast-UCast-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.UCast.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed U-CAST's inference dropout state.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for dropout masks.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset existing dropout state, by default True.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-ucast-UCast-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.UCast.step(
+    y: xarray.DataArray,
+    state: dict[str, typing.Any]
+) -> tuple[xarray.DataArray, dict[str, typing.Any]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance native recurrence, reconciling explicit forecast edits.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="state" type="dict[str, Any]">
+Native fields, mask, conditioning, reference and RNG state returned by
+``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict[str, Any]]`
+
+Next twelve-hour forecast and updated state, without iterator hooks.
 
 </Indent>
 </Indent>
@@ -443,6 +593,8 @@ earth2studio.models.px.ucast.UNetBlock.forward(
 </Anchor>
 
 <Indent>
+
+Apply the residual convolution and optional attention block.
 
 </Indent>
 </Indent>

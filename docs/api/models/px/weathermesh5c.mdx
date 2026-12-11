@@ -1,0 +1,342 @@
+---
+layout: overview
+title: earth2studio.models.px.weathermesh5c
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`WeatherMesh5C`](#earth2studio-models-px-weathermesh5c-WeatherMesh5C) | WindBorne's global weather forecast model. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-models-px-weathermesh5c-WeatherMesh5C">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.weathermesh5c.WeatherMesh5C(
+    core_model: torch.nn.Module,
+    variables: collections.abc.Sequence[str] | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin), [PrognosticMixin](./utils.mdx#earth2studio-models-px-utils-PrognosticMixin)
+
+WindBorne's global weather forecast model.
+
+WeatherMesh-5c starts from ECMWF IFS ensemble fields and NOAA OISST sea
+surface temperature at the initialization time. Every three hours it returns
+surface and pressure-level fields, such as temperature, wind, and precipitation,
+on a global 0.25° latitude-longitude grid (720 × 1440). For observation-based
+initialization and learned ensemble branching, use
+[`WeatherMesh5CWithDA`](../da/weathermesh5c_da.mdx#earth2studio-models-da-weathermesh5c_da-WeatherMesh5CWithDA).
+Decoded fields are converted to physical units on the CPU at every output step.
+
+**Badges:** `region:global` `class:medium-range` `product:wind` `product:temp` `product:atmos` `year:2025` `provider:windborne` `backend:pytorch` `gpu:40gb`
+
+**Parameters:**
+
+<ParamField path="core_model" type="torch.nn.Module">
+WeatherMesh-5c network.
+</ParamField>
+
+<ParamField path="variables" type="Sequence[str] | None" default="None">
+Output subset, by default all pressure and surface fields
+</ParamField>
+
+<Note>
+
+For an ensemble, set `source_member` on
+[`CoupledRunner`](../../coupling/runner.mdx#earth2studio-coupling-runner-CoupledRunner) to choose the IFS member
+for each output member. See the [WeatherMesh-5c release notes](
+https://windbornesystems.com/blog/weathermesh-5c-release-notes), the
+[model card](https://huggingface.co/windborne/weathermesh-5c), and the
+[runtime](https://github.com/windborne/weathermesh-5c).
+
+</Note>
+
+<ParamField path="device" type="device">
+Device holding the numerical runtime.
+</ParamField>
+
+<Anchor id="earth2studio-models-px-weathermesh5c-WeatherMesh5C-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.weathermesh5c.WeatherMesh5C.__call__(
+    x: xarray.DataArray,
+    sst: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first complete forecast without iterator hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Physical IFS and SST fields.
+</ParamField>
+
+<ParamField path="sst" type="xr.DataArray">
+Physical IFS and SST fields.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Forecast at the final input lead plus three hours.
+
+</Indent>
+<Anchor id="earth2studio-models-px-weathermesh5c-WeatherMesh5C-create_iterator">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.weathermesh5c.WeatherMesh5C.create_iterator(
+    x: xarray.DataArray,
+    sst: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield complete three-hour forecasts with iterator-only hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Physical initialization fields.
+</ParamField>
+
+<ParamField path="sst" type="xr.DataArray">
+Physical initialization fields.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-weathermesh5c-WeatherMesh5C-default_sources">
+
+<CodeBlock links={{"earth2studio.data.oisst.OISST":"../../data/oisst.mdx#earth2studio-data-oisst-OISST"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.weathermesh5c.WeatherMesh5C.default_sources() -> tuple[earth2studio.data.IFS_ENS, earth2studio.data.oisst.OISST]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend IFS member one and the most recent prior-day OISST.
+
+**Returns:** `tuple[` [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `,` [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `]`
+
+The IFS ensemble background (Google Cloud mirror) and OISST sea
+surface temperature.
+
+</Indent>
+<Anchor id="earth2studio-models-px-weathermesh5c-WeatherMesh5C-initialize">
+
+<CodeBlock links={{"earth2studio.models.px.weathermesh5c._State":"#earth2studio-models-px-weathermesh5c-_State"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.weathermesh5c.WeatherMesh5C.initialize(
+    x: xarray.DataArray,
+    sst: xarray.DataArray
+) -> tuple[xarray.DataArray, earth2studio.models.px.weathermesh5c._State]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Encode initial fields and compute the first forecast.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Physical IFS and SST fields.
+</ParamField>
+
+<ParamField path="sst" type="xr.DataArray">
+Physical IFS and SST fields.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, _State]`
+
+First forecast and private latent continuation state.
+
+</Indent>
+<Anchor id="earth2studio-models-px-weathermesh5c-WeatherMesh5C-input_coords">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.weathermesh5c.WeatherMesh5C.input_coords() -> tuple[xarray.DataArray, xarray.DataArray]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Declare physical IFS and cell-centred SST input slots.
+
+**Returns:** `tuple[` [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) `,` [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) `]`
+
+IFS and SST at relative lead zero, with dynamic batch/time axes.
+
+</Indent>
+<Anchor id="earth2studio-models-px-weathermesh5c-WeatherMesh5C-load_default_package">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.weathermesh5c.WeatherMesh5C.load_default_package() -> earth2studio.models.auto.Package
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load the default WeatherMesh-5c DA package.
+
+</Indent>
+<Anchor id="earth2studio-models-px-weathermesh5c-WeatherMesh5C-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.px.weathermesh5c.WeatherMesh5C":"#earth2studio-models-px-weathermesh5c-WeatherMesh5C"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.weathermesh5c.WeatherMesh5C.load_model(
+    package: earth2studio.models.auto.Package,
+    variables: collections.abc.Sequence[str] | None = None
+) -> earth2studio.models.px.weathermesh5c.WeatherMesh5C
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load model assets directly from the standard package cache.
+
+**Parameters:**
+
+<ParamField path="package" type="Package">
+[`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — Local or remote checkpoint and asset package.
+</ParamField>
+
+<ParamField path="variables" type="Sequence[str] | None" default="None">
+Forecast fields, by default all supported fields
+</ParamField>
+
+**Returns:** [`WeatherMesh5C`](#earth2studio-models-px-weathermesh5c-WeatherMesh5C)
+
+Model loaded on CPU in evaluation mode.
+
+</Indent>
+<Anchor id="earth2studio-models-px-weathermesh5c-WeatherMesh5C-output_coords">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.weathermesh5c.WeatherMesh5C.output_coords(
+    x: xarray.DataArray,
+    sst: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Plan the first forecast on the decoder grid.
+
+**Parameters:**
+
+<ParamField path="x" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Physical IFS and SST signatures.
+</ParamField>
+
+<ParamField path="sst" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Physical IFS and SST signatures.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Complete forecast three hours after the final input lead.
+
+</Indent>
+<Anchor id="earth2studio-models-px-weathermesh5c-WeatherMesh5C-step">
+
+<CodeBlock links={{"earth2studio.models.px.weathermesh5c._State":"#earth2studio-models-px-weathermesh5c-_State"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.weathermesh5c.WeatherMesh5C.step(
+    y: xarray.DataArray,
+    state: earth2studio.models.px.weathermesh5c._State
+) -> tuple[xarray.DataArray, earth2studio.models.px.weathermesh5c._State]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance three hours without modifying the supplied output or state.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast; its coordinates must match the supplied state.
+</ParamField>
+
+<ParamField path="state" type="_State">
+Complete latent continuation state.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, _State]`
+
+Next forecast and state, computed from the latent without applying hooks.
+
+</Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="WeatherMesh5CDA and WeatherMesh-5c" icon="fa-solid fa-flask" href="/earth2studio/examples/05_data_assimilation/05_weathermesh5c_da">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

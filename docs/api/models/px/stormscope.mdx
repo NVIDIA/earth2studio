@@ -10,7 +10,14 @@ title: earth2studio.models.px.stormscope
 |------|-------------|
 | [`StormScopeBase`](#earth2studio-models-px-stormscope-StormScopeBase) | StormScope diffusion prognostic base model with staged denoising. |
 | [`StormScopeGOES`](#earth2studio-models-px-stormscope-StormScopeGOES) | StormScope model forecasting GOES data on the HRRR grid. |
+| [`StormScopeGOESConditioned`](#earth2studio-models-px-stormscope-StormScopeGOESConditioned) | StormScope GOES forecasts conditioned on numerical weather prediction fields. |
 | [`StormScopeMRMS`](#earth2studio-models-px-stormscope-StormScopeMRMS) | StormScope model forecasting MRMS data on the HRRR grid. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+| [`crop_to_region`](#earth2studio-models-px-stormscope-crop_to_region) | Crop a field on a regional view's grid to its requested region. |
 
 ### API
 
@@ -29,7 +36,6 @@ class earth2studio.models.px.stormscope.StormScopeBase(
     conditioning_means: torch.Tensor | None = None,
     conditioning_stds: torch.Tensor | None = None,
     conditioning_variables: numpy.ndarray | None = None,
-    conditioning_data_source: typing.Any | None = None,
     glm_mask: torch.Tensor | None = None,
     conditioning_glm_mask: torch.Tensor | None = None,
     topo: torch.Tensor | None = None,
@@ -39,8 +45,7 @@ class earth2studio.models.px.stormscope.StormScopeBase(
     output_times: numpy.ndarray = np.array([np.timedelta64(1,...,
     y_coords: numpy.ndarray | None = None,
     x_coords: numpy.ndarray | None = None,
-    input_interp_max_dist_km: float = 12.0,
-    conditioning_interp_max_dist_km: float = 26.0,
+    max_dist_km: float = 6.0,
     amp: bool = True,
     compile: bool = False
 )
@@ -107,11 +112,6 @@ Stds to normalize any external conditioning data. Default is None.
 Names of external conditioning variables. Default is None.
 </ParamField>
 
-<ParamField path="conditioning_data_source" type="Any | None" default="None">
-Data source for external conditioning. Subclasses should define how this is
-used; base class does not fetch conditioning by default. Default is None.
-</ParamField>
-
 <ParamField path="sampler_args" type="dict[str, Any] | None" default="&#123;'num_steps': 100, 'S_churn': 10&#125;">
 Default sampler arguments passed to the diffusion sampler.
 Default is &#123;"num_steps": 100, "S_churn": 10&#125;.
@@ -149,14 +149,10 @@ channel is log1p-normalized. Default is None (all conditioning channels use
 mean/std).
 </ParamField>
 
-<ParamField path="input_interp_max_dist_km" type="float" default="12.0">
-Maximum distance in kilometers for nearest neighbor interpolation of input data.
-Points beyond this distance are masked as invalid. Default is 12.0.
-</ParamField>
-
-<ParamField path="conditioning_interp_max_dist_km" type="float" default="26.0">
-Maximum distance in kilometers for nearest neighbor interpolation of conditioning data.
-Points beyond this distance are masked as invalid. Default is 26.0.
+<ParamField path="max_dist_km" type="float" default="6.0">
+Distance in kilometers beyond which the default nearest-neighbor
+regridders leave a model gridpoint without data. ``load_model`` uses six
+kilometers times the variant's spatial downsampling. Default is 6.0.
 </ParamField>
 
 <ParamField path="amp" type="bool" default="True">
@@ -173,98 +169,18 @@ Compile each staged denoising expert with ``torch.compile`` (using the
 invoked after construction via `compile_experts`. Default is False.
 </ParamField>
 
-<ParamField path="_CENTRAL_LAT_CONSTANT" type="= 38.5">
-</ParamField>
+<Note>
 
-<ParamField path="_CENTRAL_LON_CONSTANT" type="= 262.5">
-</ParamField>
+Inputs and conditioning are declared on the model grid. Each subclass's
+``default_sources`` regrids its observations onto that grid, and
+``load_model`` sets ``valid_mask`` and ``conditioning_valid_mask`` to the
+gridpoints those regridders cover. Uncovered gridpoints are filled before
+sampling and are NaN in the forecast. Building those regridders takes several
+seconds at load; ``default_sources`` and coupled models on the same grid
+reuse them.
 
-<ParamField path="_INPUT_INVALID_FILL_CONSTANT" type="= 0.0">
-</ParamField>
+</Note>
 
-<ParamField path="_LAT_SCALE" type="= 15">
-</ParamField>
-
-<ParamField path="_LON_SCALE" type="= 36">
-</ParamField>
-
-<ParamField path="_MODEL_DTYPE" type="= torch.float32">
-</ParamField>
-
-<ParamField path="_REGISTRY_KEY" type="str | None = None">
-</ParamField>
-
-<ParamField path="_SAMPLER_DTYPE" type="= torch.float64">
-</ParamField>
-
-<ParamField path="_flash_plan" type="list[_FlashStep] | None = None">
-</ParamField>
-
-<ParamField path="_flash_plan_sources" type="tuple[Tensor, ...] = ()">
-</ParamField>
-
-<ParamField path="_is_flash" type="bool = False">
-</ParamField>
-
-<ParamField path="_lat_cpu_copy" type="= self.latitudes.cpu().numpy()">
-</ParamField>
-
-<ParamField path="_lon_cpu_copy" type="= self.longitudes.cpu().numpy()">
-</ParamField>
-
-<ParamField path="end_sigma" type="= self.model_spec`0`">
-</ParamField>
-
-<ParamField path="model_spec">
-</ParamField>
-
-<ParamField path="region_info" type="RegionInfo">
-</ParamField>
-
-<ParamField path="sampler_args" type="= sampler_args or &#123;&#125;">
-</ParamField>
-
-<ParamField path="sliding_window" type="= len(input_times) &gt; len(output_times)">
-</ParamField>
-
-<ParamField path="stage_models">
-</ParamField>
-
-<ParamField path="start_sigma" type="= self.model_spec`-1`">
-</ParamField>
-<Anchor id="earth2studio-models-px-stormscope-StormScopeBase-__call__">
-
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.models.px.stormscope.StormScopeBase.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-Runs the prognostic model one step. Assumes the last two dimensions of the input tensor are the spatial dimensions.
-
-**Parameters:**
-
-<ParamField path="x" type="torch.Tensor">
-Input tensor.
-</ParamField>
-
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system.
-</ParamField>
-
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Output tensor and coordinate system.
-
-</Indent>
 <Anchor id="earth2studio-models-px-stormscope-StormScopeBase-build_condition">
 
 <CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
@@ -309,125 +225,6 @@ Optional normalized external conditioning, by default None.
 Conditioning tensor to pass to the diffusion sampler.
 
 </Indent>
-<Anchor id="earth2studio-models-px-stormscope-StormScopeBase-build_conditioning_interpolator">
-
-<CodeBlock showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.models.px.stormscope.StormScopeBase.build_conditioning_interpolator(
-    conditioning_lats: torch.Tensor | numpy.typing.ArrayLike,
-    conditioning_lons: torch.Tensor | numpy.typing.ArrayLike,
-    max_dist_km: float | None = None
-) -> torch.nn.Module
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-Build a module to handle interpolating data on an arbitrary input lat/lon grid
-to the internal lat/lon grid, done via nearest neighbor interpolation.
-
-**Parameters:**
-
-<ParamField path="conditioning_lats" type="torch.Tensor | ArrayLike">
-Conditioning latitudes.
-</ParamField>
-
-<ParamField path="conditioning_lons" type="torch.Tensor | ArrayLike">
-Conditioning longitudes.
-</ParamField>
-
-<ParamField path="max_dist_km" type="float" default="None">
-Maximum great-circle distance (km) to accept a nearest neighbor match.
-Target points farther than this threshold are marked invalid and will
-receive NaNs in the output. By default 6.0.
-</ParamField>
-
-</Indent>
-<Anchor id="earth2studio-models-px-stormscope-StormScopeBase-build_input_interpolator">
-
-<CodeBlock showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.models.px.stormscope.StormScopeBase.build_input_interpolator(
-    input_lats: torch.Tensor | numpy.typing.ArrayLike,
-    input_lons: torch.Tensor | numpy.typing.ArrayLike,
-    max_dist_km: float | None = None
-) -> torch.nn.Module
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-Build a module to handle interpolating data on an arbitrary input lat/lon grid
-to the internal lat/lon grid, done via nearest neighbor interpolation.
-
-**Parameters:**
-
-<ParamField path="input_lats" type="torch.Tensor | ArrayLike">
-Input latitudes.
-</ParamField>
-
-<ParamField path="input_lons" type="torch.Tensor | ArrayLike">
-Input longitudes.
-</ParamField>
-
-<ParamField path="max_dist_km" type="float" default="None">
-Maximum great-circle distance (km) to accept a nearest neighbor match.
-Target points farther than this threshold are marked invalid and will
-receive NaNs in the output. By default 6.0.
-</ParamField>
-
-</Indent>
-<Anchor id="earth2studio-models-px-stormscope-StormScopeBase-call_with_conditioning">
-
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.models.px.stormscope.StormScopeBase.call_with_conditioning(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem,
-    conditioning: torch.Tensor,
-    conditioning_coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-Calls the prognostic model with explicitly provided conditioning. Useful when
-combining multiple cross-conditioned models during rollout (does not require
-model to define a conditioning data source).
-
-**Parameters:**
-
-<ParamField path="x" type="torch.Tensor">
-Input tensor.
-</ParamField>
-
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system.
-</ParamField>
-
-<ParamField path="conditioning" type="torch.Tensor">
-Conditioning tensor.
-</ParamField>
-
-<ParamField path="conditioning_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Conditioning coordinate system.
-</ParamField>
-
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Output tensor and coordinate system.
-
-</Indent>
 <Anchor id="earth2studio-models-px-stormscope-StormScopeBase-compile_experts">
 
 <CodeBlock showLineNumbers={false} wordWrap={true}>
@@ -449,6 +246,10 @@ Compilation is lazy (each expert compiles on its first forward pass), so
 this is safe to call before or after moving the model to a device.
 Repeated calls are a no-op.
 
+CUDA graphs are disabled with pluggable allocators (including RMM),
+which lack the pool bookkeeping required by CUDA Graph Trees:
+https://github.com/pytorch/pytorch/issues/163257
+
 **Parameters:**
 
 <ParamField path="mode" type="str" default="'reduce-overhead'">
@@ -457,45 +258,15 @@ the StormScope reference inference scripts).
 </ParamField>
 
 </Indent>
-<Anchor id="earth2studio-models-px-stormscope-StormScopeBase-create_iterator">
-
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.models.px.stormscope.StormScopeBase.create_iterator(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> collections.abc.Iterator[tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]]
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-Creates an iterator to perform time-integration of the prognostic model.
-
-**Parameters:**
-
-<ParamField path="x" type="torch.Tensor">
-Input tensor.
-</ParamField>
-
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system.
-</ParamField>
-
-</Indent>
 <Anchor id="earth2studio-models-px-stormscope-StormScopeBase-crop_output">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.stormscope.StormScopeBase.crop_output(
-    forecast: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem,
+    y: xarray.DataArray,
     mask: bool = True
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -503,40 +274,32 @@ earth2studio.models.px.stormscope.StormScopeBase.crop_output(
 
 <Indent>
 
-Crop Flash forecasts and coordinates to the requested region.
+Crop a forecast of a regional view to its requested box, for presentation.
 
-Pass uncropped forecasts to `next_input` to retain context.
-Baseline variants return their inputs unchanged.
+Keep stepping with the uncropped forecast, whose context feeds the rollout.
+Models on the full footprint return forecasts unchanged.
 
 **Parameters:**
 
-<ParamField path="forecast" type="torch.Tensor">
-Forecast on the model input grid, including context pixels.
-</ParamField>
-
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Forecast coordinates.
+<ParamField path="y" type="xr.DataArray">
+Forecast on this model's grid, with ``y`` and ``x`` trailing.
 </ParamField>
 
 <ParamField path="mask" type="bool" default="True">
-Mask pixels outside the requested geographic bounds with NaN,
-by default True
+Set gridpoints outside the requested box to NaN, by default True.
 </ParamField>
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
+**Returns:** `xr.DataArray`
 
-Cropped forecast and coordinates; Flash returns independent copies.
+Forecast on the smallest rectangle of gridpoints containing the box.
 
 </Indent>
-<Anchor id="earth2studio-models-px-stormscope-StormScopeBase-fetch_conditioning">
+<Anchor id="earth2studio-models-px-stormscope-StormScopeBase-forcing_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.stormscope.StormScopeBase.fetch_conditioning(
-    coords: earth2studio.utils.type.CoordSystem,
-    device: torch.device
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+earth2studio.models.px.stormscope.StormScopeBase.forcing_coords() -> earth2studio.utils.type.CoordinateSystem | None
 ```
 
 </CodeBlock>
@@ -544,29 +307,21 @@ earth2studio.models.px.stormscope.StormScopeBase.fetch_conditioning(
 
 <Indent>
 
-Fetch external conditioning data. Subclasses should override.
+Describe the conditioning history on the checkpoint grid.
 
-**Parameters:**
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) `| None`
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system.
-</ParamField>
-
-<ParamField path="device" type="torch.device">
-Device on which the conditioning tensor should reside.
-</ParamField>
-
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Conditioning tensor aligned with `coords`.
+Allocation-free initial conditioning signature. Subsequent steps
+consume only the new frames at the current forecast's lead times.
+None for unforced GOES forecasts.
 
 </Indent>
 <Anchor id="earth2studio-models-px-stormscope-StormScopeBase-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.stormscope.StormScopeBase.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.px.stormscope.StormScopeBase.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -574,7 +329,12 @@ earth2studio.models.px.stormscope.StormScopeBase.input_coords() -> earth2studio.
 
 <Indent>
 
-Input coordinate system. Subclasses should override for specific variants.
+Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature on the model's
+curvilinear grid.
 
 </Indent>
 <Anchor id="earth2studio-models-px-stormscope-StormScopeBase-list_available_models">
@@ -628,14 +388,14 @@ Load the default StormScope package from Hugging Face.
 </Indent>
 <Anchor id="earth2studio-models-px-stormscope-StormScopeBase-load_model">
 
-<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.stormscope.StormScopeBase.load_model(
     package: earth2studio.models.auto.Package,
     args: typing.Any = (),
     kwargs: typing.Any = {}
-) -> earth2studio.models.px.base.PrognosticModel
+) -> typing.Self
 ```
 
 </CodeBlock>
@@ -650,15 +410,13 @@ Load model from package. Must be implemented by subclasses.
 </Indent>
 <Anchor id="earth2studio-models-px-stormscope-StormScopeBase-next_input">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.stormscope.StormScopeBase.next_input(
-    pred: torch.Tensor,
-    pred_coords: earth2studio.utils.type.CoordSystem,
-    x: torch.Tensor,
-    x_coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    pred: xarray.DataArray,
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -674,20 +432,12 @@ use a sliding window, the prediction is returned as is.
 
 **Parameters:**
 
-<ParamField path="pred" type="torch.Tensor">
-Prediction tensor.
+<ParamField path="pred" type="xr.DataArray">
+Prediction field.
 </ParamField>
 
-<ParamField path="pred_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Prediction coordinate system.
-</ParamField>
-
-<ParamField path="x" type="torch.Tensor">
-Input tensor.
-</ParamField>
-
-<ParamField path="x_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system.
+<ParamField path="x" type="xr.DataArray">
+Previous history field.
 </ParamField>
 
 </Indent>
@@ -714,12 +464,12 @@ Channels flagged in ``conditioning_glm_mask`` are normalized with
 </Indent>
 <Anchor id="earth2studio-models-px-stormscope-StormScopeBase-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.stormscope.StormScopeBase.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -727,17 +477,19 @@ earth2studio.models.px.stormscope.StormScopeBase.output_coords(
 
 <Indent>
 
-Output coordinate system of prognostic model.
+Output coordinate system of the prognostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output coordinates.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform,
+with absolute forecast lead times.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary for the model output.
+Allocation-free DataArray output signature for the configured
+output lead-time window.
 
 </Indent>
 <Anchor id="earth2studio-models-px-stormscope-StormScopeBase-prep_input">
@@ -757,20 +509,48 @@ earth2studio.models.px.stormscope.StormScopeBase.prep_input(
 
 <Indent>
 
-Prepares the input tensor for the prognostic model.
+Zero-fill gridpoints outside the valid mask of the input or conditioning.
+
+Data must be on the model grid. Filled points are filled again after
+normalization in `_forward_tensor`.
 
 </Indent>
-<Anchor id="earth2studio-models-px-stormscope-StormScopeBase-set_domain">
+<Anchor id="earth2studio-models-px-stormscope-StormScopeBase-set_rng">
 
 <CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.stormscope.StormScopeBase.set_domain(
-    lat_min: float,
-    lat_max: float,
-    lon_min: float,
-    lon_max: float,
-    padding: int = 25
+earth2studio.models.px.stormscope.StormScopeBase.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed initial latents and per-step EDM churn noise.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for diffusion noise.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset existing noise state, by default True.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope-StormScopeBase-with_region">
+
+<CodeBlock links={{"earth2studio.grids.Region":"../../grids/region.mdx#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope.StormScopeBase.with_region(
+    region: earth2studio.grids.Region
 ) -> typing.Self
 ```
 
@@ -779,39 +559,34 @@ earth2studio.models.px.stormscope.StormScopeBase.set_domain(
 
 <Indent>
 
-Return a regional Flash model sharing the loaded expert weights.
+Return a view of this model covering a geographic box.
 
-Bounds must lie within this model's grid; the original model is unchanged.
-Inputs and outputs include context; use `crop_output` for presentation.
-Shared networks require sequential calls on the same device.
+The view shares the loaded experts and crops the grid, invariants and
+valid masks of the full footprint, so neither this model nor other views
+change, and a view can select any region of the full footprint. Flash
+variants run on the region plus up to ``region_padding`` gridpoints of
+context per side (25 by default), expanded to at least 200 gridpoints per
+axis and aligned to four-gridpoint patches. Other variants run on the full
+footprint, which covers every supported region. Use `crop_output` to
+present forecasts on the requested box.
+
+Views share expert networks, so run them in sequence, not concurrently.
+Couple GOES and MRMS views made with the same region and
+``region_padding``, so that their grids match.
 
 **Parameters:**
 
-<ParamField path="lat_min" type="float">
-Southern latitude bound in degrees north.
-</ParamField>
-
-<ParamField path="lat_max" type="float">
-Northern latitude bound in degrees north.
-</ParamField>
-
-<ParamField path="lon_min" type="float">
-Western longitude bound in degrees east; negative values denote west.
-</ParamField>
-
-<ParamField path="lon_max" type="float">
-Eastern longitude bound in degrees east.
-</ParamField>
-
-<ParamField path="padding" type="int" default="25">
-Real context pixels per side, by default 25, clipped at grid edges.
-Inputs expand to at least 200 pixels per axis and align to four-pixel
-patches. Resolved dimensions and context are available in ``region_info``.
+<ParamField path="region" type="Region">
+[`Region`](../../grids/region.mdx#earth2studio-grids-region-Region) — Box (`box`) inside the full footprint.
 </ParamField>
 
 **Returns:** `Self`
 
-New regional model with independent geometry and interpolation caches.
+View whose coordinate signatures describe the selected grid.
+
+**Raises:**
+
+- `ValueError`: If the region is not a box or extends outside the full footprint.
 
 </Indent>
 </Indent>
@@ -828,10 +603,9 @@ class earth2studio.models.px.stormscope.StormScopeGOES(
     latitudes: torch.Tensor,
     longitudes: torch.Tensor,
     variables: numpy.ndarray = np.array(['abi01c', 'abi02c...,
-    conditioning_variables: numpy.ndarray = np.array(['z500']),
+    conditioning_variables: numpy.ndarray | None = None,
     conditioning_means: torch.Tensor | None = None,
     conditioning_stds: torch.Tensor | None = None,
-    conditioning_data_source: typing.Any | None = None,
     glm_mask: torch.Tensor | None = None,
     conditioning_glm_mask: torch.Tensor | None = None,
     topo: torch.Tensor | None = None,
@@ -841,8 +615,7 @@ class earth2studio.models.px.stormscope.StormScopeGOES(
     output_times: numpy.ndarray = np.array([np.timedelta64(1,...,
     y_coords: numpy.ndarray | None = None,
     x_coords: numpy.ndarray | None = None,
-    input_interp_max_dist_km: float = 12.0,
-    conditioning_interp_max_dist_km: float = 26.0,
+    max_dist_km: float = 6.0,
     amp: bool = True,
     compile: bool = False
 )
@@ -865,14 +638,15 @@ legacy checkpoints. Variant names are semantic (``&lt;resolution&gt;_&lt;cadence
 
   - ``3km_10min``  : 3km resolution, 10 minute timestep (CONUS nowcasting)
   - ``3km_10min_flash``: accelerated 3km / 10 minute CONUS nowcasting
-  - ``6km_1hr``    : 6km resolution, 60 minute timestep (legacy nearcasting)
+  - ``6km_1hr``    : 6km resolution, 60 minute timestep (legacy nearcasting),
+    conditioned on NWP fields; loads as `StormScopeGOESConditioned`
 
 Use `list_available_models` to inspect the variants in a given package
 (including any added after this release). Legacy training-style names are still
 accepted as aliases.
 
 Flash uses five backbone calls per step. Select a region within the native
-CONUS domain with `set_domain`.
+CONUS domain with `with_region`.
 
 Variants whose input cadence is finer than their output cadence use a sliding
 window of input timesteps and predict one output timestep; others use a single
@@ -907,8 +681,9 @@ GOES input variables. Default is
 ["abi01c", "abi02c", "abi03c", "abi07c", "abi08c", "abi09c", "abi10c", "abi13c"].
 </ParamField>
 
-<ParamField path="conditioning_variables" type="np.ndarray" default="np.array(['z500'])">
-Auxiliary conditioning variables. Default is ["z500"].
+<ParamField path="conditioning_variables" type="np.ndarray | None" default="None">
+Must be empty or None; conditioned variants use
+`StormScopeGOESConditioned`. By default None.
 </ParamField>
 
 <ParamField path="conditioning_means" type="torch.Tensor | None" default="None">
@@ -917,10 +692,6 @@ Means to normalize any external conditioning data. Default is None.
 
 <ParamField path="conditioning_stds" type="torch.Tensor | None" default="None">
 Stds to normalize any external conditioning data. Default is None.
-</ParamField>
-
-<ParamField path="conditioning_data_source" type="Any | None" default="None">
-Data source for external conditioning. Default is None.
 </ParamField>
 
 <ParamField path="sampler_args" type="dict[str, Any] | None" default="&#123;'num_steps': 100, 'S_churn': 10&#125;">
@@ -948,14 +719,9 @@ case the model uses the enumerated indices inferred from the latitude and
 longitude grid shapes.
 </ParamField>
 
-<ParamField path="input_interp_max_dist_km" type="float" default="12.0">
-Maximum distance in kilometers for nearest neighbor interpolation of input data.
-Points beyond this distance are masked as invalid. Default is 12.0.
-</ParamField>
-
-<ParamField path="conditioning_interp_max_dist_km" type="float" default="26.0">
-Maximum distance in kilometers for nearest neighbor interpolation of conditioning data.
-Points beyond this distance are masked as invalid. Default is 26.0.
+<ParamField path="max_dist_km" type="float" default="6.0">
+Distance in kilometers beyond which the default GOES regridder leaves a
+model gridpoint without data. Default is 6.0.
 </ParamField>
 
 <Note>
@@ -971,15 +737,14 @@ so these portions are masked as invalid (set to NaN).
 
 </Note>
 
-<Anchor id="earth2studio-models-px-stormscope-StormScopeGOES-fetch_conditioning">
+<Anchor id="earth2studio-models-px-stormscope-StormScopeGOES-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.stormscope.StormScopeGOES.fetch_conditioning(
-    coords: earth2studio.utils.type.CoordSystem,
-    device: torch.device
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+earth2studio.models.px.stormscope.StormScopeGOES.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -987,25 +752,27 @@ earth2studio.models.px.stormscope.StormScopeGOES.fetch_conditioning(
 
 <Indent>
 
-Fetch external conditioning data.
+Compute the first GOES forecast without hooks.
 
 **Parameters:**
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system.
+<ParamField path="x" type="xr.DataArray">
+Initial GOES history matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="device" type="torch.device">
-Device on which the conditioning tensor should reside.
-</ParamField>
+**Returns:** `xr.DataArray`
+
+First forecast chunk.
 
 </Indent>
-<Anchor id="earth2studio-models-px-stormscope-StormScopeGOES-input_coords">
+<Anchor id="earth2studio-models-px-stormscope-StormScopeGOES-create_iterator">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.stormscope.StormScopeGOES.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.px.stormscope.StormScopeGOES.create_iterator(
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, None, None]
 ```
 
 </CodeBlock>
@@ -1013,21 +780,76 @@ earth2studio.models.px.stormscope.StormScopeGOES.input_coords() -> earth2studio.
 
 <Indent>
 
-Input coordinate system
+Create an iterator for unforced GOES time-integration.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial GOES history.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope-StormScopeGOES-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope.StormScopeGOES.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend GOES-East CONUS imagery on the model grid.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+GOES input source, regridded to the model grid by nearest neighbor
+within ``max_dist_km``; uncovered gridpoints are NaN. This model has
+no forcing slots.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope-StormScopeGOES-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope.StormScopeGOES.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, dict[str, typing.Any]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Initialize an unforced GOES forecast without hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Complete initial GOES history.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict[str, Any]]`
+
+First forecast and missing history plus RNG state.
 
 </Indent>
 <Anchor id="earth2studio-models-px-stormscope-StormScopeGOES-load_model">
 
-<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource","earth2studio.data.base.ForecastSource":"../../data/base.mdx#earth2studio-data-base-ForecastSource","earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.stormscope.StormScopeGOES.load_model(
     package: earth2studio.models.auto.Package,
     model_name: typing.Literal['3km_10min', '6km_1hr', '3km_10min_flash'] = '3km_10min',
-    conditioning_data_source: earth2studio.data.base.DataSource | earth2studio.data.base.ForecastSource | None = None,
     amp: bool = True,
     compile: bool = False
-) -> earth2studio.models.px.base.PrognosticModel
+) -> typing.Self
 ```
 
 </CodeBlock>
@@ -1052,13 +874,10 @@ nowcasting variant). Available variants (see
 
 - ``"3km_10min"``: 3km resolution, 10 minute timestep (CONUS nowcasting)
 - ``"3km_10min_flash"``: distilled three-kilometer, ten-minute variant
-- ``"6km_1hr"``: 6km resolution, 60 minute timestep (legacy nearcasting)
+- ``"6km_1hr": 6km resolution, 60 minute timestep (legacy nearcasting),
+  conditioned on NWP fields
 
 Legacy training-style names are accepted as aliases.
-</ParamField>
-
-<ParamField path="conditioning_data_source" type="DataSource | ForecastSource | None" default="None">
-[`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../../data/base.mdx#earth2studio-data-base-ForecastSource) `| None` — Data source to use for conditioning, by default None.
 </ParamField>
 
 <ParamField path="amp" type="bool" default="True">
@@ -1071,19 +890,21 @@ Compile each staged expert with ``torch.compile`` ("reduce-overhead").
 Default is False.
 </ParamField>
 
-**Returns:** [`PrognosticModel`](./base.mdx#earth2studio-models-px-base-PrognosticModel)
+**Returns:** `Self`
 
-Instantiated StormScopeGOES model
+Instantiated model: `StormScopeGOESConditioned` for variants
+with conditioning variables, otherwise StormScopeGOES.
 
 </Indent>
-<Anchor id="earth2studio-models-px-stormscope-StormScopeGOES-output_coords">
+<Anchor id="earth2studio-models-px-stormscope-StormScopeGOES-step">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.stormscope.StormScopeGOES.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+earth2studio.models.px.stormscope.StormScopeGOES.step(
+    y: xarray.DataArray,
+    state: dict[str, typing.Any]
+) -> tuple[xarray.DataArray, dict[str, typing.Any]]
 ```
 
 </CodeBlock>
@@ -1091,17 +912,258 @@ earth2studio.models.px.stormscope.StormScopeGOES.output_coords(
 
 <Indent>
 
-Output coordinate system of prognostic model
+Advance GOES using the previous forecast and explicit state.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output coordinates.
+<ParamField path="y" type="xr.DataArray">
+Previous GOES forecast, including caller edits.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+<ParamField path="state" type="dict[str, Any]">
+Missing history and RNG state from the previous advance.
+</ParamField>
 
-Coordinate system dictionary.
+**Returns:** `tuple[xr.DataArray, dict[str, Any]]`
+
+Next forecast and updated state. No hooks are applied.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-models-px-stormscope-StormScopeGOESConditioned">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.stormscope.StormScopeGOESConditioned()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [StormScopeGOES](#earth2studio-models-px-stormscope-StormScopeGOES)
+
+StormScope GOES forecasts conditioned on numerical weather prediction fields.
+
+Used by the legacy ``6km_1hr`` nearcasting variant, which conditions each step
+on 500 hPa geopotential (``z500``) at the input times.
+`StormScopeGOES.load_model` returns this class for variants with
+conditioning variables. Conditioning follows the same protocol as
+`StormScopeMRMS`: pass the initial conditioning history, then the
+new frames at the lead times of each forecast.
+
+Parameters are as for `StormScopeGOES`, except that
+``conditioning_variables``, ``conditioning_means`` and ``conditioning_stds``
+are required.
+
+**Badges:** `region:na` `class:nowcasting` `product:sat` `year:2026` `gpu:80gb` `provider:nvidia` `backend:pytorch`
+
+<Anchor id="earth2studio-models-px-stormscope-StormScopeGOESConditioned-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope.StormScopeGOESConditioned.__call__(
+    x: xarray.DataArray,
+    conditioning: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first GOES forecast using caller-supplied conditioning.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial GOES history matching ``input_coords()``.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+Initial conditioning history matching ``forcing_coords()``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+First forecast chunk, without hooks.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope-StormScopeGOESConditioned-create_iterator">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope.StormScopeGOESConditioned.create_iterator(
+    x: xarray.DataArray,
+    conditioning: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, xarray.DataArray | tuple[xarray.DataArray, ...] | None, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Create an iterator for conditioned GOES time-integration.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial GOES history.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+Initial conditioning history. Send the new conditioning frames at the
+lead times of the latest yielded forecast to advance.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope-StormScopeGOESConditioned-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource","earth2studio.data.base.ForecastSource":"../../data/base.mdx#earth2studio-data-base-ForecastSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope.StormScopeGOESConditioned.default_sources() -> tuple[earth2studio.data.base.DataSource, earth2studio.data.base.ForecastSource]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend GOES-East CONUS imagery and GFS conditioning on the model grid.
+
+**Returns:** `tuple[` [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `,` [`ForecastSource`](../../data/base.mdx#earth2studio-data-base-ForecastSource) `]`
+
+GOES input source, followed by GFS forecasts of the conditioning
+variables. Both are regridded to the model grid by nearest neighbor;
+uncovered gridpoints are NaN.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope-StormScopeGOESConditioned-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope.StormScopeGOESConditioned.initialize(
+    x: xarray.DataArray,
+    conditioning: xarray.DataArray
+) -> tuple[xarray.DataArray, dict[str, typing.Any]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Initialize GOES forecasts from GOES and conditioning histories.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Complete initial GOES history.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+Complete conditioning history matching ``forcing_coords()``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict[str, Any]]`
+
+First forecast and missing GOES/conditioning history plus RNG state.
+No hooks are applied and no data is fetched.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope-StormScopeGOESConditioned-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope.StormScopeGOESConditioned.load_model(
+    package: earth2studio.models.auto.Package,
+    model_name: typing.Literal['6km_1hr'] = '6km_1hr',
+    amp: bool = True,
+    compile: bool = False
+) -> typing.Self
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load a conditioned GOES variant from a package.
+
+**Parameters:**
+
+<ParamField path="package" type="Package">
+[`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — Package to load model from.
+</ParamField>
+
+<ParamField path="model_name" type="Literal['6km_1hr']" default="'6km_1hr'">
+Conditioned variant to load, by default ``"6km_1hr"``.
+</ParamField>
+
+<ParamField path="amp" type="bool" default="True">
+Enable automatic mixed precision (autocast) for the sampler's network
+forward passes. Default is True.
+</ParamField>
+
+<ParamField path="compile" type="bool" default="False">
+Compile each staged expert with ``torch.compile`` ("reduce-overhead").
+Default is False.
+</ParamField>
+
+**Returns:** `Self`
+
+Instantiated StormScopeGOESConditioned model.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope-StormScopeGOESConditioned-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope.StormScopeGOESConditioned.step(
+    y: xarray.DataArray,
+    conditioning: xarray.DataArray,
+    state: dict[str, typing.Any]
+) -> tuple[xarray.DataArray, dict[str, typing.Any]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance GOES using the previous forecast and new conditioning.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous GOES forecast, including caller edits.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+New conditioning frames at the lead times of ``y``. Earlier context is
+in state.
+</ParamField>
+
+<ParamField path="state" type="dict[str, Any]">
+Missing history and RNG state returned by the previous advance.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict[str, Any]]`
+
+Next forecast and updated state, without hooks or data fetching.
 
 </Indent>
 </Indent>
@@ -1121,21 +1183,17 @@ class earth2studio.models.px.stormscope.StormScopeMRMS(
     conditioning_variables: numpy.ndarray = np.array(['abi01c', 'abi02c...,
     conditioning_means: torch.Tensor | None = None,
     conditioning_stds: torch.Tensor | None = None,
-    conditioning_data_source: typing.Any | None = None,
     glm_mask: torch.Tensor | None = None,
     conditioning_glm_mask: torch.Tensor | None = None,
     topo: torch.Tensor | None = None,
     nexrad_proximity: torch.Tensor | None = None,
     mrms_coverage_mask: torch.Tensor | None = None,
-    glm_data_source: typing.Any | None = None,
     sampler_args: dict[str, float | int] | None = {'num_steps': 100, 'S_churn...,
     y_coords: numpy.ndarray | None = None,
     x_coords: numpy.ndarray | None = None,
     input_times: numpy.ndarray = np.array([np.timedelta64(0,...,
     output_times: numpy.ndarray = np.array([np.timedelta64(1,...,
-    input_interp_max_dist_km: float = 12.0,
-    conditioning_interp_max_dist_km: float = 12.0,
-    glm_interp_max_dist_km: float = 14.0,
+    max_dist_km: float = 6.0,
     amp: bool = True,
     compile: bool = False
 )
@@ -1162,16 +1220,19 @@ Use `list_available_models` to inspect the variants in a given package.
 Legacy training-style names are still accepted as aliases.
 
 Flash uses seven backbone calls per step. For regional inference within the
-native CONUS domain, use the coupled GOES model's bounds and padding with
-`set_domain`.
+native CONUS domain, call `with_region` with the same
+region and ``region_padding`` as the coupled GOES model.
 
 Variants whose input cadence is finer than their output cadence use a sliding
 window of input timesteps and predict one output timestep; others use a single
-input timestep and predict one output timestep. All StormScopeMRMS models by default expect GOES-East data as
-conditioning; typically in a forecasting run this can be provided by passing the
-predictions from a StormScopeGOES model to this model's ``call_with_conditioning``
-method. Otherwise, the user must provide a conditioning data source for the model
-to use during inference.
+input timestep and predict one output timestep.
+
+All StormScopeMRMS models expect GOES-East data as conditioning. In a forecasting
+run this is typically supplied by a StormScopeGOES model: pass the GOES history to
+``initialize`` (or ``create_iterator``), then pass the GOES forecast frames at the
+lead times of the previous radar forecast as ``conditioning`` to ``step`` (or send
+them to the iterator). When coupling with a StormScopeGOES model, initialize both
+models from the same GOES history and advance MRMS before GOES.
 
 **Badges:** `region:na` `class:nowcasting` `product:radar` `year:2026` `gpu:80gb` `provider:nvidia` `backend:pytorch`
 
@@ -1214,10 +1275,6 @@ Means to normalize any external conditioning data. Default is None.
 Stds to normalize any external conditioning data. Default is None.
 </ParamField>
 
-<ParamField path="conditioning_data_source" type="Any | None" default="None">
-Data source for external conditioning. Default is None.
-</ParamField>
-
 <ParamField path="sampler_args" type="dict[str, float | int] | None" default="&#123;'num_steps': 100, 'S_churn': 10&#125;">
 Default sampler arguments passed to the diffusion sampler.
 Default is &#123;"num_steps": 100, "S_churn": 10&#125;.
@@ -1243,33 +1300,17 @@ Input timesteps, of type timedelta64. Default is [0 h] (i.e., the current time).
 Output timesteps, of type timedelta64. Default is [1 h] (i.e., 1 hour from the current time).
 </ParamField>
 
-<ParamField path="input_interp_max_dist_km" type="float" default="12.0">
-Maximum distance in kilometers for nearest neighbor interpolation of input data.
-Points beyond this distance are masked as invalid. Default is 12.0.
-</ParamField>
-
-<ParamField path="conditioning_interp_max_dist_km" type="float" default="12.0">
-Maximum distance in kilometers for nearest neighbor interpolation of conditioning data.
-Points beyond this distance are masked as invalid. Default is 26.0.
+<ParamField path="max_dist_km" type="float" default="6.0">
+Distance in kilometers beyond which the default MRMS and GOES regridders
+leave a model gridpoint without data. Default is 6.0.
 </ParamField>
 
 <ParamField path="mrms_coverage_mask" type="torch.Tensor | None" default="None">
 Boolean NEXRAD-coverage mask of shape ``[H, W]`` on the model grid, True
 where MRMS data is considered valid (inside NEXRAD circular coverage).
 When provided, it is used as the initial ``valid_mask`` and is ANDed with
-any interpolator-derived mask built by `build_input_interpolator`.
-Loaded automatically from the package for non-deprecated variants.
-Default is None.
-</ParamField>
-
-<ParamField path="glm_data_source" type="DataSource | None" default="None">
-[`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `| None` — Gridded GLM source (e.g. `earth2studio.data.GOESGLMGrid`) for
-variants with a ``glm_density`` state channel (``3km_10min`` and
-``3km_10min_flash``). When
-set, `__call__` (and `create_iterator`) fetch,
-regrid, and inject GLM into the state automatically on every step. Not used
-by the coupled path (`call_with_conditioning`), where
-the caller is responsible for populating GLM channels. Default is None.
+the coverage of the default MRMS regridder. Loaded automatically from the
+package for non-deprecated variants. Default is None.
 </ParamField>
 
 <Note>
@@ -1284,44 +1325,28 @@ As a result, there are portions of the domain which go beyond the extent of the 
 so these portions are masked as invalid (set to NaN).
 **GLM state channel.**  The ``3km_10min`` and ``3km_10min_flash`` variants
 include a ``glm_density`` channel (gridded GLM lightning counts, normalized
-with ``log1p``) as part of
-its *state* — both an input observation and a predicted output (the
+with ``log1p``) as part of its *state* — both an input observation and a predicted output (the
 ``6km_1hr`` variant has no GLM channel).  Because the GLM source lives on a
-different native grid from MRMS, ``glm_density`` is handled separately from
-the radar channels and is the GLM analogue of the GOES ``conditioning``:
+different native grid from MRMS, the default input source composes MRMS with
+`earth2studio.data.GOESGLMGrid`, regridded bilinearly (as in
+training) with zero fill outside its grid.
 
-* **Auto path** (`__call__` / `create_iterator`):
-  pass ``glm_data_source`` (e.g. `earth2studio.data.GOESGLMGrid`)
-  to ``load_model`` and GLM is fetched, bilinearly regridded, and injected
-  into the state automatically on every step — exactly as
-  ``conditioning_data_source`` is fetched via `fetch_conditioning`.
-  The GLM bilinear interpolator is built lazily on the first call. The input
-  state ``x`` only needs its radar channels populated (the GLM channels are
-  overwritten); a zero placeholder is fine. In this case, the model will be
-  using ground-truth GLM observations during the rollout, so is not doing
-  pure forecasting (and can only be run for dates in the past where the full
-  timeseries of GLM observations is available).
-
-* **Coupled path** (`call_with_conditioning`): just as
-  this method takes ``conditioning`` from the caller rather than the data
-  source, it leaves the *entire* state — GLM included — to the caller and
-  never touches ``glm_data_source``.  Populate the GLM channels of ``x``
-  yourself (e.g. via `fetch_glm` for the initial state); during the
-  rollout GLM then flows autoregressively from the model's own predictions,
-  like the radar channels. This is the more typical pure-forecast use case.
+The GLM channels of ``x`` are observed before ``initialize``. During ``step``,
+GLM flows autoregressively from the previous radar forecast. GOES forcing is
+passed separately by the caller; neither method fetches observations or
+applies iterator hooks.
 
 </Note>
 
-<Anchor id="earth2studio-models-px-stormscope-StormScopeMRMS-build_glm_interpolator">
+<Anchor id="earth2studio-models-px-stormscope-StormScopeMRMS-__call__">
 
 <CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.stormscope.StormScopeMRMS.build_glm_interpolator(
-    glm_lats: torch.Tensor | numpy.typing.ArrayLike,
-    glm_lons: torch.Tensor | numpy.typing.ArrayLike,
-    max_dist_km: float | None = None
-) -> None
+earth2studio.models.px.stormscope.StormScopeMRMS.__call__(
+    x: xarray.DataArray,
+    conditioning: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -1329,39 +1354,32 @@ earth2studio.models.px.stormscope.StormScopeMRMS.build_glm_interpolator(
 
 <Indent>
 
-Build a **bilinear** interpolator mapping the GLM source's native
-0.1-degree grid onto the model grid (training used bilinear regridding for
-GLM; the nearest-neighbor path used for radar/satellite inputs is not
-appropriate for the sparse count field).
+Compute the first radar forecast using caller-supplied GOES history.
 
 **Parameters:**
 
-<ParamField path="glm_lats" type="torch.Tensor | ArrayLike">
-Latitudes/longitudes of the GLM source grid. Either 2D meshgrids or
-1D coordinate vectors (as returned by `GOESGLMGrid`).
+<ParamField path="x" type="xr.DataArray">
+Initial radar history, including checkpoint GLM channels if required.
 </ParamField>
 
-<ParamField path="glm_lons" type="torch.Tensor | ArrayLike">
-Latitudes/longitudes of the GLM source grid. Either 2D meshgrids or
-1D coordinate vectors (as returned by `GOESGLMGrid`).
+<ParamField path="conditioning" type="xr.DataArray">
+Initial GOES history matching ``forcing_coords()``.
 </ParamField>
 
-<ParamField path="max_dist_km" type="float | None" default="None">
-Unused placeholder for API symmetry with the nearest-neighbor
-interpolators; bilinear interpolation does not threshold by distance.
-</ParamField>
+**Returns:** `xr.DataArray`
+
+First radar forecast, without hooks.
 
 </Indent>
-<Anchor id="earth2studio-models-px-stormscope-StormScopeMRMS-build_input_interpolator">
+<Anchor id="earth2studio-models-px-stormscope-StormScopeMRMS-create_iterator">
 
 <CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.stormscope.StormScopeMRMS.build_input_interpolator(
-    input_lats: torch.Tensor,
-    input_lons: torch.Tensor,
-    max_dist_km: float | None = None
-) -> None
+earth2studio.models.px.stormscope.StormScopeMRMS.create_iterator(
+    x: xarray.DataArray,
+    conditioning: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, xarray.DataArray | tuple[xarray.DataArray, ...] | None, None]
 ```
 
 </CodeBlock>
@@ -1369,52 +1387,26 @@ earth2studio.models.px.stormscope.StormScopeMRMS.build_input_interpolator(
 
 <Indent>
 
-Build the nearest-neighbor input interpolator and AND it with the
-NEXRAD coverage mask (if loaded from the package).
-
-After the base-class interpolator sets ``valid_mask`` from grid proximity,
-any pixels outside the NEXRAD circular coverage area are additionally
-masked so that infilling matches the training-time boundary.
-
-</Indent>
-<Anchor id="earth2studio-models-px-stormscope-StormScopeMRMS-fetch_conditioning">
-
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.models.px.stormscope.StormScopeMRMS.fetch_conditioning(
-    coords: earth2studio.utils.type.CoordSystem,
-    device: torch.device
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-Fetch external conditioning data.
+Create an iterator for radar time-integration with GOES conditioning.
 
 **Parameters:**
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system.
+<ParamField path="x" type="xr.DataArray">
+Initial radar history.
 </ParamField>
 
-<ParamField path="device" type="torch.device">
-Device on which the conditioning tensor should reside.
+<ParamField path="conditioning" type="xr.DataArray">
+Initial GOES history. Send the new GOES frames at the lead times of the
+latest yielded forecast to advance.
 </ParamField>
 
 </Indent>
-<Anchor id="earth2studio-models-px-stormscope-StormScopeMRMS-fetch_glm">
+<Anchor id="earth2studio-models-px-stormscope-StormScopeMRMS-default_sources">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.stormscope.StormScopeMRMS.fetch_glm(
-    coords: earth2studio.utils.type.CoordSystem,
-    device: torch.device
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+earth2studio.models.px.stormscope.StormScopeMRMS.default_sources() -> tuple[earth2studio.data.base.DataSource, earth2studio.data.base.DataSource]
 ```
 
 </CodeBlock>
@@ -1422,60 +1414,27 @@ earth2studio.models.px.stormscope.StormScopeMRMS.fetch_glm(
 
 <Indent>
 
-Fetch the GLM observation window from ``glm_data_source`` and bilinearly
-regrid it onto the model grid.
+Recommend MRMS radar and GLM inputs and GOES-East CONUS conditioning.
 
-In the auto path this is called for you by `_inject_auto_observations`
-during `__call__`. Call it directly to assemble the GLM channels of
-the input state yourself — e.g. for the initial state of a coupled rollout
-driven by `call_with_conditioning`, which does not
-fetch GLM automatically.
+Every source is regridded to the model grid. MRMS and GOES use nearest
+neighbor within ``max_dist_km`` and leave uncovered gridpoints NaN. GLM, for
+variants with a GLM channel, uses bilinear interpolation with zero fill.
 
-The GLM interpolator is built lazily from the source grid on first call.
-Returned values are **physical event counts** (the model applies ``log1p``
-internally); their channel order matches `glm_variables`, and the
-returned coords use the model's ``y``/``x`` grid so they align with the
-regridded MRMS state.
+**Returns:** `tuple[` [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `,` [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `]`
 
-**Parameters:**
-
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Coordinates providing ``time`` and the input ``lead_time`` window.
-</ParamField>
-
-<ParamField path="device" type="torch.device">
-Device for the fetched/regridded tensor.
-</ParamField>
-
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-``(glm, glm_coords)`` with ``glm`` shaped ``[time, lead_time, n_glm, H, W]``.
+Input source, composing MRMS with gridded GLM where the variant has a
+GLM channel, followed by the GOES conditioning source.
 
 </Indent>
-<Anchor id="earth2studio-models-px-stormscope-StormScopeMRMS-input_coords">
-
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.models.px.stormscope.StormScopeMRMS.input_coords() -> earth2studio.utils.type.CoordSystem
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-Input coordinate system
-
-</Indent>
-<Anchor id="earth2studio-models-px-stormscope-StormScopeMRMS-interpolate_glm">
+<Anchor id="earth2studio-models-px-stormscope-StormScopeMRMS-initialize">
 
 <CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.stormscope.StormScopeMRMS.interpolate_glm(
-    glm: torch.Tensor
-) -> torch.Tensor
+earth2studio.models.px.stormscope.StormScopeMRMS.initialize(
+    x: xarray.DataArray,
+    conditioning: xarray.DataArray
+) -> tuple[xarray.DataArray, dict[str, typing.Any]]
 ```
 
 </CodeBlock>
@@ -1483,25 +1442,35 @@ earth2studio.models.px.stormscope.StormScopeMRMS.interpolate_glm(
 
 <Indent>
 
-Bilinearly regrid a GLM field (event counts on the source 0.1-degree
-grid) onto the model grid. Points outside the GLM grid are filled with 0.
-Returns physical counts (apply no normalization here; the model applies
-log1p internally). Requires `build_glm_interpolator` first.
+Initialize radar forecasts from radar and GOES histories.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Complete initial radar history.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+Complete GOES history matching ``forcing_coords()``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict[str, Any]]`
+
+First forecast and missing radar/GOES history plus RNG state.
+No hooks are applied and no data is fetched.
 
 </Indent>
 <Anchor id="earth2studio-models-px-stormscope-StormScopeMRMS-load_model">
 
-<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource","earth2studio.data.base.ForecastSource":"../../data/base.mdx#earth2studio-data-base-ForecastSource","earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.stormscope.StormScopeMRMS.load_model(
     package: earth2studio.models.auto.Package,
     model_name: typing.Literal['3km_10min', '6km_1hr', '3km_10min_flash'] = '3km_10min',
-    conditioning_data_source: earth2studio.data.base.DataSource | earth2studio.data.base.ForecastSource | None = None,
-    glm_data_source: earth2studio.data.base.DataSource | None = None,
     amp: bool = True,
     compile: bool = False
-) -> earth2studio.models.px.base.PrognosticModel
+) -> typing.Self
 ```
 
 </CodeBlock>
@@ -1525,26 +1494,10 @@ Variant to load. Available variants (see
 
 - ``"3km_10min"``: 3km resolution, 10 minute timestep, MRMS+GLM nowcasting
 - ``"3km_10min_flash"``: distilled three-kilometer, ten-minute variant
-- ``"6km_1hr"``: 6km resolution, 60 minute timestep, MRMS+GLM nearcasting
+- ``"6km_1hr": 6km resolution, 60 minute timestep, MRMS+GLM nearcasting
 
 Legacy training-style names are accepted as aliases.
 Default is ``"3km_10min"``.
-</ParamField>
-
-<ParamField path="conditioning_data_source" type="DataSource | ForecastSource | None" default="None">
-[`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../../data/base.mdx#earth2studio-data-base-ForecastSource) `| None` — Data source to use for conditioning (GOES), by default None.
-</ParamField>
-
-<ParamField path="glm_data_source" type="DataSource | None" default="None">
-[`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `| None` — Gridded GLM source (e.g. `earth2studio.data.GOESGLMGrid`)
-used for variants with a ``glm_density`` state channel (``3km_10min``
-and ``3km_10min_flash``; ``6km_1hr`` has no GLM channel). The GLM analogue
-of ``conditioning_data_source``: when set, `__call__`
-(and `create_iterator`) fetch, regrid, and
-inject GLM into the state automatically. The coupled path
-(`call_with_conditioning`) does not use it —
-there the caller populates the GLM channels of ``x`` (e.g. via
-`fetch_glm`). By default None.
 </ParamField>
 
 <ParamField path="amp" type="bool" default="True">
@@ -1557,37 +1510,9 @@ Compile each staged expert with ``torch.compile`` ("reduce-overhead").
 Default is False.
 </ParamField>
 
-**Returns:** [`PrognosticModel`](./base.mdx#earth2studio-models-px-base-PrognosticModel)
+**Returns:** `Self`
 
 Instantiated StormScopeMRMS model
-
-</Indent>
-<Anchor id="earth2studio-models-px-stormscope-StormScopeMRMS-output_coords">
-
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
-
-```python
-earth2studio.models.px.stormscope.StormScopeMRMS.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-Output coordinate system of prognostic model
-
-**Parameters:**
-
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output coordinates.
-</ParamField>
-
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
-
-Coordinate system dictionary.
 
 </Indent>
 <Anchor id="earth2studio-models-px-stormscope-StormScopeMRMS-prep_input">
@@ -1611,4 +1536,93 @@ Prepares the input tensor for the MRMS prognostic model. Same behavior as the ba
 class, but with additional value imputation/standardization for low reflectivity values.
 
 </Indent>
+<Anchor id="earth2studio-models-px-stormscope-StormScopeMRMS-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope.StormScopeMRMS.step(
+    y: xarray.DataArray,
+    conditioning: xarray.DataArray,
+    state: dict[str, typing.Any]
+) -> tuple[xarray.DataArray, dict[str, typing.Any]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance radar using the previous radar and GOES forecasts.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous radar forecast, including caller edits.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+New GOES frames at the lead times of ``y``. Earlier context is in state.
+</ParamField>
+
+<ParamField path="state" type="dict[str, Any]">
+Missing history and RNG state returned by the previous advance.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict[str, Any]]`
+
+Next radar forecast and updated state, without hooks or data fetching.
+
 </Indent>
+</Indent>
+
+<Anchor id="earth2studio-models-px-stormscope-crop_to_region">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope.crop_to_region(
+    y: xarray.DataArray,
+    info: earth2studio.models.nn.stormscope_flash.RegionInfo,
+    mask: bool = True
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Crop a field on a regional view's grid to its requested region.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Field on the view's grid, with ``y`` and ``x`` trailing.
+</ParamField>
+
+<ParamField path="info" type="RegionInfo">
+Region resolved by the view.
+</ParamField>
+
+<ParamField path="mask" type="bool" default="True">
+Set gridpoints outside the requested region to NaN, by default True.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Field on the smallest rectangle of gridpoints containing the region.
+
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="StormScope Satellite and Radar Nowcasting" icon="fa-solid fa-flask" href="/earth2studio/examples/04_nowcasting/03_stormscope_goes_example">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

@@ -30,17 +30,19 @@ class earth2studio.statistics.base.Metric()
 
 Metrics interface.
 
+<ParamField path="reduction_dimensions" type="list[str]">
+Gives the input dimensions of which the metric performs a reduction
+over. The is used to determine, a priori, the output dimensions of a metric.
+</ParamField>
 <Anchor id="earth2studio-statistics-base-Metric-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.base.Metric.__call__(
-    x: torch.Tensor,
-    x_coords: earth2studio.utils.type.CoordSystem,
-    y: torch.Tensor,
-    y_coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray,
+    y: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -48,40 +50,37 @@ earth2studio.statistics.base.Metric.__call__(
 
 <Indent>
 
-Apply metric to data `x` and `y`, checking that their coordinates
-are broadcastable. While reducing over `reduction_dimensions`.
+Apply metric to data `x` and `y`, reducing over `reduction_dimensions`.
+`y` must have every dimension of `x` except the ensemble dimension, if the
+metric has one, with matching coordinate values; it is transposed to
+`x`'s order, not broadcast.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor #1 intended to apply metric to. `x` is typically understood
-to be the forecast or prediction tensor.
+<ParamField path="x" type="xr.DataArray">
+Input data array #1 intended to apply metric to. `x` is typically understood
+to be the forecast or prediction array.
+`reduction_dimensions` must be in the dimensions of x.
 </ParamField>
 
-<ParamField path="x_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the `x` tensor.
-`reduction_dimensions` must be in coords.
+<ParamField path="y" type="xr.DataArray">
+Input data array #2 intended to apply metric to. `y` is typically the
+observation or validation array.
 </ParamField>
 
-<ParamField path="y" type="torch.Tensor">
-Input tensor #2 intended to apply statistic to. `y` is typically the observation
-or validation tensor.
-</ParamField>
+**Returns:** `xr.DataArray`
 
-<ParamField path="y_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the `y` tensor.
-`reduction_dimensions` must be in coords.
-</ParamField>
+Metric with the reduced dimensions removed
 
 </Indent>
 <Anchor id="earth2studio-statistics-base-Metric-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.base.Metric.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -89,17 +88,18 @@ earth2studio.statistics.base.Metric.output_coords(
 
 <Indent>
 
-Output coordinate system of the computed statistic, corresponding to the given input coordinates
+Output coordinate system of the computed metric, corresponding to the given input coordinates
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate system (xr.DataArray signature) of `x` to transform into
+output_coords
 </ParamField>
 
-**Returns:** [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Coordinate system of the metric output
 
 </Indent>
 </Indent>
@@ -127,13 +127,12 @@ over. The is used to determine, a priori, the output dimensions of a statistic.
 </ParamField>
 <Anchor id="earth2studio-statistics-base-Statistic-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.base.Statistic.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -141,29 +140,30 @@ earth2studio.statistics.base.Statistic.__call__(
 
 <Indent>
 
-Apply statistic to data `x`, with coordinates `coords` and reduce
-over dimensions `reduction_dimensions`.
+Apply statistic to data `x` and reduce over dimensions
+`reduction_dimensions`.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor intended to apply statistic to.
+<ParamField path="x" type="xr.DataArray">
+Input data array intended to apply statistic to. Dimensions and
+coordinates are read from the array itself.
+`reduction_dimensions` must be in the dimensions of x.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the tensor.
-`reduction_dimensions` must be in coords.
-</ParamField>
+**Returns:** `xr.DataArray`
+
+Statistic with the reduced dimensions removed
 
 </Indent>
 <Anchor id="earth2studio-statistics-base-Statistic-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.base.Statistic.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -175,13 +175,14 @@ Output coordinate system of the computed statistic, corresponding to the given i
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate system (xr.DataArray signature) to transform into
+output_coords
 </ParamField>
 
-**Returns:** [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Coordinate system of the statistic output
 
 </Indent>
 </Indent>

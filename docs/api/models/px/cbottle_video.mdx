@@ -26,7 +26,6 @@ class earth2studio.models.px.cbottle_video.CBottleVideo(
     sampler_steps: int = 18,
     sigma_max: float = 1000.0,
     sigma_min: float = 0.02,
-    seed: int | None = None,
     dataset_modality: earth2studio.models.px.cbottle_video.DatasetModality = DatasetModality.ERA5,
     time_stepper: earth2studio.models.px.cbottle_video.TimeStepperFunction = TimeStepperFunction.HEUN
 )
@@ -74,11 +73,6 @@ Maximum supported noise level during sampling, by default 1000
 Minimum supported noise level during sampling, by default 0.02
 </ParamField>
 
-<ParamField path="seed" type="int | None" default="None">
-If set, will fix the seed of the random generator for latent variables, by
-default None
-</ParamField>
-
 <ParamField path="dataset_modality" type="DatasetModality" default="DatasetModality.ERA5">
 [`DatasetModality`](#earth2studio-models-px-cbottle_video-DatasetModality) — Dataset modality label to use when sampling (0=ICON, 1=ERA5), by default
 DatasetModality.ERA5
@@ -111,13 +105,12 @@ data should be provided out of this range.
 
 <Anchor id="earth2studio-models-px-cbottle_video-CBottleVideo-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.cbottle_video.CBottleVideo.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -125,33 +118,28 @@ earth2studio.models.px.cbottle_video.CBottleVideo.__call__(
 
 <Indent>
 
-Runs prognostic model 1 step.
+Predict the complete video forecast without hooks.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input conditional tensor for first frame, if all NaNs model will not use
-any conditioning.
+<ParamField path="x" type="xr.DataArray">
+Conditioning frame matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Output tensor and coordinate system 6 hours in the future
+All predicted frames matching ``output_coords(x)``, excluding
+the conditioning frame.
 
 </Indent>
 <Anchor id="earth2studio-models-px-cbottle_video-CBottleVideo-create_iterator">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.cbottle_video.CBottleVideo.create_iterator(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> collections.abc.Iterator[tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]]
+    x: xarray.DataArray
+) -> collections.abc.Iterator[xarray.DataArray]
 ```
 
 </CodeBlock>
@@ -159,18 +147,35 @@ earth2studio.models.px.cbottle_video.CBottleVideo.create_iterator(
 
 <Indent>
 
-Creates a iterator which can be used to perform time-integration of the
-prognostic model. Will return the initial condition first (0th step).
+Yield complete forecast videos starting with initialization's prediction.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
-</ParamField>
+</Indent>
+<Anchor id="earth2studio-models-px-cbottle_video-CBottleVideo-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.cbottle_video.CBottleVideo.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Load the CBottle3D generator on the model's input grid.
+
+This recommendation loads the data generator's checkpoint on CPU.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+Loaded CBottle3D generator using this model's grid representation.
 
 </Indent>
 <Anchor id="earth2studio-models-px-cbottle_video-CBottleVideo-get_cbottle_input">
@@ -218,12 +223,14 @@ Torch device, by default "cpu"
 Input batch dictionary used in the CBottle repo
 
 </Indent>
-<Anchor id="earth2studio-models-px-cbottle_video-CBottleVideo-input_coords">
+<Anchor id="earth2studio-models-px-cbottle_video-CBottleVideo-initialize">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.cbottle_video.CBottleVideo.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.px.cbottle_video.CBottleVideo.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, tuple[int, dict[str, torch.Tensor]]]
 ```
 
 </CodeBlock>
@@ -231,11 +238,38 @@ earth2studio.models.px.cbottle_video.CBottleVideo.input_coords() -> earth2studio
 
 <Indent>
 
-Input coordinate system of prognostic model
+Generate the first video and its continuation random stream.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Parameters:**
 
-Coordinate system dictionary
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[int, dict[str, torch.Tensor]]]`
+
+Complete forecast video, excluding its conditioning frame, and the
+continuation seed and RNG state tensors. No iterator hooks run.
+
+</Indent>
+<Anchor id="earth2studio-models-px-cbottle_video-CBottleVideo-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.cbottle_video.CBottleVideo.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature.
 
 </Indent>
 <Anchor id="earth2studio-models-px-cbottle_video-CBottleVideo-load_default_package">
@@ -265,8 +299,7 @@ earth2studio.models.px.cbottle_video.CBottleVideo.load_model(
     package: earth2studio.models.auto.Package,
     lat_lon: bool = True,
     sampler_steps: int = 18,
-    sigma_max: float = 1000,
-    seed: int | None = None
+    sigma_max: float = 1000
 ) -> earth2studio.models.px.base.PrognosticModel
 ```
 
@@ -299,11 +332,6 @@ Number of diffusion steps, by default 18
 Noise amplitude used to generate latent variables, by default 200
 </ParamField>
 
-<ParamField path="seed" type="int" default="None">
-Random generator seed for latent variables. If None, no seed will be used,
-by default None
-</ParamField>
-
 **Returns:** [`PrognosticModel`](./base.mdx#earth2studio-models-px-base-PrognosticModel)
 
 Prognostic Model
@@ -311,12 +339,12 @@ Prognostic Model
 </Indent>
 <Anchor id="earth2studio-models-px-cbottle_video-CBottleVideo-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.cbottle_video.CBottleVideo.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -324,17 +352,79 @@ earth2studio.models.px.cbottle_video.CBottleVideo.output_coords(
 
 <Indent>
 
-Output coordinate system of prognostic model
+Output coordinate system of the prognostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature.
+
+</Indent>
+<Anchor id="earth2studio-models-px-cbottle_video-CBottleVideo-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.cbottle_video.CBottleVideo.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed cBottle's latent and sampler noise state.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for video sampling.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset existing sampling state, by default True.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-cbottle_video-CBottleVideo-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.cbottle_video.CBottleVideo.step(
+    y: xarray.DataArray,
+    state: tuple[int, dict[str, torch.Tensor]]
+) -> tuple[xarray.DataArray, tuple[int, dict[str, torch.Tensor]]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Generate the next video from its final frame and saved stream.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast video. Its final frame conditions the next video.
+</ParamField>
+
+<ParamField path="state" type="tuple[int, dict[str, torch.Tensor]]">
+Seed and RNG state tensors returned by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[int, dict[str, torch.Tensor]]]`
+
+Next complete forecast video and updated sampling state, without hooks.
 
 </Indent>
 </Indent>

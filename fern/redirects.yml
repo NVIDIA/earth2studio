@@ -14,8 +14,7 @@
 #
 # The Fern site has a single version, so every legacy version maps to the unversioned page.
 # The home page, User Guide, recipes, blog, and API reference (/modules -> /api) have been
-# migrated, plus the Getting Started and Extend example sections. The other example sections,
-# scorecards, and the catalog have no Fern equivalent yet and are intentionally NOT redirected.
+# migrated, including all example sections and generated scorecards.
 #
 # NOTE: Fern can only redirect requests it serves (docs.nvidia.com/earth2studio/...). Requests to
 # nvidia.github.io must be redirected by the legacy site itself (e.g. from the GitHub Pages
@@ -84,29 +83,26 @@ redirects:
     destination: /earth2studio/api/overview
     permanent: true
 
-  # Examples gallery (pilot): only these sections are on Fern; the rest are not redirected.
-  - source: /:version(main|[0-9]+\.[0-9]+\.[0-9]+)/examples/:section(01_getting_started|08_extend)/:page
+  # Examples gallery.
+  - source: /:version(main|[0-9]+\.[0-9]+\.[0-9]+)/examples/:section(01_getting_started|02_medium_range|03_downscaling|04_nowcasting|05_data_assimilation|06_seasonal|07_misc|08_extend)/:page
     destination: /earth2studio/examples/:section/:page
     permanent: true
-  - source: /:version(main|[0-9]+\.[0-9]+\.[0-9]+)/examples/:section(01_getting_started|08_extend)
+  - source: /:version(main|[0-9]+\.[0-9]+\.[0-9]+)/examples/:section(01_getting_started|02_medium_range|03_downscaling|04_nowcasting|05_data_assimilation|06_seasonal|07_misc|08_extend)
     destination: /earth2studio/examples/:section
     permanent: true
   - source: /:version(main|[0-9]+\.[0-9]+\.[0-9]+)/examples
     destination: /earth2studio/examples
     permanent: true
 
-  # --- Generic rules ------------------------------------------------------------------------
+  # Generated scorecards.
+  - source: /:version(main|[0-9]+\.[0-9]+\.[0-9]+)/scorecard/generated/:model(atlas_crps|aurora|aurora1p5ens|dlwp|fcn|fcn3|fengwu|fuxi|graphcast|pangu|sfno|stormcast)
+    destination: /earth2studio/scorecards/:model
+    permanent: true
+  - source: /:version(main|[0-9]+\.[0-9]+\.[0-9]+)/scorecard/generated
+    destination: /earth2studio/scorecards
+    permanent: true
 
-  # Knowledge Base now lives under Advanced Usage.
-  - source: /:version(main|[0-9]+\.[0-9]+\.[0-9]+)/userguide/notes/:page
-    destination: /earth2studio/advanced/notes/:page
-    permanent: true
-  - source: /:version(main|[0-9]+\.[0-9]+\.[0-9]+)/userguide/notes
-    destination: /earth2studio/advanced/notes
-    permanent: true
-  - source: /userguide/notes/:page([A-Za-z0-9_-]+).html
-    destination: /earth2studio/advanced/notes/:page
-    permanent: true
+  # --- Generic rules ------------------------------------------------------------------------
 
   # Knowledge Base now lives under Advanced Usage.
   - source: /:version(main|[0-9]+\.[0-9]+\.[0-9]+)/userguide/notes/:page

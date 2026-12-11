@@ -25,7 +25,8 @@ class earth2studio.data.gdas.NomadsGDASObsConv(
     async_workers: int = 4,
     decode_workers: int = 8,
     retries: int = 3,
-    layout: typing.Literal['long', 'wide'] = _DEFAULT_LAYOUT
+    layout: typing.Literal['long', 'wide'] = _DEFAULT_LAYOUT,
+    dump: typing.Literal['gdas', 'gfs'] = 'gdas'
 )
 ```
 
@@ -40,7 +41,8 @@ Provides near-real-time access to quality-controlled conventional
 (in-situ) observations from the NOAA Global Data Assimilation System
 (GDAS). Data is sourced from merged PrepBUFR and separate GPSRO files on
 NOMADS, updated 4 times daily (00z, 06z, 12z, 18z) with approximately
-6-10 hours latency.
+6-10 hours latency. ``dump="gfs"`` reads the early-cutoff GFS dump of the
+same cycle instead, posted about 3 hours after the cycle time.
 
 Observation types include radiosondes (ADPUPA), surface stations (ADPSFC),
 aircraft (AIRCAR/AIRCFT), ships and buoys (SFCSHP), wind profilers
@@ -106,6 +108,13 @@ backoff, by default 3.
 ``SCHEMA``. ``"wide"`` returns one row per PrepBUFR report level or
 GPS-RO profile level, as `earth2studio.data.NNJAObsConv` does.
 By default "long".
+</ParamField>
+
+<ParamField path="dump" type="('gdas', 'gfs')" default="'gdas'">
+Which NCEP observation dump to read. ``"gdas"`` is the late-cutoff dump
+of the GDAS cycle, posted about 6 h after the cycle time. ``"gfs"`` is
+the early-cutoff dump of the GFS cycle, posted about 3 h after the cycle
+time with fewer late-arriving reports. By default "gdas".
 </ParamField>
 
 <Note>

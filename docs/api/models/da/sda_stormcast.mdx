@@ -14,7 +14,7 @@ title: earth2studio.models.da.sda_stormcast
 
 <Anchor id="earth2studio-models-da-sda_stormcast-StormCastSDA">
 
-<CodeBlock links={{"earth2studio.data.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource","earth2studio.utils.type.TimeTolerance":"../../utils/type.mdx#earth2studio-utils-type-TimeTolerance"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.TimeTolerance":"../../utils/type.mdx#earth2studio-utils-type-TimeTolerance"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 class earth2studio.models.da.sda_stormcast.StormCastSDA(
@@ -25,11 +25,10 @@ class earth2studio.models.da.sda_stormcast.StormCastSDA(
     invariants: torch.Tensor,
     hrrr_lat_lim: tuple[int, int] = (273, 785),
     hrrr_lon_lim: tuple[int, int] = (579, 1219),
-    variables: numpy.array = np.array(VARIABLES),
+    variables: numpy.ndarray = np.array(VARIABLES),
     conditioning_means: torch.Tensor | None = None,
     conditioning_stds: torch.Tensor | None = None,
-    conditioning_variables: numpy.array = np.array(CONDITIONING_VARIA...,
-    conditioning_data_source: earth2studio.data.DataSource | earth2studio.data.ForecastSource | None = None,
+    conditioning_variables: numpy.ndarray = np.array(CONDITIONING_VARIA...,
     time_tolerance: earth2studio.utils.type.TimeTolerance = np.timedelta64(10, 'm'),
     sampler_steps: int = 36,
     sampler_args: dict[str, float | int] | None = None,
@@ -56,7 +55,13 @@ Model time step size is 1 hour, taking as input:
 - Point observations for data assimilation
 
 The high-resolution grid is the HRRR Lambert conformal projection.
-Coarse-resolution inputs are regridded to the HRRR grid internally.
+The caller supplies conditioning regridded to the HRRR grid, followed by
+observations, in ``forcing_coords()`` order.
+
+``initialize`` computes the first analysis and returns explicit Torch RNG
+snapshots for continuation with ``step``. ``create_iterator`` yields analyses
+only, starting at input plus one hour. Sampling uses scoped global Torch RNG
+state; run stochastic components serially within a process.
 
 **Badges:** `region:na` `class:data-assimilation` `class:nowcasting` `product:wind` `product:temp` `product:atmos` `product:radar` `product:insitu` `year:2024` `gpu:40gb` `provider:nvidia` `backend:pytorch`
 
@@ -92,7 +97,7 @@ HRRR grid longitude limits, defaults to be the StormCastV1 region in central
 United States,, by default (579, 1219)
 </ParamField>
 
-<ParamField path="variables" type="np.array" default="np.array(VARIABLES)">
+<ParamField path="variables" type="np.ndarray" default="np.array(VARIABLES)">
 High-resolution variables, by default np.array(VARIABLES)
 </ParamField>
 
@@ -104,12 +109,8 @@ Means to normalize conditioning data, by default None
 Standard deviations to normalize conditioning data, by default None
 </ParamField>
 
-<ParamField path="conditioning_variables" type="np.array" default="np.array(CONDITIONING_VARIABLES)">
+<ParamField path="conditioning_variables" type="np.ndarray" default="np.array(CONDITIONING_VARIABLES)">
 Global variables for conditioning, by default np.array(CONDITIONING_VARIABLES)
-</ParamField>
-
-<ParamField path="conditioning_data_source" type="DataSource | ForecastSource | None" default="None">
-[`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../../data/base.mdx#earth2studio-data-base-ForecastSource) `| None` — Data Source to use for global conditioning. Required for running in iterator mode, by default None
 </ParamField>
 
 <ParamField path="time_tolerance" type="TimeTolerance" default="np.timedelta64(10, 'm')">
@@ -151,7 +152,8 @@ For more information see the following references:
 ```python
 earth2studio.models.da.sda_stormcast.StormCastSDA.__call__(
     x: xarray.DataArray,
-    obs: pandas.DataFrame | None
+    conditioning: xarray.DataArray,
+    obs: pandas.DataFrame | None = None
 ) -> xarray.DataArray
 ```
 
@@ -160,7 +162,7 @@ earth2studio.models.da.sda_stormcast.StormCastSDA.__call__(
 
 <Indent>
 
-Runs assimilation model 1 step.
+Compute the first analysis, equivalent to ``initialize(...)[0]``.
 
 **Parameters:**
 
@@ -168,27 +170,34 @@ Runs assimilation model 1 step.
 Input state on the HRRR curvilinear grid
 </ParamField>
 
-<ParamField path="obs" type="pd.DataFrame | None">
-Sparse observations DataFrame, or None for no assimilation
+<ParamField path="conditioning" type="xr.DataArray">
+Conditioning on the same grid and valid time as x, matching the first
+``forcing_coords()`` slot. Regridding is caller-owned.
+</ParamField>
+
+<ParamField path="obs" type="pd.DataFrame | None" default="None">
+Sparse observations at the output valid time, by default None
 </ParamField>
 
 **Returns:** `xr.DataArray`
 
-Output state one time-step into the future
+First analysis one hour into the future, without iterator hooks.
 
 **Raises:**
 
-- `RuntimeError`: If conditioning data source is not initialized
+- `ValueError`: If state or conditioning coordinates do not match their declared slots.
 
 </Indent>
-<Anchor id="earth2studio-models-da-sda_stormcast-StormCastSDA-create_generator">
+<Anchor id="earth2studio-models-da-sda_stormcast-StormCastSDA-create_iterator">
 
 <CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.da.sda_stormcast.StormCastSDA.create_generator(
-    x: xarray.DataArray
-) -> collections.abc.Generator[xarray.DataArray, pandas.DataFrame | None, None]
+earth2studio.models.da.sda_stormcast.StormCastSDA.create_iterator(
+    x: xarray.DataArray,
+    conditioning: xarray.DataArray,
+    obs: pandas.DataFrame | None = None
+) -> collections.abc.Generator[xarray.DataArray, tuple[xarray.DataArray, pandas.DataFrame | None] | None, None]
 ```
 
 </CodeBlock>
@@ -196,19 +205,18 @@ earth2studio.models.da.sda_stormcast.StormCastSDA.create_generator(
 
 <Indent>
 
-Creates a generator for iterative forecast with data assimilation.
+Yield hourly analyses, beginning with the initialization analysis.
 
-The generator yields forecast states and receives observation DataFrames
-via ``send()``. At each step, conditioning data is fetched, observations
+The generator yields states and receives conditioning and observations
+via ``send((conditioning, obs))`` in forcing-slot order. Observations
 are mapped to the HRRR grid, and the diffusion model produces the next
 forecast step.
 
 **Example**
 
-&gt;&gt;&gt; gen = model.create_generator(x0)
-&gt;&gt;&gt; state = next(gen)           # yields initial state x0
-&gt;&gt;&gt; state = gen.send(obs_df)    # step 1 with observations
-&gt;&gt;&gt; state = gen.send(None)      # step 2 without observations
+&gt;&gt;&gt; gen = model.create_iterator(x0, c0, obs_df)
+&gt;&gt;&gt; analysis = next(gen)             # first analysis
+&gt;&gt;&gt; analysis = gen.send((c1, None))   # second analysis, no observations
 
 **Parameters:**
 
@@ -216,13 +224,21 @@ forecast step.
 Initial state on the HRRR curvilinear grid
 </ParamField>
 
-</Indent>
-<Anchor id="earth2studio-models-da-sda_stormcast-StormCastSDA-init_coords">
+<ParamField path="conditioning" type="xr.DataArray">
+Required initial conditioning on x's grid and valid time.
+</ParamField>
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<ParamField path="obs" type="pd.DataFrame | None" default="None">
+Observations at the first analysis time, by default None
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-da-sda_stormcast-StormCastSDA-default_sources">
+
+<CodeBlock links={{"earth2studio.data.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource","earth2studio.data.base.DataFrameSource":"../../data/base.mdx#earth2studio-data-base-DataFrameSource"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.da.sda_stormcast.StormCastSDA.init_coords() -> tuple[earth2studio.utils.type.CoordSystem]
+earth2studio.models.da.sda_stormcast.StormCastSDA.default_sources() -> tuple[earth2studio.data.DataSource, earth2studio.data.ForecastSource, earth2studio.data.base.DataFrameSource]
 ```
 
 </CodeBlock>
@@ -230,15 +246,89 @@ earth2studio.models.da.sda_stormcast.StormCastSDA.init_coords() -> tuple[earth2s
 
 <Indent>
 
-Initialization coordinate system
+Recommend HRRR state, global conditioning, and GHCNh observations.
+
+**Returns:** `tuple[` [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `,` [`ForecastSource`](../../data/base.mdx#earth2studio-data-base-ForecastSource) `,` [`DataFrameSource`](../../data/base.mdx#earth2studio-data-base-DataFrameSource) `]`
+
+``HRRR`` for the initial state, ``GFS_FX`` for conditioning,
+then ``GHCNHourly`` for the
+surface station observation slot, restricted to the stations inside this
+model's domain and using the model's observation time tolerance.
+
+</Indent>
+<Anchor id="earth2studio-models-da-sda_stormcast-StormCastSDA-forcing_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem","earth2studio.utils.type.FrameSchema":"../../utils/type.mdx#earth2studio-utils-type-FrameSchema"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.sda_stormcast.StormCastSDA.forcing_coords() -> tuple[earth2studio.utils.type.CoordinateSystem, earth2studio.utils.type.FrameSchema]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Declare global conditioning and sparse observation forcing.
+
+**Returns:** `tuple[` [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) `,` [`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `]`
+
+Conditioning on the HRRR grid at the input valid time, followed by
+observations at the output valid time (input plus one hour), filtered
+with the configured tolerance. Pass None for the observation slot
+to run without assimilation; conditioning is always required.
+
+</Indent>
+<Anchor id="earth2studio-models-da-sda_stormcast-StormCastSDA-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.sda_stormcast.StormCastSDA.initialize(
+    x: xarray.DataArray,
+    conditioning: xarray.DataArray,
+    obs: pandas.DataFrame | None = None
+) -> tuple[xarray.DataArray, dict[str, torch.Tensor]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first analysis and start an independent trajectory.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial HRRR state. Fields are moved to the model device.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+Required conditioning on the same grid and valid time as x.
+</ParamField>
+
+<ParamField path="obs" type="pd.DataFrame | None" default="None">
+Observations at the first analysis time, by default None
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict[str, torch.Tensor]]`
+
+First analysis at input plus one hour and serializable CPU/device
+RNG snapshots. Applies no hooks and does not modify inputs. Each
+initialization advances the model's initialization RNG stream.
+
+**Raises:**
+
+- `ValueError`: If required conditioning is missing or coordinates are invalid.
 
 </Indent>
 <Anchor id="earth2studio-models-da-sda_stormcast-StormCastSDA-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.FrameSchema":"../../utils/type.mdx#earth2studio-utils-type-FrameSchema"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.da.sda_stormcast.StormCastSDA.input_coords() -> tuple[earth2studio.utils.type.FrameSchema]
+earth2studio.models.da.sda_stormcast.StormCastSDA.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -246,7 +336,7 @@ earth2studio.models.da.sda_stormcast.StormCastSDA.input_coords() -> tuple[earth2
 
 <Indent>
 
-Input coordinate system specifying required DataFrame fields.
+Declare the initial state on the cropped built-in HRRR projected grid.
 
 </Indent>
 <Anchor id="earth2studio-models-da-sda_stormcast-StormCastSDA-load_default_package">
@@ -269,17 +359,16 @@ Load assimilation package
 </Indent>
 <Anchor id="earth2studio-models-da-sda_stormcast-StormCastSDA-load_model">
 
-<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.data.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource","earth2studio.utils.type.TimeTolerance":"../../utils/type.mdx#earth2studio-utils-type-TimeTolerance","earth2studio.models.da.base.AssimilationModel":"./base.mdx#earth2studio-models-da-base-AssimilationModel"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.utils.type.TimeTolerance":"../../utils/type.mdx#earth2studio-utils-type-TimeTolerance","earth2studio.models.da.base.StatefulAssimilationModel":"./base.mdx#earth2studio-models-da-base-StatefulAssimilationModel"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.da.sda_stormcast.StormCastSDA.load_model(
     package: earth2studio.models.auto.Package,
-    conditioning_data_source: earth2studio.data.DataSource | earth2studio.data.ForecastSource = GFS_FX(verbose=False),
     time_tolerance: earth2studio.utils.type.TimeTolerance = np.timedelta64(10, 'm'),
     sampler_steps: int = 36,
     sda_std_obs: float = 0.1,
     sda_gamma: float = 0.001
-) -> earth2studio.models.da.base.AssimilationModel
+) -> earth2studio.models.da.base.StatefulAssimilationModel
 ```
 
 </CodeBlock>
@@ -295,10 +384,6 @@ Load assimilation from package
 
 <ParamField path="package" type="Package">
 [`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — Package to load model from
-</ParamField>
-
-<ParamField path="conditioning_data_source" type="DataSource | ForecastSource" default="GFS_FX(verbose=False)">
-[`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../../data/base.mdx#earth2studio-data-base-ForecastSource) — Data source to use for global conditioning, by default GFS_FX
 </ParamField>
 
 <ParamField path="time_tolerance" type="TimeTolerance" default="np.timedelta64(10, 'm')">
@@ -319,19 +404,19 @@ Observation noise standard deviation for DPS guidance, by default 0.1
 SDA scaling factor for DPS guidance, by default 0.001
 </ParamField>
 
-**Returns:** [`AssimilationModel`](./base.mdx#earth2studio-models-da-base-AssimilationModel)
+**Returns:** [`StatefulAssimilationModel`](./base.mdx#earth2studio-models-da-base-StatefulAssimilationModel)
 
-Assimilation model
+Assimilation model with explicit trajectory continuation
 
 </Indent>
 <Anchor id="earth2studio-models-da-sda_stormcast-StormCastSDA-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.da.sda_stormcast.StormCastSDA.output_coords(
-    input_coords: tuple[earth2studio.utils.type.CoordSystem]
-) -> tuple[earth2studio.utils.type.CoordSystem]
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -339,17 +424,106 @@ earth2studio.models.da.sda_stormcast.StormCastSDA.output_coords(
 
 <Indent>
 
-Output coordinate system of the assimilation model
+Output coordinate system of the assimilation model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="tuple[CoordSystem]">
-`tuple[` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]` — Coordinates of tensor used to initialize the forecast model.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Coordinates of tensor used to initialize the forecast model.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free analysis signature
+on the HRRR grid, one hour after the initialization lead time.
+
+</Indent>
+<Anchor id="earth2studio-models-da-sda_stormcast-StormCastSDA-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.sda_stormcast.StormCastSDA.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed the stream used to start new trajectories.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for a local CPU generator. Global RNG state is unchanged.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Restart the initialization stream when True. When False, initialize
+it only if absent, by default True
+</ParamField>
+
+<Note>
+
+Existing trajectories use their explicit state and are unaffected by
+reseeding. Without seeding, initialization draws from the global CPU RNG.
+
+</Note>
+
+</Indent>
+<Anchor id="earth2studio-models-da-sda_stormcast-StormCastSDA-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.sda_stormcast.StormCastSDA.step(
+    y: xarray.DataArray,
+    conditioning: xarray.DataArray,
+    obs: pandas.DataFrame | None,
+    state: dict[str, torch.Tensor]
+) -> tuple[xarray.DataArray, dict[str, torch.Tensor]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance an analysis using its explicit RNG continuation.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous analysis. Fields are moved to the model device.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+Required conditioning at y's valid time on the same grid.
+</ParamField>
+
+<ParamField path="obs" type="pd.DataFrame | None">
+Observations at the next analysis time; None disables assimilation.
+</ParamField>
+
+<ParamField path="state" type="dict[str, torch.Tensor]">
+RNG snapshots returned by initialization or the previous step on the
+same device. Pass after the forcing slots, positionally or by keyword.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict[str, torch.Tensor]]`
+
+Next analysis one hour after y and updated RNG snapshots. Neither y,
+forcing nor state is modified; replay is independent of model reseeding
+and other trajectories. Applies no hooks.
+
+**Raises:**
+
+- `ValueError`: If conditioning is missing, coordinates are invalid, or state lacks
+RNG snapshots for this device.
 
 </Indent>
 </Indent>

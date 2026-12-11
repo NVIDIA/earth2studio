@@ -21,7 +21,7 @@ title: earth2studio.statistics.moments
 ```python
 class earth2studio.statistics.moments.mean(
     reduction_dimensions: list[str],
-    weights: torch.Tensor = None,
+    weights: torch.Tensor | numpy.ndarray | None = None,
     batch_update: bool = False
 )
 ```
@@ -40,8 +40,8 @@ A list of names corresponding to dimensions to perform the
 statistical reduction over. Example: ['lat', 'lon']
 </ParamField>
 
-<ParamField path="weights" type="torch.Tensor" default="None">
-A tensor containing weights to assign to the reduction dimensions.
+<ParamField path="weights" type="torch.Tensor | np.ndarray" default="None">
+An array containing weights to assign to the reduction dimensions.
 Note that these weights must have the same number of dimensions
 as passed in reduction_dimensions.
 Example: if reduction_dimensions = ['lat', 'lon'] then
@@ -56,20 +56,19 @@ invocation of __call__ will return the running mean.
 By default False.
 </ParamField>
 
-<ParamField path="n" type="= 0">
+<ParamField path="n" type="Any = 0">
 </ParamField>
 
 <ParamField path="reduction_dimensions" type="list[str]">
 </ParamField>
 <Anchor id="earth2studio-statistics-moments-mean-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.moments.mean.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -77,30 +76,30 @@ earth2studio.statistics.moments.mean.__call__(
 
 <Indent>
 
-Apply the mean operation over the tensor x.
+Apply the mean operation over the array x.
 
 If batch_update was passed True upon metric initialization then this method
 returns the running sample mean over all seen batches.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
+<ParamField path="x" type="xr.DataArray">
 Input data to compute sample mean.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Coordinates referring to the input data, x.
-</ParamField>
+**Returns:** `xr.DataArray`
+
+Mean with the reduction dimensions removed
 
 </Indent>
 <Anchor id="earth2studio-statistics-moments-mean-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.moments.mean.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -112,13 +111,13 @@ Output coordinate system of the computed statistic, corresponding to the given i
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate system to transform into output_coords
 </ParamField>
 
-**Returns:** [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Coordinate system of the statistic output
 
 </Indent>
 </Indent>
@@ -130,7 +129,7 @@ Coordinate system dictionary
 ```python
 class earth2studio.statistics.moments.std(
     reduction_dimensions: list[str],
-    weights: torch.Tensor = None,
+    weights: torch.Tensor | numpy.ndarray | None = None,
     batch_update: bool = False
 )
 ```
@@ -149,8 +148,8 @@ A list of names corresponding to dimensions to perform the
 statistical reduction over. Example: ['lat', 'lon']
 </ParamField>
 
-<ParamField path="weights" type="torch.Tensor" default="None">
-A tensor containing weights to assign to the reduction dimensions.
+<ParamField path="weights" type="torch.Tensor | np.ndarray" default="None">
+An array containing weights to assign to the reduction dimensions.
 Note that these weights must have the same number of dimensions
 as passed in reduction_dimensions.
 Example: if reduction_dimensions = ['lat', 'lon'] then
@@ -172,13 +171,12 @@ By default False.
 </ParamField>
 <Anchor id="earth2studio-statistics-moments-std-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.moments.std.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -186,30 +184,30 @@ earth2studio.statistics.moments.std.__call__(
 
 <Indent>
 
-Apply the sample standard deviation operation over the tensor x.
+Apply the sample standard deviation operation over the array x.
 
 If batch_update was passed True upon metric initialization then this method
 returns the running sample standard deviation over all seen batches.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
+<ParamField path="x" type="xr.DataArray">
 Input data to compute sample standard deviation.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Coordinates referring to the input data, x.
-</ParamField>
+**Returns:** `xr.DataArray`
+
+Standard deviation with the reduction dimensions removed
 
 </Indent>
 <Anchor id="earth2studio-statistics-moments-std-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.moments.std.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -221,13 +219,13 @@ Output coordinate system of the computed statistic, corresponding to the given i
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate system to transform into output_coords
 </ParamField>
 
-**Returns:** [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Coordinate system of the statistic output
 
 </Indent>
 </Indent>
@@ -239,7 +237,7 @@ Coordinate system dictionary
 ```python
 class earth2studio.statistics.moments.variance(
     reduction_dimensions: list[str],
-    weights: torch.Tensor = None,
+    weights: torch.Tensor | numpy.ndarray | None = None,
     batch_update: bool = False
 )
 ```
@@ -258,8 +256,8 @@ A list of names corresponding to dimensions to perform the
 statistical reduction over. Example: ['lat', 'lon']
 </ParamField>
 
-<ParamField path="weights" type="torch.Tensor" default="None">
-A tensor containing weights to assign to the reduction dimensions.
+<ParamField path="weights" type="torch.Tensor | np.ndarray" default="None">
+An array containing weights to assign to the reduction dimensions.
 Note that these weights must have the same number of dimensions
 as passed in reduction_dimensions.
 Example: if reduction_dimensions = ['lat', 'lon'] then
@@ -274,20 +272,22 @@ invocation of __call__ will return the running variance.
 By default False.
 </ParamField>
 
-<ParamField path="n" type="= 0">
+<ParamField path="n" type="Any = 0">
+</ParamField>
+
+<ParamField path="n2" type="Any = 0">
 </ParamField>
 
 <ParamField path="reduction_dimensions" type="list[str]">
 </ParamField>
 <Anchor id="earth2studio-statistics-moments-variance-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.moments.variance.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -295,30 +295,30 @@ earth2studio.statistics.moments.variance.__call__(
 
 <Indent>
 
-Apply the sample variance operation over the tensor x.
+Apply the sample variance operation over the array x.
 
 If batch_update was passed True upon metric initialization then this method
 returns the running sample variance over all seen batches.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
+<ParamField path="x" type="xr.DataArray">
 Input data to compute sample variance.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Coordinates referring to the input data, x.
-</ParamField>
+**Returns:** `xr.DataArray`
+
+Variance with the reduction dimensions removed
 
 </Indent>
 <Anchor id="earth2studio-statistics-moments-variance-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.moments.variance.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -330,13 +330,13 @@ Output coordinate system of the computed statistic, corresponding to the given i
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate system to transform into output_coords
 </ParamField>
 
-**Returns:** [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Coordinate system of the statistic output
 
 </Indent>
 </Indent>

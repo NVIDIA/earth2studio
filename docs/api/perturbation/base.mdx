@@ -8,7 +8,7 @@ title: earth2studio.perturbation.base
 
 | Name | Description |
 |------|-------------|
-| [`Perturbation`](#earth2studio-perturbation-base-Perturbation) | Perturbation interface. |
+| [`Perturbation`](#earth2studio-perturbation-base-Perturbation) | Perturbation interface |
 
 ### API
 
@@ -27,17 +27,24 @@ class earth2studio.perturbation.base.Perturbation()
 
 <Badge>Protocol</Badge>
 
-Perturbation interface.
+Perturbation interface
+
+A perturbation is a callable that takes a single DataArray holding the state to
+perturb and returns a DataArray of the same shape, dimensions and coordinates. The
+input is not modified in place: methods return a new array or the unmodified input.
+
+Random perturbations may also implement ``set_rng(seed, reset=True)``, as
+stochastic models do, drawing from an isolated stream once seeded. Runners call
+it with each member's seed.
 
 <Anchor id="earth2studio-perturbation-base-Perturbation-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.perturbation.base.Perturbation.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -45,21 +52,19 @@ earth2studio.perturbation.base.Perturbation.__call__(
 
 <Indent>
 
-Apply perturbation method to input tensor
+Apply perturbation method to input DataArray
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor intended to apply perturbation on
+<ParamField path="x" type="xr.DataArray">
+xarray DataArray intended to apply perturbation on, with NumPy, CuPy or
+Torch array data. Coordinates and dimensions describe the array
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the tensor
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]:`
-
-Output tensor and respective coordinate system dictionary
+Perturbed DataArray with the same dimensions, coordinates and attributes
+as the input
 
 </Indent>
 </Indent>

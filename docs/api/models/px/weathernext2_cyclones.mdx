@@ -8,6 +8,7 @@ title: earth2studio.models.px.weathernext2_cyclones
 
 | Name | Description |
 |------|-------------|
+| [`WeatherNext2`](#earth2studio-models-px-weathernext2_cyclones-WeatherNext2) | WeatherNext 2 operational medium-range forecast model. |
 | [`WeatherNext2Cyclones`](#earth2studio-models-px-weathernext2_cyclones-WeatherNext2Cyclones) | WeatherNext 2 Cyclones operational medium-range forecast model. |
 | [`WeatherNext2CyclonesMini`](#earth2studio-models-px-weathernext2_cyclones-WeatherNext2CyclonesMini) | WeatherNext 2 Cyclones Mini medium-range forecast model. |
 
@@ -17,6 +18,102 @@ title: earth2studio.models.px.weathernext2_cyclones
 |------|-------------|
 
 ### API
+
+<Anchor id="earth2studio-models-px-weathernext2_cyclones-WeatherNext2">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.weathernext2_cyclones.WeatherNext2()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [WeatherNext2Cyclones](#earth2studio-models-px-weathernext2_cyclones-WeatherNext2Cyclones)
+
+WeatherNext 2 operational medium-range forecast model.
+
+This wrapper uses Google DeepMind's operational 0.25 degree
+``WeatherNext2_&lt;2025`` checkpoint family, trained on data through 2024,
+fine-tuned on ECMWF HRES and designed to start from operational HRES initial
+conditions. Four trained checkpoint members are available; ``load_model``
+selects member 1 by default and ``checkpoint_member`` selects another.
+
+It differs from `WeatherNext2Cyclones` (an independent training run)
+in its weights and in also taking and predicting 100 m wind (``u100m``,
+``v100m``). Preprocessing, rollout, random number handling and cyclone
+tracking are shared.
+
+**Badges:** `region:global` `class:medium-range` `product:wind` `product:precip` `product:temp` `product:atmos` `product:ocean` `year:2026` `gpu:80gb` `provider:google` `backend:jax`
+
+**Parameters:**
+
+<ParamField path="ckpt" type="fgn.CheckPoint">
+Model checkpoint containing weights.
+</ParamField>
+
+<ParamField path="land_sea_mask" type="np.ndarray">
+Land-sea mask on the WeatherNext grid.
+</ParamField>
+
+<ParamField path="geopotential_at_surface" type="np.ndarray">
+Surface geopotential on the WeatherNext grid.
+</ParamField>
+
+<ParamField path="jit_compile" type="bool" default="True">
+JIT-compile the model forward pass, by default True.
+</ParamField>
+
+<ParamField path="track_cyclones" type="bool" default="False">
+Accumulate tropical cyclone tracks in the ``cyclone_tracks`` property,
+by default False.
+</ParamField>
+
+**Examples:**
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+Load the second operational checkpoint member:
+```
+
+</CodeBlock>
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+>>> model = WeatherNext2.load_model(
+...     WeatherNext2.load_default_package(), checkpoint_member=2
+... )
+>>> x = model(x)
+```
+
+</CodeBlock>
+
+<Note>
+
+For more information see the following references:
+
+- https://arxiv.org/abs/2506.10772
+- https://github.com/google-deepmind/weathernext#provided-pretrained-models
+
+</Note>
+
+<Warning>
+
+The cyclone-tracking interface, including ``track_cyclones`` and
+``cyclone_tracks``, is in beta and may change in future releases as
+Earth2Studio standardizes how track diagnostics are exposed.
+
+We encourage users to familiarize themselves with the license restrictions of this
+model's checkpoints.
+
+</Warning>
+
+</Indent>
 
 <Anchor id="earth2studio-models-px-weathernext2_cyclones-WeatherNext2Cyclones">
 
@@ -61,10 +158,6 @@ Land-sea mask on the WeatherNext grid.
 Surface geopotential on the WeatherNext grid.
 </ParamField>
 
-<ParamField path="seed" type="int" default="0">
-Initial random seed for the stochastic FGN noise generator, by default 0.
-</ParamField>
-
 <ParamField path="jit_compile" type="bool" default="True">
 JIT-compile the model forward pass, by default True.
 </ParamField>
@@ -91,7 +184,7 @@ Access tropical cyclone tracks after a model call:
 ...     WeatherNext2Cyclones.load_default_package(),
 ...     track_cyclones=True,
 ... )
->>> x, coords = model(x, coords)
+>>> x = model(x)
 >>> tracks = model.cyclone_tracks
 >>> tracks[["track_id", "lead_time", "lat", "lon", "tcmsl", "tcw10m"]]
 ```
@@ -118,10 +211,14 @@ To avoid JAX preallocating GPU memory and use the CUDA virtual memory
 management allocator, set these variables before importing JAX or
 Earth2Studio:
 
-.. code-block:: console
+<CodeBlock showLineNumbers={false}>
 
-    export XLA_PYTHON_CLIENT_PREALLOCATE=false
-    export XLA_PYTHON_CLIENT_ALLOCATOR=vmm
+```python
+export XLA_PYTHON_CLIENT_PREALLOCATE=false
+export XLA_PYTHON_CLIENT_ALLOCATOR=vmm
+```
+
+</CodeBlock>
 For more information see the following references:
 
 - https://doi.org/10.1038/s41586-026-10953-2
@@ -149,7 +246,6 @@ model's checkpoints.
 ```python
 earth2studio.models.px.weathernext2_cyclones.WeatherNext2Cyclones.load_model(
     package: earth2studio.models.auto.Package,
-    seed: int = 0,
     jit_compile: bool = True,
     track_cyclones: bool = False,
     checkpoint_member: int = 1
@@ -169,10 +265,6 @@ Load the operational prognostic model from a package.
 
 <ParamField path="package" type="Package">
 [`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — Package to load model from.
-</ParamField>
-
-<ParamField path="seed" type="int" default="0">
-Initial random seed for the stochastic FGN noise generator, by default 0.
 </ParamField>
 
 <ParamField path="jit_compile" type="bool" default="True">
@@ -239,10 +331,6 @@ Land-sea mask on the WeatherNext grid.
 Surface geopotential on the WeatherNext grid.
 </ParamField>
 
-<ParamField path="seed" type="int" default="0">
-Initial random seed for the stochastic FGN noise generator, by default 0.
-</ParamField>
-
 <ParamField path="jit_compile" type="bool" default="True">
 JIT-compile the model forward pass, by default True.
 </ParamField>
@@ -269,7 +357,7 @@ Access tropical cyclone tracks after a model call:
 ...     WeatherNext2CyclonesMini.load_default_package(),
 ...     track_cyclones=True,
 ... )
->>> x, coords = model(x, coords)
+>>> x = model(x)
 >>> tracks = model.cyclone_tracks
 >>> tracks[["track_id", "lead_time", "lat", "lon", "tcmsl", "tcw10m"]]
 ```

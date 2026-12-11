@@ -8,9 +8,117 @@ title: earth2studio.io.base
 
 | Name | Description |
 |------|-------------|
-| [`IOBackend`](#earth2studio-io-base-IOBackend) | Interface for a generic IO backend. |
+| [`FrameIOBackend`](#earth2studio-io-base-FrameIOBackend) | Interface for a DataFrame IO backend. |
+| [`IOBackend`](#earth2studio-io-base-IOBackend) | Interface for a DataArray IO backend. |
 
 ### API
+
+<Anchor id="earth2studio-io-base-FrameIOBackend">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.io.base.FrameIOBackend()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Protocol</Badge>
+
+Interface for a DataFrame IO backend.
+
+<Anchor id="earth2studio-io-base-FrameIOBackend-add_table">
+
+<CodeBlock links={{"earth2studio.utils.type.FrameSchema":"../utils/type.mdx#earth2studio-utils-type-FrameSchema"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.base.FrameIOBackend.add_table(
+    schema: earth2studio.utils.type.FrameSchema
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Create storage for the frames a schema describes.
+
+Adding the same schema again is a no-op; a different one raises
+``ValueError``.
+
+**Parameters:**
+
+<ParamField path="schema" type="FrameSchema">
+[`FrameSchema`](../utils/type.mdx#earth2studio-utils-type-FrameSchema) — Column names, in order, mapped to arrays of their dtypes. Includes
+the ``time`` column and, for ensembles, the ``ensemble`` column.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-io-base-FrameIOBackend-close">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.base.FrameIOBackend.close() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Flush, finalize the store and release resources; later writes raise.
+
+</Indent>
+<Anchor id="earth2studio-io-base-FrameIOBackend-flush">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.base.FrameIOBackend.flush() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Block until every earlier write is visible to readers of the store.
+
+</Indent>
+<Anchor id="earth2studio-io-base-FrameIOBackend-write">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.base.FrameIOBackend.write(
+    x: pandas.DataFrame | cudf.DataFrame
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Write the rows of a frame, keyed by its ``time`` and ``ensemble`` columns.
+
+Rows for one key may arrive over several writes; they are visible to
+readers once flushed. Writing a key again after a flush replaces it.
+
+**Parameters:**
+
+<ParamField path="x" type="pd.DataFrame | cudf.DataFrame">
+pandas or cuDF frame holding the schema's columns. It is never
+modified.
+</ParamField>
+
+</Indent>
+</Indent>
 
 <Anchor id="earth2studio-io-base-IOBackend">
 
@@ -27,17 +135,15 @@ class earth2studio.io.base.IOBackend()
 
 <Badge>Protocol</Badge>
 
-Interface for a generic IO backend.
+Interface for a DataArray IO backend.
 
 <Anchor id="earth2studio-io-base-IOBackend-add_array">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.io.base.IOBackend.add_array(
-    coords: earth2studio.utils.type.CoordSystem,
-    array_name: str | list[str],
-    kwargs: dict[str, typing.Any] = {}
+    template: xarray.DataArray
 ) -> None
 ```
 
@@ -46,33 +152,56 @@ earth2studio.io.base.IOBackend.add_array(
 
 <Indent>
 
-Add an array with `array_name` to the existing IO backend object.
+Create storage for the arrays a template describes.
 
 **Parameters:**
 
-<ParamField path="coords" type="OrderedDict">
-Ordered dictionary of representing the dimensions and coordinate data
-of x.
+<ParamField path="template" type="xr.DataArray">
+Concrete coordinate signature; field values are never read. Each
+``variable`` label names one array over the remaining dimensions;
+without a ``variable`` dimension, the template's name does.
 </ParamField>
 
-<ParamField path="array_name" type="str">
-Name of the arrays that will be initialized with coordinates as dimensions.
-</ParamField>
+</Indent>
+<Anchor id="earth2studio-io-base-IOBackend-close">
 
-<ParamField path="kwargs" type="dict[str, Any]" default="&#123;&#125;">
-Optional keyword arguments that will be passed to the IO backend constructor.
-</ParamField>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.base.IOBackend.close() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Flush, finalize the store and release resources; later writes raise.
+
+</Indent>
+<Anchor id="earth2studio-io-base-IOBackend-flush">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.base.IOBackend.flush() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Block until every earlier write is visible to readers of the store.
 
 </Indent>
 <Anchor id="earth2studio-io-base-IOBackend-write">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.io.base.IOBackend.write(
-    x: torch.Tensor | list[torch.Tensor],
-    coords: earth2studio.utils.type.CoordSystem,
-    array_name: str | list[str]
+    x: xarray.DataArray
 ) -> None
 ```
 
@@ -81,20 +210,13 @@ earth2studio.io.base.IOBackend.write(
 
 <Indent>
 
-Write data to the current backend using the passed array_name.
+Write a field at the positions its coordinate labels identify.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor | list[torch.Tensor]">
-Tensor(s) to be written to zarr store.
-</ParamField>
-
-<ParamField path="coords" type="OrderedDict">
-Coordinates of the passed data.
-</ParamField>
-
-<ParamField path="array_name" type="str | list[str]">
-Name(s) of the array(s) that will be written to.
+<ParamField path="x" type="xr.DataArray">
+NumPy-, CuPy- or Torch-backed field holding a subset of the store's
+labels along each dimension. It is never modified.
 </ParamField>
 
 </Indent>

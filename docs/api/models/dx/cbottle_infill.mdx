@@ -22,8 +22,7 @@ class earth2studio.models.dx.cbottle_infill.CBottleInfill(
     sst_ds: xarray.Dataset,
     input_variables: list[str] | earth2studio.utils.type.VariableArray,
     sampler_steps: int = 18,
-    sigma_max: float = 200,
-    seed: int | None = None
+    sigma_max: float = 200
 )
 ```
 
@@ -68,11 +67,6 @@ Number of diffusion steps, by default 18
 Noise amplitude used to generate latent variables, by default 200
 </ParamField>
 
-<ParamField path="seed" type="int | None" default="None">
-If set, will fix the seed of the random generator for latent variables (no
-effect), by default None
-</ParamField>
-
 <Note>
 
 Unlike other diagnostics that have a fixed input, this diagnostic allows users to
@@ -98,13 +92,12 @@ List of input variables expected for conditioning
 
 <Anchor id="earth2studio-models-dx-cbottle_infill-CBottleInfill-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.cbottle_infill.CBottleInfill.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -112,7 +105,38 @@ earth2studio.models.dx.cbottle_infill.CBottleInfill.__call__(
 
 <Indent>
 
-Forward pass of diagnostic
+Infill labelled conditioning channels at their validity times.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Conditioning fields matching ``input_coords()``, including the
+initialization times and lead times used to compute validity times.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Generated fields matching ``output_coords(x)`` on the configured grid.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-cbottle_infill-CBottleInfill-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.cbottle_infill.CBottleInfill.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the ARCO ERA5 data source.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+``ARCO_ERA5`` data source for the input slot.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-cbottle_infill-CBottleInfill-get_cbottle_input">
@@ -160,10 +184,10 @@ Dictionary of input tensors for CBottle
 </Indent>
 <Anchor id="earth2studio-models-dx-cbottle_infill-CBottleInfill-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.cbottle_infill.CBottleInfill.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.cbottle_infill.CBottleInfill.input_coords() -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -171,11 +195,11 @@ earth2studio.models.dx.cbottle_infill.CBottleInfill.input_coords() -> earth2stud
 
 <Indent>
 
-Input coordinate system of diagnostic model
+Input coordinate system of the diagnostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** `xr.DataArray`
 
-Coordinate system dictionary
+Allocation-free DataArray input signature.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-cbottle_infill-CBottleInfill-load_default_package">
@@ -244,12 +268,12 @@ Diagnostic model
 </Indent>
 <Anchor id="earth2studio-models-dx-cbottle_infill-CBottleInfill-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.cbottle_infill.CBottleInfill.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -257,18 +281,61 @@ earth2studio.models.dx.cbottle_infill.CBottleInfill.output_coords(
 
 <Indent>
 
-Output coordinate system of diagnostic model
+Output coordinate system of the diagnostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
-by default None, will use self.input_coords.
+<ParamField path="input_coords" type="xr.DataArray">
+Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** `xr.DataArray`
 
-Coordinate system dictionary
+Allocation-free DataArray output signature.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-cbottle_infill-CBottleInfill-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.cbottle_infill.CBottleInfill.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed cBottle infilling's Brownian and diffusion noise.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for infilling noise.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset existing noise state, by default True.
+</ParamField>
 
 </Indent>
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="CBottle Data Generation and Infilling" icon="fa-solid fa-flask" href="/earth2studio/examples/07_misc/02_cbottle_generation">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="CBottle Super Resolution" icon="fa-solid fa-flask" href="/earth2studio/examples/03_downscaling/02_cbottle_super_resolution">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

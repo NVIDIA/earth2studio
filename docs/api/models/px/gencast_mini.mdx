@@ -26,7 +26,6 @@ class earth2studio.models.px.gencast_mini.GenCastMini(
     land_sea_mask: numpy.ndarray,
     geopotential_at_surface: numpy.ndarray,
     sst_nan_mask: numpy.ndarray,
-    seed: int | None = 0,
     jit_compile: bool = True
 )
 ```
@@ -86,12 +85,6 @@ Geopotential at surface on lat-lon grid
 Boolean mask indicating where SST values are NaN (ocean vs land)
 </ParamField>
 
-<ParamField path="seed" type="int | None" default="0">
-Random seed for JAX PRNG key used in stochastic sampling. If None, a random seed
-is generated each time the model is called, producing stochastic forecasts. By
-default 0.
-</ParamField>
-
 <ParamField path="jit_compile" type="bool" default="True">
 JIT-compile the model forward pass, requires 24GB of host RAM. JIT compilation
 adds a one-time cost (several minutes for the first call) but makes subsequent
@@ -121,13 +114,12 @@ model's checkpoints.
 
 <Anchor id="earth2studio-models-px-gencast_mini-GenCastMini-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.gencast_mini.GenCastMini.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -135,32 +127,27 @@ earth2studio.models.px.gencast_mini.GenCastMini.__call__(
 
 <Indent>
 
-Runs prognostic model 1 step.
+Sample a twelve-hour forecast without hooks.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Output tensor and coordinate system 12 hours in the future
+First forecast matching ``output_coords(x)``.
 
 </Indent>
 <Anchor id="earth2studio-models-px-gencast_mini-GenCastMini-create_iterator">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.gencast_mini.GenCastMini.create_iterator(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> collections.abc.Iterator[tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]]
+    x: xarray.DataArray
+) -> collections.abc.Iterator[xarray.DataArray]
 ```
 
 </CodeBlock>
@@ -168,18 +155,33 @@ earth2studio.models.px.gencast_mini.GenCastMini.create_iterator(
 
 <Indent>
 
-Creates a iterator which can be used to perform time-integration of the
-prognostic model. Will return the initial condition first (0th step).
+Yield twelve-hour forecasts, starting with initialization's prediction.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
-</ParamField>
+</Indent>
+<Anchor id="earth2studio-models-px-gencast_mini-GenCastMini-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.gencast_mini.GenCastMini.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend ARCO ERA5 initial conditions.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+Raw ARCO ERA5 source for the input slot.
 
 </Indent>
 <Anchor id="earth2studio-models-px-gencast_mini-GenCastMini-from_dataarray_to_dataset">
@@ -250,12 +252,41 @@ Input tensor
 Corresponding JAX device
 
 </Indent>
-<Anchor id="earth2studio-models-px-gencast_mini-GenCastMini-input_coords">
+<Anchor id="earth2studio-models-px-gencast_mini-GenCastMini-initialize">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.gencast_mini.GenCastMini.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.px.gencast_mini.GenCastMini.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, dict]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Predict the first forecast and retain history and per-time PRNG keys.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict]`
+
+First twelve-hour forecast and preceding history and per-time PRNG keys.
+Iterator hooks are not applied.
+
+</Indent>
+<Anchor id="earth2studio-models-px-gencast_mini-GenCastMini-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.gencast_mini.GenCastMini.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -265,9 +296,10 @@ earth2studio.models.px.gencast_mini.GenCastMini.input_coords() -> earth2studio.u
 
 Input coordinate system of the prognostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray input signature for the twelve-hour
+history on the checkpoint grid.
 
 </Indent>
 <Anchor id="earth2studio-models-px-gencast_mini-GenCastMini-iterator_result_to_tensor">
@@ -327,8 +359,7 @@ Model package
 ```python
 earth2studio.models.px.gencast_mini.GenCastMini.load_model(
     package: earth2studio.models.auto.Package,
-    jit_compile: bool = True,
-    seed: int | None = 0
+    jit_compile: bool = True
 ) -> earth2studio.models.px.base.PrognosticModel
 ```
 
@@ -351,10 +382,6 @@ Load prognostic model from package.
 JIT-compile the model forward pass with, by default True.
 </ParamField>
 
-<ParamField path="seed" type="int | None" default="0">
-Random seed for JAX PRNG key used in stochastic sampling, by default 0.
-</ParamField>
-
 **Returns:** [`PrognosticModel`](./base.mdx#earth2studio-models-px-base-PrognosticModel)
 
 Prognostic model
@@ -362,12 +389,12 @@ Prognostic model
 </Indent>
 <Anchor id="earth2studio-models-px-gencast_mini-GenCastMini-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.gencast_mini.GenCastMini.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -379,13 +406,77 @@ Output coordinate system of the prognostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature for the next twelve-hour
+forecast, including accumulated precipitation.
+
+</Indent>
+<Anchor id="earth2studio-models-px-gencast_mini-GenCastMini-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.gencast_mini.GenCastMini.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Initialize or reset the isolated JAX random stream.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for stochastic forecast sampling.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset an existing stream, by default True. If False, an already
+initialized stream is preserved.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-gencast_mini-GenCastMini-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.gencast_mini.GenCastMini.step(
+    y: xarray.DataArray,
+    state: dict
+) -> tuple[xarray.DataArray, dict]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance from explicit history and per-time PRNG keys.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="state" type="dict">
+History and PRNG keys returned by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict]`
+
+Next twelve-hour forecast and updated state, without iterator hooks.
 
 </Indent>
 </Indent>

@@ -24,8 +24,7 @@ class earth2studio.models.px.aifs2ens.AIFS2ENS(
     interpolation_matrix: torch.Tensor,
     inverse_interpolation_matrix: torch.Tensor,
     invariants: torch.Tensor,
-    preload_invariants: bool = True,
-    seed: int | None = None
+    preload_invariants: bool = True
 )
 ```
 
@@ -84,13 +83,6 @@ enabling use of invariants from alternative sources for exact reproducibility,
 by default True.
 </ParamField>
 
-<ParamField path="seed" type="int | None" default="None">
-If specified, sets the random seed before each model forward pass for
-reproducible stochastic noise. The seed used is `seed + step` where
-step is the forecast step number (0, 1, 2, ...). Use the same seed in both
-E2S and vanilla anemoi-inference to get identical outputs, by default None.
-</ParamField>
-
 <Note>
 
 Key features of AIFS ENS v2:
@@ -119,13 +111,12 @@ model's checkpoints.
 
 <Anchor id="earth2studio-models-px-aifs2ens-AIFS2ENS-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.aifs2ens.AIFS2ENS.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -133,32 +124,27 @@ earth2studio.models.px.aifs2ens.AIFS2ENS.__call__(
 
 <Indent>
 
-Runs prognostic model 1 step.
+Sample a six-hour forecast from two input frames, without hooks.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Output tensor and coordinate system 6 hours in the future
+First sampled forecast matching ``output_coords(x)``.
 
 </Indent>
 <Anchor id="earth2studio-models-px-aifs2ens-AIFS2ENS-create_iterator">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.aifs2ens.AIFS2ENS.create_iterator(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> collections.abc.Iterator[tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]]
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, None, None]
 ```
 
 </CodeBlock>
@@ -166,18 +152,33 @@ earth2studio.models.px.aifs2ens.AIFS2ENS.create_iterator(
 
 <Indent>
 
-Creates a iterator which can be used to perform time-integration of the
-prognostic model. Will return the initial condition first (0th step).
+Yield six-hour forecasts while retaining explicit native-grid history.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
-</ParamField>
+</Indent>
+<Anchor id="earth2studio-models-px-aifs2ens-AIFS2ENS-default_sources">
+
+<CodeBlock links={{"earth2studio.data.IFS":"../../data/ecmwf.mdx#earth2studio-data-ecmwf-IFS"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.aifs2ens.AIFS2ENS.default_sources() -> earth2studio.data.IFS
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend IFS initial conditions.
+
+**Returns:** [`IFS`](../../data/ecmwf.mdx#earth2studio-data-ecmwf-IFS)
+
+Raw IFS source for the input slot.
 
 </Indent>
 <Anchor id="earth2studio-models-px-aifs2ens-AIFS2ENS-get_cos_sin_julian_day">
@@ -247,12 +248,14 @@ Reference implementation: earthkit.data.utils.meteo.cos_solar_zenith_angle
 https://github.com/ecmwf/earthkit-data/blob/main/src/earthkit/data/utils/meteo.py
 
 </Indent>
-<Anchor id="earth2studio-models-px-aifs2ens-AIFS2ENS-input_coords">
+<Anchor id="earth2studio-models-px-aifs2ens-AIFS2ENS-initialize">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.aifs2ens.AIFS2ENS.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.px.aifs2ens.AIFS2ENS.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, dict]
 ```
 
 </CodeBlock>
@@ -260,11 +263,39 @@ earth2studio.models.px.aifs2ens.AIFS2ENS.input_coords() -> earth2studio.utils.ty
 
 <Indent>
 
-Input coordinate system of the prognostic model
+Compute the first forecast and retain native-grid recurrence.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Parameters:**
 
-Coordinate system dictionary
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict]`
+
+First six-hour forecast and native fields, history, published reference,
+rollout index and sampling state needed for continuation. No hooks run.
+
+</Indent>
+<Anchor id="earth2studio-models-px-aifs2ens-AIFS2ENS-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.aifs2ens.AIFS2ENS.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature for two six-hour frames,
+including caller invariants when configured.
 
 </Indent>
 <Anchor id="earth2studio-models-px-aifs2ens-AIFS2ENS-load_default_package">
@@ -292,8 +323,7 @@ Load prognostic package
 ```python
 earth2studio.models.px.aifs2ens.AIFS2ENS.load_model(
     package: earth2studio.models.auto.Package,
-    preload_invariants: bool = True,
-    seed: int | None = None
+    preload_invariants: bool = True
 ) -> earth2studio.models.px.base.PrognosticModel
 ```
 
@@ -320,12 +350,6 @@ as input variables, allowing use of invariants from alternative sources
 implementations, by default True.
 </ParamField>
 
-<ParamField path="seed" type="int | None" default="None">
-If specified, sets the random seed before each model forward pass for
-reproducible stochastic noise. The seed used is `seed + step` where
-step is the forecast step number, by default None.
-</ParamField>
-
 **Returns:** [`PrognosticModel`](./base.mdx#earth2studio-models-px-base-PrognosticModel)
 
 Loaded AIFS2ENS model
@@ -333,12 +357,12 @@ Loaded AIFS2ENS model
 </Indent>
 <Anchor id="earth2studio-models-px-aifs2ens-AIFS2ENS-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.aifs2ens.AIFS2ENS.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -346,18 +370,80 @@ earth2studio.models.px.aifs2ens.AIFS2ENS.output_coords(
 
 <Indent>
 
-Output coordinate system of the prognostic model
+Output coordinate system of the prognostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
-by default None, will use self.input_coords.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature for the next six-hour
+forecast.
+
+</Indent>
+<Anchor id="earth2studio-models-px-aifs2ens-AIFS2ENS-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.aifs2ens.AIFS2ENS.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Set Anemoi's sampling state without changing the caller's Torch RNG.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for Anemoi's noise draws.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset existing sampling state, by default True.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-aifs2ens-AIFS2ENS-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.aifs2ens.AIFS2ENS.step(
+    y: xarray.DataArray,
+    state: dict
+) -> tuple[xarray.DataArray, dict]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance the native-grid recurrence from explicit forecast and state.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="state" type="dict">
+Native recurrence, history and RNG state from ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict]`
+
+Next six-hour forecast and updated state, without iterator hooks.
 
 </Indent>
 </Indent>

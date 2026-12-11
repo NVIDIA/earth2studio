@@ -2,7 +2,14 @@
 layout: overview
 title: earth2studio.utils.coords
 ---
+Allocation-free Xarray coordinate signatures.
+
 ## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
 
 ### Functions
 
@@ -10,9 +17,17 @@ title: earth2studio.utils.coords
 |------|-------------|
 | [`cat_coords`](#earth2studio-utils-coords-cat_coords) | concatenate data along coordinate dimension. |
 | [`convert_multidim_to_singledim`](#earth2studio-utils-coords-convert_multidim_to_singledim) | Converts a set of coordinates from a complex coordinate system, which has some |
+| [`coord_array`](#earth2studio-utils-coords-coord_array) | Create a coordinate signature from dimensions and optional information. |
+| [`coord_array_like`](#earth2studio-utils-coords-coord_array_like) | Build a fresh coordinate signature from an array without copying field data. |
 | [`handshake_coords`](#earth2studio-utils-coords-handshake_coords) | Simple check to see if the required dimensions have the same coordinate system |
+| [`handshake_dataarray`](#earth2studio-utils-coords-handshake_dataarray) | Validate input coordinates without accessing field data. |
+| [`handshake_dataarrays`](#earth2studio-utils-coords-handshake_dataarrays) | Validate an ordered collection of DataArrays against model signatures. |
+| [`handshake_device`](#earth2studio-utils-coords-handshake_device) | Require field storage to be on the caller-supplied model device. |
 | [`handshake_dim`](#earth2studio-utils-coords-handshake_dim) | Simple check to see if coordinate system has a dimension in a particular index |
+| [`handshake_metadata`](#earth2studio-utils-coords-handshake_metadata) | Require matching named attributes, including explicitly absent attributes. |
+| [`handshake_nonempty`](#earth2studio-utils-coords-handshake_nonempty) | Require nonempty axes before executing on a DataArray. |
 | [`handshake_size`](#earth2studio-utils-coords-handshake_size) | Simple check to see if a coordinate system of a given dimension is a required |
+| [`handshake_time`](#earth2studio-utils-coords-handshake_time) | Validate explicit nonempty one-dimensional finite temporal labels. |
 | [`map_coords`](#earth2studio-utils-coords-map_coords) | A basic interpolation util to map between coordinate systems with common |
 | [`map_coords_xr`](#earth2studio-utils-coords-map_coords_xr) | Map xarray DataArray to target coordinate system using selection or interpolation. |
 | [`split_coords`](#earth2studio-utils-coords-split_coords) | A utility function to split a dimension from a (x,coords) pair and convert it into |
@@ -126,15 +141,141 @@ Converted coordinate system where each coordinate is 1-dimensional.
 
 </Indent>
 
+<Anchor id="earth2studio-utils-coords-coord_array">
+
+<CodeBlock links={{"earth2studio.grids.GridDefinition":"../grids/base.mdx#earth2studio-grids-base-GridDefinition","earth2studio.utils.type.CoordinateSystem":"./type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.coords.coord_array(
+    dims: collections.abc.Sequence[collections.abc.Hashable],
+    coords: collections.abc.Mapping[typing.Any, typing.Any] | None = None,
+    dynamic: collections.abc.Sequence[collections.abc.Hashable] = (),
+    sizes: collections.abc.Mapping[collections.abc.Hashable, int] | None = None,
+    grid: str | earth2studio.grids.GridDefinition | None = None,
+    grid_dims: collections.abc.Mapping[str, str] | None = None,
+    dtype: numpy.typing.DTypeLike = np.float32,
+    name: collections.abc.Hashable | None = None,
+    attrs: collections.abc.Mapping[collections.abc.Hashable, typing.Any] | None = None
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Create a coordinate signature from dimensions and optional information.
+
+The returned CoordinateSystem's backing array stores only shape and dtype;
+it does not allocate memory for field values. Coordinate arrays themselves
+still occupy memory.
+
+**Parameters:**
+
+<ParamField path="dims" type="sequence of hashable">
+Ordered dimensions, including any dynamic leading dimensions.
+</ParamField>
+
+<ParamField path="coords" type="mapping" default="None">
+Xarray-compatible dimension and auxiliary coordinates.
+</ParamField>
+
+<ParamField path="dynamic" type="sequence of hashable" default="()">
+Leading wildcard dimensions, each with size zero.
+</ParamField>
+
+<ParamField path="sizes" type="mapping" default="None">
+Sizes for dimensions without coordinates.
+</ParamField>
+
+<ParamField path="grid" type="str or GridDefinition" default="None">
+`str or` [`GridDefinition`](../grids/base.mdx#earth2studio-grids-base-GridDefinition) — Registered grid or definition supplying spatial coordinates and metadata.
+Projected grids also supply geographic coordinates; HEALPix grids supply
+only index coordinates.
+</ParamField>
+
+<ParamField path="grid_dims" type="mapping" default="None">
+Rename grid dimensions to model dimensions, for example
+``&#123;"y": "north", "x": "east"&#125;``. Explicit coordinates use model names.
+</ParamField>
+
+<ParamField path="dtype" type="dtype - like" default="np.float32">
+Declared field dtype; no field values are allocated.
+</ParamField>
+
+<ParamField path="name" type="hashable" default="None">
+DataArray name.
+</ParamField>
+
+<ParamField path="attrs" type="mapping" default="None">
+Additional metadata. Grid and signature metadata take precedence.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](./type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+DataArray with coordinates and a shape/dtype-only backing array.
+
+<Note>
+
+Declare temporal statistics in variable labels, for example ``tp:sum:6h``.
+Statistics metadata is derived from those labels, not supplied independently.
+
+</Note>
+
+</Indent>
+
+<Anchor id="earth2studio-utils-coords-coord_array_like">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"./type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.coords.coord_array_like(
+    array: xarray.DataArray,
+    coords: collections.abc.Mapping[typing.Any, typing.Any] | None = None
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Build a fresh coordinate signature from an array without copying field data.
+
+**Parameters:**
+
+<ParamField path="array" type="xr.DataArray">
+Concrete data or a coordinate signature to describe.
+</ParamField>
+
+<ParamField path="coords" type="mapping" default="None">
+Coordinate replacements. Replacing a dimension drops its dependent
+coordinates and infers its new size. Dimension order is preserved.
+Grid geometry cannot be replaced; use ``coord_array(grid=...)`` with a
+new definition when changing spatial coordinates.
+Resolve dynamic dimensions together or from right to left so remaining
+wildcards stay a leading prefix. Resolving only ``batch`` while leaving
+a following ``time`` dynamic raises ``ValueError``.
+Temporal statistics are derived from the resulting variable labels.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](./type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free signature preserving name, dtype, metadata, and unaffected
+coordinates. Nonzero dimensions are never declared dynamic.
+
+</Indent>
+
 <Anchor id="earth2studio-utils-coords-handshake_coords">
 
 <CodeBlock links={{"earth2studio.utils.type.CoordSystem":"./type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.utils.coords.handshake_coords(
-    input_coords: earth2studio.utils.type.CoordSystem,
-    target_coords: earth2studio.utils.type.CoordSystem,
-    required_dim: str | list[str]
+    input_coords: earth2studio.utils.type.CoordSystem | xarray.DataArray,
+    target_coords: earth2studio.utils.type.CoordSystem | xarray.DataArray,
+    required_dim: collections.abc.Hashable | collections.abc.Sequence[collections.abc.Hashable],
+    subset: bool = False
 ) -> None
 ```
 
@@ -147,16 +288,21 @@ Simple check to see if the required dimensions have the same coordinate system
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](./type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to validate
+<ParamField path="input_coords" type="CoordSystem or xr.DataArray">
+[`CoordSystem`](./type.mdx#earth2studio-utils-type-CoordSystem) `or xr.DataArray` — Input coordinate system to validate
 </ParamField>
 
-<ParamField path="target_coords" type="CoordSystem">
-[`CoordSystem`](./type.mdx#earth2studio-utils-type-CoordSystem) — Target coordinate system
+<ParamField path="target_coords" type="CoordSystem or xr.DataArray">
+[`CoordSystem`](./type.mdx#earth2studio-utils-type-CoordSystem) `or xr.DataArray` — Target coordinate system
 </ParamField>
 
-<ParamField path="required_dim" type="str | list[str]">
+<ParamField path="required_dim" type="hashable or sequence of hashable">
 Required dimension(s) (name of coordinate)
+</ParamField>
+
+<ParamField path="subset" type="bool" default="False">
+Require target labels to be present in input, by default False.
+Used before explicit model-specific subsetting.
 </ParamField>
 
 **Raises:**
@@ -166,14 +312,126 @@ Required dimension(s) (name of coordinate)
 
 </Indent>
 
+<Anchor id="earth2studio-utils-coords-handshake_dataarray">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.coords.handshake_dataarray(
+    array: xarray.DataArray,
+    signature: xarray.DataArray
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Validate input coordinates without accessing field data.
+
+**Parameters:**
+
+<ParamField path="array" type="xr.DataArray">
+Input field or allocation-free coordinate declaration.
+</ParamField>
+
+<ParamField path="signature" type="xr.DataArray">
+Required fixed trailing dimensions, coordinates and grid metadata.
+</ParamField>
+
+<Note>
+
+Declared dynamic leading axes are wildcards; fixed trailing axes and labels
+must match. Validate temporal labels with ``handshake_time`` and normalize
+relative lead times at the call site before comparing.
+Comparisons ignore auxiliaries attached to individual coordinate DataArrays.
+Matching nonempty grid IDs are trusted to identify spatial coordinates and
+skip their value comparisons. Different nonempty IDs are rejected; a missing
+ID falls back to explicit coordinate checks. Dimensions, sizes, non-spatial
+labels and required grid metadata are always validated. Geographic axes may omit
+the default EPSG:4326 CRS metadata.
+
+</Note>
+
+</Indent>
+
+<Anchor id="earth2studio-utils-coords-handshake_dataarrays">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.coords.handshake_dataarrays(
+    arrays: collections.abc.Sequence[xarray.DataArray],
+    signatures: collections.abc.Sequence[xarray.DataArray]
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Validate an ordered collection of DataArrays against model signatures.
+
+</Indent>
+
+<Anchor id="earth2studio-utils-coords-handshake_device">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.coords.handshake_device(
+    array: xarray.DataArray,
+    expected_device: torch.device | str
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Require field storage to be on the caller-supplied model device.
+
+**Parameters:**
+
+<ParamField path="array" type="xr.DataArray">
+Concrete NumPy- or CuPy-backed input field.
+</ParamField>
+
+<ParamField path="expected_device" type="torch.device | str">
+Device of an existing model buffer or parameter. CPU indices normalize
+to ``cpu``; unindexed ``cuda`` uses ``torch.cuda.current_device()``.
+Explicit CUDA indices are compared exactly without querying the runtime.
+</ParamField>
+
+**Raises:**
+
+- `TypeError`: If the input is not a DataArray, its storage is not NumPy or CuPy
+(including lazy arrays and coordinate signatures), or the expected
+device is not CPU or CUDA.
+- `ValueError`: If the actual and expected devices differ.
+
+<Note>
+
+Returns None on success. Only storage type and device metadata are inspected;
+field values are never read, converted, copied, or transferred. Call this
+explicitly at model execution boundaries before tensor conversion. Resolving
+unindexed CUDA requires an available Torch CUDA runtime.
+
+</Note>
+
+</Indent>
+
 <Anchor id="earth2studio-utils-coords-handshake_dim">
 
 <CodeBlock links={{"earth2studio.utils.type.CoordSystem":"./type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.utils.coords.handshake_dim(
-    input_coords: earth2studio.utils.type.CoordSystem,
-    required_dim: str,
+    input_coords: earth2studio.utils.type.CoordSystem | xarray.DataArray,
+    required_dim: collections.abc.Hashable | tuple[collections.abc.Hashable, ...],
     required_index: int | None = None
 ) -> None
 ```
@@ -187,12 +445,12 @@ Simple check to see if coordinate system has a dimension in a particular index
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](./type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to validate
+<ParamField path="input_coords" type="CoordSystem or xr.DataArray">
+[`CoordSystem`](./type.mdx#earth2studio-utils-type-CoordSystem) `or xr.DataArray` — Input coordinate system to validate
 </ParamField>
 
-<ParamField path="required_dim" type="str">
-Required dimension (name of coordinate)
+<ParamField path="required_dim" type="str or tuple of hashable">
+Required dimension, or the complete ordered dimension tuple.
 </ParamField>
 
 <ParamField path="required_index" type="int" default="None">
@@ -207,14 +465,74 @@ Required index of dimension if needed, by default None
 
 </Indent>
 
+<Anchor id="earth2studio-utils-coords-handshake_metadata">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.coords.handshake_metadata(
+    array: xarray.DataArray,
+    target: xarray.DataArray,
+    keys: collections.abc.Sequence[collections.abc.Hashable]
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Require matching named attributes, including explicitly absent attributes.
+
+**Parameters:**
+
+<ParamField path="array" type="xr.DataArray">
+Input and reference arrays. Field values are never inspected.
+</ParamField>
+
+<ParamField path="target" type="xr.DataArray">
+Input and reference arrays. Field values are never inspected.
+</ParamField>
+
+<ParamField path="keys" type="sequence of hashable">
+Metadata keys to compare; missing keys compare as None.
+</ParamField>
+
+</Indent>
+
+<Anchor id="earth2studio-utils-coords-handshake_nonempty">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.coords.handshake_nonempty(
+    array: xarray.DataArray
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Require nonempty axes before executing on a DataArray.
+
+**Parameters:**
+
+<ParamField path="array" type="xr.DataArray">
+Input field. Only dimension sizes are inspected.
+</ParamField>
+
+</Indent>
+
 <Anchor id="earth2studio-utils-coords-handshake_size">
 
 <CodeBlock links={{"earth2studio.utils.type.CoordSystem":"./type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.utils.coords.handshake_size(
-    input_coords: earth2studio.utils.type.CoordSystem,
-    required_dim: str,
+    input_coords: earth2studio.utils.type.CoordSystem | xarray.DataArray,
+    required_dim: collections.abc.Hashable,
     required_size: int
 ) -> None
 ```
@@ -229,8 +547,8 @@ size
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](./type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to validate
+<ParamField path="input_coords" type="CoordSystem or xr.DataArray">
+[`CoordSystem`](./type.mdx#earth2studio-utils-type-CoordSystem) `or xr.DataArray` — Input coordinate system to validate
 </ParamField>
 
 <ParamField path="required_dim" type="str">
@@ -251,6 +569,62 @@ Required coordinate system size
 Presently assumes coordinate system of given dimension is 1D
 
 </Note>
+
+</Indent>
+
+<Anchor id="earth2studio-utils-coords-handshake_time">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"./type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.coords.handshake_time(
+    input_coords: earth2studio.utils.type.CoordSystem | xarray.DataArray,
+    required_dim: str = 'time',
+    allow_dynamic: bool = False,
+    dimension: bool = True,
+    step: numpy.timedelta64 | None = None,
+    minimum: numpy.timedelta64 | numpy.datetime64 | None = None,
+    maximum: numpy.timedelta64 | numpy.datetime64 | None = None
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Validate explicit nonempty one-dimensional finite temporal labels.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordSystem or xr.DataArray">
+[`CoordSystem`](./type.mdx#earth2studio-utils-type-CoordSystem) `or xr.DataArray` — Input coordinates; only coordinate labels are inspected.
+</ParamField>
+
+<ParamField path="required_dim" type="str" default="'time'">
+``time`` requires datetimes; other names require timedeltas.
+</ParamField>
+
+<ParamField path="allow_dynamic" type="bool" default="False">
+Permit an explicitly declared zero-sized planning axis, by default False
+</ParamField>
+
+<ParamField path="dimension" type="bool" default="True">
+Require a one-dimensional dimension coordinate, by default True.
+False permits scalar or auxiliary validity-time coordinates.
+</ParamField>
+
+<ParamField path="step" type="np.timedelta64" default="None">
+Require labels aligned to this interval (datetimes relative to the epoch).
+</ParamField>
+
+<ParamField path="minimum" type="np.timedelta64 or np.datetime64" default="None">
+Inclusive minimum permitted label.
+</ParamField>
+
+<ParamField path="maximum" type="np.timedelta64 or np.datetime64" default="None">
+Exclusive maximum permitted label.
+</ParamField>
 
 </Indent>
 
@@ -491,3 +865,15 @@ torch.Size([2, 3, 3, 4])
 ```
 
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Extending Prognostic Models" icon="fa-solid fa-flask" href="/earth2studio/examples/08_extend/01_custom_prognostic">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

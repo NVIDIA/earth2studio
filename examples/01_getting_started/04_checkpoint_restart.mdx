@@ -1,5 +1,6 @@
 ---
-title: Checkpointing a Deterministic Forecast
+title: "Checkpointing a Deterministic Forecast"
+description: "Run the Checkpointing a Deterministic Forecast example with Earth2Studio."
 ---
 
 Basic inference workflow checkpointing.
@@ -19,11 +20,34 @@ In this example you will learn:
 - Re-opening the IO backend and checkpoint
 - Resuming the deterministic workflow from the latest completed lead time
 
+<img src="/assets/examples/thumbnails/01_getting_started/04_checkpoint_restart.svg" alt="Illustration for the Checkpointing a Deterministic Forecast example" />
+
 <Info>
 
 Source: [`examples/01_getting_started/04_checkpoint_restart.py`](https://github.com/NVIDIA/earth2studio/blob/main/examples/01_getting_started/04_checkpoint_restart.py)
 
 </Info>
+
+<CardGroup cols={3}>
+  <Card title="Documentation Build" icon="fa-solid fa-file-code">
+    Source conversion; the example is not executed during the docs build.
+  </Card>
+  <Card title="Declared Dependencies" icon="fa-solid fa-boxes-stacked">
+    1 inline dependencies
+  </Card>
+  <Card title="Hardware" icon="fa-solid fa-microchip">
+    GPU recommended
+  </Card>
+</CardGroup>
+
+<div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", margin: "1rem 0" }}>
+  <Download src="/assets/examples/downloads/01_getting_started/04_checkpoint_restart.py">
+    <Button intent="primary">Download Python</Button>
+  </Download>
+  <Download src="/assets/examples/downloads/01_getting_started/04_checkpoint_restart.ipynb">
+    <Button outlined>Download Notebook</Button>
+  </Download>
+</div>
 
 <Accordion title="Script dependencies">
 
@@ -68,6 +92,7 @@ import torch
 import earth2studio.run as run
 from earth2studio.data import Random
 from earth2studio.io import ZarrBackend
+from earth2studio.io.utils import output_template
 from earth2studio.models.px import FCN
 from earth2studio.utils.checkpoint import Checkpoint
 from earth2studio.utils.time import to_time_array
@@ -113,29 +138,38 @@ The IO store writes only two variables, while the checkpoint keeps FCN's complet
 restart state internally when ``level=2`` is used.
 
 ```python
-def deterministic_output_coords(model, time, nsteps, variables):
-    """Full output coords for entire roll out"""
-    input_coords = model.input_coords()
-    output_coords = model.output_coords(input_coords).copy()
-    for key, value in model.output_coords(input_coords).items():
-        if value.shape == (0,):
-            del output_coords[key]
+def deterministic_template(model, time, nsteps, variables):
+    """Concrete IO template for an entire roll out
 
-    output_coords["time"] = to_time_array(time)
-    output_coords["lead_time"] = np.asarray(
-        [model.output_coords(input_coords)["lead_time"] * i for i in range(nsteps + 1)]
-    ).flatten()
-    output_coords["variable"] = variables
-    output_coords.move_to_end("lead_time", last=False)
-    output_coords.move_to_end("time", last=False)
-    return output_coords
+    The model's output signature declares one forecast step and leads with a dynamic
+    `batch` dimension. `output_template` replaces that prefix with the run's times,
+    extends the lead times over the whole roll out and narrows the variables to the
+    ones being stored.
+    """
+    signature = model.output_coords(model.input_coords())
+    leads = signature.coords["lead_time"].values
+    return output_template(
+        signature,
+        leading={"time": to_time_array(time)},
+        coords={
+            "lead_time": np.concatenate(
+                [
+                    np.zeros(1, dtype=leads.dtype),
+                    *(leads + leads[-1] * i for i in range(nsteps)),
+                ]
+            ),
+            "variable": variables,
+        },
+    )
 
 def model_domain_coords(model):
     """Small helper"""
-    coords = model.input_coords().copy()
-    for key in ("batch", "lead_time", "variable"):
-        coords.pop(key)
-    return coords
+    signature = model.input_coords()
+    return OrderedDict(
+        (dim, signature.coords[dim].values)
+        for dim in signature.dims
+        if dim not in ("batch", "time", "lead_time", "variable")
+    )
 ```
 
 ## First Attempt
@@ -162,17 +196,24 @@ with checkpoint as ckpt:
     model = FCN.load_model(model_package)
     domain_coords = model_domain_coords(model)
     io = ZarrBackend(str(forecast_store), backend_kwargs={"overwrite": True})
-    coords = deterministic_output_coords(model, time, final_nsteps, output_variables)
-    var_names = coords.pop("variable")
-    io.add_array(coords, var_names)
+    template = deterministic_template(model, time, final_nsteps, output_variables)
+    io.add_array(template)
     data = Random(domain_coords=domain_coords)
+    # A store's extent is fixed when its arrays are created, so this shorter first
+    # attempt declares the full roll out's lead times and writes a subset of them.
+    restart_coords = OrderedDict(
+        {
+            "variable": output_variables,
+            "lead_time": template.coords["lead_time"].values,
+        }
+    )
     run.deterministic(
         time=time,
         nsteps=first_attempt_nsteps,
         prognostic=model,
         data=data,
         io=io,
-        output_coords=OrderedDict({"variable": output_variables}),
+        output_coords=restart_coords,
         device=compute_device,
         verbose=False,
         checkpoint=ckpt,
@@ -215,7 +256,7 @@ with checkpoint.select(-1) as ckpt:
         prognostic=model,
         data=data,
         io=io,
-        output_coords=OrderedDict({"variable": output_variables}),
+        output_coords=restart_coords,
         device=compute_device,
         verbose=False,
         checkpoint=ckpt,

@@ -26,7 +26,6 @@ class earth2studio.models.dx.cbottle_tc.CBottleTCGuidance(
     sampler_steps: int = 18,
     sigma_max: float = 200.0,
     batch_size: int = 4,
-    seed: int | None = None,
     dataset_modality: earth2studio.models.dx.cbottle_tc.DatasetModality = DatasetModality.ERA5
 )
 ```
@@ -62,7 +61,8 @@ Sea surface temperature xarray dataset
 
 <ParamField path="lat_lon" type="bool" default="True">
 Lat/lon toggle, if true the model will return output on a 0.25 deg lat/lon
-grid. If false, the native nested HealPix grid will be returned, by default True
+grid. If false, guidance uses flat XY HEALPix (north origin, clockwise)
+and generated fields use nested HEALPix, by default True
 </ParamField>
 
 <ParamField path="sampler_steps" type="int" default="18">
@@ -76,11 +76,6 @@ Noise amplitude used to generate latent variables, by default 200
 <ParamField path="batch_size" type="int" default="4">
 Batch size to generate time samples at, consider adjusting based on hardware
 being used, by default 4
-</ParamField>
-
-<ParamField path="seed" type="int" default="None">
-Random generator seed for latent variables. If None will use no seed, by default
-None
 </ParamField>
 
 <ParamField path="dataset_modality" type="DatasetModality" default="DatasetModality.ERA5">
@@ -103,13 +98,12 @@ as a utility to create the input guidance tensor.
 
 <Anchor id="earth2studio-models-dx-cbottle_tc-CBottleTCGuidance-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.cbottle_tc.CBottleTCGuidance.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -117,20 +111,31 @@ earth2studio.models.dx.cbottle_tc.CBottleTCGuidance.__call__(
 
 <Indent>
 
-Forward pass of diagnostic
+Generate labelled fields from cyclone guidance.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Cyclone conditioning fields matching ``input_coords()``. Each frame
+conditions the model at its initialization time plus lead time.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Generated fields matching ``output_coords(x)``, preserving the input
+lead-time labels.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-cbottle_tc-CBottleTCGuidance-calculate_odds_ratio">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.cbottle_tc.CBottleTCGuidance.calculate_odds_ratio(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem,
+    x: xarray.DataArray,
     guidance_scale: float = 128,
     compute_forward_divergences: bool = False
-) -> tuple[float | torch.Tensor, torch.Tensor, earth2studio.utils.type.CoordSystem]
+) -> tuple[float | torch.Tensor, xarray.DataArray]
 ```
 
 </CodeBlock>
@@ -142,12 +147,8 @@ Compute classifier-guided log-odds ratio for one guidance sample.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input guidance tensor with the same layout expected by `__call__`.
-</ParamField>
-
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Coordinate system associated with ``x``.
+<ParamField path="x" type="xr.DataArray">
+Labelled guidance with the same layout expected by `__call__`.
 </ParamField>
 
 <ParamField path="guidance_scale" type="float" default="128">
@@ -159,9 +160,9 @@ If True, compute forward-phase Hutchinson divergence terms. These are
 not required for ``log_odds_ratio`` and increase runtime; by default False.
 </ParamField>
 
-**Returns:** `tuple[float | torch.Tensor, torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
+**Returns:** `tuple[float | torch.Tensor, xr.DataArray]`
 
-log_odds_ratio, forward_latents, latent_coords
+Log-odds ratio and labelled forward latents on the output grid.
 
 <Note>
 
@@ -182,7 +183,7 @@ earth2studio.models.dx.cbottle_tc.CBottleTCGuidance.create_guidance_tensor(
     lat_coords: torch.Tensor,
     lon_coords: torch.Tensor,
     times: list[datetime.datetime] | earth2studio.utils.type.TimeArray
-) -> tuple[torch.Tensor, collections.OrderedDict]
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -207,12 +208,30 @@ Longitude coordinates where TC guidance should be set
 the guidance tensor's coordinate system
 </ParamField>
 
-**Returns:** `tuple[torch.Tensor, OrderedDict]`
+**Returns:** `xr.DataArray`
 
-Tuple containing:
-- Guidance tensor with shape (n,1,721,1440) or (n,1,hpx) where values are 1
-    at the specified coordinates
-- OrderedDict with coordinate dimensions and values
+Labelled guidance with time, lead_time, variable and spatial dimensions;
+values are one at the specified coordinates and NaN elsewhere.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-cbottle_tc-CBottleTCGuidance-default_sources">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.cbottle_tc.CBottleTCGuidance.default_sources() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return no recommended input data source.
+
+**Returns:** `None`
+
+Input data sources are chosen by the caller.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-cbottle_tc-CBottleTCGuidance-get_cbottle_input">
@@ -255,10 +274,10 @@ Dictionary of input tensors for CBottle
 </Indent>
 <Anchor id="earth2studio-models-dx-cbottle_tc-CBottleTCGuidance-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.cbottle_tc.CBottleTCGuidance.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.cbottle_tc.CBottleTCGuidance.input_coords() -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -266,11 +285,11 @@ earth2studio.models.dx.cbottle_tc.CBottleTCGuidance.input_coords() -> earth2stud
 
 <Indent>
 
-Input coordinate system of diagnostic model
+Input coordinate system of the diagnostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** `xr.DataArray`
 
-Coordinate system dictionary
+Allocation-free DataArray input signature.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-cbottle_tc-CBottleTCGuidance-load_default_package">
@@ -301,7 +320,6 @@ earth2studio.models.dx.cbottle_tc.CBottleTCGuidance.load_model(
     lat_lon: bool = True,
     sampler_steps: int = 18,
     sigma_max: float = 200,
-    seed: int | None = None,
     allow_second_order_derivatives: bool = False
 ) -> earth2studio.models.dx.base.DiagnosticModel
 ```
@@ -335,11 +353,6 @@ Number of diffusion steps, by default 18
 Noise amplitude used to generate latent variables, by default 80
 </ParamField>
 
-<ParamField path="seed" type="int" default="None">
-Random generator seed for latent variables. If None, no seed will be used,
-by default None
-</ParamField>
-
 <ParamField path="allow_second_order_derivatives" type="bool" default="False">
 Enable checkpoint/model loading path required for second-order autodiff
 (needed for odds-ratio computations). Keep False for faster standard
@@ -353,12 +366,12 @@ Diagnostic model
 </Indent>
 <Anchor id="earth2studio-models-dx-cbottle_tc-CBottleTCGuidance-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.cbottle_tc.CBottleTCGuidance.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -366,18 +379,20 @@ earth2studio.models.dx.cbottle_tc.CBottleTCGuidance.output_coords(
 
 <Indent>
 
-Output coordinate system of diagnostic model
+Output coordinate system of the diagnostic model.
+
+Finite one-dimensional lead times are preserved. Each frame conditions
+the model at its initialization time plus its lead time.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
-by default None, will use self.input_coords.
+<ParamField path="input_coords" type="xr.DataArray">
+Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** `xr.DataArray`
 
-Coordinate system dictionary
+Allocation-free DataArray output signature.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-cbottle_tc-CBottleTCGuidance-regrid_hpx_to_latlon">
@@ -413,6 +428,35 @@ Input HPX grid
 Regridded tensor with trailing dimensions ``(..., nlat, nlon)``.
 
 </Indent>
+<Anchor id="earth2studio-models-dx-cbottle_tc-CBottleTCGuidance-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.cbottle_tc.CBottleTCGuidance.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed cBottle guidance sampling and optional ICON translation.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for guidance sampling.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset existing sampling state, by default True.
+</ParamField>
+
+</Indent>
 </Indent>
 
 <Anchor id="earth2studio-models-dx-cbottle_tc-DatasetModality">
@@ -433,3 +477,15 @@ class earth2studio.models.dx.cbottle_tc.DatasetModality
 Dataset label
 
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="CBottle Tropical Cyclone Guidance" icon="fa-solid fa-flask" href="/earth2studio/examples/07_misc/05_cbottle_tc_guidance">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

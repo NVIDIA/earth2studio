@@ -56,8 +56,7 @@ Precipitation diagnostic for the DLESyMv0_ISCCP_ERA5 climate model.
 A ``HEALPixUNet`` diagnostic from the AtmosSci-DLESM/DLESyM repository
 that predicts 6-hourly accumulated precipitation (``tp06``) from the full
 coupled atmosphere/ocean state. It is designed to be chained off
-[`DLESyMv0_ISCCP_ERA5`](../px/dlesym_v0_isccp_era5.mdx#earth2studio-models-px-dlesym_v0_isccp_era5-DLESyMv0_ISCCP_ERA5) (or its lat/lon
-variant).
+[`DLESyMv0_ISCCP_ERA5`](../px/dlesym_v0_isccp_era5.mdx#earth2studio-models-px-dlesym_v0_isccp_era5-DLESyMv0_ISCCP_ERA5).
 
 The model takes 2 consecutive history timesteps of 10 variables (the 9
 atmospheric variables plus ``sst``) on a HEALPix ``nside=64`` grid and
@@ -171,13 +170,12 @@ For more information see:
 
 <Anchor id="earth2studio-models-dx-dlesym_v0_isccp_era5_precip-DLESyMv0_ISCCP_ERA5Precip-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.DLESyMv0_ISCCP_ERA5Precip.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -189,27 +187,22 @@ Run the precip diagnostic forward.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input of shape ``(B, T, LT, V, F, H, W)`` with ``LT = input_time_dim``
-history timesteps and ``V = len(variables)`` channels on HEALPix.
+<ParamField path="x" type="xr.DataArray">
+HEALPix history with arbitrary leading dimensions, followed by
+``time, lead_time, variable, face, height, width``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinates.
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Output tensor of shape ``(B, T, 1, 1, F, H, W)`` and the
-corresponding output coords with ``variable = [tp06]``.
+Precipitation at the final input lead, labelled ``tp06`` by default.
 
 </Indent>
-<Anchor id="earth2studio-models-dx-dlesym_v0_isccp_era5_precip-DLESyMv0_ISCCP_ERA5Precip-input_coords">
+<Anchor id="earth2studio-models-dx-dlesym_v0_isccp_era5_precip-DLESyMv0_ISCCP_ERA5Precip-default_sources">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.DLESyMv0_ISCCP_ERA5Precip.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.DLESyMv0_ISCCP_ERA5Precip.default_sources() -> None
 ```
 
 </CodeBlock>
@@ -217,11 +210,31 @@ earth2studio.models.dx.DLESyMv0_ISCCP_ERA5Precip.input_coords() -> earth2studio.
 
 <Indent>
 
-Input coordinate system of diagnostic model.
+Return no recommended input data source.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** `None`
 
-Coordinate system dictionary with 2 history timesteps and the
+Input data sources are chosen by the caller.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-dlesym_v0_isccp_era5_precip-DLESyMv0_ISCCP_ERA5Precip-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.DLESyMv0_ISCCP_ERA5Precip.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the diagnostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature with two history steps and the
 full coupled-state variable list on the HEALPix grid. When
 ``use_ttr=True``, the radiation channel is advertised as
 ``ttr`` (the wrapper converts to ``rlut`` internally).
@@ -285,12 +298,12 @@ Loaded ``DLESyMv0_ISCCP_ERA5Precip`` instance.
 </Indent>
 <Anchor id="earth2studio-models-dx-dlesym_v0_isccp_era5_precip-DLESyMv0_ISCCP_ERA5Precip-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.DLESyMv0_ISCCP_ERA5Precip.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -298,17 +311,18 @@ earth2studio.models.dx.DLESyMv0_ISCCP_ERA5Precip.output_coords(
 
 <Indent>
 
-Output coordinate system of diagnostic model.
+Output coordinate system of the diagnostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Output coords with ``lead_time = [0]`` and ``variable = [tp06]``.
+Allocation-free DataArray output signature at the final input lead
+time, with the configured precipitation variable.
 
 </Indent>
 </Indent>
@@ -385,3 +399,15 @@ uses a small positive quantile floor). Defaults to 0.0.
 ``x`` with the TTR channel replaced by ISCCP-distributed OLR.
 
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Running the DLESyM ISCCP-ERA5 Model" icon="fa-solid fa-flask" href="/earth2studio/examples/06_seasonal/03_dlesym_climate">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

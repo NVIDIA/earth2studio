@@ -1,0 +1,1514 @@
+---
+layout: overview
+title: earth2studio.grids
+---
+Spatial grid definitions and the process-local grid registry.
+
+## Submodules
+
+- **[`earth2studio.grids.base`](./base.mdx)**
+- **[`earth2studio.grids.curvilinear`](./curvilinear.mdx)**
+- **[`earth2studio.grids.healpix`](./healpix.mdx)**
+- **[`earth2studio.grids.latlon`](./latlon.mdx)**
+- **[`earth2studio.grids.point`](./point.mdx)**
+- **[`earth2studio.grids.projected`](./projected.mdx)**
+- **[`earth2studio.grids.region`](./region.mdx)**
+- **[`earth2studio.grids.regrid_bilinear`](./regrid_bilinear.mdx)**
+- **[`earth2studio.grids.regrid_nearest`](./regrid_nearest.mdx)**
+
+## Package Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`BilinearRegridder`](#earth2studio-grids-regrid_bilinear-BilinearRegridder) | Interpolate between the four source points surrounding each target point. |
+| [`CurvilinearGrid`](#earth2studio-grids-curvilinear-CurvilinearGrid) | Define a structured grid from two-dimensional geographic coordinates. |
+| [`GridDefinition`](#earth2studio-grids-base-GridDefinition) | Describe spatial geometry through a structural interface. |
+| [`HEALPixGrid`](#earth2studio-grids-healpix-HEALPixGrid) | Define a flat or face-oriented HEALPix grid. |
+| [`LatLonGrid`](#earth2studio-grids-latlon-LatLonGrid) | Define a rectilinear latitude-longitude grid. |
+| [`NearestRegridder`](#earth2studio-grids-regrid_nearest-NearestRegridder) | Map each target point to its nearest source point. |
+| [`PointGrid`](#earth2studio-grids-point-PointGrid) | Define arbitrary geographic points along an x index. |
+| [`ProjectedGrid`](#earth2studio-grids-projected-ProjectedGrid) | Define a grid from one-dimensional projected coordinates and a CRS. |
+| [`Region`](#earth2studio-grids-region-Region) | Geographic request independent of any model grid. |
+| [`Regridder`](#earth2studio-grids-base-Regridder) | Map fields from a source grid onto a target grid. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+| [`infer_grid`](#earth2studio-grids-infer_grid) | Infer a grid from explicit metadata or standard Xarray coordinates. |
+| [`list_grids`](#earth2studio-grids-list_grids) | List canonical grid names in registration order. |
+| [`list_regridders`](#earth2studio-grids-list_regridders) | List the methods that can regrid between two grids. |
+| [`register_grid`](#earth2studio-grids-register_grid) | Register a complete grid definition under a name and optional aliases. |
+| [`register_regridder`](#earth2studio-grids-register_regridder) | Register a regridder class under a method name. |
+| [`resolve_grid`](#earth2studio-grids-resolve_grid) | Resolve a name or alias, constructing and caching built-ins on first use. |
+| [`resolve_regridder`](#earth2studio-grids-resolve_regridder) | Construct the preferred regridder of a method for two grids. |
+| [`same_geometry`](#earth2studio-grids-_regrid-same_geometry) | Whether two grid definitions describe the same points. |
+| [`select_subset`](#earth2studio-grids-_regrid-select_subset) | Select ``target_grid`` from a field on ``source_grid``, when it is an exact crop. |
+| [`with_grid_metadata`](#earth2studio-grids-with_grid_metadata) | Describe an array's spatial axes using a grid definition. |
+
+### API
+
+<Anchor id="earth2studio-grids-regrid_bilinear-BilinearRegridder">
+
+<CodeBlock links={{"earth2studio.grids.base.GridDefinition":"./base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.grids.BilinearRegridder(
+    source_grid: str | earth2studio.grids.base.GridDefinition,
+    target_grid: str | earth2studio.grids.base.GridDefinition,
+    fill_value: float | None = np.nan
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `_IndexRegridder`
+
+Interpolate between the four source points surrounding each target point.
+
+Source points are located by topology:
+
+- Rectilinear sources bracket each target along their latitude and longitude
+  axes. Longitude wraps when the grid covers the globe, and target longitudes
+  are matched to the source convention.
+- Projected sources transform targets into the source CRS and bracket them
+  along the projected axes, which is exact for any target.
+- Curvilinear sources triangulate their geographic coordinates. This is planar
+  in degrees, needs SciPy (the ``utils`` extra), and does not wrap longitude.
+
+Targets outside the source grid are outside coverage. Interpolation is in index
+space, so a source NaN propagates to targets that weight it.
+
+**Parameters:**
+
+<ParamField path="source_grid" type="str | GridDefinition">
+`str |` [`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Rectilinear, projected or curvilinear grid of the fields to regrid, or a
+registered grid name.
+</ParamField>
+
+<ParamField path="target_grid" type="str | GridDefinition">
+`str |` [`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid to produce, or a registered grid name. A name is recorded in the
+output's ``earth2studio_grid_id``.
+</ParamField>
+
+<ParamField path="fill_value" type="float | None" default="np.nan">
+Value for targets outside coverage, by default NaN. None raises
+``ValueError`` at construction if any target is outside coverage.
+</ParamField>
+
+<Anchor id="earth2studio-grids-regrid_bilinear-BilinearRegridder-supports">
+
+<CodeBlock links={{"earth2studio.grids.base.GridDefinition":"./base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.BilinearRegridder.supports(
+    source_grid: earth2studio.grids.base.GridDefinition,
+    target_grid: earth2studio.grids.base.GridDefinition
+) -> bool
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Whether the source grid has the structure bilinear interpolation needs.
+
+**Parameters:**
+
+<ParamField path="source_grid" type="GridDefinition">
+[`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid of the fields to regrid.
+</ParamField>
+
+<ParamField path="target_grid" type="GridDefinition">
+[`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid to produce.
+</ParamField>
+
+**Returns:** `bool`
+
+True for rectilinear sources with monotonic axes of at least two
+points, projected sources with a CRS, and curvilinear sources.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-grids-curvilinear-CurvilinearGrid">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.grids.CurvilinearGrid(
+    latitude: numpy.typing.NDArray[typing.Any],
+    longitude: numpy.typing.NDArray[typing.Any],
+    y: numpy.typing.NDArray[typing.Any] | None = None,
+    x: numpy.typing.NDArray[typing.Any] | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Dataclass</Badge>
+
+Define a structured grid from two-dimensional geographic coordinates.
+
+<ParamField path="attrs" type="dict[str, Any]">
+Return serializable grid attributes.
+</ParamField>
+
+<Anchor id="earth2studio-grids-curvilinear-CurvilinearGrid-cell_bounds">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.CurvilinearGrid.cell_bounds(
+    indexes: collections.abc.Mapping[str, numpy.typing.NDArray[typing.Any]]
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return no cell bounds.
+
+</Indent>
+<Anchor id="earth2studio-grids-curvilinear-CurvilinearGrid-coords">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.CurvilinearGrid.coords(
+    indexes: collections.abc.Mapping[str, numpy.typing.NDArray[typing.Any]] | None = None,
+    only_index: bool = False
+) -> xarray.Coordinates
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return index and geographic coordinates.
+
+</Indent>
+<Anchor id="earth2studio-grids-curvilinear-CurvilinearGrid-fingerprint">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.CurvilinearGrid.fingerprint() -> str
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return stable geometry identity.
+
+</Indent>
+<Anchor id="earth2studio-grids-curvilinear-CurvilinearGrid-subset_indexers">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.CurvilinearGrid.subset_indexers(
+    coordinates: xarray.Coordinates,
+    bounds: tuple[float, float, float, float] | None = None,
+    bounds_crs: typing.Any | None = None
+) -> dict[str, typing.Any]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Translate geographic bounds into indexers.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-grids-base-GridDefinition">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.grids.GridDefinition()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Protocol</Badge>
+
+Describe spatial geometry through a structural interface.
+
+<ParamField path="attrs" type="dict[str, Any]">
+Return serializable Xarray attributes.
+</ParamField>
+
+<ParamField path="crs" type="CRS | None">
+Return the native coordinate reference system, if defined.
+</ParamField>
+
+<ParamField path="dims" type="tuple[str, ...]">
+Return ordered spatial dimensions.
+</ParamField>
+
+<ParamField path="shape" type="tuple[int, ...]">
+Return the spatial shape.
+</ParamField>
+
+<ParamField path="topology" type="GridTopology">
+Return the grid topology.
+</ParamField>
+<Anchor id="earth2studio-grids-base-GridDefinition-cell_bounds">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.GridDefinition.cell_bounds(
+    indexes: collections.abc.Mapping[str, numpy.typing.NDArray[typing.Any]]
+) -> xarray.Coordinates | None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return geographic cell boundaries when available.
+
+</Indent>
+<Anchor id="earth2studio-grids-base-GridDefinition-coords">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.GridDefinition.coords(
+    indexes: collections.abc.Mapping[str, numpy.typing.NDArray[typing.Any]] | None = None,
+    only_index: bool = False
+) -> xarray.Coordinates
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return complete coordinates or only dimension indexes.
+
+</Indent>
+<Anchor id="earth2studio-grids-base-GridDefinition-fingerprint">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.GridDefinition.fingerprint() -> str
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return a stable geometry fingerprint.
+
+</Indent>
+<Anchor id="earth2studio-grids-base-GridDefinition-subset_indexers">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.GridDefinition.subset_indexers(
+    coordinates: xarray.Coordinates,
+    bounds: tuple[float, float, float, float] | None = None,
+    bounds_crs: typing.Any | None = None
+) -> dict[str, typing.Any]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Translate a selection into positional dimension indexers.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-grids-healpix-HEALPixGrid">
+
+<CodeBlock links={{"earth2studio.grids.healpix.HEALPixOrdering":"#earth2studio-grids-healpix-HEALPixOrdering","earth2studio.grids.healpix.HEALPixLayout":"#earth2studio-grids-healpix-HEALPixLayout","earth2studio.grids.healpix.HEALPixOrigin":"#earth2studio-grids-healpix-HEALPixOrigin"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.grids.HEALPixGrid(
+    level: int,
+    ordering: earth2studio.grids.healpix.HEALPixOrdering = 'nested',
+    layout: earth2studio.grids.healpix.HEALPixLayout = 'flat',
+    xy_origin: earth2studio.grids.healpix.HEALPixOrigin = 'south',
+    xy_clockwise: bool = False
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Dataclass</Badge>
+
+Define a flat or face-oriented HEALPix grid.
+
+<ParamField path="attrs" type="dict[str, Any]">
+Return serializable grid attributes.
+</ParamField>
+
+<Anchor id="earth2studio-grids-healpix-HEALPixGrid-cell_bounds">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.HEALPixGrid.cell_bounds(
+    indexes: collections.abc.Mapping[str, numpy.typing.NDArray[typing.Any]]
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return no cell bounds.
+
+</Indent>
+<Anchor id="earth2studio-grids-healpix-HEALPixGrid-coords">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.HEALPixGrid.coords(
+    indexes: collections.abc.Mapping[str, numpy.typing.NDArray[typing.Any]] | None = None,
+    only_index: bool = False
+) -> xarray.Coordinates
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return HEALPix indexes and geographic coordinates.
+
+</Indent>
+<Anchor id="earth2studio-grids-healpix-HEALPixGrid-fingerprint">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.HEALPixGrid.fingerprint() -> str
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return stable geometry identity.
+
+</Indent>
+<Anchor id="earth2studio-grids-healpix-HEALPixGrid-subset_indexers">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.HEALPixGrid.subset_indexers(
+    coordinates: xarray.Coordinates,
+    bounds: tuple[float, float, float, float] | None = None,
+    bounds_crs: typing.Any | None = None,
+    faces: int | collections.abc.Sequence[int] | numpy.typing.NDArray[typing.Any] | None = None
+) -> dict[str, typing.Any]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Translate bounds and faces into indexers.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-grids-latlon-LatLonGrid">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.grids.LatLonGrid(
+    latitude: numpy.typing.NDArray[typing.Any],
+    longitude: numpy.typing.NDArray[typing.Any],
+    coordinate_reference_system: typing.Any = 'EPSG:4326'
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Dataclass</Badge>
+
+Define a rectilinear latitude-longitude grid.
+
+<ParamField path="attrs" type="dict[str, Any]">
+Return serializable grid attributes.
+</ParamField>
+
+<Anchor id="earth2studio-grids-latlon-LatLonGrid-cell_bounds">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.LatLonGrid.cell_bounds(
+    indexes: collections.abc.Mapping[str, numpy.typing.NDArray[typing.Any]]
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return no cell bounds.
+
+</Indent>
+<Anchor id="earth2studio-grids-latlon-LatLonGrid-coords">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.LatLonGrid.coords(
+    indexes: collections.abc.Mapping[str, numpy.typing.NDArray[typing.Any]] | None = None,
+    only_index: bool = False
+) -> xarray.Coordinates
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return latitude and longitude coordinates.
+
+</Indent>
+<Anchor id="earth2studio-grids-latlon-LatLonGrid-fingerprint">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.LatLonGrid.fingerprint() -> str
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return stable geometry identity.
+
+</Indent>
+<Anchor id="earth2studio-grids-latlon-LatLonGrid-subset_indexers">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.LatLonGrid.subset_indexers(
+    coordinates: xarray.Coordinates,
+    bounds: tuple[float, float, float, float] | None = None,
+    bounds_crs: typing.Any | None = None
+) -> dict[str, typing.Any]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Translate geographic bounds into indexers.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-grids-regrid_nearest-NearestRegridder">
+
+<CodeBlock links={{"earth2studio.grids.base.GridDefinition":"./base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.grids.NearestRegridder(
+    source_grid: str | earth2studio.grids.base.GridDefinition,
+    target_grid: str | earth2studio.grids.base.GridDefinition,
+    max_dist_km: float | typing.Literal['auto'] | None = None,
+    fill_value: float | None = np.nan,
+    source_mask: typing.Any | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `_IndexRegridder`
+
+Map each target point to its nearest source point.
+
+Distances are great-circle, so the regridder is indifferent to the longitude
+convention of either grid. Source points without finite coordinates, such as
+off-disk satellite pixels, are never selected.
+
+**Parameters:**
+
+<ParamField path="source_grid" type="str | GridDefinition">
+`str |` [`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid of the fields to regrid, or a registered grid name.
+</ParamField>
+
+<ParamField path="target_grid" type="str | GridDefinition">
+`str |` [`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid to produce, or a registered grid name. A name is recorded in the
+output's ``earth2studio_grid_id``.
+</ParamField>
+
+<ParamField path="max_dist_km" type="float | 'auto' | None" default="None">
+Targets farther than this from their nearest source point are outside
+coverage. ``"auto"`` uses the source grid's resolution, estimated from the
+spacing of its points, so targets beyond the source are never filled by
+extrapolation.
+By default None, which accepts every target.
+</ParamField>
+
+<ParamField path="fill_value" type="float | None" default="np.nan">
+Value for targets outside coverage, by default NaN. None raises
+``ValueError`` at construction if any target is outside coverage.
+</ParamField>
+
+<ParamField path="source_mask" type="array-like of bool" default="None">
+Validity of each source point, shaped like ``source_grid`` (an
+``xr.DataArray`` is transposed to the grid's dimensions). Masked points
+are never selected, so every target takes the value of its nearest
+*valid* source point: a land-masked SST field fills coastal and inland
+targets from the nearest ocean point. By default every point is valid.
+</ParamField>
+
+<Note>
+
+Needs SciPy (the ``utils`` extra) to build the search tree.
+
+</Note>
+
+<ParamField path="source_mask" type="NDArray[bool_] | None">
+Validity of each source point, shaped like ``source_grid``, or None.
+</ParamField>
+<Anchor id="earth2studio-grids-regrid_nearest-NearestRegridder-supports">
+
+<CodeBlock links={{"earth2studio.grids.base.GridDefinition":"./base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.NearestRegridder.supports(
+    source_grid: earth2studio.grids.base.GridDefinition,
+    target_grid: earth2studio.grids.base.GridDefinition
+) -> bool
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Whether both grids provide geographic coordinates.
+
+**Parameters:**
+
+<ParamField path="source_grid" type="GridDefinition">
+[`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid of the fields to regrid.
+</ParamField>
+
+<ParamField path="target_grid" type="GridDefinition">
+[`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid to produce.
+</ParamField>
+
+**Returns:** `bool`
+
+True for every built-in grid topology.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-grids-point-PointGrid">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.grids.PointGrid(
+    latitude: numpy.typing.NDArray[typing.Any],
+    longitude: numpy.typing.NDArray[typing.Any],
+    x: numpy.typing.NDArray[typing.Any] | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Dataclass</Badge>
+
+Define arbitrary geographic points along an x index.
+
+<ParamField path="attrs" type="dict[str, Any]">
+Return serializable grid attributes.
+</ParamField>
+
+<Anchor id="earth2studio-grids-point-PointGrid-cell_bounds">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.PointGrid.cell_bounds(
+    indexes: collections.abc.Mapping[str, numpy.typing.NDArray[typing.Any]]
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return no cell bounds.
+
+</Indent>
+<Anchor id="earth2studio-grids-point-PointGrid-coords">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.PointGrid.coords(
+    indexes: collections.abc.Mapping[str, numpy.typing.NDArray[typing.Any]] | None = None,
+    only_index: bool = False
+) -> xarray.Coordinates
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return point indexes and geographic coordinates.
+
+</Indent>
+<Anchor id="earth2studio-grids-point-PointGrid-fingerprint">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.PointGrid.fingerprint() -> str
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return stable geometry identity.
+
+</Indent>
+<Anchor id="earth2studio-grids-point-PointGrid-subset_indexers">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.PointGrid.subset_indexers(
+    coordinates: xarray.Coordinates,
+    bounds: tuple[float, float, float, float] | None = None,
+    bounds_crs: typing.Any | None = None
+) -> dict[str, typing.Any]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Translate geographic bounds into indexers.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-grids-projected-ProjectedGrid">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.grids.ProjectedGrid(
+    y: numpy.typing.NDArray[typing.Any],
+    x: numpy.typing.NDArray[typing.Any],
+    coordinate_reference_system: typing.Any
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Dataclass</Badge>
+
+Define a grid from one-dimensional projected coordinates and a CRS.
+
+<ParamField path="attrs" type="dict[str, Any]">
+Return serializable grid attributes.
+</ParamField>
+
+<Anchor id="earth2studio-grids-projected-ProjectedGrid-cell_bounds">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.ProjectedGrid.cell_bounds(
+    indexes: collections.abc.Mapping[str, numpy.typing.NDArray[typing.Any]]
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return no cell bounds.
+
+</Indent>
+<Anchor id="earth2studio-grids-projected-ProjectedGrid-coords">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.ProjectedGrid.coords(
+    indexes: collections.abc.Mapping[str, numpy.typing.NDArray[typing.Any]] | None = None,
+    only_index: bool = False
+) -> xarray.Coordinates
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return projected and geographic coordinates.
+
+</Indent>
+<Anchor id="earth2studio-grids-projected-ProjectedGrid-fingerprint">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.ProjectedGrid.fingerprint() -> str
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return stable geometry identity.
+
+</Indent>
+<Anchor id="earth2studio-grids-projected-ProjectedGrid-subset_indexers">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.ProjectedGrid.subset_indexers(
+    coordinates: xarray.Coordinates,
+    bounds: tuple[float, float, float, float] | None = None,
+    bounds_crs: typing.Any | None = None
+) -> dict[str, typing.Any]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Translate geographic bounds into indexers.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-grids-region-Region">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.grids.Region(
+    kind: typing.Literal['box', 'band', 'rectangle', 'circle'],
+    params: tuple[float, ...]
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Dataclass</Badge>
+
+Geographic request independent of any model grid.
+
+Build regions with `box`, `band`, `rectangle` or
+`circle`. Direct construction applies the same validation and
+normalization, so equal requests compare and hash equal. Longitudes are normalized to ``[-180, 180)`` and
+bearings to ``[0, 360)``; coordinates are never rounded.
+
+**Parameters:**
+
+<ParamField path="kind" type="('box', 'band', 'rectangle', 'circle')" default="'box'">
+Region shape.
+</ParamField>
+
+<ParamField path="params" type="tuple[float, ...]">
+``box``: ``(west, south, east, north)``. ``band``: ``(south, north)``.
+``rectangle``: ``(lat, lon, half_width_m, half_height_m, bearing_deg)``.
+``circle``: ``(lat, lon, radius_m)``.
+</ParamField>
+
+<ParamField path="kind" type="Literal['box', 'band', 'rectangle', 'circle']">
+</ParamField>
+
+<ParamField path="params" type="tuple[float, ...]">
+</ParamField>
+<Anchor id="earth2studio-grids-region-Region-band">
+
+<CodeBlock links={{"earth2studio.grids.region.Region":"#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.Region.band(
+    south: float,
+    north: float
+) -> earth2studio.grids.region.Region
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Band between two parallels spanning every longitude.
+
+Covers latitude rings such as the tropics, polar caps (``band(60, 90)``)
+and the whole globe (``band(-90, 90)``).
+
+**Parameters:**
+
+<ParamField path="south" type="float">
+Southern parallel in degrees.
+</ParamField>
+
+<ParamField path="north" type="float">
+Northern parallel in degrees.
+</ParamField>
+
+**Returns:** [`Region`](#earth2studio-grids-region-Region)
+
+Latitude band region.
+
+</Indent>
+<Anchor id="earth2studio-grids-region-Region-box">
+
+<CodeBlock links={{"earth2studio.grids.region.Region":"#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.Region.box(
+    west: float,
+    south: float,
+    east: float,
+    north: float
+) -> earth2studio.grids.region.Region
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Box bounded by meridians and parallels in CRS84 longitude/latitude.
+
+**Parameters:**
+
+<ParamField path="west" type="float">
+Western meridian in degrees; ``west &gt; east`` crosses the antimeridian.
+</ParamField>
+
+<ParamField path="south" type="float">
+Southern parallel in degrees.
+</ParamField>
+
+<ParamField path="east" type="float">
+Eastern meridian in degrees; ``west == east`` is a zero-width box.
+</ParamField>
+
+<ParamField path="north" type="float">
+Northern parallel in degrees.
+</ParamField>
+
+**Returns:** [`Region`](#earth2studio-grids-region-Region)
+
+Box region.
+
+</Indent>
+<Anchor id="earth2studio-grids-region-Region-circle">
+
+<CodeBlock links={{"earth2studio.grids.region.Region":"#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.Region.circle(
+    lat: float,
+    lon: float,
+    radius_m: float
+) -> earth2studio.grids.region.Region
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Points within a geodesic distance of a center point.
+
+Equivalent to a circle in the local azimuthal-equidistant plane centered on
+the point. At a pole the longitude is irrelevant and normalized to zero.
+
+**Parameters:**
+
+<ParamField path="lat" type="float">
+Center latitude in degrees.
+</ParamField>
+
+<ParamField path="lon" type="float">
+Center longitude in degrees.
+</ParamField>
+
+<ParamField path="radius_m" type="float">
+Geodesic radius in meters.
+</ParamField>
+
+**Returns:** [`Region`](#earth2studio-grids-region-Region)
+
+Circle region.
+
+</Indent>
+<Anchor id="earth2studio-grids-region-Region-rectangle">
+
+<CodeBlock links={{"earth2studio.grids.region.Region":"#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.Region.rectangle(
+    lat: float,
+    lon: float,
+    half_width_m: float,
+    half_height_m: float | None = None,
+    bearing_deg: float = 0.0
+) -> earth2studio.grids.region.Region
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Rectangle in the local azimuthal-equidistant plane centered on a point.
+
+**Parameters:**
+
+<ParamField path="lat" type="float">
+Center latitude in degrees.
+</ParamField>
+
+<ParamField path="lon" type="float">
+Center longitude in degrees; the reference meridian at a pole.
+</ParamField>
+
+<ParamField path="half_width_m" type="float">
+Half extent along the local x axis in meters.
+</ParamField>
+
+<ParamField path="half_height_m" type="float | None" default="None">
+Half extent along the local y axis in meters; ``None`` makes a square,
+by default None.
+</ParamField>
+
+<ParamField path="bearing_deg" type="float" default="0.0">
+Clockwise angle from true north to the local positive y axis, whose
+positive x axis is to its right, by default 0.0.
+</ParamField>
+
+**Returns:** [`Region`](#earth2studio-grids-region-Region)
+
+Oriented rectangle region.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-grids-base-Regridder">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.grids.Regridder()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Protocol</Badge>
+
+Map fields from a source grid onto a target grid.
+
+A regridder is bound to one source and one target grid at construction, where
+it precomputes any indices or weights. Calls then only apply them, so one
+instance serves every variable and time fetched for a model input slot.
+
+<ParamField path="source_grid" type="GridDefinition">
+Return the grid the regridder accepts.
+</ParamField>
+
+<ParamField path="target_grid" type="GridDefinition">
+Return the grid the regridder produces.
+</ParamField>
+<Anchor id="earth2studio-grids-base-Regridder-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.Regridder.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Regrid the spatial dimensions of a field.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+NumPy-backed CPU or CuPy-backed CUDA field whose spatial dimensions
+match ``source_grid``. Any other dimensions pass through.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Field on ``target_grid`` with the same array backing and device as
+``x``: non-spatial dimensions in input order, followed by
+``target_grid.dims``.
+
+**Raises:**
+
+- `ValueError`: If the spatial dimensions of ``x`` do not match ``source_grid``.
+
+</Indent>
+<Anchor id="earth2studio-grids-base-Regridder-to">
+
+<CodeBlock links={{"earth2studio.grids.base.Regridder":"#earth2studio-grids-base-Regridder"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.Regridder.to(
+    device: typing.Any
+) -> earth2studio.grids.base.Regridder
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Move precomputed indices or weights to a device.
+
+**Parameters:**
+
+<ParamField path="device" type="Any">
+Object representing the device, typically ``torch.device`` or str.
+</ParamField>
+
+**Returns:** [`Regridder`](#earth2studio-grids-base-Regridder)
+
+The regridder on the requested device.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-grids-infer_grid">
+
+<CodeBlock links={{"earth2studio.grids.base.GridDefinition":"./base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.infer_grid(
+    array: xarray.DataArray | xarray.Dataset
+) -> earth2studio.grids.base.GridDefinition
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Infer a grid from explicit metadata or standard Xarray coordinates.
+
+A registered ``earth2studio_grid_id`` is trusted when the spatial dimension
+names and sizes match; coordinate values are not compared. After reversing,
+rolling or re-wrapping a labelled array's spatial axes, drop the label so the
+grid is inferred from the actual coordinates.
+
+</Indent>
+
+<Anchor id="earth2studio-grids-list_grids">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.list_grids() -> tuple[str, ...]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+List canonical grid names in registration order.
+
+</Indent>
+
+<Anchor id="earth2studio-grids-list_regridders">
+
+<CodeBlock links={{"earth2studio.grids.base.GridDefinition":"./base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.list_regridders(
+    source_grid: str | earth2studio.grids.base.GridDefinition,
+    target_grid: str | earth2studio.grids.base.GridDefinition
+) -> tuple[str, ...]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+List the methods that can regrid between two grids.
+
+**Parameters:**
+
+<ParamField path="source_grid" type="str | GridDefinition">
+`str |` [`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid of the fields to regrid, or a registered grid name.
+</ParamField>
+
+<ParamField path="target_grid" type="str | GridDefinition">
+`str |` [`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid to produce, or a registered grid name.
+</ParamField>
+
+**Returns:** `tuple[str, ...]`
+
+Method names accepted by ``resolve_regridder`` for this pair.
+
+</Indent>
+
+<Anchor id="earth2studio-grids-register_grid">
+
+<CodeBlock links={{"earth2studio.grids.base.GridDefinition":"./base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.register_grid(
+    name: str,
+    definition: earth2studio.grids.base.GridDefinition,
+    aliases: collections.abc.Sequence[str] = ()
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Register a complete grid definition under a name and optional aliases.
+
+</Indent>
+
+<Anchor id="earth2studio-grids-register_regridder">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.register_regridder(
+    method: str,
+    regridder: typing.Any
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Register a regridder class under a method name.
+
+The class takes ``(source_grid, target_grid, **options)`` and declares the
+grid pairs it handles with a ``supports(source_grid, target_grid)`` class
+method. A later registration under the same method takes precedence, so
+grid-specific implementations can be preferred over general ones.
+
+**Parameters:**
+
+<ParamField path="method" type="str">
+Method name, such as ``"nearest"`` or ``"bilinear"``.
+</ParamField>
+
+<ParamField path="regridder" type="type">
+Regridder class implementing the ``Regridder`` protocol and ``supports``.
+</ParamField>
+
+</Indent>
+
+<Anchor id="earth2studio-grids-resolve_grid">
+
+<CodeBlock links={{"earth2studio.grids.base.GridDefinition":"./base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.resolve_grid(
+    grid: str
+) -> earth2studio.grids.base.GridDefinition
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Resolve a name or alias, constructing and caching built-ins on first use.
+
+</Indent>
+
+<Anchor id="earth2studio-grids-resolve_regridder">
+
+<CodeBlock links={{"earth2studio.grids.base.GridDefinition":"./base.mdx#earth2studio-grids-base-GridDefinition","earth2studio.grids.base.Regridder":"./base.mdx#earth2studio-grids-base-Regridder"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.resolve_regridder(
+    source_grid: str | earth2studio.grids.base.GridDefinition,
+    target_grid: str | earth2studio.grids.base.GridDefinition,
+    method: str = 'nearest',
+    options: typing.Any = {}
+) -> earth2studio.grids.base.Regridder
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Construct the preferred regridder of a method for two grids.
+
+Construction computes the regridder's indices and weights, so reuse the
+result for every field on the same pair of grids.
+
+**Parameters:**
+
+<ParamField path="source_grid" type="str | GridDefinition">
+`str |` [`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid of the fields to regrid, or a registered grid name.
+</ParamField>
+
+<ParamField path="target_grid" type="str | GridDefinition">
+`str |` [`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid to produce, or a registered grid name, recorded in the output's
+``earth2studio_grid_id``.
+</ParamField>
+
+<ParamField path="method" type="str" default="'nearest'">
+Registered method name, by default "nearest"
+</ParamField>
+
+<ParamField path="**options" type="Any" default="&#123;&#125;">
+Keyword arguments for the regridder, such as ``fill_value``.
+</ParamField>
+
+**Returns:** [`Regridder`](./base.mdx#earth2studio-grids-base-Regridder)
+
+Regridder from the most specific registered class supporting the pair.
+
+**Raises:**
+
+- `ValueError`: If no class registered under ``method`` supports the pair.
+
+</Indent>
+
+<Anchor id="earth2studio-grids-_regrid-same_geometry">
+
+<CodeBlock links={{"earth2studio.grids.base.GridDefinition":"./base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.same_geometry(
+    a: earth2studio.grids.base.GridDefinition,
+    b: earth2studio.grids.base.GridDefinition
+) -> bool
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Whether two grid definitions describe the same points.
+
+Coordinates match within 1e-9; HEALPix grids match by their attributes.
+
+**Parameters:**
+
+<ParamField path="a" type="GridDefinition">
+[`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grids to compare.
+</ParamField>
+
+<ParamField path="b" type="GridDefinition">
+[`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grids to compare.
+</ParamField>
+
+**Returns:** `bool`
+
+True when both have the same topology, dimensions, shape, CRS and points.
+
+</Indent>
+
+<Anchor id="earth2studio-grids-_regrid-select_subset">
+
+<CodeBlock links={{"earth2studio.grids.base.GridDefinition":"./base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.select_subset(
+    x: xarray.DataArray,
+    source_grid: earth2studio.grids.base.GridDefinition,
+    target_grid: earth2studio.grids.base.GridDefinition
+) -> xarray.DataArray | None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Select ``target_grid`` from a field on ``source_grid``, when it is an exact crop.
+
+Only rectilinear and projected grids on the same CRS can be cropped, by their
+dimension labels, which must match within a thousandth of the source spacing.
+The result carries the target's coordinates and grid attributes.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Field on ``source_grid``.
+</ParamField>
+
+<ParamField path="source_grid" type="GridDefinition">
+[`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid of ``x``.
+</ParamField>
+
+<ParamField path="target_grid" type="GridDefinition">
+[`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid to select.
+</ParamField>
+
+**Returns:** `xr.DataArray | None`
+
+Field on ``target_grid``, or None when the target is not a crop of the
+source.
+
+</Indent>
+
+<Anchor id="earth2studio-grids-with_grid_metadata">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.with_grid_metadata(
+    array: xarray.DataArray,
+    grid: str | None = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Describe an array's spatial axes using a grid definition.
+
+Reuse a named grid only when its index coordinates match exactly. Subsets
+and alternative resolutions retain their actual axes and omit the grid ID.
+Without a named grid, only rectilinear latitude/longitude is annotated.
+Data, dimension order, and existing non-grid attributes are preserved.
+
+**Parameters:**
+
+<ParamField path="array" type="xr.DataArray">
+Field whose spatial coordinates should receive grid metadata.
+</ParamField>
+
+<ParamField path="grid" type="str | None" default="None">
+Registered grid name. Matching axes receive its grid ID; differing axes
+use their actual geometry, retaining the named projection for projected
+grids. Without a name, only one-dimensional lat/lon axes are supported.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Field with grid coordinate attributes and CRS metadata. Unsupported
+spatial layouts are returned unchanged; data are not regridded.
+
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="StormScope Meteosat FCI Nowcasting" icon="fa-solid fa-flask" href="/earth2studio/examples/04_nowcasting/04_stormscope_meteosat_example">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="StormScope Satellite and Radar Nowcasting" icon="fa-solid fa-flask" href="/earth2studio/examples/04_nowcasting/03_stormscope_goes_example">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

@@ -1,0 +1,417 @@
+---
+layout: overview
+title: earth2studio.data.stac
+---
+Shared utilities for lazy, cloud-native access to STAC-cataloged rasters.
+
+This module is not a `DataSource`. It is the common
+layer underneath collection-specific data sources: catalog search, asset href
+signing and lazy, windowed reads of cloud-optimized GeoTIFFs. A data source
+for a particular catalog (Landsat Collection 2, Sentinel-2 L2A, ...) builds
+on these functions and adds the fixed grid, lexicon and ``DataSource``
+interface that models and `fetch_data` need; see
+`earth2studio.data.planetary_computer` for that pattern. Power users can
+call this module directly to explore a catalog.
+
+`search` queries a catalog and returns the matching assets as one lazy,
+dask-backed ``(time, variable, y, x)`` `xarray.DataArray` in its native
+grid and CRS. `open_asset` opens a single item asset and
+`collections` lists what a catalog offers. Only the byte ranges a
+computation touches are read from the remote COGs.
+
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`StacProvider`](#earth2studio-data-stac-StacProvider) | A STAC API endpoint and how to turn its asset hrefs into GDAL paths. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+| [`collections`](#earth2studio-data-stac-collections) | List a catalog's collections with their asset keys and extents. |
+| [`open_asset`](#earth2studio-data-stac-open_asset) | Open one item asset as a lazy, dask-backed `xarray.DataArray`. |
+| [`search`](#earth2studio-data-stac-search) | Search a STAC catalog and open the results as one lazy array. |
+| [`search_items`](#earth2studio-data-stac-search_items) | Search a STAC API and return the matching items. |
+
+### API
+
+<Anchor id="earth2studio-data-stac-StacProvider">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.data.stac.StacProvider(
+    name: str,
+    api_url: str,
+    sign: collections.abc.Callable[[str, Mapping[str, Any]], str] = _sign_generic
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Dataclass</Badge>
+
+A STAC API endpoint and how to turn its asset hrefs into GDAL paths.
+
+**Parameters:**
+
+<ParamField path="name" type="str">
+Short provider name, e.g. ``"planetary-computer"``.
+</ParamField>
+
+<ParamField path="api_url" type="str">
+STAC API root URL.
+</ParamField>
+
+<ParamField path="sign" type="Callable[[str, Mapping[str, Any]], str]" default="_sign_generic">
+Maps an asset href (plus the merged item/asset properties and the
+item's ``collection`` id) to a path GDAL can read: Planetary Computer
+blobs are read with GDAL's built-in SAS signing (one token per
+collection), Earth Search ``s3://`` hrefs over public HTTPS. The
+default wraps http(s) hrefs in ``/vsicurl`` and leaves other hrefs
+unchanged.
+</ParamField>
+
+<ParamField path="api_url" type="str">
+</ParamField>
+
+<ParamField path="name" type="str">
+</ParamField>
+
+<ParamField path="sign" type="Callable[[str, Mapping[str, Any]], str] = _sign_generic">
+</ParamField>
+</Indent>
+
+<Anchor id="earth2studio-data-stac-collections">
+
+<CodeBlock links={{"earth2studio.data.stac.StacProvider":"#earth2studio-data-stac-StacProvider"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.stac.collections(
+    provider: earth2studio.data.stac.StacProvider = PLANETARY_COMPUTER,
+    bbox: collections.abc.Sequence[float] | None = None,
+    text: str | None = None,
+    sample_assets: bool = True
+) -> list[dict[str, typing.Any]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+List a catalog's collections with their asset keys and extents.
+
+Filtering is client-side over ``/collections`` (neither Planetary
+Computer nor Earth Search serve a collection-search extension).
+
+**Parameters:**
+
+<ParamField path="provider" type="StacProvider" default="PLANETARY_COMPUTER">
+[`StacProvider`](#earth2studio-data-stac-StacProvider) — Catalog to list, by default PLANETARY_COMPUTER
+</ParamField>
+
+<ParamField path="bbox" type="Sequence[float] | None" default="None">
+Keep collections whose overall spatial extent intersects this
+``[min_lon, min_lat, max_lon, max_lat]`` box, by default None
+</ParamField>
+
+<ParamField path="text" type="str | None" default="None">
+Case-insensitive substring matched on id and title, by default None
+</ParamField>
+
+<ParamField path="sample_assets" type="bool" default="True">
+Fetch one item per matching collection to list its asset keys (one
+extra request per collection), by default True
+</ParamField>
+
+**Returns:** `list[dict[str, Any]]`
+
+One dict per collection with ``id``, ``title``, ``assets`` (sorted
+asset keys), ``bbox`` (overall lon/lat extent or None) and
+``time_range`` (overall ``(start, end)`` datetimes, None for open).
+
+</Indent>
+
+<Anchor id="earth2studio-data-stac-open_asset">
+
+<CodeBlock links={{"earth2studio.data.stac.StacProvider":"#earth2studio-data-stac-StacProvider"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.stac.open_asset(
+    item: pystac.Item,
+    asset: str,
+    provider: earth2studio.data.stac.StacProvider | None = None,
+    chunks: int | collections.abc.Mapping[str, int] | None = 1024,
+    rescale: bool = True,
+    mask_nodata: bool = True
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Open one item asset as a lazy, dask-backed `xarray.DataArray`.
+
+Nothing beyond the file header is read until values are requested, so
+windowing (``.rio.clip_box``, ``.isel``) before ``.compute()`` fetches only
+the COG tiles covering that window. The array keeps the asset's native
+grid and CRS (``da.rio.crs``, ``da.rio.transform()``).
+
+**Parameters:**
+
+<ParamField path="item" type="pystac.Item">
+Item returned by `search_items`.
+</ParamField>
+
+<ParamField path="asset" type="str">
+Asset key, e.g. ``"red"``.
+</ParamField>
+
+<ParamField path="provider" type="StacProvider | None" default="None">
+[`StacProvider`](#earth2studio-data-stac-StacProvider) `| None` — Provider whose ``sign`` turns the href into a GDAL path; inferred
+from the href host when None, by default None
+</ParamField>
+
+<ParamField path="chunks" type="int | Mapping[str, int] | None" default="1024">
+Dask chunk size; an int is used for both ``x`` and ``y``. Match the
+COG's internal block size for best throughput. None loads eagerly,
+by default 1024
+</ParamField>
+
+<ParamField path="rescale" type="bool" default="True">
+Apply the STAC ``raster:bands`` ``scale``/``offset`` (or, failing
+that, the file's own scale/offset tags) so values are in physical
+units, by default True
+</ParamField>
+
+<ParamField path="mask_nodata" type="bool" default="True">
+Replace ``raster:bands``/file nodata with NaN, by default True
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+``(time, y, x)`` for single-band assets, else ``(time, band, y, x)``
+(no ``time`` when the item has neither ``datetime`` nor
+``start_datetime``); float32 (float64 for 32/64-bit inputs) when
+values are rescaled or masked, otherwise the file dtype.
+
+</Indent>
+
+<Anchor id="earth2studio-data-stac-search">
+
+<CodeBlock links={{"earth2studio.data.stac.StacProvider":"#earth2studio-data-stac-StacProvider"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.stac.search(
+    collection: str,
+    assets: collections.abc.Sequence[str] | None = None,
+    provider: earth2studio.data.stac.StacProvider = PLANETARY_COMPUTER,
+    bbox: collections.abc.Sequence[float] | None = None,
+    intersects: collections.abc.Mapping[str, typing.Any] | None = None,
+    time_range: str | None = None,
+    query: collections.abc.Mapping[str, typing.Any] | None = None,
+    cql2_filter: collections.abc.Mapping[str, typing.Any] | None = None,
+    ids: collections.abc.Sequence[str] | None = None,
+    sortby: collections.abc.Sequence[collections.abc.Mapping[str, str]] | None = None,
+    max_items: int | None = 10,
+    chunks: int | collections.abc.Mapping[str, int] | None = 1024,
+    rescale: bool = True,
+    mask_nodata: bool = True,
+    lazy: bool = True
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Search a STAC catalog and open the results as one lazy array.
+
+Runs `search_items`, opens the requested assets of every matching
+item (see `open_asset`), clips them to ``bbox`` and stacks them into
+Earth2Studio's ``(time, variable, y, x)`` layout. The grid is that of the
+first asset of the first item, so list the finest-resolution asset first.
+Nothing beyond file headers is read until values are computed, with one
+exception: assets or items on a different grid than the first (other
+resolution, scene or UTM zone) are resampled onto it (nearest neighbour)
+while ``search`` runs, which reads their clipped window eagerly. Items
+whose assets do not intersect ``bbox`` are skipped with a warning.
+
+**Parameters:**
+
+<ParamField path="collection" type="str">
+Collection id, e.g. ``"landsat-c2-l2"``.
+</ParamField>
+
+<ParamField path="assets" type="Sequence[str] | None" default="None">
+Asset keys to open; these become the ``variable`` coordinate. None
+opens every raster (GeoTIFF/COG) asset of the first item, by default None
+</ParamField>
+
+<ParamField path="provider" type="StacProvider" default="PLANETARY_COMPUTER">
+[`StacProvider`](#earth2studio-data-stac-StacProvider) — Catalog to query, by default PLANETARY_COMPUTER
+</ParamField>
+
+<ParamField path="bbox" type="Sequence[float] | None" default="None">
+``[min_lon, min_lat, max_lon, max_lat]``; used for the search and to
+clip each asset, by default None (whole scenes)
+</ParamField>
+
+<ParamField path="intersects" type="Mapping[str, Any] | None" default="None">
+GeoJSON geometry to search with, by default None
+</ParamField>
+
+<ParamField path="time_range" type="str | None" default="None">
+ISO 8601 ``"start/end"`` interval or single instant, by default None
+</ParamField>
+
+<ParamField path="query" type="Mapping[str, Any] | None" default="None">
+STAC query-extension filter, e.g. ``&#123;"eo:cloud_cover": &#123;"lt": 5&#125;&#125;``,
+by default None
+</ParamField>
+
+<ParamField path="cql2_filter" type="Mapping[str, Any] | None" default="None">
+CQL2-JSON filter, by default None
+</ParamField>
+
+<ParamField path="ids" type="Sequence[str] | None" default="None">
+Restrict the search to these item ids, by default None
+</ParamField>
+
+<ParamField path="sortby" type="Sequence[Mapping[str, str]] | None" default="None">
+Sort spec, e.g. ``[&#123;"field": "properties.eo:cloud_cover",
+"direction": "asc"&#125;]``, by default None
+</ParamField>
+
+<ParamField path="max_items" type="int | None" default="10">
+Maximum number of items, by default 10
+</ParamField>
+
+<ParamField path="chunks" type="int | Mapping[str, int] | None" default="1024">
+Dask chunk size per asset (see `open_asset`), by default 1024
+</ParamField>
+
+<ParamField path="rescale" type="bool" default="True">
+Apply ``raster:bands`` scale/offset, by default True
+</ParamField>
+
+<ParamField path="mask_nodata" type="bool" default="True">
+Replace nodata with NaN, by default True. When False, a layer that
+has to be resampled and declares no nodata is still returned as
+float with NaN where the source does not cover the grid
+</ParamField>
+
+<ParamField path="lazy" type="bool" default="True">
+Return a dask-backed array; False computes before returning, by
+default True
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Lazy ``(time, variable, y, x)`` array sorted by time, with
+``.rio.crs``/``.rio.transform()`` describing the grid and the STAC
+item ids in ``attrs["stac_items"]``.
+
+**Raises:**
+
+- `FileNotFoundError`: If the search returns no items.
+
+</Indent>
+
+<Anchor id="earth2studio-data-stac-search_items">
+
+<CodeBlock links={{"earth2studio.data.stac.StacProvider":"#earth2studio-data-stac-StacProvider"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.stac.search_items(
+    collection: str,
+    provider: earth2studio.data.stac.StacProvider = PLANETARY_COMPUTER,
+    bbox: collections.abc.Sequence[float] | None = None,
+    intersects: collections.abc.Mapping[str, typing.Any] | None = None,
+    time_range: str | None = None,
+    query: collections.abc.Mapping[str, typing.Any] | None = None,
+    cql2_filter: collections.abc.Mapping[str, typing.Any] | None = None,
+    ids: collections.abc.Sequence[str] | None = None,
+    sortby: collections.abc.Sequence[collections.abc.Mapping[str, str]] | None = None,
+    max_items: int | None = 100
+) -> list[pystac.Item]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Search a STAC API and return the matching items.
+
+**Parameters:**
+
+<ParamField path="collection" type="str">
+Collection id, e.g. ``"landsat-c2-l2"``.
+</ParamField>
+
+<ParamField path="provider" type="StacProvider" default="PLANETARY_COMPUTER">
+[`StacProvider`](#earth2studio-data-stac-StacProvider) — Catalog to query (`PLANETARY_COMPUTER`, `EARTH_SEARCH` or
+a custom `StacProvider`), by default PLANETARY_COMPUTER
+</ParamField>
+
+<ParamField path="bbox" type="Sequence[float] | None" default="None">
+``[min_lon, min_lat, max_lon, max_lat]``, by default None
+</ParamField>
+
+<ParamField path="intersects" type="Mapping[str, Any] | None" default="None">
+GeoJSON geometry to intersect, by default None
+</ParamField>
+
+<ParamField path="time_range" type="str | None" default="None">
+ISO 8601 ``"start/end"`` interval (``".."`` for an open end) or a
+single instant, by default None
+</ParamField>
+
+<ParamField path="query" type="Mapping[str, Any] | None" default="None">
+STAC query-extension filter, e.g. ``&#123;"eo:cloud_cover": &#123;"lt": 5&#125;&#125;``,
+by default None
+</ParamField>
+
+<ParamField path="cql2_filter" type="Mapping[str, Any] | None" default="None">
+CQL2-JSON filter (STAC filter extension), by default None
+</ParamField>
+
+<ParamField path="ids" type="Sequence[str] | None" default="None">
+Restrict the search to these item ids, by default None
+</ParamField>
+
+<ParamField path="sortby" type="Sequence[Mapping[str, str]] | None" default="None">
+Sort spec, e.g. ``[&#123;"field": "properties.eo:cloud_cover",
+"direction": "asc"&#125;]``, by default None
+</ParamField>
+
+<ParamField path="max_items" type="int | None" default="100">
+Maximum number of items to return, by default 100
+</ParamField>
+
+**Returns:** `list[pystac.Item]`
+
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Lazy Access to STAC Catalogs" icon="fa-solid fa-flask" href="/earth2studio/examples/07_misc/06_stac_catalog_access">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

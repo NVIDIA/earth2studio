@@ -45,45 +45,26 @@ variants.
 
 **Example**
 
-The derived inputs ``tp24``, ``t2m_max``, and ``t2m_min`` must be computed from
-hourly ERA5 fields before calling the model:
+The 24-hour accumulated precipitation and daily 2m temperature extremes are
+computed by the data source as temporal statistics:
 
 &gt;&gt;&gt; import numpy as np
-&gt;&gt;&gt; import torch
-&gt;&gt;&gt; from earth2studio.data import NCAR_ERA5, prep_data_array
+&gt;&gt;&gt; from earth2studio.data import ARCO_ERA5, fetch_data
 &gt;&gt;&gt; from earth2studio.models.dx import OrbitGlobalPrecip
 &gt;&gt;&gt; from earth2studio.utils.time import to_time_array
 &gt;&gt;&gt;
 &gt;&gt;&gt; package = OrbitGlobalPrecip.load_default_package()
 &gt;&gt;&gt; orbit = OrbitGlobalPrecip.load_model(package)
 &gt;&gt;&gt; orbit = orbit.to("cuda")
-&gt;&gt;&gt; data = NCAR_ERA5()
 &gt;&gt;&gt; time = to_time_array([np.datetime64("2023-06-01")])
 &gt;&gt;&gt;
-&gt;&gt;&gt; # Fetch base variables (all except tp24, t2m_max, t2m_min)
-&gt;&gt;&gt; base_vars = orbit.input_coords()`"variable"`
-&gt;&gt;&gt; x, coords = prep_data_array(data(time, base_vars), device="cuda")
-&gt;&gt;&gt;
-&gt;&gt;&gt; # Build past 24-hour precipitation accumulation and t2 max/min.
-&gt;&gt;&gt; batch_p = torch.zeros((len(time), 24, 4, x.shape[-2], x.shape[-1]), device="cuda")
-&gt;&gt;&gt; for i in range(24):
-...     time0 = np.array(time) - np.timedelta64(i, "h")
-...     p, _ = prep_data_array(data(time0, ["cp", "lsp", "t2m", "sst"]), device="cuda")
-...     batch_p[:, i] = p
-&gt;&gt;&gt; total_p_24hr = (batch_p[:, :, 0] + batch_p[:, :, 1]).sum(dim=1).unsqueeze(1)
-&gt;&gt;&gt; t2_sst_combined = torch.where(
-...     torch.isnan(batch_p[:, :, 3]), batch_p[:, :, 2], batch_p[:, :, 3]
+&gt;&gt;&gt; x = fetch_data(
+...     source=ARCO_ERA5(),
+...     time=time,
+...     variable=orbit.input_coords()["variable"].values,
+...     device="cuda",
 ... )
-&gt;&gt;&gt; t2_max = t2_sst_combined.max(dim=1).values.unsqueeze(1)
-&gt;&gt;&gt; t2_min = t2_sst_combined.min(dim=1).values.unsqueeze(1)
-&gt;&gt;&gt; x = torch.cat((x, total_p_24hr, t2_max, t2_min), dim=1)
-&gt;&gt;&gt;
-&gt;&gt;&gt; input_coords = OrderedDict(
-...     &#123;k: v for k, v in orbit.input_coords().items() if k != "batch"&#125;
-... )
-&gt;&gt;&gt; input_coords["time"] = time
-&gt;&gt;&gt; input_coords.move_to_end("time", last=False)
-&gt;&gt;&gt; output, output_coords = orbit(x, input_coords)
+&gt;&gt;&gt; output = orbit(x)
 
 **Badges:** `region:global` `class:medium-range` `product:precip` `year:2025` `gpu:40gb` `backend:pytorch`
 
@@ -154,21 +135,28 @@ following references:
 - https://huggingface.co/jychoi-hpc/ORBIT-2
 A few details regarding the model's variables:
 
-- The input variables ``t2m_min`` and ``t2m_max`` are daily minimum and maximum.
-- ``t2m`` and ``sst`` are combined to represent global surface temperature.
-- The model is fine-tuned for IMERG 24-hour accumulated precipitation (``tp24``).
+- ``t2m:max:-25h:-1h`` and ``t2m:min:-25h:-1h`` are the daily maximum and
+  minimum 2m temperature over the hourly samples ``t-24h, ..., t-1h`` (window
+  ``(t-25h, t-1h]``).
+- ``tp:sum:24h`` is the 24-hour accumulated precipitation over the window
+  ``(t-24h, t]``, the 24 hourly accumulations ending at ``t``.
+- ``t2m`` and ``sst`` are combined to represent global surface temperature, with
+  ``sst`` replacing ``t2m`` over the ocean. The same is applied to the daily
+  extremes using ``sst:max:-25h:-1h`` and ``sst:min:-25h:-1h``. The ``sst`` inputs are
+  dropped after combining, leaving 19 model input channels.
+- The model is fine-tuned for IMERG 24-hour accumulated precipitation, which is
+  also the output variable (``tp:sum:24h``).
 
 </Note>
 
 <Anchor id="earth2studio-models-dx-orbit2_precip-OrbitGlobalPrecip-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.OrbitGlobalPrecip.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -176,7 +164,18 @@ earth2studio.models.dx.OrbitGlobalPrecip.__call__(
 
 <Indent>
 
-Forward pass of diagnostic
+Downscale a labelled field to 24-hour precipitation in meters.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Atmospheric conditioning fields matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Daily precipitation matching ``output_coords(x)``, with labelled
+output-grid coordinates and the declared accumulation window.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-orbit2_precip-OrbitGlobalPrecip-adjust_coords_for_flip">
@@ -221,12 +220,12 @@ earth2studio.models.dx.OrbitGlobalPrecip.clip_replace_constant(
 Postprocess Precipitation Data to get rid of unphysical values
 
 </Indent>
-<Anchor id="earth2studio-models-dx-orbit2_precip-OrbitGlobalPrecip-input_coords">
+<Anchor id="earth2studio-models-dx-orbit2_precip-OrbitGlobalPrecip-default_sources">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.dx.OrbitGlobalPrecip.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.dx.OrbitGlobalPrecip.default_sources() -> earth2studio.data.base.DataSource
 ```
 
 </CodeBlock>
@@ -234,11 +233,32 @@ earth2studio.models.dx.OrbitGlobalPrecip.input_coords() -> earth2studio.utils.ty
 
 <Indent>
 
-Input coordinate system of diagnostic model
+Recommend the ARCO ERA5 data source, which natively supports the temporal
+statistics (24-hour sum, max and min) required by the model inputs.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
 
-Coordinate system dictionary
+``ARCO_ERA5`` data source for the input slot.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-orbit2_precip-OrbitGlobalPrecip-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.OrbitGlobalPrecip.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the diagnostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-orbit2_precip-OrbitGlobalPrecip-load_default_package">
@@ -306,12 +326,12 @@ Loaded ORBIT-2 precipitation diagnostic model
 </Indent>
 <Anchor id="earth2studio-models-dx-orbit2_precip-OrbitGlobalPrecip-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.dx.OrbitGlobalPrecip.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -319,18 +339,17 @@ earth2studio.models.dx.OrbitGlobalPrecip.output_coords(
 
 <Indent>
 
-Output coordinate system of diagnostic model
+Output coordinate system of the diagnostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
-by default None, will use self.input_coords.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-orbit2_precip-OrbitGlobalPrecip-preprocess_input">
@@ -350,9 +369,10 @@ earth2studio.models.dx.OrbitGlobalPrecip.preprocess_input(
 
 Preprocess Earth2Studio data to match ORBIT-2 DATA
 
-Expects input channels ordered as VARIABLES (including trailing sst).
-Replaces t2m with sst over ocean pixels (where land_sea_mask == 0 and
-sst is not NaN), then drops the sst channel before proceeding.
+Expects input channels ordered as VARIABLES (including the sst channels).
+Replaces t2m with sst over ocean pixels (where land_sea_mask == 0 and sst is
+not NaN) and t2m_max / t2m_min with sst_max / sst_min wherever those are not
+NaN, then drops the sst channels before proceeding.
 
 </Indent>
 <Anchor id="earth2studio-models-dx-orbit2_precip-OrbitGlobalPrecip-stitch_tiles">

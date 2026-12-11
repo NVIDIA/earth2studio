@@ -8,7 +8,12 @@ title: earth2studio.io.kv
 
 | Name | Description |
 |------|-------------|
-| [`KVBackend`](#earth2studio-io-kv-KVBackend) | A key-value (dict) backend. |
+| [`KVBackend`](#earth2studio-io-kv-KVBackend) | A key-value (dict) backend holding Torch tensors. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
 
 ### API
 
@@ -27,18 +32,26 @@ class earth2studio.io.kv.KVBackend(
 
 <Indent>
 
-A key-value (dict) backend.
+A key-value (dict) backend holding Torch tensors.
+
+Stored arrays are Torch tensors on `device`, keyed by name in
+`root`. Dimension and auxiliary coordinates are kept in `coords`
+and the store is available as an `xarray.Dataset` from
+`to_xarray`.
 
 **Parameters:**
 
-<ParamField path="device" type="str = 'cpu'" default="'cpu'">
-Device to keep array tensors.
+<ParamField path="device" type="str" default="'cpu'">
+Device to keep array tensors on, by default "cpu"
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem = OrderedDict(&#123;&#125;)">
+<ParamField path="attrs" type="dict[str, dict[Hashable, Any]] = &#123;&#125;">
 </ParamField>
 
-<ParamField path="dims" type="dict[str, list[str]] = &#123;&#125;">
+<ParamField path="coords" type="dict[Hashable, Variable] = &#123;&#125;">
+</ParamField>
+
+<ParamField path="dims" type="dict[str, tuple[Hashable, ...]] = &#123;&#125;">
 </ParamField>
 
 <ParamField path="root" type="dict[str, Tensor] = &#123;&#125;">
@@ -58,7 +71,7 @@ earth2studio.io.kv.KVBackend.__contains__(
 
 <Indent>
 
-Checks if item in KV store.
+Checks if item is an array or coordinate of the KV store.
 
 **Parameters:**
 
@@ -74,7 +87,7 @@ Checks if item in KV store.
 ```python
 earth2studio.io.kv.KVBackend.__getitem__(
     item: str
-) -> torch.Tensor | numpy.ndarray
+) -> torch.Tensor | xarray.Variable
 ```
 
 </CodeBlock>
@@ -82,7 +95,7 @@ earth2studio.io.kv.KVBackend.__getitem__(
 
 <Indent>
 
-Gets item in KV store.
+Gets an array tensor or a coordinate of the KV store.
 
 **Parameters:**
 
@@ -96,7 +109,7 @@ Gets item in KV store.
 <CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.io.kv.KVBackend.__iter__() -> collections.abc.Iterator
+earth2studio.io.kv.KVBackend.__iter__() -> collections.abc.Iterator[str]
 ```
 
 </CodeBlock>
@@ -104,7 +117,7 @@ earth2studio.io.kv.KVBackend.__iter__() -> collections.abc.Iterator
 
 <Indent>
 
-Return an iterator over KV store member names.
+Return an iterator over stored array names.
 
 </Indent>
 <Anchor id="earth2studio-io-kv-KVBackend-__len__">
@@ -120,18 +133,16 @@ earth2studio.io.kv.KVBackend.__len__() -> int
 
 <Indent>
 
-Gets length of Dict Group.
+Gets the number of stored arrays.
 
 </Indent>
 <Anchor id="earth2studio-io-kv-KVBackend-add_array">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.io.kv.KVBackend.add_array(
-    coords: earth2studio.utils.type.CoordSystem,
-    array_name: str | list[str],
-    data: torch.Tensor | list[torch.Tensor] = None
+    template: xarray.DataArray
 ) -> None
 ```
 
@@ -140,38 +151,21 @@ earth2studio.io.kv.KVBackend.add_array(
 
 <Indent>
 
-Add an array to the existing KV store.
+Create the arrays a template describes.
 
 **Parameters:**
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict of coordinate information.
-</ParamField>
-
-<ParamField path="array_name" type="str">
-Name to add to kv store for the new array. Can optionally
-be a list of array_names.
-</ParamField>
-
-<ParamField path="data" type="torch.Tensor | list[torch.Tensor]" default="None">
-Optional data to initialize the array with. If None, then
-the KV store array is initialized with torch.float32 zeros.
-Can also pass a list of tensors, which must match in length to the
-list of array_names passed. If a list of tensors is passed, it is assumed
-that each tensor share `coords`.
+<ParamField path="template" type="xr.DataArray">
+Concrete coordinate signature; field values are never read.
 </ParamField>
 
 </Indent>
-<Anchor id="earth2studio-io-kv-KVBackend-read">
+<Anchor id="earth2studio-io-kv-KVBackend-close">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.io.kv.KVBackend.read(
-    coords: earth2studio.utils.type.CoordSystem,
-    array_name: str,
-    device: torch.device = 'cpu'
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+earth2studio.io.kv.KVBackend.close() -> None
 ```
 
 </CodeBlock>
@@ -179,21 +173,65 @@ earth2studio.io.kv.KVBackend.read(
 
 <Indent>
 
-Read data from the current KV store using the passed array_name.
+Reject later writes. The store remains readable.
+
+</Indent>
+<Anchor id="earth2studio-io-kv-KVBackend-flush">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.kv.KVBackend.flush() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Writes are synchronous; nothing to flush.
+
+</Indent>
+<Anchor id="earth2studio-io-kv-KVBackend-read">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.kv.KVBackend.read(
+    selection: xarray.DataArray | collections.abc.Mapping[collections.abc.Hashable, numpy.typing.ArrayLike],
+    device: torch.device | str = 'cpu',
+    dtype: numpy.typing.DTypeLike | None = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Read a field by coordinate label, the inverse of `write`.
 
 **Parameters:**
 
-<ParamField path="coords" type="OrderedDict">
-Coordinates of the data to be read.
+<ParamField path="selection" type="xr.DataArray | Mapping[Hashable, ArrayLike]">
+Template or field, or an ordered mapping from every dimension to its
+labels. ``variable`` labels select arrays; without a ``variable``
+dimension, a DataArray's name does. Labels may be any subset, in any
+order; field values are never read.
 </ParamField>
 
-<ParamField path="array_name" type="str | list[str]">
-Name(s) of the array(s) to read from.
+<ParamField path="device" type="torch.device | str" default="'cpu'">
+Destination: NumPy-backed on CPU, CuPy-backed on CUDA, by default "cpu"
 </ParamField>
 
-<ParamField path="device" type="torch.device" default="'cpu'">
-device to place the read data from, by default 'cpu'
+<ParamField path="dtype" type="DTypeLike" default="None">
+Output dtype, by default the stored dtype
 </ParamField>
+
+**Returns:** `xr.DataArray`
+
+Field with the selection's dimensions and label order, stored
+coordinates and the attributes shared by the selected arrays.
 
 </Indent>
 <Anchor id="earth2studio-io-kv-KVBackend-to_xarray">
@@ -211,27 +249,28 @@ earth2studio.io.kv.KVBackend.to_xarray(
 
 <Indent>
 
-Returns an xarray Dataset corresponding to the variables
-and coordinates in the KV Store.
+Return the store as an in-memory, NumPy-backed dataset.
 
 **Parameters:**
 
 <ParamField path="xr_kwargs" type="dict[str, Any]" default="&#123;&#125;">
-Optional keyward arguments to pass to xarray Dataset constructor.
+Optional keyword arguments passed to the `xarray.Dataset`
+constructor, such as global ``attrs``.
 </ParamField>
 
-**Returns:** `xarray.Dataset`
+**Returns:** `xr.Dataset`
+
+Dataset with one variable per stored array, the store's coordinates
+and the attributes `add_array` persisted.
 
 </Indent>
 <Anchor id="earth2studio-io-kv-KVBackend-write">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.io.kv.KVBackend.write(
-    x: torch.Tensor | list[torch.Tensor],
-    coords: earth2studio.utils.type.CoordSystem,
-    array_name: str | list[str]
+    x: xarray.DataArray
 ) -> None
 ```
 
@@ -240,21 +279,26 @@ earth2studio.io.kv.KVBackend.write(
 
 <Indent>
 
-Write data to the current KV store using the passed array_name.
+Write a field at the positions its coordinate labels identify.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor | list[torch.Tensor]">
-Tensor(s) to be written to KV store.
-</ParamField>
-
-<ParamField path="coords" type="OrderedDict">
-Coordinates of the passed data.
-</ParamField>
-
-<ParamField path="array_name" type="str | list[str]">
-Name(s) of the array(s) that will be written to.
+<ParamField path="x" type="xr.DataArray">
+NumPy-, CuPy- or Torch-backed field. It is never modified; its data
+is copied onto the store's device.
 </ParamField>
 
 </Indent>
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Running DLESyM Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/06_seasonal/02_dlesym_example">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

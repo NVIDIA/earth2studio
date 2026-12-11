@@ -342,7 +342,8 @@ An Xarray dataset or a path to an xarray-compatible dataset file
 
 <ParamField path="filter_dict" type="dict" default="&#123;&#125;">
 Dictionary of selections applied before transformation (e.g.
-``&#123;"ensemble": 0&#125;``). Coordinates not in the required
+``&#123;"ensemble": 0&#125;``; members can instead be selected per request with the
+``member`` keyword). Coordinates not in the required
 dimensions are dropped after selection, by default &#123;&#125;
 </ParamField>
 
@@ -368,14 +369,18 @@ single time dimension containing the computed valid forecast timestamps.
 
 </Note>
 
+<ParamField path="is_ensemble" type="bool">
+Whether the stored output keeps an ``ensemble`` dimension to select.
+</ParamField>
 <Anchor id="earth2studio-data-xr-InferenceOutputSource-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray","earth2studio.utils.type.MemberArray":"../utils/type.mdx#earth2studio-utils-type-MemberArray"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.data.xr.InferenceOutputSource.__call__(
     time: datetime.datetime | list[datetime.datetime] | earth2studio.utils.type.TimeArray,
-    variable: str | list[str] | earth2studio.utils.type.VariableArray
+    variable: str | list[str] | earth2studio.utils.type.VariableArray,
+    member: int | str | list[typing.Any] | earth2studio.utils.type.MemberArray | None = None
 ) -> xarray.DataArray
 ```
 
@@ -397,6 +402,12 @@ transformation).
 `str | list[str] |` [`VariableArray`](../utils/type.mdx#earth2studio-utils-type-VariableArray) — One or more variable names to return.
 </ParamField>
 
+<ParamField path="member" type="int | str | list | MemberArray" default="None">
+`int | str | list |` [`MemberArray`](../utils/type.mdx#earth2studio-utils-type-MemberArray) — Stored ``ensemble`` labels to return on a leading ``ensemble``
+dimension, in this order, by default None, which returns the stored
+members ``filter_dict`` leaves.
+</ParamField>
+
 **Returns:** `xr.DataArray`
 
 Data array subset for the requested ``time`` and ``variable``.
@@ -404,12 +415,13 @@ Data array subset for the requested ``time`` and ``variable``.
 </Indent>
 <Anchor id="earth2studio-data-xr-InferenceOutputSource-fetch">
 
-<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray","earth2studio.utils.type.MemberArray":"../utils/type.mdx#earth2studio-utils-type-MemberArray"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.data.xr.InferenceOutputSource.fetch(
     time: datetime.datetime | list[datetime.datetime] | earth2studio.utils.type.TimeArray,
-    variable: str | list[str] | earth2studio.utils.type.VariableArray
+    variable: str | list[str] | earth2studio.utils.type.VariableArray,
+    member: int | str | list[typing.Any] | earth2studio.utils.type.MemberArray | None = None
 ) -> xarray.DataArray
 ```
 
@@ -433,9 +445,27 @@ Async function to get data
 return. Must be in the GFS lexicon.
 </ParamField>
 
+<ParamField path="member" type="int | str | list | MemberArray" default="None">
+`int | str | list |` [`MemberArray`](../utils/type.mdx#earth2studio-utils-type-MemberArray) — Stored ``ensemble`` labels to return on a leading ``ensemble``
+dimension, in this order, by default None, which returns the stored
+members ``filter_dict`` leaves.
+</ParamField>
+
 **Returns:** `xr.DataArray`
 
 Inference output data array
 
 </Indent>
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Creating a Local Data Source" icon="fa-solid fa-flask" href="/earth2studio/examples/07_misc/04_local_datasource">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

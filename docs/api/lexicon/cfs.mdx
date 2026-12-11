@@ -70,9 +70,9 @@ Earth2Studio variable identifier.
 
 **Returns:** `tuple[str, Callable]`
 
-`(grib_key, modifier)` pair. `modifier` is the identity for
-every entry in this lexicon since all surface flux fields are
-already in physical units.
+`(grib_key, modifier)` pair. `modifier` converts cloud cover
+from percent to a 0-1 fraction; all other entries are already
+in Earth2Studio units and use the identity.
 
 </Indent>
 </Indent>

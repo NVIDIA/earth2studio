@@ -32,7 +32,7 @@ class earth2studio.statistics.lsd.log_spectral_distance(
 <Indent>
 
 Statistic for calculating the radially averaged 2D log spectral distance (LSD)
-of one tensor with respect to another over a set of given dimensions. This is given
+of one array with respect to another over a set of given dimensions. This is given
 in decibel (dB) as 10 * sqrt( mean( log10( psd(x) / psd(y) )**2 ) ).
 
 **Parameters:**
@@ -71,15 +71,13 @@ invocation of __call__ will return the running LSD.
 </ParamField>
 <Anchor id="earth2studio-statistics-lsd-log_spectral_distance-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.lsd.log_spectral_distance.__call__(
-    x: torch.Tensor,
-    x_coords: earth2studio.utils.type.CoordSystem,
-    y: torch.Tensor,
-    y_coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray,
+    y: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -87,47 +85,40 @@ earth2studio.statistics.lsd.log_spectral_distance.__call__(
 
 <Indent>
 
-Apply metric to data `x` and `y`, checking that their coordinates
-are broadcastable. While reducing over `reduction_dims`.
+Apply metric to data `x` and `y`, reducing over `reduction_dims`.
+`y` must have every dimension of `x` except the ensemble dimension, if the
+metric has one, with matching coordinate values; it is transposed to
+`x`'s order, not broadcast.
 
 If batch_update was passed True upon metric initialization then this method
 returns the running sample RMSE over all seen batches.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor, typically the forecast or prediction tensor.
-</ParamField>
-
-<ParamField path="x_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the `x` tensor.
-`reduction_dimensions` must be in x_coords, as do `ensemble_dimension` and
+<ParamField path="x" type="xr.DataArray">
+Input array, typically the forecast or prediction array.
+`reduction_dimensions` must be in x, as must `ensemble_dimension` and
 `spatial_dimensions` if provided in constructor.
 </ParamField>
 
-<ParamField path="y" type="torch.Tensor">
-Input tensor #2 intended to be used as validation data.
+<ParamField path="y" type="xr.DataArray">
+Input array #2 intended to be used as validation data. Must not contain
+the ensemble dimension.
 </ParamField>
 
-<ParamField path="y_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict representing coordinate system that describes the `y` tensor.
-`reduction_dimensions` must be in y_coords, do `spatial_dimensions` if
-provided in constructor.
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Returns root mean squared error tensor with appropriate reduced coordinates.
+Returns log spectral distance array with appropriate reduced coordinates.
 
 </Indent>
 <Anchor id="earth2studio-statistics-lsd-log_spectral_distance-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.statistics.lsd.log_spectral_distance.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -139,13 +130,13 @@ Output coordinate system of the computed statistic, corresponding to the given i
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate system to transform into output_coords
 </ParamField>
 
-**Returns:** [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Coordinate system of the statistic output
 
 </Indent>
 </Indent>

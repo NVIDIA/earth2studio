@@ -1,0 +1,53 @@
+---
+title: API Reference
+description: Browse Earth2Studio APIs by workflow component.
+layout: overview
+---
+
+Browse Earth2Studio's public APIs by component. Start with the component that
+provides the model, data, storage, or workflow behavior that you need.
+
+<CardGroup cols={3}>
+  <Card title="Prognostic Models" icon="fa-solid fa-forward" href="/earth2studio/api/models_px">
+    Forecast future weather and climate states from initial conditions.
+  </Card>
+  <Card title="Diagnostic Models" icon="fa-solid fa-chart-area" href="/earth2studio/api/models_dx">
+    Predict derived fields or downscaled products from model state.
+  </Card>
+  <Card title="Data Assimilation" icon="fa-solid fa-arrows-to-circle" href="/earth2studio/api/models_da">
+    Combine observations and model state to produce updated analyses.
+  </Card>
+  <Card title="Analysis Data Sources" icon="fa-solid fa-database" href="/earth2studio/api/datasources_analysis">
+    Fetch analysis, reanalysis, and initial-condition arrays.
+  </Card>
+  <Card title="Forecast Data Sources" icon="fa-solid fa-cloud-sun" href="/earth2studio/api/datasources_forecast">
+    Fetch operational forecasts and gridded model output.
+  </Card>
+  <Card title="DataFrame Sources" icon="fa-solid fa-table" href="/earth2studio/api/datasources_dataframe">
+    Fetch tabular observations for point, station, and report workflows.
+  </Card>
+  <Card title="IO Backends" icon="fa-solid fa-hard-drive" href="/earth2studio/api/io">
+    Store workflow output in memory, Zarr, NetCDF, or custom backends.
+  </Card>
+  <Card title="Perturbations" icon="fa-solid fa-wave-square" href="/earth2studio/api/perturbation">
+    Generate perturbations for ensemble and uncertainty workflows.
+  </Card>
+  <Card title="Statistics" icon="fa-solid fa-chart-column" href="/earth2studio/api/statistics">
+    Compute metrics, reductions, and ensemble summaries.
+  </Card>
+  <Card title="Utilities" icon="fa-solid fa-screwdriver-wrench" href="/earth2studio/api/utils_all">
+    Use shared helpers for coordinates, time handling, and setup.
+  </Card>
+  <Card title="Workflows" icon="fa-solid fa-diagram-project" href="/earth2studio/api/workflows">
+    Compose models, data sources, IO, perturbations, and statistics.
+  </Card>
+  <Card title="Package Index" icon="fa-solid fa-box" href="/earth2studio/api/package_index">
+    Browse every generated Earth2Studio package and submodule.
+  </Card>
+</CardGroup>
+
+## Learn the Component Model
+
+The [Core Components guide](/earth2studio/components) explains how these APIs
+fit together. The [Examples](/earth2studio/examples) show complete inference,
+downscaling, assimilation, and extension workflows.

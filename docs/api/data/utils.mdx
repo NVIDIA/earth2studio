@@ -11,34 +11,43 @@ title: earth2studio.data.utils
 | [`AsyncListableStore`](#earth2studio-data-utils-AsyncListableStore) | Read + list obspec capabilities required by listing data sources |
 | [`AsyncReadableStore`](#earth2studio-data-utils-AsyncReadableStore) | obspec capabilities required by the async byte-range read helpers. |
 | [`LocalCachingStore`](#earth2studio-data-utils-LocalCachingStore) | Wraps a read-only zarr store with a local on-disk cache backed by a zarr |
+| [`RegriddedSource`](#earth2studio-data-utils-RegriddedSource) | Data or forecast source whose fields are regridded onto a target grid. |
+| [`StatisticPlan`](#earth2studio-data-utils-StatisticPlan) | One statistic variable and its sample coordinates, shaped ``(target, sample)``. |
 
 ### Functions
 
 | Name | Description |
 |------|-------------|
+| [`as_datetime`](#earth2studio-data-utils-as_datetime) | Convert a ``datetime64`` sample coordinate to a naive UTC ``datetime``. |
+| [`as_timedelta`](#earth2studio-data-utils-as_timedelta) | Convert a ``timedelta64`` sample coordinate to a ``timedelta``. |
 | [`async_retry`](#earth2studio-data-utils-async_retry) | Retry an async callable with exponential backoff and jitter. |
 | [`atomic_write_bytes`](#earth2studio-data-utils-atomic_write_bytes) | Writes bytes to a file atomically via a same-directory temp file. |
-| [`cancellable_to_thread`](#earth2studio-data-utils-cancellable_to_thread) | Run a blocking function in a thread with timeout support. |
+| [`cancellable_to_thread`](#earth2studio-data-utils-cancellable_to_thread) | Run a blocking function in a thread, limiting how long the caller waits. |
 | [`datasource_cache_dir`](#earth2studio-data-utils-datasource_cache_dir) | Return (and create) a data-source-specific cache directory. |
 | [`datasource_cache_root`](#earth2studio-data-utils-datasource_cache_root) | Returns the root directory for data sources |
 | [`datasource_to_file`](#earth2studio-data-utils-datasource_to_file) | Utility function that can be used for building a local data store needed |
 | [`decode_grib_message`](#earth2studio-data-utils-decode_grib_message) | Decode one message from a local grib file into a numpy array. |
 | [`ensure_utc`](#earth2studio-data-utils-ensure_utc) | Normalize a datetime to naive UTC. |
-| [`fetch_data`](#earth2studio-data-utils-fetch_data) | Utility function to fetch data arrays from particular sources and load data on |
+| [`fetch_data`](#earth2studio-data-utils-fetch_data) | Fetch field DataArrays with temporal statistics, optionally regridded. |
 | [`fetch_dataframe`](#earth2studio-data-utils-fetch_dataframe) | Utility function to fetch data frames from particular sources |
 | [`fetch_dataframes`](#earth2studio-data-utils-fetch_dataframes) | Fetch several DataFrame requests concurrently with `fetch_dataframe` |
+| [`fetch_once`](#earth2studio-data-utils-fetch_once) | Await one shared download for concurrent requests of the same file. |
 | [`gather_with_concurrency`](#earth2studio-data-utils-gather_with_concurrency) | Run coroutines with bounded concurrency and progress bar. |
 | [`managed_session`](#earth2studio-data-utils-managed_session) | Context manager for fsspec async sessions. |
+| [`map_with_concurrency`](#earth2studio-data-utils-map_with_concurrency) | Apply an async function to source-owned items with bounded concurrency. |
 | [`obstore_fetch_to_cache`](#earth2studio-data-utils-obstore_fetch_to_cache) | Fetches a byte range of an object into a local cache file. |
 | [`obstore_list_prefix`](#earth2studio-data-utils-obstore_list_prefix) | Lists object keys under a prefix, optionally memoizing per prefix. |
 | [`obstore_read_chunked`](#earth2studio-data-utils-obstore_read_chunked) | Reads a whole object, fetching large objects as parallel byte ranges. |
 | [`obstore_read_range`](#earth2studio-data-utils-obstore_read_range) | Reads a byte range (or the remainder / whole) of an object via obstore. |
 | [`obstore_store_from_url`](#earth2studio-data-utils-obstore_store_from_url) | Creates an obstore ObjectStore from a URL for byte-range object reads. |
 | [`obstore_zarr_store`](#earth2studio-data-utils-obstore_zarr_store) | Creates a read-only zarr store backed by obstore from a store URL. |
+| [`plan_statistics`](#earth2studio-data-utils-plan_statistics) | Plan a request as ``plain, stats, attrs = plan_statistics(...)``. |
 | [`prep_data_array`](#earth2studio-data-utils-prep_data_array) | Prepares a data array from a data source for inference workflows by converting |
 | [`prep_data_inputs`](#earth2studio-data-utils-prep_data_inputs) | Simple method to pre-process data source inputs into a common form |
 | [`prep_forecast_inputs`](#earth2studio-data-utils-prep_forecast_inputs) | Simple method to pre-process forecast source inputs into a common form |
+| [`prep_member_inputs`](#earth2studio-data-utils-prep_member_inputs) | Normalize an ensemble source's ``member`` input to a 1D array of labels. |
 | [`radiance_to_bt`](#earth2studio-data-utils-radiance_to_bt) | Convert spectral radiance to brightness temperature via inverse Planck function. |
+| [`reduce_statistics`](#earth2studio-data-utils-reduce_statistics) | Fetch the planned samples and reduce them into the output array. |
 | [`resolve_async_workers`](#earth2studio-data-utils-resolve_async_workers) | Resolves the concurrent download worker count for a data source. |
 | [`table_to_dataframe`](#earth2studio-data-utils-table_to_dataframe) | Convert an Arrow table to a DataFrame with Arrow-backed dtypes. |
 
@@ -165,6 +174,188 @@ earth2studio.data.utils.LocalCachingStore.get(
 <Badge>async</Badge>
 
 </Indent>
+</Indent>
+
+<Anchor id="earth2studio-data-utils-RegriddedSource">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"./base.mdx#earth2studio-data-base-DataSource","earth2studio.data.base.ForecastSource":"./base.mdx#earth2studio-data-base-ForecastSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.data.utils.RegriddedSource(
+    source: earth2studio.data.base.DataSource | earth2studio.data.base.ForecastSource,
+    regridder: earth2studio.grids.Regridder
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Data or forecast source whose fields are regridded onto a target grid.
+
+Composes a source with a `Regridder` so the pair
+stands in for the source wherever a ``DataSource`` or ``ForecastSource`` is
+accepted, for example as a model's recommended source for a slot on another
+grid. Requests pass through unchanged; only the spatial dimensions of the
+result are mapped.
+
+**Parameters:**
+
+<ParamField path="source" type="DataSource | ForecastSource">
+[`DataSource`](./base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](./base.mdx#earth2studio-data-base-ForecastSource) — Source to wrap, whose native grid is the regridder's ``source_grid``.
+</ParamField>
+
+<ParamField path="regridder" type="Regridder">
+[`Regridder`](../grids/base.mdx#earth2studio-grids-base-Regridder) — Regridder applied to fetched fields, on whatever backing and device the
+source returns them.
+</ParamField>
+
+<ParamField path="device" type="device">
+Device the wrapped source returns fields on.
+</ParamField>
+
+<ParamField path="is_ensemble" type="bool">
+Whether the wrapped source selects ensemble members.
+</ParamField>
+
+<ParamField path="is_forecast" type="bool">
+Whether the wrapped source is a forecast source.
+</ParamField>
+<Anchor id="earth2studio-data-utils-RegriddedSource-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.utils.RegriddedSource.__call__(
+    args: typing.Any = (),
+    kwargs: typing.Any = {}
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Fetch from the wrapped source and regrid the result.
+
+**Parameters:**
+
+<ParamField path="*args" type="Any" default="()">
+Request arguments of the wrapped source.
+</ParamField>
+
+<ParamField path="**kwargs" type="Any" default="()">
+Request arguments of the wrapped source.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Source field on the regridder's ``target_grid``.
+
+</Indent>
+<Anchor id="earth2studio-data-utils-RegriddedSource-fetch">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.utils.RegriddedSource.fetch(
+    args: typing.Any = (),
+    kwargs: typing.Any = {}
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>async</Badge>
+
+Asynchronously fetch from the wrapped source and regrid the result.
+
+**Parameters:**
+
+<ParamField path="*args" type="Any" default="()">
+Request arguments of the wrapped source.
+</ParamField>
+
+<ParamField path="**kwargs" type="Any" default="()">
+Request arguments of the wrapped source.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Source field on the regridder's ``target_grid``.
+
+**Raises:**
+
+- `AttributeError`: If the wrapped source does not support async fetch.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-data-utils-StatisticPlan">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.data.utils.StatisticPlan(
+    slot: int,
+    base: str,
+    modifier: str,
+    samples: numpy.ndarray
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Dataclass</Badge>
+
+One statistic variable and its sample coordinates, shaped ``(target, sample)``.
+
+</Indent>
+
+<Anchor id="earth2studio-data-utils-as_datetime">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.utils.as_datetime(
+    coord: typing.Any
+) -> datetime.datetime
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Convert a ``datetime64`` sample coordinate to a naive UTC ``datetime``.
+
+</Indent>
+
+<Anchor id="earth2studio-data-utils-as_timedelta">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.utils.as_timedelta(
+    coord: typing.Any
+) -> datetime.timedelta
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Convert a ``timedelta64`` sample coordinate to a ``timedelta``.
+
 </Indent>
 
 <Anchor id="earth2studio-data-utils-async_retry">
@@ -299,7 +490,7 @@ earth2studio.data.utils.cancellable_to_thread(
 
 <Badge>async</Badge>
 
-Run a blocking function in a thread with timeout support.
+Run a blocking function in a thread, limiting how long the caller waits.
 
 WARNING: This should be a LAST RESORT. Pure async operations are ALWAYS
 preferred because:
@@ -520,7 +711,7 @@ slices hold a single message; vector wind packings (e.g. CFS
 
 **Returns:** `np.ndarray`
 
-Decoded 2-D field values.
+Decoded 2-D field values, NaN where the message has missing points.
 
 </Indent>
 
@@ -558,19 +749,19 @@ Naive datetime in UTC
 
 <Anchor id="earth2studio-data-utils-fetch_data">
 
-<CodeBlock links={{"earth2studio.data.base.DataSource":"./base.mdx#earth2studio-data-base-DataSource","earth2studio.data.base.ForecastSource":"./base.mdx#earth2studio-data-base-ForecastSource","earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray","earth2studio.utils.type.LeadTimeArray":"../utils/type.mdx#earth2studio-utils-type-LeadTimeArray","earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.data.base.DataSource":"./base.mdx#earth2studio-data-base-DataSource","earth2studio.data.base.ForecastSource":"./base.mdx#earth2studio-data-base-ForecastSource","earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray","earth2studio.utils.type.LeadTimeArray":"../utils/type.mdx#earth2studio-utils-type-LeadTimeArray","earth2studio.grids.GridDefinition":"../grids/base.mdx#earth2studio-grids-base-GridDefinition","earth2studio.utils.type.MemberArray":"../utils/type.mdx#earth2studio-utils-type-MemberArray"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.data.utils.fetch_data(
     source: earth2studio.data.base.DataSource | earth2studio.data.base.ForecastSource,
     time: earth2studio.utils.type.TimeArray,
     variable: earth2studio.utils.type.VariableArray,
-    lead_time: earth2studio.utils.type.LeadTimeArray = np.array([np.timedelta64(0,...,
-    device: torch.device = 'cpu',
-    interp_to: earth2studio.utils.type.CoordSystem | None = None,
-    interp_method: str = 'nearest',
-    legacy: bool = True
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem] | xarray.DataArray
+    lead_time: earth2studio.utils.type.LeadTimeArray = cast(LeadTimeArray, np.arra...,
+    device: torch.device | str = 'cpu',
+    target_grid: earth2studio.grids.GridDefinition | None = None,
+    regridder: earth2studio.grids.Regridder | None = None,
+    member: int | str | collections.abc.Sequence[typing.Any] | earth2studio.utils.type.MemberArray | None = None
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -578,10 +769,7 @@ earth2studio.data.utils.fetch_data(
 
 <Indent>
 
-Utility function to fetch data arrays from particular sources and load data on
-the target device. If desired, xarray interpolation/regridding in the spatial
-domain can be used by passing a target coordinate system via the optional
-`interp_to` argument.
+Fetch field DataArrays with temporal statistics, optionally regridded.
 
 **Parameters:**
 
@@ -594,36 +782,59 @@ domain can be used by passing a target coordinate system via the optional
 </ParamField>
 
 <ParamField path="variable" type="VariableArray">
-[`VariableArray`](../utils/type.mdx#earth2studio-utils-type-VariableArray) — Strings or list of strings that refer to variables to return
+[`VariableArray`](../utils/type.mdx#earth2studio-utils-type-VariableArray) — Variable labels, optionally qualified with a temporal statistic, e.g.
+``"t2m:mean:24h"``.
 </ParamField>
 
-<ParamField path="lead_time" type="LeadTimeArray" default="np.array([np.timedelta64(0, 'h')])">
+<ParamField path="lead_time" type="LeadTimeArray" default="cast(LeadTimeArray, np.array([np.timedelta64(0, 'h')]))">
 [`LeadTimeArray`](../utils/type.mdx#earth2studio-utils-type-LeadTimeArray) — Lead times to fetch for each provided time, by default
 np.array(np.timedelta64(0, "h"))
 </ParamField>
 
-<ParamField path="device" type="torch.device" default="'cpu'">
-Torch device to load data tensor to, by default "cpu"
+<ParamField path="device" type="torch.device | str" default="'cpu'">
+NumPy CPU or CuPy CUDA destination, by default "cpu"
 </ParamField>
 
-<ParamField path="interp_to" type="CoordSystem" default="None">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — If provided, the fetched data will be interpolated to the coordinates
-specified by lat/lon arrays in this CoordSystem
+<ParamField path="target_grid" type="GridDefinition" default="None">
+[`GridDefinition`](../grids/base.mdx#earth2studio-grids-base-GridDefinition) — Grid to return fields on, such as ``infer_grid(model.input_coords())``, by
+default None, which keeps the source grid. Without ``regridder``, fields
+already on it pass through, exact crops are selected, and otherwise fields
+are regridded by nearest neighbor within the source resolution, raising if
+the target extends beyond the source.
 </ParamField>
 
-<ParamField path="interp_method" type="str" default="'nearest'">
-Interpolation method to use with xarray (by default 'nearest')
+<ParamField path="regridder" type="Regridder" default="None">
+[`Regridder`](../grids/base.mdx#earth2studio-grids-base-Regridder) — Regridder to apply, by default None. It must produce ``target_grid`` when
+both are given.
 </ParamField>
 
-<ParamField path="legacy" type="bool" default="True">
-If True (default), returns tuple of (torch.Tensor, CoordSystem).
-If False, returns xr.DataArray with numpy arrays for CPU or cupy arrays for CUDA.
+<ParamField path="member" type="int | str | Sequence | MemberArray" default="None">
+`int | str | Sequence |` [`MemberArray`](../utils/type.mdx#earth2studio-utils-type-MemberArray) — Distinct ensemble member label or labels to fetch, in the source's own
+labeling, by default None, which returns the member the source was built
+with. Only ensemble sources, those taking a ``member`` keyword (see
+`EnsembleDataSource`), accept it.
 </ParamField>
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) `] | xr.DataArray`
+**Returns:** `xr.DataArray`
 
-If legacy=True: Tuple containing output tensor and coordinate OrderedDict.
-If legacy=False: xr.DataArray with numpy arrays (CPU) or cupy arrays (CUDA).
+Field values with dimensions [time, lead_time, variable, ...], auxiliary
+coordinates, actual grid metadata and normalized temporal statistics. The
+field is on the source grid unless regridded. With ``member``, a leading
+``ensemble`` dimension holds the requested members in order. Floating point
+fields are always returned as float32, regardless of the source's dtype.
+
+<Note>
+
+Temporal statistics require native source support. The source chooses its
+sampling and computes the reduction; unsupported methods raise ``ValueError``.
+Windows exclude their left endpoint and include their right endpoint.
+Sources may return NumPy- or CuPy-backed fields. Temporal reductions run on
+that backing; the result then moves to ``device`` only if it is not already
+there, and regridding runs last, on ``device``. Regridding automatically
+constructs a regridder on every call; pass a
+`Regridder` to choose the method and reuse it.
+
+</Note>
 
 </Indent>
 
@@ -734,6 +945,52 @@ for a sequence, each with ``request_time`` in its ``attrs``
 
 </Indent>
 
+<Anchor id="earth2studio-data-utils-fetch_once">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.utils.fetch_once(
+    inflight: dict[str, asyncio.Future[str]],
+    key: str,
+    download: collections.abc.Callable[[], collections.abc.Awaitable[str]]
+) -> str
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>async</Badge>
+
+Await one shared download for concurrent requests of the same file.
+
+Callers on the running event loop that request ``key`` while a download is in
+flight await that download instead of starting another. The entry is removed
+when the download finishes, so a failure reaches every waiting caller and the
+next request retries. A task from another event loop is not reused.
+
+**Parameters:**
+
+<ParamField path="inflight" type="dict[str, asyncio.Future[str]]">
+In-flight downloads by key, owned by the caller (one per data source)
+</ParamField>
+
+<ParamField path="key" type="str">
+Cache file name identifying the download
+</ParamField>
+
+<ParamField path="download" type="Callable[[], Awaitable[str]]">
+Starts the download and returns the cache file path
+</ParamField>
+
+**Returns:** `str`
+
+Path to the local cache file
+
+</Indent>
+
 <Anchor id="earth2studio-data-utils-gather_with_concurrency">
 
 <CodeBlock showLineNumbers={false} wordWrap={true}>
@@ -781,7 +1038,7 @@ Progress bar description
 </ParamField>
 
 <ParamField path="verbose" type="bool" default="False">
-Disable the progress bar
+Show the progress bar, by default False.
 </ParamField>
 
 **Returns:** `list[Any]`
@@ -834,6 +1091,63 @@ async with managed_session(self.fs) as session:
 
 <ParamField path="fs" type="Any">
 An fsspec filesystem instance (s3fs, gcsfs, etc.)
+</ParamField>
+
+</Indent>
+
+<Anchor id="earth2studio-data-utils-map_with_concurrency">
+
+<CodeBlock links={{"earth2studio.data.utils.T":"#earth2studio-data-utils-T"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.utils.map_with_concurrency(
+    items: collections.abc.Sequence[earth2studio.data.utils.T],
+    function: collections.abc.Callable[[T], collections.abc.Awaitable[None]],
+    desc: str = 'Fetching time statistic sa...,
+    verbose: bool = True,
+    async_workers: int | None = None,
+    task_timeout: float | None = None
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>async</Badge>
+
+Apply an async function to source-owned items with bounded concurrency.
+
+A fixed worker pool bounds both live fetch tasks and decoded samples, rather
+than allocating one asyncio task per expanded timestamp. Fields are consumed
+immediately by the function; its return value is not retained. On failure or cancellation,
+all workers are canceled and awaited before returning to the caller.
+
+**Parameters:**
+
+<ParamField path="items" type="Sequence[T]">
+`Sequence[` [`T`](#earth2studio-data-utils-T) `]` — Source-owned work items, each consumed exactly once
+</ParamField>
+
+<ParamField path="function" type="Callable[[T], Awaitable[None]]">
+`Callable[[` [`T`](#earth2studio-data-utils-T) `], Awaitable[None]]` — Coroutine processing an item, including any output assignment
+</ParamField>
+
+<ParamField path="desc" type="str" default="'Fetching time statistic samples'">
+Progress bar description
+</ParamField>
+
+<ParamField path="verbose" type="bool" default="True">
+Show the progress bar, by default True
+</ParamField>
+
+<ParamField path="async_workers" type="int | None" default="None">
+Maximum concurrent fetches, autoscaled when None
+</ParamField>
+
+<ParamField path="task_timeout" type="float | None" default="None">
+Timeout in seconds of each fetch
 </ParamField>
 
 </Indent>
@@ -1230,6 +1544,72 @@ Read-only zarr store
 
 </Indent>
 
+<Anchor id="earth2studio-data-utils-plan_statistics">
+
+<CodeBlock links={{"earth2studio.data.utils.StatisticPlan":"#earth2studio-data-utils-StatisticPlan"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.utils.plan_statistics(
+    variable: collections.abc.Sequence[str],
+    target_times: numpy.ndarray,
+    delta_t: numpy.timedelta64,
+    supported: collections.abc.Sequence[str],
+    validate: collections.abc.Callable[[list[Any]], None] | None = None,
+    source: str = 'Data source',
+    verbose: bool = False
+) -> tuple[list[tuple[int, str]], list[earth2studio.data.utils.StatisticPlan], dict[str, typing.Any]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Plan a request as ``plain, stats, attrs = plan_statistics(...)``.
+
+**Parameters:**
+
+<ParamField path="variable" type="Sequence[str]">
+Plain or statistic-qualified labels, in output variable order
+</ParamField>
+
+<ParamField path="target_times" type="np.ndarray">
+Output targets: ``datetime64`` valid times or ``timedelta64`` lead times
+(of one initialization time)
+</ParamField>
+
+<ParamField path="delta_t" type="np.timedelta64">
+Sampling interval of the source
+</ParamField>
+
+<ParamField path="supported" type="Sequence[str]">
+Statistic methods the source declares in its lexicon
+</ParamField>
+
+<ParamField path="validate" type="Callable[[list[Any]], None] | None" default="None">
+Source validation of every planned sample, called once with the sorted unique
+``datetime`` (or ``timedelta`` for lead time targets) values before anything
+is fetched; should raise ValueError for samples the source cannot provide
+</ParamField>
+
+<ParamField path="source" type="str" default="'Data source'">
+Source name used for operation logging
+</ParamField>
+
+<ParamField path="verbose" type="bool" default="False">
+Log the reduction and window of each statistic
+</ParamField>
+
+**Returns:** `list[tuple[int, str]]`
+
+Output slot and name of each plain variable
+
+**Raises:**
+
+- `ValueError`: If a label is empty, duplicated or uses a method the source does not support
+
+</Indent>
+
 <Anchor id="earth2studio-data-utils-prep_data_array">
 
 <CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
@@ -1352,6 +1732,36 @@ Time, lead time, and variable lists
 
 </Indent>
 
+<Anchor id="earth2studio-data-utils-prep_member_inputs">
+
+<CodeBlock links={{"earth2studio.utils.type.MemberArray":"../utils/type.mdx#earth2studio-utils-type-MemberArray"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.utils.prep_member_inputs(
+    member: int | str | collections.abc.Sequence[typing.Any] | earth2studio.utils.type.MemberArray | None
+) -> earth2studio.utils.type.MemberArray | None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Normalize an ensemble source's ``member`` input to a 1D array of labels.
+
+**Parameters:**
+
+<ParamField path="member" type="int | str | Sequence | MemberArray | None">
+`int | str | Sequence |` [`MemberArray`](../utils/type.mdx#earth2studio-utils-type-MemberArray) `| None` — Member label, sequence of labels or array of labels, or None.
+</ParamField>
+
+**Returns:** [`MemberArray`](../utils/type.mdx#earth2studio-utils-type-MemberArray) `| None`
+
+1D array of member labels in request order, or None when ``member`` is
+None.
+
+</Indent>
+
 <Anchor id="earth2studio-data-utils-radiance_to_bt">
 
 <CodeBlock showLineNumbers={false} wordWrap={true}>
@@ -1459,6 +1869,65 @@ Uses NIST CODATA 2018 radiation constants:
 
 </Indent>
 
+<Anchor id="earth2studio-data-utils-reduce_statistics">
+
+<CodeBlock links={{"earth2studio.data.utils.StatisticPlan":"#earth2studio-data-utils-StatisticPlan"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.utils.reduce_statistics(
+    out: numpy.ndarray,
+    stats: collections.abc.Sequence[earth2studio.data.utils.StatisticPlan],
+    fetch: collections.abc.Callable[[Any, str], collections.abc.Awaitable[numpy.ndarray]],
+    async_workers: int | None = None,
+    desc: str = 'Fetching time statistic sa...,
+    verbose: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>async</Badge>
+
+Fetch the planned samples and reduce them into the output array.
+
+Statistic variables are processed one target at a time. The samples of a window
+are fetched by a bounded worker pool into a single transient stack, reduced with
+the registered statistic and written to ``out``. Peak memory is therefore one
+window of fields (window length times grid size), independent of the request
+size. Fetch failures propagate; there are no partial windows.
+
+**Parameters:**
+
+<ParamField path="out" type="np.ndarray">
+Output array ``(target, variable, ...)``, written in place
+</ParamField>
+
+<ParamField path="stats" type="Sequence[StatisticPlan]">
+`Sequence[` [`StatisticPlan`](#earth2studio-data-utils-StatisticPlan) `]` — Statistic entries from `plan_statistics`
+</ParamField>
+
+<ParamField path="fetch" type="Callable[[Any, str], Awaitable[np.ndarray]]">
+Source function ``fetch(coordinate, base_variable)`` returning one field
+with the grid shape of ``out`` (lexicon modifiers applied)
+</ParamField>
+
+<ParamField path="async_workers" type="int | None" default="None">
+Maximum concurrent sample fetches within a window, by default 4
+</ParamField>
+
+<ParamField path="desc" type="str" default="'Fetching time statistic samples'">
+Progress bar description
+</ParamField>
+
+<ParamField path="verbose" type="bool" default="True">
+Show the progress bar, by default True
+</ParamField>
+
+</Indent>
+
 <Anchor id="earth2studio-data-utils-resolve_async_workers">
 
 <CodeBlock showLineNumbers={false} wordWrap={true}>
@@ -1547,3 +2016,24 @@ table, or present but not string-typed, are ignored.
 Frame whose every column is a ``pd.ArrowDtype``.
 
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="HealDA Global Data Assimilation" icon="fa-solid fa-flask" href="/earth2studio/examples/05_data_assimilation/02_healda">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running Atlas-CRPS Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/06_atlas_inference">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running StormCast-CONUS Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/04_nowcasting/01_stormcast_example">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="StormScope Satellite and Radar Nowcasting" icon="fa-solid fa-flask" href="/earth2studio/examples/04_nowcasting/03_stormscope_goes_example">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

@@ -148,7 +148,7 @@ Package specs, optionally with version constraints (e.g., "scipy&gt;=1.15", "tor
 </ParamField>
 
 <ParamField path="groups" type="list[str] | None" default="None">
-Dependency group names from pyproject.toml (e.g., ["serve", "data"]).
+Dependency group names from pyproject.toml (e.g., ["data", "statistics"]).
 </ParamField>
 
 **Returns:** `pytest.MarkDecorator`
@@ -160,7 +160,7 @@ A skipif marker that skips if any requirement is not satisfied.
 <CodeBlock showLineNumbers={false}>
 
 ```python
-Skip entire module if 'serve' group dependencies are not installed:
+Skip entire module if 'data' group dependencies are not installed:
 ```
 
 </CodeBlock>
@@ -168,7 +168,7 @@ Skip entire module if 'serve' group dependencies are not installed:
 <CodeBlock showLineNumbers={false}>
 
 ```python
->>> pytestmark = pytest_require(groups=["serve"])
+>>> pytestmark = pytest_require(groups=["data"])
 ```
 
 </CodeBlock>
@@ -200,7 +200,7 @@ Combine packages and groups:
 <CodeBlock showLineNumbers={false}>
 
 ```python
->>> pytestmark = pytest_require("redis>=5.0", groups=["serve"])
+>>> pytestmark = pytest_require("pandas>=2.0", groups=["data"])
 ```
 
 </CodeBlock>

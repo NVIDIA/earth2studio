@@ -63,13 +63,12 @@ paper. For additional information see the following resources:
 
 <Anchor id="earth2studio-models-px-fcn-FCN-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.fcn.FCN.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -77,32 +76,27 @@ earth2studio.models.px.fcn.FCN.__call__(
 
 <Indent>
 
-Runs prognostic model 1 step.
+Predict six hours ahead without iterator hooks.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+NumPy- or CuPy-backed input with coordinates and grid metadata.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Output tensor and coordinate system 6 hours in the future
+Forecast six hours in the future on the same device.
 
 </Indent>
 <Anchor id="earth2studio-models-px-fcn-FCN-create_iterator">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.fcn.FCN.create_iterator(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> collections.abc.Iterator[tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]]
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, None, None]
 ```
 
 </CodeBlock>
@@ -110,26 +104,69 @@ earth2studio.models.px.fcn.FCN.create_iterator(
 
 <Indent>
 
-Creates a iterator which can be used to perform time-integration of the
-prognostic model. Will return the initial condition first (0th step).
+Yield six-hour forecasts, starting with initialization's prediction.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Initial state with coordinates and grid metadata.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
+</Indent>
+<Anchor id="earth2studio-models-px-fcn-FCN-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fcn.FCN.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend NCAR ERA5, including pressure-level relative humidity.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+Raw NCAR ERA5 source covering all input variables.
+
+</Indent>
+<Anchor id="earth2studio-models-px-fcn-FCN-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fcn.FCN.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first forecast without iterator hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
 </ParamField>
+
+**Returns:** `tuple[xr.DataArray, None]`
+
+First six-hour forecast and ``None``; no private state is required.
 
 </Indent>
 <Anchor id="earth2studio-models-px-fcn-FCN-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.fcn.FCN.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.px.fcn.FCN.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -137,11 +174,11 @@ earth2studio.models.px.fcn.FCN.input_coords() -> earth2studio.utils.type.CoordSy
 
 <Indent>
 
-Input coordinate system of the prognostic model
+Input coordinate system of the prognostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray input signature on the FCN grid.
 
 </Indent>
 <Anchor id="earth2studio-models-px-fcn-FCN-load_default_package">
@@ -184,12 +221,12 @@ Load prognostic from package
 </Indent>
 <Anchor id="earth2studio-models-px-fcn-FCN-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.fcn.FCN.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -197,17 +234,74 @@ earth2studio.models.px.fcn.FCN.output_coords(
 
 <Indent>
 
-Output coordinate system of the prognostic model
+Output coordinate system of the prognostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature after one forecast step.
+
+</Indent>
+<Anchor id="earth2studio-models-px-fcn-FCN-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fcn.FCN.step(
+    y: xarray.DataArray,
+    state: None
+) -> tuple[xarray.DataArray, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance the previous forecast without modifying it or using hooks.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="state" type="None">
+Empty continuation state returned by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, None]`
+
+Next six-hour forecast and ``None``.
 
 </Indent>
 </Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Checkpointing a Deterministic Forecast" icon="fa-solid fa-flask" href="/earth2studio/examples/01_getting_started/04_checkpoint_restart">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Extending Data Sources" icon="fa-solid fa-flask" href="/earth2studio/examples/08_extend/03_custom_datasource">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running Diagnostic Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/01_getting_started/02_diagnostic_workflow">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running Ensemble Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/01_getting_started/03_ensemble_workflow">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Tropical Cyclone Tracking" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/05_cyclone_tracking">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

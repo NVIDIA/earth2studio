@@ -10,6 +10,11 @@ title: earth2studio.models.px.graphcast_operational
 |------|-------------|
 | [`GraphCastOperational`](#earth2studio-models-px-graphcast_operational-GraphCastOperational) | GraphCast operational model |
 
+### Functions
+
+| Name | Description |
+|------|-------------|
+
 ### API
 
 <Anchor id="earth2studio-models-px-graphcast_operational-GraphCastOperational">
@@ -98,13 +103,12 @@ model's checkpoints.
 
 <Anchor id="earth2studio-models-px-graphcast_operational-GraphCastOperational-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.graphcast_operational.GraphCastOperational.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -112,32 +116,27 @@ earth2studio.models.px.graphcast_operational.GraphCastOperational.__call__(
 
 <Indent>
 
-Runs prognostic model 1 step.
+Predict six hours ahead without hooks.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Output tensor and coordinate system 6 hours in the future
+First forecast matching ``output_coords(x)``.
 
 </Indent>
 <Anchor id="earth2studio-models-px-graphcast_operational-GraphCastOperational-create_iterator">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.graphcast_operational.GraphCastOperational.create_iterator(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> collections.abc.Iterator[tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]]
+    x: xarray.DataArray
+) -> collections.abc.Iterator[xarray.DataArray]
 ```
 
 </CodeBlock>
@@ -145,18 +144,33 @@ earth2studio.models.px.graphcast_operational.GraphCastOperational.create_iterato
 
 <Indent>
 
-Creates a iterator which can be used to perform time-integration of the
-prognostic model. Will return the initial condition first (0th step).
+Yield six-hour forecasts, starting with initialization's prediction.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
-</ParamField>
+</Indent>
+<Anchor id="earth2studio-models-px-graphcast_operational-GraphCastOperational-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.graphcast_operational.GraphCastOperational.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend ARCO ERA5 initial conditions.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+Raw ARCO ERA5 source for the input slot.
 
 </Indent>
 <Anchor id="earth2studio-models-px-graphcast_operational-GraphCastOperational-from_dataarray_to_dataset">
@@ -199,12 +213,14 @@ earth2studio.models.px.graphcast_operational.GraphCastOperational.get_jax_device
 From a tensor, get device and corresponding jax device
 
 </Indent>
-<Anchor id="earth2studio-models-px-graphcast_operational-GraphCastOperational-input_coords">
+<Anchor id="earth2studio-models-px-graphcast_operational-GraphCastOperational-initialize">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.graphcast_operational.GraphCastOperational.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.px.graphcast_operational.GraphCastOperational.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, dict[str, typing.Any]]
 ```
 
 </CodeBlock>
@@ -212,11 +228,39 @@ earth2studio.models.px.graphcast_operational.GraphCastOperational.input_coords()
 
 <Indent>
 
-Input coordinate system of the prognostic model
+Predict the first forecast and retain history and per-time PRNG keys.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Parameters:**
 
-Coordinate system dictionary
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict[str, Any]]`
+
+First six-hour forecast and preceding history and per-time PRNG keys.
+Iterator hooks are not applied.
+
+</Indent>
+<Anchor id="earth2studio-models-px-graphcast_operational-GraphCastOperational-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.graphcast_operational.GraphCastOperational.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature for the history on the
+pole-inclusive quarter-degree grid.
 
 </Indent>
 <Anchor id="earth2studio-models-px-graphcast_operational-GraphCastOperational-iterator_result_to_tensor">
@@ -287,12 +331,12 @@ Prognostic model
 </Indent>
 <Anchor id="earth2studio-models-px-graphcast_operational-GraphCastOperational-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.graphcast_operational.GraphCastOperational.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -300,17 +344,51 @@ earth2studio.models.px.graphcast_operational.GraphCastOperational.output_coords(
 
 <Indent>
 
-Output coordinate system of the prognostic model
+Output coordinate system of the prognostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature for the next six-hour
+forecast, including accumulated precipitation.
+
+</Indent>
+<Anchor id="earth2studio-models-px-graphcast_operational-GraphCastOperational-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.graphcast_operational.GraphCastOperational.step(
+    y: xarray.DataArray,
+    state: dict[str, typing.Any]
+) -> tuple[xarray.DataArray, dict[str, typing.Any]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance from explicit history and per-time PRNG keys.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="state" type="dict[str, Any]">
+History and PRNG keys returned by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict[str, Any]]`
+
+Next six-hour forecast and updated state, without iterator hooks.
 
 </Indent>
 </Indent>

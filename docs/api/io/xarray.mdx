@@ -8,17 +8,16 @@ title: earth2studio.io.xarray
 
 | Name | Description |
 |------|-------------|
-| [`XarrayBackend`](#earth2studio-io-xarray-XarrayBackend) | An xarray backed IO object. |
+| [`XarrayBackend`](#earth2studio-io-xarray-XarrayBackend) | An in-memory IO backend holding an `xarray.Dataset`. |
 
 ### API
 
 <Anchor id="earth2studio-io-xarray-XarrayBackend">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 class earth2studio.io.xarray.XarrayBackend(
-    coords: earth2studio.utils.type.CoordSystem = OrderedDict({}),
     xr_kwargs: typing.Any = {}
 )
 ```
@@ -28,21 +27,19 @@ class earth2studio.io.xarray.XarrayBackend(
 
 <Indent>
 
-An xarray backed IO object.
+An in-memory IO backend holding an `xarray.Dataset`.
+
+Stored arrays are NumPy-backed regardless of the payload written. The dataset
+is available as `root`.
 
 **Parameters:**
 
-<ParamField path="coords" type="CoordSystem" default="OrderedDict(&#123;&#125;)">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Coordinates to initialize the xarray Dataset with. Must be a
-complete set of coordinates, i.e., the Dataset object should
-be viewed as (mostly) immutable with the given set of coordinates.
+<ParamField path="xr_kwargs" type="Any" default="&#123;&#125;">
+Optional keyword arguments passed to the `xarray.Dataset`
+constructor, such as global ``attrs``.
 </ParamField>
 
-<ParamField path="xr_kwargs" type="dict" default="&#123;&#125;">
-Optional keyword arguments to pass to the xarray.Dataset constructor.
-</ParamField>
-
-<ParamField path="root">
+<ParamField path="root" type="= xr.Dataset(**xr_kwargs)">
 </ParamField>
 <Anchor id="earth2studio-io-xarray-XarrayBackend-__contains__">
 
@@ -59,7 +56,7 @@ earth2studio.io.xarray.XarrayBackend.__contains__(
 
 <Indent>
 
-Checks if item in xarray Dataset.
+Checks if item is an array or coordinate of the dataset.
 
 **Parameters:**
 
@@ -75,7 +72,7 @@ Checks if item in xarray Dataset.
 ```python
 earth2studio.io.xarray.XarrayBackend.__getitem__(
     item: str
-) -> torch.Tensor | numpy.ndarray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -83,7 +80,7 @@ earth2studio.io.xarray.XarrayBackend.__getitem__(
 
 <Indent>
 
-Gets item in xarray Dataset.
+Gets an array or coordinate of the dataset.
 
 **Parameters:**
 
@@ -97,7 +94,7 @@ Gets item in xarray Dataset.
 <CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.io.xarray.XarrayBackend.__iter__() -> collections.abc.Iterator
+earth2studio.io.xarray.XarrayBackend.__iter__() -> collections.abc.Iterator[collections.abc.Hashable]
 ```
 
 </CodeBlock>
@@ -105,7 +102,7 @@ earth2studio.io.xarray.XarrayBackend.__iter__() -> collections.abc.Iterator
 
 <Indent>
 
-Return an iterator over xarray DataSet variable names.
+Return an iterator over stored array names.
 
 </Indent>
 <Anchor id="earth2studio-io-xarray-XarrayBackend-__len__">
@@ -121,19 +118,16 @@ earth2studio.io.xarray.XarrayBackend.__len__() -> int
 
 <Indent>
 
-Gets number of variables in xarray Dataset.
+Gets the number of stored arrays.
 
 </Indent>
 <Anchor id="earth2studio-io-xarray-XarrayBackend-add_array">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.io.xarray.XarrayBackend.add_array(
-    coords: earth2studio.utils.type.CoordSystem,
-    array_name: str | list[str],
-    data: torch.Tensor | list[torch.Tensor] = None,
-    xr_kwargs: typing.Any = {}
+    template: xarray.DataArray
 ) -> None
 ```
 
@@ -142,42 +136,57 @@ earth2studio.io.xarray.XarrayBackend.add_array(
 
 <Indent>
 
-Add an array to the existing xarray Dataset.
+Create the arrays a template describes.
 
 **Parameters:**
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Ordered dict of coordinate information.
+<ParamField path="template" type="xr.DataArray">
+Concrete coordinate signature; field values are never read.
 </ParamField>
 
-<ParamField path="array_name" type="str">
-Name to add to xarray Dataset for the new array.
-</ParamField>
+</Indent>
+<Anchor id="earth2studio-io-xarray-XarrayBackend-close">
 
-<ParamField path="data" type="torch.Tensor | list[torch.Tensor]" default="None">
-Optional data to initialize the array with. If None, then
-the array is NaN initialized (xarray default).
-Can also pass a list of tensors, which must match in length to the
-list of array_names passed. If a list of tensors is passed, it is assumed
-that each tensor share `coords`.
-</ParamField>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
-<ParamField path="xr_kwargs" type="Any" default="&#123;&#125;">
-Optional keyword arguments passed to xr.DataArray constructor.
-</ParamField>
+```python
+earth2studio.io.xarray.XarrayBackend.close() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Reject later writes. The dataset remains readable.
+
+</Indent>
+<Anchor id="earth2studio-io-xarray-XarrayBackend-flush">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.xarray.XarrayBackend.flush() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Writes are synchronous; nothing to flush.
 
 </Indent>
 <Anchor id="earth2studio-io-xarray-XarrayBackend-read">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.io.xarray.XarrayBackend.read(
-    coords: earth2studio.utils.type.CoordSystem,
-    array_name: str,
-    device: torch.device = 'cpu',
-    dtype: torch.dtype = torch.float32
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    selection: xarray.DataArray | collections.abc.Mapping[collections.abc.Hashable, numpy.typing.ArrayLike],
+    device: torch.device | str = 'cpu',
+    dtype: numpy.typing.DTypeLike | None = None
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -185,32 +194,38 @@ earth2studio.io.xarray.XarrayBackend.read(
 
 <Indent>
 
-Read data from the current xarray dataset using the passed array_name.
+Read a field by coordinate label, the inverse of `write`.
 
 **Parameters:**
 
-<ParamField path="coords" type="OrderedDict">
-Coordinates of the data to be read.
+<ParamField path="selection" type="xr.DataArray | Mapping[Hashable, ArrayLike]">
+Template or field, or an ordered mapping from every dimension to its
+labels. ``variable`` labels select arrays; without a ``variable``
+dimension, a DataArray's name does. Labels may be any subset, in any
+order; field values are never read.
 </ParamField>
 
-<ParamField path="array_name" type="str | list[str]">
-Name(s) of the array(s) to read from.
+<ParamField path="device" type="torch.device | str" default="'cpu'">
+Destination: NumPy-backed on CPU, CuPy-backed on CUDA, by default "cpu"
 </ParamField>
 
-<ParamField path="device" type="torch.device" default="'cpu'">
-device to place the read data from, by default 'cpu'
+<ParamField path="dtype" type="DTypeLike" default="None">
+Output dtype, by default the stored dtype
 </ParamField>
+
+**Returns:** `xr.DataArray`
+
+Field with the selection's dimensions and label order, stored
+coordinates and the attributes shared by the selected arrays.
 
 </Indent>
 <Anchor id="earth2studio-io-xarray-XarrayBackend-write">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.io.xarray.XarrayBackend.write(
-    x: torch.Tensor | list[torch.Tensor],
-    coords: earth2studio.utils.type.CoordSystem,
-    array_name: str | list[str]
+    x: xarray.DataArray
 ) -> None
 ```
 
@@ -219,20 +234,12 @@ earth2studio.io.xarray.XarrayBackend.write(
 
 <Indent>
 
-Write data to the current xarray Dataset using the passed array_name.
+Write a field at the positions its coordinate labels identify.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor | list[torch.Tensor]">
-Tensor(s) to be written to xarray dataset.
-</ParamField>
-
-<ParamField path="coords" type="OrderedDict">
-Coordinates of the passed data.
-</ParamField>
-
-<ParamField path="array_name" type="str | list[str]">
-Name(s) of the array(s) that will be written to.
+<ParamField path="x" type="xr.DataArray">
+NumPy-, CuPy- or Torch-backed field. It is never modified.
 </ParamField>
 
 </Indent>

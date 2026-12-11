@@ -16,6 +16,11 @@ title: Earth2Studio
 # Inherit shared branding (logo, colors, fonts, layout, CSS/JS) from the "nvidia" global theme.
 global-theme: nvidia
 
+# Product-owned interactive components, bundled and server-rendered by Fern.
+experimental:
+  mdx-components:
+    - ./components
+
 # Links shown in the top navigation bar.
 navbar-links:
   - type: github
@@ -30,7 +35,7 @@ redirects: ./redirects.yml
 
 # Site versions. Navigation lives in pages/index.yml next to the content.
 versions:
-  - display-name: "0.19.0 (Latest)"  # Label in the version dropdown.
+  - display-name: "0.20.0 (Latest)"  # Label in the version dropdown.
     path: ./pages/index.yml          # Navigation file holding the tabs and sidebar (relative to this file).
-    slug: "0.19.0"                   # Literal slug; without it Fern would slugify dots to dashes (0-19-0).
+    slug: "0.20.0"                   # Literal slug; without it Fern would slugify dots to dashes (0-20-0).
     availability: stable

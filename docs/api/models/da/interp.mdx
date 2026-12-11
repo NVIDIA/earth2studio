@@ -84,15 +84,31 @@ earth2studio.models.da.interp.InterpEquirectangular.__call__(
 
 <Indent>
 
-Stateless forward pass
+Interpolate one independent observation batch onto the output grid.
+
+**Parameters:**
+
+<ParamField path="obs" type="pd.DataFrame">
+Observations matching ``input_coords()``, with analysis times in
+``attrs["request_time"]`` and optional output ``attrs["variable"]``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Analysis with dimensions ``(time, variable, lat, lon)``. Grid fields
+without observations in the time window contain NaNs.
+
+**Raises:**
+
+- `ValueError`: If request times or required observation columns are missing.
 
 </Indent>
-<Anchor id="earth2studio-models-da-interp-InterpEquirectangular-create_generator">
+<Anchor id="earth2studio-models-da-interp-InterpEquirectangular-default_sources">
 
 <CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.da.interp.InterpEquirectangular.create_generator() -> collections.abc.Generator[xarray.DataArray, pandas.DataFrame, None]
+earth2studio.models.da.interp.InterpEquirectangular.default_sources() -> None
 ```
 
 </CodeBlock>
@@ -100,24 +116,14 @@ earth2studio.models.da.interp.InterpEquirectangular.create_generator() -> collec
 
 <Indent>
 
-Creates a generator which accepts collection of input observations and
-outputs a collection of assimilated data.
+Return no recommended data sources.
 
-</Indent>
-<Anchor id="earth2studio-models-da-interp-InterpEquirectangular-init_coords">
+This is a sample model that accepts observations from any provider that
+reports the supported variables, so the choice is left to the caller.
 
-<CodeBlock showLineNumbers={false} wordWrap={true}>
+**Returns:** `None`
 
-```python
-earth2studio.models.da.interp.InterpEquirectangular.init_coords() -> None
-```
-
-</CodeBlock>
-</Anchor>
-
-<Indent>
-
-Initialization coords (not required)
+Observation data sources are chosen by the caller.
 
 </Indent>
 <Anchor id="earth2studio-models-da-interp-InterpEquirectangular-input_coords">
@@ -125,7 +131,7 @@ Initialization coords (not required)
 <CodeBlock links={{"earth2studio.utils.type.FrameSchema":"../../utils/type.mdx#earth2studio-utils-type-FrameSchema"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.da.interp.InterpEquirectangular.input_coords() -> tuple[earth2studio.utils.type.FrameSchema]
+earth2studio.models.da.interp.InterpEquirectangular.input_coords() -> earth2studio.utils.type.FrameSchema
 ```
 
 </CodeBlock>
@@ -133,25 +139,25 @@ earth2studio.models.da.interp.InterpEquirectangular.input_coords() -> tuple[eart
 
 <Indent>
 
-Input coordinate system specifying required DataFrame fields.
+Observation input schema of the assimilation model.
 
-**Returns:** `tuple[` [`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `]`
+**Returns:** [`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema)
 
-Tuple containing coordinate system dictionary with field names as keys:
-- variable: array of acceptable variable values
-- time, lat, lon, observation: empty arrays (dynamic dimensions)
+Required observation DataFrame fields.
+The variable field lists acceptable values; time, lat, lon, and
+observation fields have dynamic values.
 
 </Indent>
 <Anchor id="earth2studio-models-da-interp-InterpEquirectangular-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.FrameSchema":"../../utils/type.mdx#earth2studio-utils-type-FrameSchema","earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.da.interp.InterpEquirectangular.output_coords(
-    input_coords: tuple[earth2studio.utils.type.CoordSystem],
-    request_time: numpy.ndarray,
-    kwargs: typing.Any = {}
-) -> tuple[earth2studio.utils.type.CoordSystem]
+    obs: earth2studio.utils.type.FrameSchema | None = None,
+    request_time: numpy.ndarray | None = None,
+    variable: numpy.ndarray | None = None
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -159,21 +165,55 @@ earth2studio.models.da.interp.InterpEquirectangular.output_coords(
 
 <Indent>
 
-Output coordinate system for assimilated data.
+Output coordinate system of the assimilation model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="tuple[CoordSystem, ...]">
-`tuple[` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `, ...]` — Input coordinate system (CoordSystem for DataFrame input)
+<ParamField path="obs" type="FrameSchema | None" default="None">
+[`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `| None` — Observation schema; output geometry is configured at construction.
 </ParamField>
 
-**Returns:** `tuple[` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
+<ParamField path="request_time" type="np.ndarray | None" default="None">
+Analysis valid times, by default None (an unspecified time).
+</ParamField>
 
-Coordinate system dictionary with time, variable, lat, and lon dimensions
+<ParamField path="variable" type="np.ndarray | None" default="None">
+Output variables, by default None (all supported variables)
+</ParamField>
 
-**Raises:**
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-- `ValueError`: If input_coords are not valid
+Allocation-free analysis signature,
+using time, variable, lat, and lon dimensions.
+
+</Indent>
+<Anchor id="earth2studio-models-da-interp-InterpEquirectangular-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.interp.InterpEquirectangular.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+No-op: interpolation is deterministic.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Unused seed.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Unused reset flag, by default True.
+</ParamField>
 
 </Indent>
 </Indent>

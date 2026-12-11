@@ -68,13 +68,12 @@ Pytorch device to the correct target prior to model construction.
 
 <Anchor id="earth2studio-models-px-fuxi-FuXi-__call__">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.fuxi.FuXi.__call__(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+    x: xarray.DataArray
+) -> xarray.DataArray
 ```
 
 </CodeBlock>
@@ -82,32 +81,28 @@ earth2studio.models.px.fuxi.FuXi.__call__(
 
 <Indent>
 
-Runs short prognostic model 1 step.
+Predict six hours ahead with the short-range model, without hooks.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
-</ParamField>
+**Returns:** `xr.DataArray`
 
-**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `]`
-
-Output tensor and coordinate system 6 hours in the future
+First forecast matching ``output_coords(x)``. Use ``initialize``
+and ``step`` to retain history and the model-switching counter.
 
 </Indent>
 <Anchor id="earth2studio-models-px-fuxi-FuXi-create_iterator">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.fuxi.FuXi.create_iterator(
-    x: torch.Tensor,
-    coords: earth2studio.utils.type.CoordSystem
-) -> collections.abc.Iterator[tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]]
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, None, None]
 ```
 
 </CodeBlock>
@@ -115,26 +110,72 @@ earth2studio.models.px.fuxi.FuXi.create_iterator(
 
 <Indent>
 
-Creates a iterator which can be used to perform time-integration of the
-prognostic model. Will return the initial condition first (0th step).
+Yield cascaded six-hour forecasts, beginning with the first prediction.
 
 **Parameters:**
 
-<ParamField path="x" type="torch.Tensor">
-Input tensor
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
 </ParamField>
 
-<ParamField path="coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system
+</Indent>
+<Anchor id="earth2studio-models-px-fuxi-FuXi-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fuxi.FuXi.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend WeatherBench2 ERA5 for all FuXi input variables.
+
+The public dataset ends at January 10, 2023, 18:00 UTC.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+Raw WeatherBench2 ERA5 source covering all input variables.
+
+</Indent>
+<Anchor id="earth2studio-models-px-fuxi-FuXi-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fuxi.FuXi.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, tuple[xarray.DataArray, int]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first forecast and retain its regenerated history frame.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Two-frame initial history matching ``input_coords()``.
 </ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[xr.DataArray, int]]`
+
+First six-hour forecast and state containing the regenerated history
+frame and cascade step index. Iterator hooks are not applied.
 
 </Indent>
 <Anchor id="earth2studio-models-px-fuxi-FuXi-input_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
-earth2studio.models.px.fuxi.FuXi.input_coords() -> earth2studio.utils.type.CoordSystem
+earth2studio.models.px.fuxi.FuXi.input_coords() -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -142,11 +183,12 @@ earth2studio.models.px.fuxi.FuXi.input_coords() -> earth2studio.utils.type.Coord
 
 <Indent>
 
-Input coordinate system of the prognostic model
+Input coordinate system of the prognostic model.
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray input signature for two six-hour frames,
+with precipitation labelled ``tp06``.
 
 </Indent>
 <Anchor id="earth2studio-models-px-fuxi-FuXi-load_default_package">
@@ -189,12 +231,12 @@ Load prognostic from package
 </Indent>
 <Anchor id="earth2studio-models-px-fuxi-FuXi-output_coords">
 
-<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
 
 ```python
 earth2studio.models.px.fuxi.FuXi.output_coords(
-    input_coords: earth2studio.utils.type.CoordSystem
-) -> earth2studio.utils.type.CoordSystem
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
 ```
 
 </CodeBlock>
@@ -202,18 +244,51 @@ earth2studio.models.px.fuxi.FuXi.output_coords(
 
 <Indent>
 
-Output coordinate system of the prognostic model
+Output coordinate system of the prognostic model.
 
 **Parameters:**
 
-<ParamField path="input_coords" type="CoordSystem">
-[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Input coordinate system to transform into output_coords
-by default None, will use self.input_coords.
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
 </ParamField>
 
-**Returns:** [`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem)
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
 
-Coordinate system dictionary
+Allocation-free DataArray output signature six hours after the
+final input lead time.
+
+</Indent>
+<Anchor id="earth2studio-models-px-fuxi-FuXi-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fuxi.FuXi.step(
+    y: xarray.DataArray,
+    state: tuple[xarray.DataArray, int]
+) -> tuple[xarray.DataArray, tuple[xarray.DataArray, int]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Continue the range-dependent cascade from the explicit history and index.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="state" type="tuple[xr.DataArray, int]">
+Regenerated history and cascade index from ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[xr.DataArray, int]]`
+
+Next six-hour forecast and updated state, without iterator hooks.
 
 </Indent>
 <Anchor id="earth2studio-models-px-fuxi-FuXi-to">

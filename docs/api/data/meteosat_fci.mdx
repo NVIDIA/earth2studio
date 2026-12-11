@@ -108,11 +108,16 @@ variables:
 - ``EUMETSAT_CONSUMER_KEY``: Your EUMETSAT API consumer key
 - ``EUMETSAT_CONSUMER_SECRET``: Your EUMETSAT API consumer secret
 
-Register at https://eoportal.eumetsat.int/ to obtain credentials.
+Register at https://user.eumetsat.int/ to obtain credentials.
 Additional information on the data repository:
 
 - https://data.eumetsat.int/product/EO:EUM:DAT:0662
 - https://user.eumetsat.int/resources/user-guides/mtg-fci-level-1c-data-guide
+
+The full-disk grids are registered as ``mtg-fci-fulldisk-2km``,
+``mtg-fci-fulldisk-1km`` and ``mtg-fci-fulldisk-500m``, labelled by the scan
+angles this source returns (see `earth2studio.grids.resolve_grid`).
+Their geographic coordinates follow FCI's ``sweep=y`` navigation.
 
 </Note>
 
@@ -251,7 +256,8 @@ Data array with dimensions ``[time, variable, y, x]``.
 
 ```python
 earth2studio.data.meteosat_fci.MeteosatFCI.grid(
-    resolution: typing.Literal['2km', '1km', '500m'] = '2km'
+    resolution: typing.Literal['2km', '1km', '500m'] = '2km',
+    pixel_bbox: tuple[tuple[int, int], tuple[int, int]] | None = None
 ) -> tuple[numpy.ndarray, numpy.ndarray]
 ```
 
@@ -264,6 +270,9 @@ earth2studio.data.meteosat_fci.MeteosatFCI.grid(
 
 Return (lat, lon) in degrees for the native MTG FCI grid.
 
+Coordinates come from the registered ``mtg-fci-fulldisk-&#123;resolution&#125;``
+grid, which navigates FCI scan angles with ``sweep=y``.
+
 **Parameters:**
 
 <ParamField path="resolution" type="Literal['2km', '1km', '500m']" default="'2km'">
@@ -271,10 +280,18 @@ Grid resolution — ``'2km'``, ``'1km'``, or ``'500m'``, by default
 ``'2km'``
 </ParamField>
 
+<ParamField path="pixel_bbox" type="tuple[tuple[int, int], tuple[int, int]] | None" default="None">
+Bounding box ``((row_start, row_end), (col_start, col_end))`` in
+pixel coordinates, matching the ``pixel_bbox`` argument accepted
+by the `MeteosatFCI` constructor. When provided, only this
+sub-region is returned. By default None (full disk).
+</ParamField>
+
 **Returns:** `tuple[np.ndarray, np.ndarray]`
 
-``(lat, lon)`` arrays of shape ``(_GRID_SIZE[resolution])`` in
-degrees.  Off-Earth pixels are NaN.
+``(lat, lon)`` arrays of shape ``(_GRID_SIZE[resolution])``, or of
+the ``pixel_bbox`` sub-region, in degrees with longitude in
+``[-180, 180)``.  Off-Earth pixels are NaN.
 
 </Indent>
 <Anchor id="earth2studio-data-meteosat_fci-MeteosatFCI-projection_extent">

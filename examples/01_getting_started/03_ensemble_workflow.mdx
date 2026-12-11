@@ -1,5 +1,6 @@
 ---
-title: Running Ensemble Inference
+title: "Running Ensemble Inference"
+description: "Run the Running Ensemble Inference example with Earth2Studio."
 ---
 
 Simple ensemble inference workflow.
@@ -16,11 +17,34 @@ In this example you will learn:
 - Running a simple built in workflow for ensembling
 - Post-processing results
 
+<img src="/assets/examples/thumbnails/01_getting_started/03_ensemble_workflow.svg" alt="Illustration for the Running Ensemble Inference example" />
+
 <Info>
 
 Source: [`examples/01_getting_started/03_ensemble_workflow.py`](https://github.com/NVIDIA/earth2studio/blob/main/examples/01_getting_started/03_ensemble_workflow.py)
 
 </Info>
+
+<CardGroup cols={3}>
+  <Card title="Documentation Build" icon="fa-solid fa-file-code">
+    Source conversion; the example is not executed during the docs build.
+  </Card>
+  <Card title="Declared Dependencies" icon="fa-solid fa-boxes-stacked">
+    4 inline dependencies
+  </Card>
+  <Card title="Hardware" icon="fa-solid fa-microchip">
+    GPU recommended
+  </Card>
+</CardGroup>
+
+<div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", margin: "1rem 0" }}>
+  <Download src="/assets/examples/downloads/01_getting_started/03_ensemble_workflow.py">
+    <Button intent="primary">Download Python</Button>
+  </Download>
+  <Download src="/assets/examples/downloads/01_getting_started/03_ensemble_workflow.ipynb">
+    <Button outlined>Download Notebook</Button>
+  </Download>
+</div>
 
 <Accordion title="Script dependencies">
 
@@ -44,11 +68,16 @@ This script declares its dependencies inline ([PEP 723](https://peps.python.org/
 
 ## Set Up
 
-All workflows inside Earth2Studio require constructed components to be handed to
-them. In this example, let's take a look at the ensemble workflow:
-[`earth2studio.run.ensemble`](/earth2studio/api/workflows#earth2studio-run-ensemble).
+All workflows inside Earth2Studio require constructed components to be
+handed to them. In this example, we will use the built in ensemble workflow
+[`earth2studio.run.ensemble`](/earth2studio/api/other/run_index#earth2studio-run-ensemble).
 
-Thus, we need the following:
+.. literalinclude:: ../../earth2studio/run/__init__.py
+   :language: python
+   :start-after: # sphinx - ensemble start
+   :end-before: # sphinx - ensemble end
+
+We need the following:
 
 - Prognostic Model: Use the built in FourCastNet model [`earth2studio.models.px.FCN`](/earth2studio/api/models_px/fcn#earth2studio-models-px-fcn-FCN).
 - Perturbation Method: Use the Spherical Gaussian Method [`earth2studio.perturbation.SphericalGaussian`](/earth2studio/api/perturbation/spherical#earth2studio-perturbation-spherical-SphericalGaussian).
@@ -101,7 +130,7 @@ pipeline.
 ```python
 sample = data(
     to_time_array(["2024-01-01"]),
-    model.input_coords()["variable"],
+    model.input_coords().coords["variable"].values,
 )
 print(f"Cached GFS input shape: {sample.shape}")
 ```

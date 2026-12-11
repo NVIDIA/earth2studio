@@ -51,25 +51,23 @@ scene radiances via the Planck function with band correction coefficients.
 
 AMSU-A Channel Specifications (MetOp-B/C):
 
-========  ===========  ==========================================
-Channel   Frequency    Primary Application
-========  ===========  ==========================================
-1         23.8 GHz     Surface emissivity, precipitation
-2         31.4 GHz     Total column water vapor, cloud liquid water
-3         50.3 GHz     Lower troposphere temperature (~surface)
-4         52.8 GHz     Mid-troposphere temperature (~700 hPa)
-5         53.6 GHz     Mid-troposphere temperature (~500 hPa)
-6         54.4 GHz     Upper troposphere temperature (~400 hPa)
-7         54.9 GHz     Tropopause temperature (~300 hPa)
-8         55.5 GHz     Lower stratosphere (~200 hPa)
-9         57.29 GHz    Stratosphere (~90 hPa)
-10        57.29 GHz    Stratosphere (~50 hPa)
-11        57.29 GHz    Stratosphere (~25 hPa)
-12        57.29 GHz    Stratosphere (~10 hPa)
-13        57.29 GHz    Upper stratosphere (~5 hPa)
-14        57.29 GHz    Upper stratosphere (~2 hPa)
-15        89.0 GHz     Surface, precipitation, ice
-========  ===========  ==========================================
+| Channel | Frequency | Primary Application |
+| --- | --- | --- |
+| 1 | 23.8 GHz | Surface emissivity, precipitation |
+| 2 | 31.4 GHz | Total column water vapor, cloud liquid water |
+| 3 | 50.3 GHz | Lower troposphere temperature (~surface) |
+| 4 | 52.8 GHz | Mid-troposphere temperature (~700 hPa) |
+| 5 | 53.6 GHz | Mid-troposphere temperature (~500 hPa) |
+| 6 | 54.4 GHz | Upper troposphere temperature (~400 hPa) |
+| 7 | 54.9 GHz | Tropopause temperature (~300 hPa) |
+| 8 | 55.5 GHz | Lower stratosphere (~200 hPa) |
+| 9 | 57.29 GHz | Stratosphere (~90 hPa) |
+| 10 | 57.29 GHz | Stratosphere (~50 hPa) |
+| 11 | 57.29 GHz | Stratosphere (~25 hPa) |
+| 12 | 57.29 GHz | Stratosphere (~10 hPa) |
+| 13 | 57.29 GHz | Upper stratosphere (~5 hPa) |
+| 14 | 57.29 GHz | Upper stratosphere (~2 hPa) |
+| 15 | 89.0 GHz | Surface, precipitation, ice |
 
 Channel 15 (89.0 GHz) may have a high fraction of missing values
 in some L1B products due to quality filtering.
@@ -152,16 +150,14 @@ line, switched by telecommand).
 
 AVHRR/3 Channel Specifications:
 
-========  ==============  ==============================================
-Channel   Wavelength      Primary Application
-========  ==============  ==============================================
-1         0.63 um (VIS)   Cloud/surface mapping, vegetation index (NDVI)
-2         0.865 um (NIR)  Vegetation, water/land boundaries
-3A        1.61 um (SWIR)  Snow/ice discrimination (daytime only)
-3B        3.74 um (MWIR)  Fire detection, night-time cloud/SST
-4         10.8 um (TIR)   Sea/land surface temperature, cloud top temp
-5         12.0 um (TIR)   Surface temperature, water vapor correction
-========  ==============  ==============================================
+| Channel | Wavelength | Primary Application |
+| --- | --- | --- |
+| 1 | 0.63 um (VIS) | Cloud/surface mapping, vegetation index (NDVI) |
+| 2 | 0.865 um (NIR) | Vegetation, water/land boundaries |
+| 3A | 1.61 um (SWIR) | Snow/ice discrimination (daytime only) |
+| 3B | 3.74 um (MWIR) | Fire detection, night-time cloud/SST |
+| 4 | 10.8 um (TIR) | Sea/land surface temperature, cloud top temp |
+| 5 | 12.0 um (TIR) | Surface temperature, water vapor correction |
 
 Channels 3A/3B are mutually exclusive: 3A operates during daytime, 3B
 during nighttime (switched by telecommand). Both cannot be active
@@ -251,13 +247,11 @@ each approximately 12 km diameter at nadir.
 
 IASI Spectral Band Specifications:
 
-======  ===============  ===============  =================
-Band    Channel Range    Wavenumber (cm-1) Primary Application
-======  ===============  ===============  =================
-1       1 -- 1997        645 -- 1210      CO2 / temperature sounding
-2       1998 -- 5116     1210 -- 1990     Water vapor / ozone
-3       5117 -- 8461     1990 -- 2760     Shortwave IR / trace gases
-======  ===============  ===============  =================
+| Band | Channel Range | Wavenumber (cm-1) | Primary Application |
+| --- | --- | --- | --- |
+| 1 | 1 -- 1997 | 645 -- 1210 | CO2 / temperature sounding |
+| 2 | 1998 -- 5116 | 1210 -- 1990 | Water vapor / ozone |
+| 3 | 5117 -- 8461 | 1990 -- 2760 | Shortwave IR / trace gases |
 
 Spectral sampling is 0.25 cm-1 with 0.5 cm-1 apodised resolution.
 
@@ -338,15 +332,13 @@ scene radiances via the Planck function with band correction coefficients.
 
 MHS Channel Specifications (MetOp-B/C):
 
-========  ===============  ==========================================
-Channel   Frequency        Primary Application
-========  ===============  ==========================================
-1         89.0 GHz         Surface emissivity, ice/rain detection
-2         157.0 GHz        Mid-troposphere humidity, precipitation
-3         183.311±1 GHz    Upper troposphere humidity (~300 hPa)
-4         183.311±3 GHz    Mid/upper troposphere humidity (~500 hPa)
-5         190.311 GHz      Lower troposphere humidity, precipitation
-========  ===============  ==========================================
+| Channel | Frequency | Primary Application |
+| --- | --- | --- |
+| 1 | 89.0 GHz | Surface emissivity, ice/rain detection |
+| 2 | 157.0 GHz | Mid-troposphere humidity, precipitation |
+| 3 | 183.311±1 GHz | Upper troposphere humidity (~300 hPa) |
+| 4 | 183.311±3 GHz | Mid/upper troposphere humidity (~500 hPa) |
+| 5 | 190.311 GHz | Lower troposphere humidity, precipitation |
 
 Spatial resolution is approximately 16 km at nadir with 90 field-of-view
 positions per scan line.  The scan period is 8/3 seconds (shared antenna

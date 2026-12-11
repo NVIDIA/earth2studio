@@ -74,6 +74,20 @@ Additional information on the data repository, registration, and authentication 
 be referenced here:
 
 - https://cds.climate.copernicus.eu/how-to-api
+Variables on the 137 model levels (suffix ``k``, e.g. ``t137k``) are retrieved
+from the ``reanalysis-era5-complete`` dataset, interpolated by CDS to the 0.25
+degree grid. This dataset is served from the MARS tape archive, requests can
+queue considerably longer than for the single and pressure level datasets,
+and the preliminary data of the most recent months is not included.
+
+Humidity and the cloud and precipitation water contents agree with the 0.25
+degree model level store of `earth2studio.data.ARCO_ERA5` to rounding
+precision. Temperature and wind are archived as spherical harmonics and are
+brought to the grid differently by the two sources: on the lowest levels
+temperature differs by up to a few kelvin at single grid points on steep
+terrain, and the wind components differ in the grid rows next to the poles.
+
+- https://confluence.ecmwf.int/display/CKB/How+to+download+ERA5
 
 </Note>
 

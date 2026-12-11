@@ -1,0 +1,109 @@
+---
+layout: overview
+title: earth2studio.grids.regrid_bilinear
+---
+Bilinear regridding between grid definitions.
+
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`BilinearRegridder`](#earth2studio-grids-regrid_bilinear-BilinearRegridder) | Interpolate between the four source points surrounding each target point. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-grids-regrid_bilinear-BilinearRegridder">
+
+<CodeBlock links={{"earth2studio.grids.base.GridDefinition":"./base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.grids.BilinearRegridder(
+    source_grid: str | earth2studio.grids.base.GridDefinition,
+    target_grid: str | earth2studio.grids.base.GridDefinition,
+    fill_value: float | None = np.nan
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `_IndexRegridder`
+
+Interpolate between the four source points surrounding each target point.
+
+Source points are located by topology:
+
+- Rectilinear sources bracket each target along their latitude and longitude
+  axes. Longitude wraps when the grid covers the globe, and target longitudes
+  are matched to the source convention.
+- Projected sources transform targets into the source CRS and bracket them
+  along the projected axes, which is exact for any target.
+- Curvilinear sources triangulate their geographic coordinates. This is planar
+  in degrees, needs SciPy (the ``utils`` extra), and does not wrap longitude.
+
+Targets outside the source grid are outside coverage. Interpolation is in index
+space, so a source NaN propagates to targets that weight it.
+
+**Parameters:**
+
+<ParamField path="source_grid" type="str | GridDefinition">
+`str |` [`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Rectilinear, projected or curvilinear grid of the fields to regrid, or a
+registered grid name.
+</ParamField>
+
+<ParamField path="target_grid" type="str | GridDefinition">
+`str |` [`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid to produce, or a registered grid name. A name is recorded in the
+output's ``earth2studio_grid_id``.
+</ParamField>
+
+<ParamField path="fill_value" type="float | None" default="np.nan">
+Value for targets outside coverage, by default NaN. None raises
+``ValueError`` at construction if any target is outside coverage.
+</ParamField>
+
+<Anchor id="earth2studio-grids-regrid_bilinear-BilinearRegridder-supports">
+
+<CodeBlock links={{"earth2studio.grids.base.GridDefinition":"./base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.BilinearRegridder.supports(
+    source_grid: earth2studio.grids.base.GridDefinition,
+    target_grid: earth2studio.grids.base.GridDefinition
+) -> bool
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Whether the source grid has the structure bilinear interpolation needs.
+
+**Parameters:**
+
+<ParamField path="source_grid" type="GridDefinition">
+[`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid of the fields to regrid.
+</ParamField>
+
+<ParamField path="target_grid" type="GridDefinition">
+[`GridDefinition`](./base.mdx#earth2studio-grids-base-GridDefinition) — Grid to produce.
+</ParamField>
+
+**Returns:** `bool`
+
+True for rectilinear sources with monotonic axes of at least two
+points, projected sources with a CRS, and curvilinear sources.
+
+</Indent>
+</Indent>
