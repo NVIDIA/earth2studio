@@ -14,6 +14,14 @@
 [![WebGL E2E Suite](https://img.shields.io/badge/WebGL_E2E_Suite-105%2F105_Passing-success?style=for-the-badge&logo=javascript)](./viewer_app/test/)
 [![LinkedIn](https://img.shields.io/badge/Zhane_Daye-SAR_%26_Earth_System_Engineering-0a66c2?style=for-the-badge&logo=linkedin)](https://www.linkedin.com/in/zhane-umattr)
 
+## Edmonton 72-Hour Wind & Snow Analysis (`edmonton_analysis`)
+
+| Wind Meteogram | Wind Rose |
+| :---: | :---: |
+| ![Edmonton Wind Meteogram](./edmonton_wind_meteogram.png) | ![Edmonton Wind Rose](./edmonton_wind_rose.png) |
+| **2m Temperature Plume** | **Cumulative Snowfall** |
+| ![Edmonton Temperature Plume](./edmonton_temp_plume.png) | ![Edmonton Snow Accumulation](./edmonton_snow_accumulation.png) |
+
 **Author:** **Zhane Daye** — *SAR & Earth System Engineering | Edmonton, AB, Canada*  
 📧 [`zhanedaye@umattr.ca`](mailto:zhanedaye@umattr.ca) · 🔗 [`linkedin.com/in/zhane-umattr`](https://www.linkedin.com/in/zhane-umattr) · 💻 [`github.com/zrt219/earth2studio`](https://github.com/zrt219/earth2studio) · 🌐 [**Live 3D Mission Twin (`earth2-sar-insar.vercel.app`)**](https://earth2-sar-insar.vercel.app)
 
