@@ -8,7 +8,7 @@ authors = [{ name = "Nick Geneva" }]
 dependencies = [
     "earth2studio[fcn3]",
     "numpy",
-    "torch",
+    "torch==2.11.0",
     "xarray",
     "zarr",
     "matplotlib>=3.8",
@@ -18,13 +18,20 @@ dependencies = [
 [tool.uv]
 package = false
 no-build-isolation-package = ["torch-harmonics"]
+override-dependencies = ["pillow>=13.0.0"]
 
 [dependency-groups]
 build = ["setuptools>=70", "ninja>=1.11.1.4"]
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
 
 # Development recipe: deliberately exercise the containing worktree's API.
 # uv source overrides are not inherited from the dependent project.
 [tool.uv.sources]
 earth2studio = { path = "../../..", editable = true }
+torch = { index = "pytorch-cu130" }
 makani = { git = "https://github.com/NVIDIA/makani.git", rev = "b38fcb2799d7dbc146fa60459f3f9823394a8bf1" }
 torch-harmonics = { git = "https://github.com/NVIDIA/torch-harmonics.git", rev = "a632ca748a12bd9f74dbc1e00653317810991f74" }

@@ -49,6 +49,10 @@ class Request:
             initial.replace(tzinfo=timezone.utc) if initial.tzinfo is None else initial
         )
         initial = initial.astimezone(timezone.utc)
+        if initial < datetime(1940, 1, 1, tzinfo=timezone.utc):
+            raise ValueError(
+                "ARCO ERA5 initialization must be on or after 1940-01-01 UTC"
+            )
         if initial.minute or initial.second or initial.microsecond:
             raise ValueError("ARCO ERA5 initialization must be on an exact UTC hour")
         object.__setattr__(self, "time", initial.strftime("%Y-%m-%dT%H:%M:%S"))

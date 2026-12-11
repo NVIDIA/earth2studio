@@ -30,7 +30,6 @@ class ForecastContractTest(unittest.TestCase):
     """Exercise cheap validation and artifact lifecycle without inference dependencies."""
 
     def test_reject_invalid_requests(self) -> None:
-        """Invalid scientific requests fail before importing the execution stack."""
         for kwargs in (
             {"hours": 7},
             {"hours": 0},
@@ -45,11 +44,19 @@ class ForecastContractTest(unittest.TestCase):
         ):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 main.Request(time="2024-01-01", **kwargs)
-        with self.assertRaises(ValueError):
-            main.Request(time="2024-01-01T00:30:00Z")
+        for time in (
+            "2024-01-01T00:30:00Z",
+            "1939-12-31T23:00:00Z",
+            "1940-01-01T00:00:00+01:00",
+        ):
+            with self.subTest(time=time), self.assertRaises(ValueError):
+                main.Request(time=time)
 
     def test_utc_and_storage_plan(self) -> None:
-        """Equivalent UTC initialization and initialization-inclusive storage are explicit."""
+        self.assertEqual(
+            main.Request(time="1939-12-31T23:00:00-01:00").time,
+            "1940-01-01T00:00:00",
+        )
         request = main.Request(
             time="2024-01-01T02:00:00+02:00", hours=6, members=2, variables=("t2m",)
         )
@@ -59,7 +66,6 @@ class ForecastContractTest(unittest.TestCase):
         self.assertEqual(plan["estimated_uncompressed_bytes"], 2 * 2 * 721 * 1440 * 4)
 
     def test_discovery_matches_checkout(self) -> None:
-        """Catch drift in the dependency-free variable catalog against actual FCN3 source."""
         root = Path(main.__file__).resolve().parents[3]
         tree = ast.parse((root / "earth2studio/models/px/fcn3.py").read_text())
         assignments = [node for node in tree.body if isinstance(node, ast.Assign)]
@@ -73,7 +79,6 @@ class ForecastContractTest(unittest.TestCase):
         self.assertEqual(tuple(ast.literal_eval(variable_node)), main.VARIABLES)
 
     def test_existing_output_is_preserved(self) -> None:
-        """A repeated request cannot overwrite an existing forecast directory."""
         with (
             tempfile.TemporaryDirectory() as directory,
             patch.object(main, "execute") as execute,
@@ -87,7 +92,6 @@ class ForecastContractTest(unittest.TestCase):
             self.assertEqual(marker.read_text(), "existing forecast")
 
     def test_failure_receipt_preserves_partial_artifacts(self) -> None:
-        """Both failure and interruption leave honest receipts and preserve partial data."""
         for error, status in (
             (RuntimeError("GPU failed"), "failed"),
             (KeyboardInterrupt(), "interrupted"),
@@ -121,7 +125,6 @@ class FCN3SmokeTest(unittest.TestCase):
     """Opt-in actual model, source, workflow, and Zarr integration."""
 
     def test_six_hour_forecast(self) -> None:
-        """Check real output coordinates, lead times, and finite forecast values."""
         import numpy as np
         import xarray as xr
 

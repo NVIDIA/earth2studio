@@ -30,7 +30,10 @@ COPY skills/ ./skills/
 COPY docs/ ./docs/
 COPY recipes/agents/fcn3/ ./recipes/agents/fcn3/
 WORKDIR /sandbox/earth2studio/recipes/agents/fcn3
-RUN FORCE_CUDA_EXTENSION=1 TORCH_CUDA_ARCH_LIST="${TORCH_CUDA_ARCH_LIST}" \
+RUN uv venv --python "${PYTHON_VERSION}" /opt/venv \
+    && uv pip install --python /opt/venv/bin/python --torch-backend cu130 \
+        'torch==2.11.0' 'setuptools>=70' 'ninja>=1.11.1.4' \
+    && FORCE_CUDA_EXTENSION=1 TORCH_CUDA_ARCH_LIST="${TORCH_CUDA_ARCH_LIST}" \
         MAX_JOBS="${MAX_JOBS}" uv sync --python "${PYTHON_VERSION}" --group build \
     && uv cache clean
 
@@ -51,6 +54,7 @@ RUN python -c "from pathlib import Path; import cartopy; from cartopy.io import 
 
 # Fail the build on missing Python/CUDA extensions without downloading weights.
 RUN python -c "import torch, makani, torch_harmonics.disco._C; from earth2studio.models.px import FCN3; assert torch.version.cuda and torch.version.cuda.split('.')[0] == '13', torch.version.cuda"
+RUN python -c "import PIL; assert int(PIL.__version__.split('.')[0]) >= 13, PIL.__version__"
 RUN groupadd --gid 1500 agent \
     && useradd --uid 1500 --gid agent --create-home --shell /bin/bash agent \
     && chown -R agent:agent /sandbox/earth2studio/recipes/agents/fcn3

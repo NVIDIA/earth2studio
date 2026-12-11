@@ -76,14 +76,21 @@ and verification. The image build and GPU sandbox still need end-to-end validati
 
 ### Local Python setup
 
-To run outside the sandbox, use Python 3.13, uv, and a compatible CUDA development
+To run outside the sandbox, use Python 3.13, uv, and a CUDA 13 development
 environment. From this recipe directory:
 
 ```bash
+uv venv --python 3.13
+uv pip install --python .venv/bin/python --torch-backend cu130 \
+  'torch==2.11.0' 'setuptools>=70' 'ninja>=1.11.1.4'
 export FORCE_CUDA_EXTENSION=1
 uv sync --group build
+uv run --no-sync python -c \
+  "import PIL, torch, torch_harmonics.disco._C; print(torch.__version__, PIL.__version__)"
 ```
 
+Bootstrap Torch and build tools before sync; torch-harmonics builds without
+isolation. The verification should report Torch `2.11.0+cu130` and Pillow `>=13`.
 This recipe uses the containing checkout and its Makani/torch-harmonics source
 pins. See the [install guide](../../../docs/userguide/about/install.md) for CUDA
 setup. Set `EARTH2STUDIO_CACHE` to a writable cache directory outside the source

@@ -17,10 +17,10 @@ for Claude Code, Codex, OpenCode, Pi, or another shell-capable assistant.
    the request and estimates uncompressed output size without importing GPU
    libraries, loading weights, or fetching weather data. It does not confirm
    remote data availability or sufficient GPU memory.
-4. Run `python main.py run` with those same arguments in the installed environment.
+4. Run `uv run --no-sync python main.py run` with those same arguments.
    Keep the process attached or use your client's long-running shell facility.
    If the shell times out, inspect the process and manifest before retrying.
-5. Run `python main.py inspect OUTPUT_DIRECTORY`. Only report success when the
+5. Run `uv run --no-sync python main.py inspect OUTPUT_DIRECTORY`. Only report success when the
    manifest says `complete` and the Zarr store can be opened. Reuse saved output
    for subsequent analysis instead of repeating inference.
 6. Report the initialization/source, horizon, variables, member count, seed,
