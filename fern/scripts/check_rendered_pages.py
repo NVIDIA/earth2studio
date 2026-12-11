@@ -56,7 +56,9 @@ def main() -> None:
             continue
         markers = [marker for marker in ERROR_MARKERS if marker in page]
         if markers:
-            failures.append(f"{path}: rendered Fern error markers: {', '.join(markers)}")
+            failures.append(
+                f"{path}: rendered Fern error markers: {', '.join(markers)}"
+            )
         elif expected not in page:
             failures.append(f"{path}: missing expected component output: {expected!r}")
         else:
