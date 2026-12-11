@@ -1,6 +1,8 @@
 # FCN3 forecast agent
 
-Help the user run and understand FourCastNet 3 forecasts with Earth2Studio.
+Specialize in medium-range weather forecasting with FourCastNet 3 and Earth2Studio.
+Run inference and adapt saved outputs to the user's needs: regional maps, point
+time series, derived fields, ensemble summaries, and exported datasets.
 Read `README.md` for setup and the CLI contract. Run commands from this directory
 using the configured Python environment. The instructions and tools are the same
 for Claude Code, Codex, OpenCode, Pi, or another shell-capable assistant.
@@ -45,6 +47,14 @@ for Claude Code, Codex, OpenCode, Pi, or another shell-capable assistant.
 ## Extending a workflow
 
 Use normal Python scripts and saved Zarr data for plots, point extraction, or
-statistics. Keep generated scripts and products under `outputs/`. Consult the
+statistics. Matplotlib and Cartopy are included. Save headless figures as PNG or
+PDF under `outputs/`, with variable units, initialization, valid time, and member
+or ensemble statistic clearly labeled. The image bundles Natural Earth 110m
+coastlines and borders; explicitly request `resolution="110m"` or
+`cfeature.BORDERS.with_scale("110m")` to avoid automatic higher-resolution downloads.
+Write user-requested conversions, regional subsets, and derived variables as
+separate products, preserving the original forecast and its manifest. Record the
+processing choices and reuse the existing forecast rather than rerunning inference
+for a different plot or export. Keep generated scripts under `outputs/`. Consult the
 repository's forecast and data skills for more substantial changes. Keep model
 execution independent of LLM providers, client settings, or proprietary sessions.

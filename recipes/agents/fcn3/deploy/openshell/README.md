@@ -1,43 +1,59 @@
 # OpenShell setup
 
-[`policy.yaml`](policy.yaml) allows Python to download public weather data and
-the pinned FCN3 checkpoint through OpenShell's HTTPS proxy. It uses the
-[0.1.12 policy schema][schema]. A container image must be built separately;
-the policy has been linted but not tested end-to-end in a sandbox.
+[`Dockerfile`](Dockerfile) provides CUDA, Python 3.13, uv, and the FCN3 recipe.
+It also installs Matplotlib and Cartopy for user-requested maps and output analysis.
+Start with the [host prerequisites](../../README.md#1-install-prerequisites).
+OpenShell supplies the sandbox runtime; its CLI and gateway run on the host.
+[`policy.yaml`](policy.yaml) allows public weather data and pinned FCN3 downloads
+using the [0.1.12 policy schema][schema]. Build and GPU sandbox execution still
+need end-to-end validation.
 
-## Prepare the image
+## Build the image
 
-The example below assumes an image named `earth2studio-fcn3:dev` containing:
-
-- The checkout at `/sandbox/earth2studio`, with the FCN3 environment and CUDA
-  libraries installed using the [recipe setup](../../README.md#setup).
-- Your configured coding assistant, with image `WORKDIR` set to
-  `/sandbox/earth2studio/recipes/agents/fcn3`.
-- Writable `EARTH2STUDIO_CACHE` and `HF_HOME` directories inside the sandbox
-  working directory; adjust filesystem policy paths for other locations.
-
-Set these environment variables in the image for anonymous HTTP downloads:
+From the **Earth2Studio repository root**, build with the container engine used by
+your gateway:
 
 ```bash
-export HF_HUB_DISABLE_XET=1
-export HF_HUB_DISABLE_IMPLICIT_TOKEN=1
-export HF_HUB_DISABLE_TELEMETRY=1
+docker build --target opencode -t earth2studio-fcn3:dev \
+  -f recipes/agents/fcn3/deploy/openshell/Dockerfile .
 ```
 
-Update every `binaries.path` in the policy to the image's real Python executable:
+The `runtime` target contains the forecast tools; `opencode` adds OpenCode 1.19.5.
+Use `--target runtime -t earth2studio-fcn3:runtime` for another assistant's base.
+Both run as non-root `agent` in `/sandbox/earth2studio/recipes/agents/fcn3`.
+For a remote gateway, push the built image to a registry it can pull from.
+
+The build runs `uv sync --group build`, installing the checkout's FCN3 dependencies
+in `/opt/venv` and compiling torch-harmonics with CUDA. It includes import and CPU
+contract checks. Dependencies resolve at build time; retain the built image/digest
+for repeatable runs. Weights and initial conditions download on the first forecast.
+The image bundles Natural Earth 110m coastlines and borders under `/opt/cartopy`
+and checks headless map rendering at build time. Use explicit 110m features when
+plotting; automatic Cartopy scale selection can request unbundled map assets.
+
+The CUDA development image is substantial even though the recipe setup is small.
+An NVIDIA driver compatible with CUDA 13 and an approximately 80 GB GPU are needed
+for inference. Tune compilation with `--build-arg MAX_JOBS=1` or target a specific
+GPU with `--build-arg TORCH_CUDA_ARCH_LIST=9.0` (H100).
+
+`python` and `uv run --no-sync python` use the preinstalled environment. Download
+caches are inside the recipe's `.cache/`; the image disables Hugging Face Xet,
+implicit tokens, and telemetry. If changing `PYTHON_VERSION`, update the policy's
+binary glob to match the real executable:
 
 ```bash
-python -c 'import os, sys; print(os.path.realpath(sys.executable))'
+docker run --rm earth2studio-fcn3:dev \
+  python -c 'import os, sys; print(os.path.realpath(sys.executable))'
 ```
 
-The sample uses `/usr/local/bin/python3.13`. Rules also apply to descendants of
-that executable. Configure Python and `obstore` to trust OpenShell's injected CA.
-Configure the assistant's inference access through an OpenShell provider.
+OpenShell injects CA trust variables for Python/HTTP clients. Preserve them and
+verify `obstore` downloads through the proxy. Configure the assistant's model and
+inference access through your OpenShell provider; the data policy covers downloads.
 
 ## Start and connect
 
-From the FCN3 recipe directory on a host with an active OpenShell gateway and GPU
-support, using the prepared image and adapted policy:
+From the **FCN3 recipe directory** on a host with an active OpenShell gateway and
+GPU support:
 
 ```bash
 openshell policy lint deploy/openshell/policy.yaml
@@ -47,9 +63,12 @@ openshell sandbox create --name fcn3 --gpu \
 openshell sandbox connect fcn3
 ```
 
-Replace `opencode` with your installed assistant's command. In its terminal, ask
+Attach your configured provider with `--provider NAME` on `sandbox create`.
+Replace `opencode` with `/bin/bash` for direct Python tools, or with an assistant
+installed in a derived image. OpenShell replaces the image's `CMD`, so pass the
+command explicitly. In the assistant terminal, ask
 it to read `AGENTS.md` and give it a forecast request from the
-[recipe README](../../README.md#start).
+[recipe README](../../README.md#3-work-with-your-agent).
 
 ## Allowed downloads
 
@@ -71,6 +90,15 @@ The Hugging Face revision is `76ef0c60237e458b33196ba027134e27f3fc4538`, matchin
 revision or download client may require updated rules.
 
 ## Verify access
+
+Check the installed tools without downloading model assets:
+
+```bash
+openshell sandbox exec -n fcn3 --no-login-shell -- uv --version
+openshell sandbox exec -n fcn3 --no-login-shell -- python main.py about
+openshell sandbox exec -n fcn3 --no-login-shell -- \
+  python -c 'import torch; print(torch.cuda.is_available())'
+```
 
 Inspect effective rules and proxy logs:
 

@@ -1,16 +1,16 @@
-# Sample for OpenShell 0.1.12. Adapt the Python real path to your image.
+# Sample for OpenShell 0.1.12 and the adjacent Dockerfile's uv-managed Python.
 # Public weather data and the pinned FCN3 package only; see README.md.
 version: 1
 
 filesystem_policy:
   include_workdir: true
-  read_only: [/opt, /usr/local/cuda]
-  read_write: [/tmp]
+  read_only: [/opt, /usr/local/cuda, /sandbox/earth2studio]
+  read_write: [/tmp, /home/agent]
 
 network_policies:
   arco_era5:
     binaries:
-      - path: /usr/local/bin/python3.13
+      - path: /opt/python/cpython-3.13.13-*/bin/python3.13
     endpoints:
       - host: storage.googleapis.com
         port: 443
@@ -28,7 +28,7 @@ network_policies:
 
   gfs_aws:
     binaries:
-      - path: /usr/local/bin/python3.13
+      - path: /opt/python/cpython-3.13.13-*/bin/python3.13
     endpoints:
       # Earth2Studio's anonymous obstore factory defaults to us-east-1.
       # The default S3 client uses path-style bucket addressing.
@@ -46,7 +46,7 @@ network_policies:
 
   gfs_ncep:
     binaries:
-      - path: /usr/local/bin/python3.13
+      - path: /opt/python/cpython-3.13.13-*/bin/python3.13
     endpoints:
       - host: nomads.ncep.noaa.gov
         port: 443
@@ -62,7 +62,7 @@ network_policies:
 
   fcn3_huggingface:
     binaries:
-      - path: /usr/local/bin/python3.13
+      - path: /opt/python/cpython-3.13.13-*/bin/python3.13
     endpoints:
       - host: huggingface.co
         port: 443
@@ -98,7 +98,7 @@ network_policies:
 
   fcn3_huggingface_cdn:
     binaries:
-      - path: /usr/local/bin/python3.13
+      - path: /opt/python/cpython-3.13.13-*/bin/python3.13
     endpoints:
       # Resolve redirects observed for the pinned package, December 2026.
       # Signed query strings are passed through; no credentials are embedded.
