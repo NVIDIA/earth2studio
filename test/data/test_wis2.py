@@ -83,8 +83,8 @@ def test_real_wis2_synop_bufr(tmp_path):
     assert WIS2Synop._decode(str(path)) == rows
     assert WIS2Marine._decode(str(path)) == []
     assert WIS2Temp._decode(str(path)) == []
-    assert len(rows) == 2
-    mass, wind = rows
+    mass = next(row for row in rows if "observation_t" in row)
+    wind = next(row for row in rows if row["type"] == 281)
     assert (mass["type"], wind["type"]) == (181, 281)
     assert mass["report_time"] == pd.Timestamp("2026-12-09 18:00")
     assert 95000 < mass["pres"] < 103000
@@ -96,6 +96,7 @@ def test_real_wis2_synop_bufr(tmp_path):
 
 def test_surface_pressure_height_and_primary_observations():
     entries = _HEADER + [
+        (7031, 105),
         (10004, 99000),
         (10051, 101325),  # MSLP is never station pressure.
         (7004, 85000),  # Standard pressure/geopotential pair is not a level.
@@ -110,15 +111,16 @@ def test_surface_pressure_height_and_primary_observations():
         (11001, 90),  # Later averaging period must not replace primary wind.
         (11002, 20),
     ]
-    mass, wind = _subset({307080}, entries)
+    mass, pressure, wind = _subset({307080}, entries)
     assert (mass["type"], wind["type"]) == (181, 281)
-    assert (mass["elev"], wind["elev"]) == (100, 118)
-    assert mass["observation_pres"] == wind["pres"] == 99000
+    assert (mass["elev"], pressure["elev"], wind["elev"]) == (102, 105, 118)
+    assert pressure["observation_pres"] == wind["pres"] == 99000
     assert wind["observation_u"] == pytest.approx(5)
     assert "observation_u" not in mass and "observation_t" not in wind
     assert mass["cycle_time"] == pd.Timestamp("2026-11-30 12:00")
     assert mass["station"] == "12345"
-    assert mass["pressure_quality"] == mass["quality_q"] == wind["quality_u"] == 2
+    assert mass["pressure_quality"] is None
+    assert pressure["pressure_quality"] == mass["quality_q"] == wind["quality_u"] == 2
     missing_pressure = _subset({307080}, [(c, v) for c, v in entries if c != 10004])
     assert all(
         r["pres"] is None and r["pressure_quality"] is None for r in missing_pressure
@@ -182,7 +184,7 @@ def test_humidity_tetens_precedence_and_invalid_values():
     assert all(v is None for v in values.values())
 
 
-def test_qualified_aircraft_and_profiler_only():
+def test_qualified_aircraft_and_profiler_only(tmp_path):
     for descriptors in (
         {307092},
         {315009},
@@ -204,6 +206,28 @@ def test_qualified_aircraft_and_profiler_only():
     assert profiler[0]["elev"] == 150 and profiler[0]["pressure_quality"] is None
     with pytest.raises(ValueError, match="equipment code 6"):
         _subset({321022}, [(c, 1 if c == 2003 else v) for c, v in entries])
+    # pybufrkit tests/data/profiler_european.bufr; first wind independently
+    # decoded with ecCodes: 0.9 m/s at 51 degrees, height 195 m.
+    path = tmp_path / "profiler.bufr"
+    path.write_bytes(
+        base64.b64decode(
+            "QlVGUgABqgMAABIAAGIAgAJgDQEODB8VOwAAADQABGB97H69gEOBQABlwsgAMDgwNTkg"
+            "ICAgICAgICAgICABqgbDhilAAAIAAABGAAAAAAAaAAABgMEg1RUZFBkVCBUEGUEAHwHV"
+            "FgAAAT4AEB3PvY/XtoNIpABzmQ8oUD4QBQNkAEq1QzAJVQCxMCc6ozgDKoCwyBSR"
+            "UTgBFUCobArAqs4A6qBONgWcVVkBdVAoGQLsKqgA0qgVi4GFVVTAaVQKxQDKKqp"
+            "AIqoEwoBo1VSQC1UBoZA2SqCABiqA4JgcGVCEBxVA5DgOhKqkA0qgmA4Hflf///V/"
+            "/wYD3Sv///q//4KB/dX///1f/8FBBmr///6v/+CAhvV///9X//BQRVq///+r//ggI6"
+            "Ff///V//wUEkiv///q//4OCWBX///1f/8EBM4r///6v/+CAnZV///9X//BAUKq///+"
+            "r//ggKUVf///V//wQFRqv///q//4ICspX///1f/8EBYMr///6v/+CAtCV///9X//BQW"
+            "/K///+r//ggLu1f///V//wQF+6v///q//4IA3Nzc3"
+        )
+    )
+    rows = WIS2ObsConv._decode(str(path))
+    assert len(rows) == 12
+    assert all(row["type"] == 223 and row["class"] == "PROFLR" for row in rows)
+    assert rows[0]["elev"] == 195
+    assert rows[0]["observation_u"] == pytest.approx(-0.9 * np.sin(np.deg2rad(51)))
+    assert rows[0]["observation_v"] == pytest.approx(-0.9 * np.cos(np.deg2rad(51)))
 
 
 def _header(time=TIME, station=1):
@@ -423,6 +447,42 @@ def test_wis2_closed_report_window_keeps_profile_levels(replay):
         pd.Timestamp(TIME) + pd.Timedelta(minutes=m) for m in (-40, -40, 10, 10)
     ]
     assert not cache.exists()
+
+    late = _notice("late", 60)
+    replay.routes[late["links"][0]["href"]] = _surface()
+    source = WIS2ObsConv(
+        cache=False,
+        verbose=False,
+        time_tolerance=timedelta(0),
+        search_tolerance=timedelta(0),
+    )
+    later = TIME + timedelta(hours=1)
+    replay.routes[source.BASE_URL] = _page([])
+    assert source(TIME, "t").empty
+    replay.routes[source.BASE_URL] = _page([late])
+    assert source(later, "t").empty
+    pages = iter([_page([]), _page([late])])
+
+    async def next_page():
+        return next(pages)
+
+    replay.routes[source.BASE_URL] = next_page
+    assert source([TIME, later], "t").empty
+
+    old = _notice("old", data_id="report")
+    corrected = _notice("corrected", 60, "report")
+    replay.routes[old["links"][0]["href"]] = _surface(280)
+    replay.routes[corrected["links"][0]["href"]] = _surface(290)
+    source.time_tolerance = (pd.Timedelta(hours=-1), pd.Timedelta(0))
+    pages = iter([_page([old]), _page([corrected])])
+    frame = source([TIME, later], "t")
+    assert sorted(frame["observation_t"].tolist()) == [280, 290]
+
+    replay.routes[corrected["links"][0]["href"]] = _surface(280)
+    pages = iter([_page([old]), _page([corrected])])
+    replay.decoded.clear()
+    assert source([TIME, later], "t")["observation_t"].tolist() == [280]
+    assert len(replay.decoded) == 1
 
 
 def test_wis2_pagination_corrections_and_retransmissions(replay):
@@ -668,6 +728,36 @@ def test_wis2_real_table_version_and_buoy_heights(tmp_path):
     assert pressure["elev"] is None and pressure["pressure_quality"] == 2
     assert wind["observation_u"] == pytest.approx(3.4)
     assert wind["elev"] == 4.5
+
+    # ecCodes-encoded v44 SYNOP/ship: ground 18.4 m, barometer 23.5 m;
+    # the SYNOP temperature/humidity sensor is 3.5 m above ground.
+    for source, payload in (
+        (
+            WIS2Synop,
+            "QlVGUgAA4AQAABYAAGIAAAAAAf9uLAAH3AofAAIAAAAJAAABgMdQAAC1AP////////////"
+            "/////////////////v1YVIBqz8AgbMgBBYCEXO/f//////////+ArzhyNrB////////////"
+            "/////////gAB////////////////////////////////////////////////////////"
+            "////////////////////////////////////////////////////////////////////"
+            "///////////////+Dc3Nzc=",
+        ),
+        (
+            WIS2Marine,
+            "QlVGUgAAsAQAABYAAGIAAAAAAf9uLAAH3AofAAIAAAAJAAABgMgJAACFAP////////////"
+            "//+/VhUgG1ghNAQWAhFzv3////////+4cn//9tYP////////////////////////8A////"
+            "////////////////////////////////////////////////////////////////////"
+            "/////////////////////Dc3Nzc=",
+        ),
+    ):
+        path.write_bytes(base64.b64decode(payload))
+        rows = source._decode(str(path))
+        pressure = next(row for row in rows if "observation_pres" in row)
+        assert pressure["elev"] == 23.5
+        assert pressure["pressure_quality"] == 2
+        assert sum(row["pressure_quality"] is not None for row in rows) == 1
+        if source is WIS2Synop:
+            temperature = next(row for row in rows if "observation_t" in row)
+            assert temperature["elev"] == pytest.approx(21.9)
+            assert "observation_q" in temperature
 
 
 @pytest.mark.asyncio

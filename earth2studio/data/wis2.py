@@ -109,6 +109,7 @@ _FIELDS = {
     4006: "second",
     7002: "geometric_altitude",
     7030: "station_elev",
+    7031: "barometer_elev",
     7001: "station_elev",
     1001: "block",
     1002: "number",
@@ -143,6 +144,14 @@ _TABLE_MIN_VERSION = {
     309057: 31,
     311001: 13,
     321022: 13,
+    301032: 13,
+    321021: 13,
+    25020: 13,
+    25021: 13,
+    8021: 13,
+    4025: 13,
+    101000: 13,
+    31001: 13,
 }
 
 
@@ -427,6 +436,7 @@ def _report_levels(
             name = _FIELDS.get(code)
             if name in ("t", "td", "q", "r", "rh", "pres") and name not in header:
                 header[f"{name}_sea_height"] = sea_height
+                header[f"{name}_height"] = sensor_height
         if kind == "sounding" and code in (4086, 8042):
             pending[_FIELDS[code]] = value
             continue
@@ -544,7 +554,7 @@ def _subset(
                 height = coords["elev"]
                 if kind == "surface" and v in ("u", "v"):
                     height = wind_elev
-                elif family == "SFCSHP":
+                elif kind == "surface":
                     sensor = v
                     if v == "q":
                         sensor = next(
@@ -555,7 +565,14 @@ def _subset(
                             ),
                             "q",
                         )
-                    height = level.get(f"{sensor}_sea_height")
+                    if family == "SFCSHP":
+                        height = level.get(f"{sensor}_sea_height", height)
+                    elif v != "pres" and station_elev is not None:
+                        sensor_height = level.get(f"{sensor}_height")
+                        if sensor_height is not None:
+                            height = station_elev + sensor_height
+                    if v == "pres" and header.get("barometer_elev") is not None:
+                        height = _valid(header["barometer_elev"], -500, 9000)
                     if height is None:
                         height = coords["elev"]
                 heights.setdefault(height, {})[v] = value
@@ -567,7 +584,7 @@ def _subset(
                 )
                 row.update({f"quality_{v}": 2 for v in observations})
                 if (
-                    family == "SFCSHP"
+                    kind == "surface"
                     and "pres" in present
                     and "pres" not in observations
                 ):
@@ -754,9 +771,20 @@ class _WIS2Base(ABC):
                     if props.get("data_id")
                     else (None, _notice_key(notice))
                 )
-                latest[key] = notice
-            records = list(latest.values())
-            seen: set[str] = set()
+                stamp = _utc(props["pubtime"])
+                for t in times:
+                    if (
+                        t + self.search_tolerance[0]
+                        <= stamp
+                        <= min(cutoff, t + self.search_tolerance[1])
+                    ):
+                        latest[t, key] = notice
+            eligible: dict[str, set[pd.Timestamp]] = {}
+            for (t, _), notice in latest.items():
+                eligible.setdefault(_notice_key(notice), set()).add(t)
+            records = [notices[key] for key in eligible]
+            decoded_tasks: dict[str, asyncio.Task[list[dict[str, Any]]]] = {}
+            seen: dict[str, set[int]] = {}
 
             async def load(notice: dict[str, Any]) -> tuple[str, pa.Table] | None:
                 try:
@@ -767,19 +795,28 @@ class _WIS2Base(ABC):
                             return hashlib.file_digest(stream, "sha256").hexdigest()
 
                     digest = await asyncio.to_thread(fingerprint)
-                    if digest in seen:
-                        return None
-                    seen.add(digest)
-                    decoded = await asyncio.to_thread(self._decode, str(path))
-                    rows = [
-                        row
-                        for row in decoded
-                        if any(
+                    if digest not in decoded_tasks:
+                        decoded_tasks[digest] = asyncio.create_task(
+                            asyncio.to_thread(self._decode, str(path))
+                        )
+                    decoded = await decoded_tasks[digest]
+                    selected = seen.setdefault(digest, set())
+                    indices = {
+                        index
+                        for index, row in enumerate(decoded)
+                        if index not in selected
+                        and any(
                             t + self.time_tolerance[0]
                             <= _utc(row["report_time"])
                             <= t + self.time_tolerance[1]
-                            for t in times
+                            for t in eligible[_notice_key(notice)]
                         )
+                    }
+                    selected.update(indices)
+                    rows = [
+                        row
+                        for index, row in enumerate(decoded)
+                        if index in indices
                         and any(
                             row.get(f"observation_{v}") is not None for v in variables
                         )
@@ -811,6 +848,7 @@ class _WIS2Base(ABC):
                         raise result
                     if result is not None and result[1].num_rows:
                         pieces.append((None, result[1]))
+                decoded_tasks.clear()
         if pieces:
             pieces = [(None, pa.concat_tables([table for _, table in pieces]))]
         frame = assemble_frame(
