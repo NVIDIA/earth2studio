@@ -29,6 +29,11 @@ directly.
 
 ## Index
 
+- [Model Agents](./agents/)
+
+    Portable coding-agent workspaces with model-specific instructions and Python
+    tools. Start with the minimal FourCastNet 3 forecast agent.
+
 - [Huge Ensembles (HENS)](./hens/)
 
     This recipe implements a multi-checkpoint inference pipeline for large-scale
