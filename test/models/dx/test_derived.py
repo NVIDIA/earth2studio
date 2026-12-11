@@ -875,6 +875,8 @@ def test_derived_tcwv_partial_layer_uses_surface_pressure(device):
     sp = torch.full((lat_size, lon_size), 95000.0, device=device)
     sp[:, lon_size // 2 :] = 100001.0
     x[:, 2, :, :] = sp
+    # Below the surface the 1000 hPa humidity may be finite or undefined (NaN)
+    x[:, 0, 1, : lon_size // 2] = float("nan")
 
     out, out_coords = model(_field(x, coords)).e2s.to_torch()
 
@@ -894,44 +896,6 @@ def test_derived_tcwv_partial_layer_uses_surface_pressure(device):
 
     assert out.shape == (batch_size, 1, lat_size, lon_size)
     assert out_coords["variable"][0] == "tcwv"
-    assert torch.allclose(out, expected, rtol=1e-6, atol=1e-6)
-
-
-@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
-def test_derived_tcwv_ignores_nan_below_surface(device):
-    levels = [1000, 850]
-    model = DerivedTCWV(levels, grid=_grid(endpoint=False)).to(device)
-
-    batch_size, lat_size, lon_size = 1, 2, 3
-    input_coords = model.input_coords()
-    coords = OrderedDict(
-        {
-            "batch": np.arange(batch_size),
-            "variable": input_coords["variable"],
-            "lat": np.linspace(-90, 90, lat_size),
-            "lon": np.linspace(0, 360, lon_size, endpoint=False),
-        }
-    )
-
-    # Surface pressure below the 1000 hPa level at the first longitude, where the
-    # 1000 hPa humidity is undefined (NaN), as in data sources that mask levels
-    # under the ground
-    q1000, q850 = 0.1, 0.2
-    x = torch.zeros((batch_size, 3, lat_size, lon_size), device=device)
-    x[:, 0] = q1000
-    x[:, 1] = q850
-    x[:, 2] = 100001.0
-    x[:, 2, :, 0] = 95000.0
-    x[:, 0, :, 0] = float("nan")
-
-    out, _ = model(_field(x, coords)).e2s.to_torch()
-
-    expected_low = q850 * (95000.0 - 85000.0) / model.g
-    expected_high = (q1000 * (100001.0 - 100000.0) / model.g) + (
-        0.5 * (q1000 + q850) * (100000.0 - 85000.0) / model.g
-    )
-    expected = torch.full_like(out, expected_high)
-    expected[..., 0] = expected_low
     assert torch.allclose(out, expected, rtol=1e-6, atol=1e-6)
 
 
