@@ -73,6 +73,10 @@ shape equal to the sizes of the reduction dimensions in `x` order (`AssertionErr
   with `fetch_data` when `lead_time` is present) or `None` for zero.
 - `brier_score`: takes `thresholds` and an optional `ensemble_dimension`; adds a
   trailing `threshold` dim.
+- `pod`, `far`, `csi`, `ets`, `frequency_bias`: deterministic contingency-table
+  scores. Take `thresholds` (event where value >= threshold) and optional `weights`;
+  need at least one reduction dim. Add a trailing `threshold` dim. `batch_update`
+  pools the table, and undefined scores are NaN.
 - `crps`: `ensemble_dimension` (str) with optional `reduction_dimensions` and
   `weights`; `fair` selects the unbiased estimator.
 - `rank_histogram`: leading `histogram_data` (`bin_centers`, `bin_counts`) and `bin`
