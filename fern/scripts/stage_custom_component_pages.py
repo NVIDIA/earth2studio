@@ -11,20 +11,30 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / "fern" / "content"
 PAGES = {
-    ROOT / "docs" / "index.mdx": (
+    ROOT
+    / "docs"
+    / "index.mdx": (
         OUTPUT / "index.mdx",
-        '@/components/InstallSelector',
-        '../components/InstallSelector',
+        "@/components/InstallSelector",
+        "../components/InstallSelector",
     ),
-    ROOT / "docs" / "userguide" / "about" / "install.mdx": (
+    ROOT
+    / "docs"
+    / "userguide"
+    / "about"
+    / "install.mdx": (
         OUTPUT / "install.mdx",
-        '@/components/InstallSelector',
-        '../components/InstallSelector',
+        "@/components/InstallSelector",
+        "../components/InstallSelector",
     ),
-    ROOT / "docs" / "userguide" / "about" / "catalog.mdx": (
+    ROOT
+    / "docs"
+    / "userguide"
+    / "about"
+    / "catalog.mdx": (
         OUTPUT / "catalog.mdx",
-        '@/components/Catalog',
-        '../components/Catalog',
+        "@/components/Catalog",
+        "../components/Catalog",
     ),
 }
 

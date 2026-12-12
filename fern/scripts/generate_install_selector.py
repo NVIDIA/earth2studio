@@ -26,7 +26,9 @@ def main() -> None:
         encoding="utf-8",
     )
     categories = len(data.get("categories", []))
-    items = sum(len(category.get("items", [])) for category in data.get("categories", []))
+    items = sum(
+        len(category.get("items", [])) for category in data.get("categories", [])
+    )
     print(
         f"Wrote {categories} categories and {items} install targets to "
         f"{OUTPUT.relative_to(ROOT)}"

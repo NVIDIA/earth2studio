@@ -416,7 +416,9 @@ def thumbnail_svg(title: str, section: str, section_title: str) -> str:
 """
 
 
-def write_example_assets(path: Path, title: str, intro: list[str], cells: list[list[str]]) -> None:
+def write_example_assets(
+    path: Path, title: str, intro: list[str], cells: list[list[str]]
+) -> None:
     """Copy source downloads and generate a notebook and thumbnail."""
     section = path.parent.name
     download_dir = DOWNLOADS / section
@@ -445,7 +447,9 @@ def convert_script(path: Path, resolver: Resolver) -> str:
     thumbnail = f"/assets/examples/thumbnails/{section}/{stem}.svg"
     hardware = (
         "GPU recommended"
-        if re.search(r"\b(torch|cupy)\b|load_(?:model|default_package)", path.read_text())
+        if re.search(
+            r"\b(torch|cupy)\b|load_(?:model|default_package)", path.read_text()
+        )
         else "CPU compatible"
     )
     dependency_count = (
@@ -474,7 +478,11 @@ def convert_script(path: Path, resolver: Resolver) -> str:
         "    Source conversion; the example is not executed during the docs build.",
         "  </Card>",
         '  <Card title="Declared Dependencies" icon="fa-solid fa-boxes-stacked">',
-        f"    {dependency_count} inline dependencies" if dependency_count else "    Uses the project environment",
+        (
+            f"    {dependency_count} inline dependencies"
+            if dependency_count
+            else "    Uses the project environment"
+        ),
         "  </Card>",
         '  <Card title="Hardware" icon="fa-solid fa-microchip">',
         f"    {hardware}",
@@ -562,9 +570,7 @@ def convert_readme(path: Path) -> str:
         f"description: {json.dumps(desc, ensure_ascii=False)}\n"
         "---\n\n"
         f"{escape_prose(desc)}\n\n"
-        "<CardGroup cols={2}>\n"
-        + "\n".join(cards)
-        + "\n</CardGroup>\n"
+        "<CardGroup cols={2}>\n" + "\n".join(cards) + "\n</CardGroup>\n"
     )
 
 
@@ -670,7 +676,9 @@ def main() -> None:
     idx = EXAMPLES / "index.mdx"
     idx.write_text(build_index(resolver))
     written.append(idx)
-    example_pages = [path for path in written if path.name != "README.mdx" and path != idx]
+    example_pages = [
+        path for path in written if path.name != "README.mdx" and path != idx
+    ]
     backrefs = write_api_backreferences(example_pages)
     for w in written:
         print("wrote", w.relative_to(ROOT))

@@ -80,7 +80,8 @@ def display_label(value: str) -> str:
     if value.isdigit():
         return value
     return " ".join(
-        LABELS.get(part, part.capitalize()) for part in value.replace("_", "-").split("-")
+        LABELS.get(part, part.capitalize())
+        for part in value.replace("_", "-").split("-")
     )
 
 
@@ -174,7 +175,9 @@ def records() -> list[dict[str, object]]:
                     "filters": filters,
                 }
             )
-    return sorted(output, key=lambda item: (str(item["kind"]), str(item["title"]).lower()))
+    return sorted(
+        output, key=lambda item: (str(item["kind"]), str(item["title"]).lower())
+    )
 
 
 def main() -> None:
@@ -189,7 +192,9 @@ def main() -> None:
     )
     models = sum(item["kind"] == "model" for item in data)
     sources = sum(item["kind"] == "data" for item in data)
-    print(f"Wrote {models} models and {sources} data sources to {OUTPUT.relative_to(ROOT)}")
+    print(
+        f"Wrote {models} models and {sources} data sources to {OUTPUT.relative_to(ROOT)}"
+    )
 
 
 if __name__ == "__main__":

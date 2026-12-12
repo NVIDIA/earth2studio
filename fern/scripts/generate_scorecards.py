@@ -29,8 +29,7 @@ DATA_ROOT = (
     "/resolve/main/scorecard"
 )
 DATA_BROWSER = (
-    "https://huggingface.co/datasets/nvidia/earth2studio-assets"
-    "/tree/main/scorecard"
+    "https://huggingface.co/datasets/nvidia/earth2studio-assets" "/tree/main/scorecard"
 )
 LEGACY = "https://nvidia.github.io/earth2studio/main/scorecard/generated"
 
@@ -45,7 +44,9 @@ def yaml_string(value: str) -> str:
 
 def model_names() -> list[str]:
     """Return scorecard model names from the maintained configuration files."""
-    return sorted(path.stem for path in SOURCE_CONFIG.glob("*.md") if path.stem != "default")
+    return sorted(
+        path.stem for path in SOURCE_CONFIG.glob("*.md") if path.stem != "default"
+    )
 
 
 def ensure_data(model: str) -> Path:
@@ -154,7 +155,9 @@ def skill_svg(label: str, doc: dict) -> tuple[str, str, str]:
 
 def unindent_table(value: str) -> str:
     """Remove the indentation used for MkDocs collapsible content."""
-    return "\n".join(line[4:] if line.startswith("    ") else line for line in value.splitlines())
+    return "\n".join(
+        line[4:] if line.startswith("    ") else line for line in value.splitlines()
+    )
 
 
 def horizon_noun(value: str) -> str:
@@ -176,7 +179,9 @@ def page(model: str, doc: dict, conf: dict, metric: str, variable: str) -> str:
     )
     horizon = horizon_noun(source.horizon_text(doc["lead_hours"]))
     metrics = ", ".join(item["label"] for item in doc["metrics"].values())
-    source_name = source.DATA_SOURCES.get(doc.get("ic_source"), doc.get("ic_source", "—"))
+    source_name = source.DATA_SOURCES.get(
+        doc.get("ic_source"), doc.get("ic_source", "—")
+    )
     verification = source.DATA_SOURCES.get(
         doc.get("verification_source"), doc.get("verification_source", "—")
     )
