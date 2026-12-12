@@ -226,4 +226,9 @@ def _crps_from_empirical_cdf(
     # dx [F(x) - H(x-y)]^2 = dx [1 - 0]^2 = dx
     val = truth - ensemble.select(dim, n - 1)
     ans += torch.where(val > 0, val, 0.0)
-    return ans
+
+    # NaN compares False in every branch above, which would score a NaN observation
+    # (or an all-NaN / partially NaN ensemble) as a finite CRPS. Propagate NaN, as the
+    # fair CRPS does.
+    invalid = torch.isnan(truth) | torch.isnan(ensemble).any(dim=dim)
+    return torch.where(invalid, torch.nan, ans)

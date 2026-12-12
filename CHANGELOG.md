@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `DWDSynop` reads live SYNOP surface observations from DWD’s German and
+  international BUFR feeds.
+- `DWDSynop` defaults to wide NNJA-style observation frames for `HealDAv2` and
+  supports `layout="long"`.
 - `Pipeline` lead-time reductions per stream, such as weekly means with `LeadWindow`.
 - `earth2studio.run.stored_coords` returns the coordinates a `Pipeline` will store
   for each stream, so a scorer or verification store can be set up before the
@@ -32,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and a notebook comparing its intensities with those of TempestExtremes.
 - TC tracking recipe: analysis notebooks and their helpers in `analysis/`, with a
   lightweight environment of their own; all units metric.
+- `WeatherNext2` prognostic model: Google DeepMind's operational WeatherNext 2, with its
+  four checkpoints.
 - `NomadsGDASObsConv(dump="gfs")` reads the early-cutoff GFS observation dump, posted
   about 3 h after the cycle time instead of about 6 h for the GDAS dump.
 
@@ -60,6 +66,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `CFS_FX_Flux`, `CFS_Reforecast_FX_Flux` and `IFS_ENS_FX` return NaN instead of
+  9999 for masked GRIB points.
+- `ISD` returns the largest cloud fraction across all reported layers and total
+  cover for `tcc`.
+- `CorrelatedSphericalGaussian` draws spatially correlated noise independently
+  for each batched ensemble member.
+- `ISD` preserves leading zeros in station IDs when reading observations.
+- `IBTrACS` matches exact observation times and excludes rows between requested
+  tolerance windows.
+- `energy_score` preserves float32 precision above 25 members when the mean is
+  large relative to spread.
+- `split_coords` returns an empty tensor list when the selected axis has no
+  labels.
+- `normalize_time_tolerance` raises `ValueError` for negative symmetric
+  tolerances or `NaT` bounds.
+- `crps` (non-fair) returns NaN for NaN observations and NaN ensemble members, like
+  `crps(fair=True)`, instead of a finite score (0.0 for a NaN observation).
 - `OISST(device="cuda")` returns a CuPy-backed array on the requested device instead
   of raising `ValueError: NumPy backend requires a CPU device`.
 - `OPERA` returns `tprate` in kg m-2 s-1 (converted from the mm h-1 stored in the
@@ -79,12 +102,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   year when a window crosses a year boundary.
 - Fixed weighted running variance and standard deviation (`batch_update=True`) to use
   the same weighted denominator as the non-batched statistic.
+- CMIP6 `tcc` and `sic` are now returned as fractions (0-1) instead of percent, detecting
+  percent from the field maximum so sparse fields convert correctly.
 - Fixed asymmetric cyclic coordinate reorderings in map_coords bypassing the torch.roll
   path.
+- `GHCNDaily` returns `sde` from snow depth (`SNWD`) and `sd` from the water
+  equivalent of snow on the ground (`WESD`). `sde` returned the day's snowfall
+  (`SNOW`) and `sd` the snow depth, which is not a water equivalent.
 
 ### Security
 
 ### Dependencies
+
+- The `data` extra now requires `earth2bufr` version 0.1.2 or later.
 
 ## [1.0.0] - 2026-11-18
 

@@ -18,7 +18,7 @@ import asyncio
 import pathlib
 import shutil
 from datetime import datetime, timedelta
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import numpy as np
 import pytest
@@ -175,6 +175,26 @@ def test_grib_request_uses_requested_members(monkeypatch, tmp_path):
     assert (perturbed["type"], perturbed["number"]) == ("pf", [2, 5])
     assert control["type"] == "cf" and "number" not in control
     assert perturbed["target"] != control["target"]
+
+
+def test_ifs_ens_missing_points(monkeypatch):
+    msg = Mock(
+        longitudeOfFirstGridPointInDegrees=0.0, iDirectionIncrementInDegrees=0.25
+    )
+    msg.values = np.ma.masked_equal([[1.0, 9999.0]], 9999.0)
+    grbs = MagicMock()
+    grbs.select.return_value = [msg]
+    grbs.__getitem__.return_value = msg
+    monkeypatch.setattr(ecmwf_module.pygrib, "open", Mock(return_value=grbs))
+    ds = object.__new__(IFS_ENS_FX)
+    ds._download_ifs_grib_cached = AsyncMock(return_value="test.grib2")
+
+    (task,) = asyncio.run(
+        ds._create_tasks([datetime(2025, 1, 1)], [timedelta(hours=6)], ["sithick"])
+    )
+    out = xr.DataArray(np.zeros((1, 1, 1, 2, 1, 2)))
+    asyncio.run(ds._download_wrapper(task, out, fc_type="pf", members=[1, 2]))
+    np.testing.assert_array_equal(out[0, 0, 0], [[[1.0, np.nan]]] * 2)
 
 
 def now6h():

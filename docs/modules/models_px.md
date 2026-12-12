@@ -66,6 +66,7 @@ earth2studio.models.px.StormScopeMeteosatEU
 earth2studio.models.px.StormScopeMRMS
 earth2studio.models.px.UCast
 earth2studio.models.px.WeatherMesh5C
+earth2studio.models.px.WeatherNext2
 earth2studio.models.px.WeatherNext2Cyclones
 earth2studio.models.px.WeatherNext2CyclonesMini
 {% endautosummary %}
