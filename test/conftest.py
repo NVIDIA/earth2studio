@@ -143,6 +143,8 @@ _TEST_DEPENDENCIES: dict[str, list[str]] = {
     # Utils tests
     "test/utils/test_interp.py": ["utils"],
     "test/utils/test_obs.py": ["utils"],
+    # Coupling tests (whole directory, since its conftest.py needs scipy)
+    "test/coupling": ["utils"],
 }
 
 
