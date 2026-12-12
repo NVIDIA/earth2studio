@@ -511,7 +511,9 @@ def output_settings(
     variables = stream_variables(schemas, list(cfg.output.variables))
     window = lead_window(cfg)
     # Pipeline copies the reduction per stream.
-    reduction = {} if window is None else dict.fromkeys(variables, window)
+    reduction: dict[str, LeadReduction] = (
+        {} if window is None else dict.fromkeys(variables, window)
+    )
     return variables, reduction
 
 
