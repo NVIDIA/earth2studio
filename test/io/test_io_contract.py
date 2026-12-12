@@ -51,7 +51,7 @@ from earth2studio.utils.cupy import from_torch
 
 BACKENDS: dict[str, tuple[Callable[[], IOBackend], Callable[[IOBackend], xr.Dataset]]]
 BACKENDS = {
-    "async_zarr": (lambda: AsyncZarrBackend(None, {"time": TIMES, "lead_time": LEADS}, store="memory:///"), lambda io: xr.open_zarr(io.store, consolidated=False)),  # type: ignore[attr-defined] # noqa: E501
+    "async_zarr": (lambda: AsyncZarrBackend(None, ("time", "lead_time"), store="memory:///"), lambda io: xr.open_zarr(io.store, consolidated=False)),  # type: ignore[attr-defined] # noqa: E501
     "icechunk": (lambda: pytest.importorskip("icechunk") and IceChunkBackend(), lambda io: io.to_xarray()),  # type: ignore[attr-defined, return-value] # fmt: skip
     "kv": (KVBackend, lambda io: io.to_xarray()),  # type: ignore[attr-defined]
     "netcdf4": (lambda: NetCDF4Backend(f"{mkdtemp()}/io.nc", {"mode": "w"}), lambda io: io.to_xarray()),  # type: ignore[attr-defined] # noqa: E501
@@ -314,8 +314,6 @@ def test_time_unit_round_trip(
 ) -> None:
     # I12: climate years nanoseconds cannot hold round trip in a wider unit
     io, read = backend
-    if isinstance(io, AsyncZarrBackend):
-        pytest.skip("Parallel coordinates are fixed at construction")
     monkeypatch.setenv(TIME_UNIT_ENV, unit)
     io.add_array(make_template().assign_coords(time=CLIMATE_TIMES))
     field = make_field(time=CLIMATE_TIMES[::-1])

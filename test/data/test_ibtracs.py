@@ -293,7 +293,8 @@ class TestIBTrACSMock:
             # Fill with test data
             # Time is days since 1858-11-17
             # 2024-09-01 = ~60527 days since epoch
-            base_days = (datetime(2024, 9, 1) - datetime(1858, 11, 17)).days
+            # Times in the real files are off by microseconds
+            base_days = (datetime(2024, 9, 1) - datetime(1858, 11, 17)).days + 4.7e-10
             time_var[0, :] = [base_days, base_days + 0.25, base_days + 0.5]
             time_var[1, :] = [base_days, np.nan, np.nan]
 
@@ -344,13 +345,14 @@ class TestIBTrACSMock:
         )
 
         # Call _compile_dataframe
-        time_list = [datetime(2024, 9, 1)]
+        time_list = [datetime(2024, 9, 1), datetime(2024, 9, 1, 12)]
         variable_list = ["tcwnd"]
         schema = ds.resolve_fields(None)
 
         df = ds._compile_dataframe([task], time_list, variable_list, schema)
 
         assert not df.empty
+        assert set(df["time"]) == set(time_list)
         assert "tcwnd" in df["variable"].values
         # Wind should be converted from knots to m/s
         # 100 knots * 0.514444 = 51.4444 m/s

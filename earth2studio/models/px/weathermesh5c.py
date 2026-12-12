@@ -287,7 +287,7 @@ class WeatherMesh5C(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     surface and pressure-level fields, such as temperature, wind, and precipitation,
     on a global 0.25° latitude-longitude grid (720 × 1440). For observation-based
     initialization and learned ensemble branching, use
-    [`AIDAWeatherMesh5C`][earth2studio.models.da.AIDAWeatherMesh5C].
+    [`WeatherMesh5CWithDA`][earth2studio.models.da.WeatherMesh5CWithDA].
     Decoded fields are converted to physical units on the CPU at every output step.
 
     Parameters
@@ -441,7 +441,7 @@ class WeatherMesh5C(torch.nn.Module, AutoModelMixin, PrognosticMixin):
 
     @classmethod
     def load_default_package(cls) -> Package:
-        """Load the default WeatherMesh-5c/AIDA package."""
+        """Load the default WeatherMesh-5c DA package."""
         return Package(
             f"hf://windborne/weathermesh-5c@{HF_REVISION}",
             cache_options={

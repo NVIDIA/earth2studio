@@ -43,7 +43,7 @@ from earth2studio.data import Random, fetch_data
 from earth2studio.models.conformance import check_prognostic_contract
 from earth2studio.models.px.graphcast_operational import _add_tisr_batched
 from earth2studio.models.px.weathernext2_cyclones import (
-    OUTPUT_VARIABLES,
+    WeatherNext2,
     WeatherNext2Cyclones,
     WeatherNext2CyclonesMini,
     _add_e2s_cyclone_columns,
@@ -53,7 +53,7 @@ from earth2studio.utils.coords import coord_array_like
 TEST_TIME = np.array([np.datetime64("2025-01-01T00:00")])
 
 
-@pytest.fixture(params=[WeatherNext2CyclonesMini, WeatherNext2Cyclones])
+@pytest.fixture(params=[WeatherNext2CyclonesMini, WeatherNext2Cyclones, WeatherNext2])
 def mock_weathernext2_model(request, monkeypatch):
     if module.jax is not None:
         ckpt = fgn.CheckPoint(params={}, description="test", license="test")
@@ -93,10 +93,10 @@ def fetch_random_input(model, time=TEST_TIME, device="cpu"):
     return _input(model, time, device)
 
 
-def assert_output(out, time=TEST_TIME):
-    assert out.shape == (len(time), 1, len(OUTPUT_VARIABLES), 9, 12)
+def assert_output(out, model, time=TEST_TIME):
+    assert out.shape == (len(time), 1, len(model.OUTPUT_VARIABLES), 9, 12)
     assert list(out.dims) == ["time", "lead_time", "variable", "lat", "lon"]
-    assert np.array_equal(out.coords["variable"], OUTPUT_VARIABLES)
+    assert np.array_equal(out.coords["variable"], model.OUTPUT_VARIABLES)
     assert np.array_equal(out.time, time)
 
 
@@ -120,7 +120,7 @@ def test_weathernext2_call(time, device, mock_weathernext2_model):
     model = mock_weathernext2_model.to(device)
     x = fetch_random_input(model, time)
     out = model(x)
-    assert_output(out, time)
+    assert_output(out, model, time)
     assert out.name == x.name and out.encoding == x.encoding and out.marker == 7
 
 
@@ -206,18 +206,25 @@ def test_weathernext2_set_rng(mock_weathernext2_model):
     np.testing.assert_array_equal(key, mock_weathernext2_model.prng_key)
 
 
-def test_weathernext2_target_order():
+@pytest.mark.parametrize("cls", [WeatherNext2CyclonesMini, WeatherNext2])
+def test_weathernext2_target_order(cls):
     pytest.importorskip("weathernext")
-    targets = fiddle_config_io.get_fiddle_config_by_name(
-        "weathernext2/configs/WeatherNextCyclones_Mini"
-    ).task.target_variables
+    task = fiddle_config_io.get_fiddle_config_by_name(
+        f"weathernext2/configs/{cls.MODEL_NAME}"
+    ).task
     expected = tuple(
-        variable for variable in targets if not variable.startswith("cyclone")
+        variable
+        for variable in task.target_variables
+        if not variable.startswith("cyclone")
     )
-    model = WeatherNext2CyclonesMini.__new__(WeatherNext2CyclonesMini)
+    model = cls.__new__(cls)
     torch.nn.Module.__init__(model)
     model.track_cyclones = False
     assert model._load_task_config().target_variables == expected
+    static = {"land_sea_mask", "geopotential_at_surface", *task.forcing_variables}
+    assert set(module._target_variables(cls.INPUT_VARIABLES)) == (
+        set(task.input_variables) - static
+    )
 
 
 def test_weathernext2_cyclone_tracks_inactive(mock_weathernext2_model):
@@ -274,17 +281,23 @@ def test_weathernext2_exceptions(coords, device, mock_weathernext2_model):
 
 
 def test_weathernext2_operational_checkpoint():
-    assert WeatherNext2Cyclones._params_path(1).endswith("_<2025_model1.npz")
-    assert WeatherNext2Cyclones._params_path(4).endswith("_<2025_model4.npz")
+    assert WeatherNext2Cyclones._params_path(1).endswith(
+        "/WeatherNextCyclones_<2025_model1.npz"
+    )
+    assert WeatherNext2._params_path(4).endswith("/WeatherNext2_<2025_model4.npz")
     with pytest.raises(ValueError, match="1 through 4"):
-        WeatherNext2Cyclones._params_path(0)
-    for cls in (WeatherNext2Cyclones, WeatherNext2CyclonesMini):
+        WeatherNext2._params_path(0)
+    for cls, n_input in (
+        (WeatherNext2Cyclones, 83),
+        (WeatherNext2CyclonesMini, 83),
+        (WeatherNext2, 85),
+    ):
         model = cls.__new__(cls)
         torch.nn.Module.__init__(model)
-        shape = (721, 1440) if cls is WeatherNext2Cyclones else (181, 360)
+        shape = (181, 360) if cls is WeatherNext2CyclonesMini else (721, 1440)
         model.land_sea_mask = np.ones(shape)
         signature = model.input_coords()
-        assert signature.shape == (0, 0, 2, 83, *shape)
+        assert signature.shape == (0, 0, 2, n_input, *shape)
         assert signature.attrs["type"] == "LatLonGrid"
         assert signature.attrs["dims"] == ["lat", "lon"]
         assert signature.attrs["shape"] == list(shape)
@@ -294,15 +307,16 @@ def test_weathernext2_operational_checkpoint():
         np.testing.assert_array_equal(
             signature.lon, np.linspace(0, 360, shape[1], endpoint=False)
         )
-        assert "tp06" in model.output_coords(signature).coords["variable"]
+        output = model.output_coords(signature).coords["variable"]
+        assert "tp06" in output and len(output) == n_input + 1
+        assert ("u100m" in output) == (cls is WeatherNext2)
 
 
 @pytest.mark.package
-def test_weathernext2_operational_package():
+@pytest.mark.parametrize("cls", [WeatherNext2Cyclones, WeatherNext2])
+def test_weathernext2_operational_package(cls):
     pytest.importorskip("weathernext")
-    model = WeatherNext2Cyclones.load_model(
-        WeatherNext2Cyclones.load_default_package(), jit_compile=False
-    )
+    model = cls.load_model(cls.load_default_package(), jit_compile=False)
     assert tuple(len(model.input_coords()[dim]) for dim in ("lat", "lon")) == (
         721,
         1440,
