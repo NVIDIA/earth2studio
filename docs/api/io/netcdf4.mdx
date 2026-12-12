@@ -1,0 +1,297 @@
+---
+layout: overview
+title: earth2studio.io.netcdf4
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`NetCDF4Backend`](#earth2studio-io-netcdf4-NetCDF4Backend) | A backend that supports the NetCDF4 format. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-io-netcdf4-NetCDF4Backend">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.io.netcdf4.NetCDF4Backend(
+    file_name: str,
+    backend_kwargs: dict[str, typing.Any] = {'mode': 'r+', 'diskless': ...
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+A backend that supports the NetCDF4 format.
+
+**Parameters:**
+
+<ParamField path="file_name" type="str">
+Location of the netCDF4 file to open or create.
+</ParamField>
+
+<ParamField path="backend_kwargs" type="dict[str, Any]" default="&#123;'mode': 'r+', 'diskless': False&#125;">
+Key word arguments for netCDF.Dataset root object, by default
+&#123;"mode": "r+", "diskless": False&#125;
+</ParamField>
+
+<Note>
+
+For keyword argument options see: https://unidata.github.io/netcdf4-python/#netCDF4.Dataset
+Attribute values netCDF cannot store natively, such as lists and
+dictionaries, are stored as JSON strings and are read back as strings.
+
+</Note>
+
+<Anchor id="earth2studio-io-netcdf4-NetCDF4Backend-__contains__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.netcdf4.NetCDF4Backend.__contains__(
+    item: str
+) -> bool
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Checks if item in netCDF4 variables.
+
+**Parameters:**
+
+<ParamField path="item" type="str">
+
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-io-netcdf4-NetCDF4Backend-__getitem__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.netcdf4.NetCDF4Backend.__getitem__(
+    item: str
+) -> netCDF4.Variable
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Gets variable in netCDF4 group.
+
+**Parameters:**
+
+<ParamField path="item" type="str">
+
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-io-netcdf4-NetCDF4Backend-__iter__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.netcdf4.NetCDF4Backend.__iter__() -> collections.abc.Iterator
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return an iterator over netCDF4 variables.
+
+</Indent>
+<Anchor id="earth2studio-io-netcdf4-NetCDF4Backend-__len__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.netcdf4.NetCDF4Backend.__len__() -> int
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Gets number of netCDF4 variables, including coordinates.
+
+</Indent>
+<Anchor id="earth2studio-io-netcdf4-NetCDF4Backend-add_array">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.netcdf4.NetCDF4Backend.add_array(
+    template: xarray.DataArray
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Create the arrays a template describes.
+
+**Parameters:**
+
+<ParamField path="template" type="xr.DataArray">
+Concrete coordinate signature; field values are never read.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-io-netcdf4-NetCDF4Backend-close">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.netcdf4.NetCDF4Backend.close() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Flush and close the netCDF4 group; later writes raise.
+
+</Indent>
+<Anchor id="earth2studio-io-netcdf4-NetCDF4Backend-flush">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.netcdf4.NetCDF4Backend.flush() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Make every earlier write visible to readers of the file.
+
+</Indent>
+<Anchor id="earth2studio-io-netcdf4-NetCDF4Backend-read">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.netcdf4.NetCDF4Backend.read(
+    selection: xarray.DataArray | collections.abc.Mapping[collections.abc.Hashable, numpy.typing.ArrayLike],
+    device: torch.device | str = 'cpu',
+    dtype: numpy.typing.DTypeLike | None = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Read a field by coordinate label, the inverse of `write`.
+
+**Parameters:**
+
+<ParamField path="selection" type="xr.DataArray | Mapping[Hashable, ArrayLike]">
+Template or field, or an ordered mapping from every dimension to its
+labels. ``variable`` labels select arrays; without a ``variable``
+dimension, a DataArray's name does. Labels may be any subset, in any
+order; field values are never read.
+</ParamField>
+
+<ParamField path="device" type="torch.device | str" default="'cpu'">
+Destination: NumPy-backed on CPU, CuPy-backed on CUDA, by default "cpu"
+</ParamField>
+
+<ParamField path="dtype" type="DTypeLike" default="None">
+Output dtype, by default the stored dtype
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Field with the selection's dimensions and label order, stored
+coordinates and the attributes of the selected arrays.
+
+</Indent>
+<Anchor id="earth2studio-io-netcdf4-NetCDF4Backend-to_xarray">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.netcdf4.NetCDF4Backend.to_xarray() -> xarray.Dataset
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Open the store as an in-memory `xarray.Dataset`.
+
+A closed store is reopened from its file, so a diskless store that was
+not persisted cannot be read after `close`.
+
+**Returns:** `xr.Dataset`
+
+Decoded copy of the store, with dimension and auxiliary coordinates.
+
+</Indent>
+<Anchor id="earth2studio-io-netcdf4-NetCDF4Backend-write">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.netcdf4.NetCDF4Backend.write(
+    x: xarray.DataArray
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Write a field at the positions its coordinate labels identify.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+NumPy-, CuPy- or Torch-backed field. It is never modified.
+</ParamField>
+
+</Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="IO Backend Performance" icon="fa-solid fa-flask" href="/earth2studio/examples/07_misc/03_io_performance">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Statistical Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/06_seasonal/01_seasonal_statistics">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

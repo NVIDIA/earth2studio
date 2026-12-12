@@ -1,0 +1,181 @@
+---
+layout: overview
+title: earth2studio.coupling.connector
+---
+Connector: a frozen declaration feeding one component's fields into another.
+
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`Connector`](#earth2studio-coupling-connector-Connector) | Feed fields published by ``src`` into slot ``slot`` of ``dst``. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-coupling-connector-Connector">
+
+<CodeBlock links={{"earth2studio.grids.base.Regridder":"../grids/base.mdx#earth2studio-grids-base-Regridder"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.coupling.Connector(
+    src: str,
+    dst: str,
+    slot: int = 0,
+    variables: collections.abc.Mapping[str, str] | collections.abc.Sequence[str] | None = None,
+    regridder: earth2studio.grids.base.Regridder | None = None,
+    time: typing.Literal['exact', 'hold'] = 'exact',
+    state: bool = False
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Dataclass</Badge>
+
+Feed fields published by ``src`` into slot ``slot`` of ``dst``.
+
+A connector declares an edge; it holds no runtime state. The runner buffers
+what ``src`` publishes by valid time and, just before ``dst`` runs, selects
+or reduces the frames the slot needs, regrids them, and maps them onto the
+slot signature. Conversions between the two, such as derived variables,
+units or vertical levels, are a diagnostic component placed between them.
+
+Each slot label it feeds names a variable ``src`` exports. A qualified label
+such as ``"tp:sum:24h"`` is reduced from the ``tp`` frames ``src`` stamps in
+the half-open window ``(T - 24h, T]`` ending at the required valid time ``T``,
+including the frame at ``T``. Accumulations are stamped at the end of their
+interval, so with 6-hourly ``tp`` frames ``"tp:sum:24h"`` sums the 24 hours
+ending at ``T``.
+Several connectors may feed one slot, each naming its labels in
+``variables``, so a slot can take ``sst`` from an ocean and ``tp`` from an
+atmosphere; labels no connector feeds come from the slot's source.
+
+With ``state=True`` the connector instead overwrites variables of a stateful
+``dst``'s own state: before each call, the variables ``variables`` names are
+replaced in the state slot ``slot``, an input slot whose output slot in the
+same position declares its variables on its grid. ``initialize`` receives
+them in its inputs and each ``step`` in the output it advances, at those lead
+times; values ``src`` cannot supply at or before the item time are kept.
+
+**Parameters:**
+
+<ParamField path="src" type="str">
+Name of the producing component.
+</ParamField>
+
+<ParamField path="dst" type="str">
+Name of the consuming component.
+</ParamField>
+
+<ParamField path="slot" type="int" default="0">
+Position of the fed slot in ``dst``'s slot tuple, by default 0: the entry
+of ``forcing_coords()`` for a stateful ``dst``, of ``input_coords()`` for
+a diagnostic ``dst``, or of ``input_coords()`` for the state slot with
+``state=True``. Models with a single forcing slot use 0; a model whose
+``forcing_coords()`` returns ``(gridded, observations)`` is fed at 0.
+</ParamField>
+
+<ParamField path="variables" type="Mapping[str, str] | Sequence[str] | None" default="None">
+The ``dst`` base labels this connector feeds, mapped to the ``src``
+variable providing each, such as ``&#123;"tp": "tp06"&#125;``; a sequence keeps
+each name. By default None, which feeds every label of the slot. Required
+with ``state=True``, where it names the variables overwritten.
+</ParamField>
+
+<ParamField path="regridder" type="Regridder | None" default="None">
+[`Regridder`](../grids/base.mdx#earth2studio-grids-base-Regridder) `| None` — Maps ``src``'s grid onto the slot's grid, by default None, which
+requires both grids to have the same geometry.
+</ParamField>
+
+<ParamField path="time" type="('exact', 'hold')" default="'exact'">
+``"exact"`` needs frames at each required valid time and waits for them,
+so ``dst`` runs after ``src`` when both are due. ``"hold"`` takes the
+latest frame at or before each required valid time that ``src`` published
+on an earlier step, so the edge lags and breaks feedback loops. By
+default ``"exact"``.
+</ParamField>
+
+<ParamField path="state" type="bool" default="False">
+Overwrite variables of ``dst``'s state instead of feeding a slot, by
+default False.
+</ParamField>
+
+<ParamField path="dst" type="str">
+</ParamField>
+
+<ParamField path="regridder" type="Regridder | None = field(default=None, hash=False)">
+</ParamField>
+
+<ParamField path="slot" type="int = 0">
+</ParamField>
+
+<ParamField path="src" type="str">
+</ParamField>
+
+<ParamField path="state" type="bool = False">
+</ParamField>
+
+<ParamField path="time" type="Literal['exact', 'hold'] = 'exact'">
+</ParamField>
+
+<ParamField path="variables" type="Mapping[str, str] | Sequence[str] | None = field(default=None, hash=False)">
+</ParamField>
+<Anchor id="earth2studio-coupling-connector-Connector-feeds">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.coupling.Connector.feeds(
+    label: str
+) -> bool
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Whether this connector feeds slot label ``label``, by its base.
+
+</Indent>
+<Anchor id="earth2studio-coupling-connector-Connector-source_variable">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.coupling.Connector.source_variable(
+    base: str
+) -> str
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the ``src`` variable providing ``dst`` base label ``base``.
+
+</Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Running DLESyM Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/06_seasonal/02_dlesym_example">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

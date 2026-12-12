@@ -1,0 +1,503 @@
+---
+layout: overview
+title: earth2studio.models.px.interpcrpsdit
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`InterpCRPSDiT`](#earth2studio-models-px-interpcrpsdit-InterpCRPSDiT) | One-shot, endpoint-pinned CRPS temporal interpolation with a DiT backbone (73 variables at |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT">
+
+<CodeBlock links={{"earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel","earth2studio.models.px.interpcrpsdit.OptionalVariable":"#earth2studio-models-px-interpcrpsdit-OptionalVariable"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.interpcrpsdit.InterpCRPSDiT(
+    dit: torch.nn.Module,
+    center: torch.Tensor,
+    scale: torch.Tensor,
+    static_inv: torch.Tensor,
+    lat2d: torch.Tensor,
+    lon2d: torch.Tensor,
+    px_model: earth2studio.models.px.base.PrognosticModel,
+    num_interp_steps: int = 6,
+    lon_pad: int = 128,
+    drop_variables: list[earth2studio.models.px.interpcrpsdit.OptionalVariable] | None = None,
+    amp_dtype: torch.dtype | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin), [PrognosticMixin](./utils.mdx#earth2studio-models-px-utils-PrognosticMixin)
+
+One-shot, endpoint-pinned CRPS temporal interpolation with a DiT backbone (73 variables at
+0.25 degree resolution, 721x1440).
+
+Upsamples the coarse trajectory of a base prognostic model to ``num_interp_steps`` sub-steps per
+coarse interval. For interior fraction ``tau`` and per-member latent ``z`` each frame is produced
+in a single forward pass as ``out(tau) = (1 - tau) x0 + tau xT + sin(pi tau) f(x0, xT, cond, z)``,
+a linear blend plus a DiT correction ``f`` that vanishes at both endpoints. Endpoints are copied
+from the base model, only interior frames are modelled. Ensemble spread comes entirely from the
+per-member latent ``z`` (trained with a CRPS objective), seed it with `set_rng`.
+
+The model wraps a base prognostic model (``px_model``) so the pair acts as a single prognostic
+with higher temporal resolution. Each step returns the interior frames and the coarse endpoint
+of one coarse interval. The coarse gap is taken from ``px_model`` (trained on 3-10 h)
+and the output resolution is ``gap / num_interp_steps``, e.g. a 6 h gap with
+``num_interp_steps=36`` gives 10 min. ``num_interp_steps`` must divide the gap in minutes.
+The base model must supply a grid containing the DiT grid (e.g. 0.25 degree global), it is
+selected without regridding. A regional view is available via `with_region`.
+
+The DiT runs on 720 latitudes (90 to -89.75). The -90 row of the 721x1440 output is filled with
+the zonal mean of the -89.75 row.
+
+**Badges:** `region:global` `class:mrf` `product:wind` `product:temp` `product:atmos` `year:2026` `gpu:80gb`
+
+**Parameters:**
+
+<ParamField path="dit" type="torch.nn.Module">
+DiT network predicting the correction ``f`` (a physicsnemo Module)
+</ParamField>
+
+<ParamField path="center" type="torch.Tensor">
+Per-variable normalization, shape (1, 73, 1, 1)
+</ParamField>
+
+<ParamField path="scale" type="torch.Tensor">
+Per-variable normalization, shape (1, 73, 1, 1)
+</ParamField>
+
+<ParamField path="static_inv" type="torch.Tensor">
+Time-invariant conditioning maps (12, H, W): sin/cos lat, sin/cos lon, lsm, orog and 6
+physical fields
+</ParamField>
+
+<ParamField path="lat2d" type="torch.Tensor">
+(H, W) latitude/longitude grids in degrees, defines the output grid
+</ParamField>
+
+<ParamField path="lon2d" type="torch.Tensor">
+(H, W) latitude/longitude grids in degrees, defines the output grid
+</ParamField>
+
+<ParamField path="px_model" type="PrognosticModel">
+[`PrognosticModel`](./base.mdx#earth2studio-models-px-base-PrognosticModel) — Base model producing the coarse trajectory
+</ParamField>
+
+<ParamField path="num_interp_steps" type="int" default="6">
+Sub-steps per coarse interval, must divide the coarse gap in minutes, by default 6
+</ParamField>
+
+<ParamField path="lon_pad" type="int" default="128">
+Circular longitude pad (columns) to reduce the date-line seam, 0 disables, by default 128
+</ParamField>
+
+<ParamField path="drop_variables" type="list[OptionalVariable] | None" default="None">
+`list[` [`OptionalVariable`](#earth2studio-models-px-interpcrpsdit-OptionalVariable) `] | None` — Variables the base model does not supply, a subset of ``sp, u100m, v100m, tcwv``. Dropped
+channels are flagged absent to the DiT and omitted from the output, by default None
+</ParamField>
+
+<ParamField path="amp_dtype" type="torch.dtype | None" default="None">
+``None`` runs the DiT in fp32, ``torch.bfloat16`` / ``torch.float16`` run it under autocast.
+Endpoint pinning stays in fp32, by default None
+</ParamField>
+
+<Note>
+
+Trained and validated only on ERA5. The interior is a learned statistical interpolation with no
+physical conservation guarantee, so quality may degrade with other base data (e.g. GFS). A gap
+outside 3-10 h only warns. The DiT runs in fp32 by default, see ``amp_dtype``.
+
+</Note>
+
+<Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the complete interpolated forecast chunk without hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching the base model's signature.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Interpolated frames and the coarse endpoint of the first coarse interval,
+matching ``output_coords(x)`` for that interval.
+
+</Indent>
+<Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-create_iterator">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.create_iterator(
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, None, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield one chunk per coarse interval, beginning with initialization's.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-initialize">
+
+<CodeBlock links={{"earth2studio.models.px.interpcrpsdit._InterpState":"#earth2studio-models-px-interpcrpsdit-_InterpState"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, earth2studio.models.px.interpcrpsdit._InterpState]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Initialize the base forecast and interpolate its first coarse interval.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history matching the base model's ``input_coords()``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, _InterpState]`
+
+Interpolated frames followed by the coarse endpoint, and the continuation state
+holding the base forecast, its state and the random stream. Iterator hooks are not
+applied.
+
+</Indent>
+<Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the prognostic model, taken from ``px_model``.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature.
+
+</Indent>
+<Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-load_default_package">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.load_default_package() -> earth2studio.models.auto.Package
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load the default model package.
+
+**Returns:** [`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package)
+
+Default model package
+
+</Indent>
+<Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel","earth2studio.models.px.interpcrpsdit.OptionalVariable":"#earth2studio-models-px-interpcrpsdit-OptionalVariable"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.load_model(
+    package: earth2studio.models.auto.Package,
+    px_model: earth2studio.models.px.base.PrognosticModel,
+    num_interp_steps: int = 6,
+    drop_variables: list[earth2studio.models.px.interpcrpsdit.OptionalVariable] | None = None,
+    amp_dtype: torch.dtype | None = None
+) -> earth2studio.models.px.base.PrognosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load from a package with the DiT checkpoint, normalization stats and static maps.
+
+**Parameters:**
+
+<ParamField path="package" type="Package">
+[`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — Package holding ``CRPSModel.mdlus``, ``set_phys.nc``, ``global_means.npy``,
+``global_stds.npy``.
+</ParamField>
+
+<ParamField path="px_model" type="PrognosticModel">
+[`PrognosticModel`](./base.mdx#earth2studio-models-px-base-PrognosticModel) — Base model producing the coarse trajectory
+</ParamField>
+
+<ParamField path="num_interp_steps" type="int" default="6">
+Sub-steps per coarse interval, must divide the coarse gap in minutes, by default 6
+</ParamField>
+
+<ParamField path="drop_variables" type="list[OptionalVariable] | None" default="None">
+`list[` [`OptionalVariable`](#earth2studio-models-px-interpcrpsdit-OptionalVariable) `] | None` — Variables the base does not supply, see the class docstring, by default None
+</ParamField>
+
+<ParamField path="amp_dtype" type="torch.dtype | None" default="None">
+DiT inference precision, see the class docstring, by default None
+</ParamField>
+
+**Returns:** [`PrognosticModel`](./base.mdx#earth2studio-models-px-base-PrognosticModel)
+
+The loaded ``InterpCRPSDiT``.
+
+**Raises:**
+
+- `ValueError`: If ``set_phys.nc`` latitude is not descending or has non-finite values, or the
+normalization arrays are not ``len(VARIABLES)`` finite channels with positive scales.
+
+</Indent>
+<Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system at the sub-step cadence (coarse gap / ``num_interp_steps``).
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray output signature.
+
+**Raises:**
+
+- `ValueError`: If the coarse gap (in minutes) is not divisible by ``num_interp_steps``.
+
+<Warning>
+
+[&lt;griffe._internal.docstrings.models.DocstringWarn object at 0x73e3cf82be90&gt;]
+
+</Warning>
+
+</Indent>
+<Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed the latent noise drawn by the interpolation, and the base model if stochastic.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for the isolated random stream.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset an existing stream, by default True.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-step">
+
+<CodeBlock links={{"earth2studio.models.px.interpcrpsdit._InterpState":"#earth2studio-models-px-interpcrpsdit-_InterpState"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.step(
+    y: xarray.DataArray,
+    state: earth2studio.models.px.interpcrpsdit._InterpState
+) -> tuple[xarray.DataArray, earth2studio.models.px.interpcrpsdit._InterpState]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance the base forecast and interpolate the next coarse interval.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous chunk. Edits at the base forecast's lead times are transferred to the base
+model's retained fields.
+</ParamField>
+
+<ParamField path="state" type="_InterpState">
+Continuation state returned by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, _InterpState]`
+
+Next interpolated chunk and updated state, without hooks.
+
+</Indent>
+<Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-to">
+
+<CodeBlock links={{"earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.to(
+    device: str | torch.device | int
+) -> earth2studio.models.px.base.PrognosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Move the model and the wrapped ``px_model`` to a device.
+
+**Parameters:**
+
+<ParamField path="device" type="str | torch.device | int">
+Target device
+</ParamField>
+
+**Returns:** [`PrognosticModel`](./base.mdx#earth2studio-models-px-base-PrognosticModel)
+
+Model on the target device
+
+</Indent>
+<Anchor id="earth2studio-models-px-interpcrpsdit-InterpCRPSDiT-with_region">
+
+<CodeBlock links={{"earth2studio.grids.Region":"../../grids/region.mdx#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpcrpsdit.InterpCRPSDiT.with_region(
+    region: earth2studio.grids.Region
+) -> typing.Self
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return a regional view of this model for a geographic box.
+
+The view shares the loaded DiT and slices the static maps and output grid to the smallest
+block covering the box. The wrapped ``px_model`` is carried over and its frames are
+selected to the run grid (box plus halo, aligned to the patch size), so it should supply a
+grid containing it, e.g. the global grid. Longitude wrap is disabled in the view.
+
+Set ``region_halo`` on the model before calling to run on that many extra cells per side
+and trim them from the output, pushing boundary artifacts off the box (not validated). The
+halo is clamped, with a warning, at the grid edge. Calling it on a view selects from the
+loaded model's full grid.
+
+**Parameters:**
+
+<ParamField path="region" type="Region">
+[`Region`](../../grids/region.mdx#earth2studio-grids-region-Region) — Box (`box`) inside the model grid. Does not wrap the
+date line.
+</ParamField>
+
+**Returns:** `Self`
+
+View whose coordinate signatures describe the selected grid.
+
+**Raises:**
+
+- `ValueError`: If the region is not a box, is degenerate, lies outside the model grid or selects
+no cells, ``region_halo`` is negative, patch snapping shrinks the window below the
+box, or the run window is too small for the DiT's attention kernel.
+
+<Warning>
+
+The ``dit`` is shared and mutated in place on each forward, so a parent and its views can
+run sequentially but not concurrently. The view is placed on the parent's current device
+and does not follow later ``.to(...)`` calls on the parent. Skill outside the global ERA5
+training distribution is unvalidated.
+
+</Warning>
+
+</Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Temporal Interpolation" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/04_temporal_interpolation">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

@@ -1,0 +1,165 @@
+# SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: e2s-docs-fern
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/e2s-docs-fern.yml"
+      - "docs/**/*.mdx"
+      - "docs/scorecards/**"
+      - "examples/**/*.mdx"
+      - "examples/**/*.py"
+      - "examples/**/README.rst"
+      - "fern/**"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/e2s-docs-fern.yml"
+      - "docs/**/*.mdx"
+      - "docs/scorecards/**"
+      - "examples/**/*.mdx"
+      - "examples/**/*.py"
+      - "examples/**/README.rst"
+      - "fern/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate Fern documentation
+    if: github.repository == 'NVIDIA/earth2studio'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+
+      - name: Check generated documentation
+        run: |
+          python3 -m pip install --disable-pip-version-check "PyYAML==6.0.2"
+          python3 fern/scripts/convert_examples.py
+          python3 fern/scripts/generate_catalog.py
+          python3 fern/scripts/generate_install_selector.py
+          python3 fern/scripts/stage_custom_component_pages.py
+          git diff --exit-code -- \
+            docs/api \
+            examples \
+            fern/assets/examples \
+            fern/components/catalog-data.ts \
+            fern/components/install-options.ts \
+            fern/content
+
+      - name: Validate Fern configuration and MDX
+        working-directory: fern
+        run: npx --yes fern-api@5.168.0 check --warnings
+
+      - name: Smoke-test rendered custom components
+        working-directory: fern
+        run: |
+          set -euo pipefail
+          npx --yes fern-api@5.168.0 docs dev \
+            --port 3333 \
+            --skip-api \
+            > /tmp/fern-preview.log 2>&1 &
+          preview_pid=$!
+          trap 'kill "$preview_pid" 2>/dev/null || true' EXIT
+          if ! python3 scripts/check_rendered_pages.py; then
+            cat /tmp/fern-preview.log
+            exit 1
+          fi
+
+  preview:
+    name: Publish Fern preview
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+
+      - name: Prepare generated documentation
+        run: |
+          python3 -m pip install --disable-pip-version-check "PyYAML==6.0.2"
+          python3 fern/scripts/convert_examples.py
+          python3 fern/scripts/generate_catalog.py
+          python3 fern/scripts/generate_install_selector.py
+          python3 fern/scripts/stage_custom_component_pages.py
+
+      - name: Publish preview
+        working-directory: fern
+        env:
+          FERN_TOKEN: ${{ secrets.FERN_PREVIEW_TOKEN }}
+          PREVIEW_ID: pr-${{ github.event.pull_request.number }}
+        run: |
+          if [[ -z "${FERN_TOKEN:-}" ]]; then
+            echo "::error::Add FERN_PREVIEW_TOKEN to the repository Actions secrets."
+            exit 1
+          fi
+          npx --yes fern-api@5.168.0 generate \
+            --docs \
+            --preview \
+            --id "$PREVIEW_ID" \
+            --no-prompt
+
+  publish:
+    name: Publish Fern documentation
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+
+      - name: Prepare generated documentation
+        run: |
+          python3 -m pip install --disable-pip-version-check "PyYAML==6.0.2"
+          python3 fern/scripts/convert_examples.py
+          python3 fern/scripts/generate_catalog.py
+          python3 fern/scripts/generate_install_selector.py
+          python3 fern/scripts/stage_custom_component_pages.py
+
+      - name: Publish documentation
+        working-directory: fern
+        env:
+          FERN_TOKEN: ${{ secrets.FERN_PUBLISH_TOKEN }}
+        run: |
+          if [[ -z "${FERN_TOKEN:-}" ]]; then
+            echo "::error::Add FERN_PUBLISH_TOKEN to the repository Actions secrets."
+            exit 1
+          fi
+          npx --yes fern-api@5.168.0 generate --docs --no-prompt

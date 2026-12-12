@@ -1,0 +1,201 @@
+---
+layout: overview
+title: earth2studio.models.dx.base
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`DiagnosticModel`](#earth2studio-models-dx-base-DiagnosticModel) | Diagnostic model interface |
+
+### API
+
+<Anchor id="earth2studio-models-dx-base-DiagnosticModel">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.dx.base.DiagnosticModel()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Protocol</Badge>
+
+Diagnostic model interface
+
+Each input slot is a separate positional DataArray, in the order declared by
+``input_coords()``. Concrete models must declare a fixed number of named input
+parameters, not variadic inputs. The protocol uses ``*x`` only to represent
+fixed signatures whose arity differs between models. Generic callers use
+slot order rather than parameter names. One output
+is returned directly; multiple outputs are returned as a tuple in the order
+declared by ``output_coords()``. Diagnostics have no forcing slots.
+Diagnostics define ``default_sources()``, returning a source for one input
+slot, a tuple of sources or ``None`` per slot, or ``None`` for no recommendations.
+Drivers read it through
+``earth2studio.models.utils.recommended_sources``.
+
+<Anchor id="earth2studio-models-dx-base-DiagnosticModel-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.base.DiagnosticModel.__call__(
+    x: xarray.DataArray = ()
+) -> xarray.DataArray | tuple[xarray.DataArray, ...]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Execution of the diagnostic model that transforms physical data
+
+**Parameters:**
+
+<ParamField path="*x" type="xr.DataArray" default="()">
+xarray DataArrays with array data on the model's device: one positional
+argument per ``input_coords()`` slot, in declared order. Pass multiple slots as
+separate arguments, not as a single tuple argument.
+</ParamField>
+
+**Returns:** `xr.DataArray | tuple[xr.DataArray, ...]`
+
+Diagnostic output matching ``output_coords()``, or a tuple of outputs
+in declared output-slot order.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-base-DiagnosticModel-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource","earth2studio.data.base.ForecastSource":"../../data/base.mdx#earth2studio-data-base-ForecastSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.base.DiagnosticModel.default_sources() -> earth2studio.data.base.DataSource | earth2studio.data.base.ForecastSource | tuple[earth2studio.data.base.DataSource | earth2studio.data.base.ForecastSource | None, ...] | None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommended data sources for each input slot.
+
+Return one source directly for a single input slot, or a tuple in
+``input_coords()`` order for multiple slots. ``None`` means no
+recommendations for the model; a ``None`` tuple entry means no
+recommendation for that slot.
+A source whose native grid differs from the slot's is
+returned composed with the recommended regridder; transforms intrinsic
+to the model, whatever the provider, stay inside the wrapper. Models
+never fetch from these themselves.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../../data/base.mdx#earth2studio-data-base-ForecastSource) `| tuple[` [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../../data/base.mdx#earth2studio-data-base-ForecastSource) `| None, ...] | None`
+
+A single source, one source or ``None`` per input slot, or no recommendations.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-base-DiagnosticModel-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.base.DiagnosticModel.input_coords() -> earth2studio.utils.type.CoordinateSystem | tuple[earth2studio.utils.type.CoordinateSystem, ...]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the diagnostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) `| tuple[` [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) `, ...]`
+
+Allocation-free DataArray input signature, or a tuple of signatures
+in input-slot order.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-base-DiagnosticModel-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.base.DiagnosticModel.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem = ()
+) -> earth2studio.utils.type.CoordinateSystem | tuple[earth2studio.utils.type.CoordinateSystem, ...]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the diagnostic model.
+
+**Parameters:**
+
+<ParamField path="*input_coords" type="CoordinateSystem" default="()">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — One input signature or DataArray per ``input_coords()`` slot, passed
+as separate positional arguments in declared order. Concrete models
+declare a fixed number of named parameters, matching their input slots.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) `| tuple[` [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) `, ...]`
+
+Allocation-free DataArray output signature, or a tuple of signatures
+in output-slot order.
+
+**Raises:**
+
+- `ValueError`: If the input coordinates are not valid.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-base-DiagnosticModel-to">
+
+<CodeBlock links={{"earth2studio.models.dx.base.DiagnosticModel":"#earth2studio-models-dx-base-DiagnosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.base.DiagnosticModel.to(
+    device: typing.Any
+) -> earth2studio.models.dx.base.DiagnosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Moves diagnostic model onto inference device, this is typically satisfied via
+`torch.nn.Module`.
+
+**Parameters:**
+
+<ParamField path="device" type="Any">
+Object representing the inference device, typically `torch.device` or str
+</ParamField>
+
+**Returns:** [`DiagnosticModel`](#earth2studio-models-dx-base-DiagnosticModel)
+
+Returns instance of diagnostic
+
+</Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Extending Diagnostic Models" icon="fa-solid fa-flask" href="/earth2studio/examples/08_extend/02_custom_diagnostic">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

@@ -1,0 +1,317 @@
+---
+layout: overview
+title: earth2studio.utils.time_statistics
+---
+Utilities for planning and applying temporal statistics.
+
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+| [`apply_time_statistic`](#earth2studio-utils-time_statistics-apply_time_statistic) | Select one temporal window and reduce an entire variable block. |
+| [`compose_time_statistic`](#earth2studio-utils-time_statistics-compose_time_statistic) | Label a statistic taken over frames that already carry one variable label. |
+| [`format_duration`](#earth2studio-utils-time_statistics-format_duration) | Format a duration as the compact string statistic labels use. |
+| [`list_time_statistics`](#earth2studio-utils-time_statistics-list_time_statistics) | Return registered temporal reduction names. |
+| [`reduce_samples`](#earth2studio-utils-time_statistics-reduce_samples) | Reduce the leading axis of stacked samples with a registered statistic. |
+| [`register_time_statistic`](#earth2studio-utils-time_statistics-register_time_statistic) | Register a block-wise temporal reduction. |
+| [`source_lead_times`](#earth2studio-utils-time_statistics-source_lead_times) | Return forecast lead times required by one statistic. |
+| [`source_times`](#earth2studio-utils-time_statistics-source_times) | Return analysis timestamps required by one statistic. |
+| [`time_statistic_metadata`](#earth2studio-utils-time_statistics-time_statistic_metadata) | Return the normalized metadata for one statistic. |
+
+### API
+
+<Anchor id="earth2studio-utils-time_statistics-apply_time_statistic">
+
+<CodeBlock links={{"earth2studio.utils.time_statistics.TemporalTarget":"#earth2studio-utils-time_statistics-TemporalTarget"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.time_statistics.apply_time_statistic(
+    array: xarray.DataArray,
+    modifier: str,
+    target: earth2studio.utils.time_statistics.TemporalTarget,
+    delta_t: numpy.timedelta64,
+    dimension: collections.abc.Hashable | None = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Select one temporal window and reduce an entire variable block.
+
+**Parameters:**
+
+<ParamField path="array" type="xr.DataArray">
+Data containing the source coordinates required by the statistic.
+</ParamField>
+
+<ParamField path="modifier" type="str">
+Statistic method and window, such as ``"mean:24h"``.
+</ParamField>
+
+<ParamField path="target" type="np.datetime64 | np.timedelta64">
+Scalar valid time or forecast lead time anchoring the window.
+</ParamField>
+
+<ParamField path="delta_t" type="np.timedelta64">
+Source cadence used to enumerate the required coordinates.
+</ParamField>
+
+<ParamField path="dimension" type="Hashable" default="None">
+Temporal dimension to reduce. If omitted, ``lead_time`` then ``time`` is
+selected.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Data reduced over the requested temporal window.
+
+</Indent>
+
+<Anchor id="earth2studio-utils-time_statistics-compose_time_statistic">
+
+<CodeBlock links={{"earth2studio.utils.time_statistics.Duration":"#earth2studio-utils-time_statistics-Duration"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.time_statistics.compose_time_statistic(
+    label: str,
+    method: str,
+    window: earth2studio.utils.time_statistics.Duration,
+    delta_t: numpy.timedelta64
+) -> str
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Label a statistic taken over frames that already carry one variable label.
+
+A stream publishing ``label`` every ``delta_t`` is reduced with ``method``
+over the window ``(T - window, T]`` of output lead times ending at ``T``.
+The result is the qualified label of that reduction relative to ``T``:
+
+- A plain label is an instantaneous field, so ``t2m`` gives
+  ``t2m:mean:168h`` for a seven-day mean.
+- A label already reduced with the same method over one ``delta_t`` covers
+  the cadence back to back with equal weight, so the windows merge:
+  seven daily ``t2m:mean:-1h:23h`` frames give ``t2m:mean:-145h:+23h``.
+
+The result is written in the canonical form of
+`time_statistic_metadata`. Only ``mean``, ``sum``, ``min`` and ``max``
+are supported, as other statistics need not merge (the range of daily
+ranges is not a two-day range). Any other combination, such as a mean of
+six-hourly sums or of frames whose windows overlap or leave gaps, is not
+one statistic of the underlying samples and raises.
+
+**Parameters:**
+
+<ParamField path="label" type="str">
+Variable label of the reduced frames.
+</ParamField>
+
+<ParamField path="method" type="str">
+Statistic applied over the window: ``"mean"``, ``"sum"``, ``"min"`` or
+``"max"``.
+</ParamField>
+
+<ParamField path="window" type="str | np.timedelta64">
+Length of the window, a whole number of ``delta_t``.
+</ParamField>
+
+<ParamField path="delta_t" type="np.timedelta64">
+Cadence of the frames.
+</ParamField>
+
+**Returns:** `str`
+
+Qualified label of the reduced quantity.
+
+**Raises:**
+
+- `ValueError`: If the method is not supported, the window is not a positive multiple of
+``delta_t``, the label is a raw backend identifier, or the label's own
+statistic does not compose with ``method``.
+
+</Indent>
+
+<Anchor id="earth2studio-utils-time_statistics-format_duration">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.time_statistics.format_duration(
+    value: numpy.timedelta64,
+    signed: bool = False
+) -> str
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Format a duration as the compact string statistic labels use.
+
+**Parameters:**
+
+<ParamField path="value" type="np.timedelta64">
+Duration to format.
+</ParamField>
+
+<ParamField path="signed" type="bool" default="False">
+Prefix positive values with ``+``, as window offsets are written, by
+default False.
+</ParamField>
+
+**Returns:** `str`
+
+Compact duration such as ``"48h"``, ``"-42h"`` or ``"+6h"``.
+
+</Indent>
+
+<Anchor id="earth2studio-utils-time_statistics-list_time_statistics">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.time_statistics.list_time_statistics() -> tuple[str, ...]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return registered temporal reduction names.
+
+</Indent>
+
+<Anchor id="earth2studio-utils-time_statistics-reduce_samples">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.time_statistics.reduce_samples(
+    modifier: str,
+    samples: numpy.ndarray
+) -> numpy.ndarray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Reduce the leading axis of stacked samples with a registered statistic.
+
+The stack is wrapped in a transient ``xr.DataArray`` with a ``sample`` dimension
+and reduced through the registry, so statistics added with
+`register_time_statistic` are available to every source.
+
+**Parameters:**
+
+<ParamField path="modifier" type="str">
+Statistic method and window, such as ``"mean:24h"``.
+</ParamField>
+
+<ParamField path="samples" type="np.ndarray">
+Stacked samples, shape ``(sample, ...)``.
+</ParamField>
+
+**Returns:** `np.ndarray`
+
+Reduction over the sample axis, shape ``samples.shape[1:]``.
+
+</Indent>
+
+<Anchor id="earth2studio-utils-time_statistics-register_time_statistic">
+
+<CodeBlock links={{"earth2studio.utils.time_statistics.TimeReduction":"#earth2studio-utils-time_statistics-TimeReduction"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.time_statistics.register_time_statistic(
+    name: str,
+    reduction: earth2studio.utils.time_statistics.TimeReduction
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Register a block-wise temporal reduction.
+
+</Indent>
+
+<Anchor id="earth2studio-utils-time_statistics-source_lead_times">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.time_statistics.source_lead_times(
+    modifier: str,
+    lead_time: typing.Any,
+    delta_t: numpy.timedelta64
+) -> numpy.typing.NDArray[typing.Any]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return forecast lead times required by one statistic.
+
+</Indent>
+
+<Anchor id="earth2studio-utils-time_statistics-source_times">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.time_statistics.source_times(
+    modifier: str,
+    valid_time: typing.Any,
+    delta_t: numpy.timedelta64
+) -> numpy.typing.NDArray[typing.Any]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return analysis timestamps required by one statistic.
+
+</Indent>
+
+<Anchor id="earth2studio-utils-time_statistics-time_statistic_metadata">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.time_statistics.time_statistic_metadata(
+    modifier: str
+) -> dict[str, str | numpy.timedelta64]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the normalized metadata for one statistic.
+
+</Indent>

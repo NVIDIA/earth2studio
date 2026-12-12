@@ -1,0 +1,308 @@
+---
+layout: overview
+title: earth2studio.models.px.fengwu
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`FengWu`](#earth2studio-models-px-fengwu-FengWu) | FengWu (operational) weather model consists of single auto-regressive model with |
+
+### API
+
+<Anchor id="earth2studio-models-px-fengwu-FengWu">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.fengwu.FengWu(
+    ort: str,
+    center: torch.Tensor,
+    scale: torch.Tensor
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin), [PrognosticMixin](./utils.mdx#earth2studio-models-px-utils-PrognosticMixin)
+
+FengWu (operational) weather model consists of single auto-regressive model with
+a time-step size of 6 hours. FengWu operates on 0.25 degree lat-lon grid (south-pole
+including) equirectangular grid with 69 atmospheric/surface variables. This model
+uses two time-steps as an input.
+
+**Badges:** `region:global` `class:medium-range` `product:wind` `product:temp` `product:atmos` `year:2023` `gpu:40gb` `backend:onnx`
+
+**Parameters:**
+
+<ParamField path="ort" type="str">
+Path to FengWu 6 hour onnx file
+</ParamField>
+
+<ParamField path="center" type="torch.Tensor">
+Model variable center normalization tensor of size [69]
+</ParamField>
+
+<ParamField path="scale" type="torch.Tensor">
+Model variable scale normalization tensor of size [69]
+</ParamField>
+
+<Note>
+
+This model uses the ONNX checkpoint from the original publication repository. This
+checkpoint is a operational version to the one used in the paper which requires less
+variables. For additional information see the following resources:
+
+- https://arxiv.org/abs/2304.02948
+- https://github.com/OpenEarthLab/FengWu
+- https://huggingface.co/NickGeneva/earth_ai
+To avoid ONNX init session overhead of this model we recommend setting the default
+Pytorch device to the correct target prior to model construction.
+
+</Note>
+
+<Anchor id="earth2studio-models-px-fengwu-FengWu-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fengwu.FengWu.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Predict six hours ahead from two input frames, without hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+First forecast matching ``output_coords(x)``.
+
+</Indent>
+<Anchor id="earth2studio-models-px-fengwu-FengWu-create_iterator">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fengwu.FengWu.create_iterator(
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, None, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield six-hour forecasts starting with the first prediction.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-fengwu-FengWu-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fengwu.FengWu.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend ARCO ERA5 initial conditions.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+Raw ARCO ERA5 source for the input slot.
+
+</Indent>
+<Anchor id="earth2studio-models-px-fengwu-FengWu-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fengwu.FengWu.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, xarray.DataArray]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first forecast and retain only the missing history frame.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Two-frame initial history matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, xr.DataArray]`
+
+First six-hour forecast and the preceding history frame needed by
+``step``. Iterator hooks are not applied.
+
+</Indent>
+<Anchor id="earth2studio-models-px-fengwu-FengWu-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fengwu.FengWu.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature for two history steps.
+
+</Indent>
+<Anchor id="earth2studio-models-px-fengwu-FengWu-load_default_package">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fengwu.FengWu.load_default_package() -> earth2studio.models.auto.Package
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load prognostic package
+
+</Indent>
+<Anchor id="earth2studio-models-px-fengwu-FengWu-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fengwu.FengWu.load_model(
+    package: earth2studio.models.auto.Package
+) -> earth2studio.models.px.base.PrognosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load prognostic from package
+
+</Indent>
+<Anchor id="earth2studio-models-px-fengwu-FengWu-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fengwu.FengWu.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the prognostic model.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray output signature six hours after the
+final input lead time.
+
+</Indent>
+<Anchor id="earth2studio-models-px-fengwu-FengWu-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fengwu.FengWu.step(
+    y: xarray.DataArray,
+    state: xarray.DataArray
+) -> tuple[xarray.DataArray, xarray.DataArray]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance using the previous forecast and its preceding history frame.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="state" type="xr.DataArray">
+Preceding history frame returned by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, xr.DataArray]`
+
+Next six-hour forecast and updated history, without iterator hooks.
+
+</Indent>
+<Anchor id="earth2studio-models-px-fengwu-FengWu-to">
+
+<CodeBlock links={{"earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.fengwu.FengWu.to(
+    device: str | torch.device | int
+) -> earth2studio.models.px.base.PrognosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Move model (and default ORT session) to device
+
+</Indent>
+</Indent>

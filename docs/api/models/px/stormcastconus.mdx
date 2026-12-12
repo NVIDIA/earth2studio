@@ -1,0 +1,644 @@
+---
+layout: overview
+title: earth2studio.models.px.stormcastconus
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`StormCastCONUS`](#earth2studio-models-px-stormcastconus-StormCastCONUS) | StormCast-CONUS generative convection-allowing model for the full CONUS domain. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-models-px-stormcastconus-StormCastCONUS">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.stormcastconus.StormCastCONUS(
+    diffusion_model: torch.nn.Module,
+    means: torch.Tensor,
+    stds: torch.Tensor,
+    invariants: torch.Tensor,
+    conditioning_means: torch.Tensor,
+    conditioning_stds: torch.Tensor,
+    hrrr_lat_lim: tuple[int, int] = (17, 1041),
+    hrrr_lon_lim: tuple[int, int] = (3, 1795),
+    variables: numpy.ndarray = np.array(VARIABLES),
+    conditioning_variables: numpy.ndarray = np.array(CONDITIONING_VARIA...,
+    sampler_args: dict[str, float | int] | None = None,
+    num_diffusion_steps: int = 18,
+    num_sda_diffusion_steps: int = 36,
+    batch_size: int = 1,
+    time_tolerance: numpy.timedelta64 | tuple[numpy.timedelta64, numpy.timedelta64] | None = None,
+    sda_std_obs: float | dict[str, float] = 0.1,
+    sda_dps_norm: float = 2,
+    sda_gamma: float = 0.001,
+    use_amp: bool = True,
+    clamp_values: bool = True
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin), [PrognosticMixin](./utils.mdx#earth2studio-models-px-utils-PrognosticMixin)
+
+StormCast-CONUS generative convection-allowing model for the full CONUS domain.
+
+- High-resolution (3km) HRRR state over the Continental United States (99 vars)
+- High-resolution land-sea mask and orography invariants
+- Coarse resolution (25km) global state (26 vars)
+
+The high-resolution grid is the HRRR Lambert conformal projection.
+Coarse-resolution conditioning must arrive on that grid; the source recommended
+by ``default_sources()`` regrids it there.
+
+The model is `DomainAdaptable`:
+`with_region` returns a view on the block of the CONUS footprint covering
+a geographic box, sharing the loaded networks, so views run in sequence, not
+concurrently. ``hrrr_lat_lim`` / ``hrrr_lon_lim`` select an HRRR index window
+at construction.
+
+**Badges:** `region:na` `class:nowcasting` `product:wind` `product:temp` `product:precip` `product:radar` `product:atmos` `year:2026` `gpu:24gb` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="diffusion_model" type="torch.nn.Module">
+Configured diffusion model (e.g. a `_SplitModelWrapper` instance
+created by `load_model`). Must be a `_SplitModelWrapper` instance
+to set ``hrrr_lat_lim`` or ``hrrr_lon_lim`` to non-default values.
+</ParamField>
+
+<ParamField path="means" type="torch.Tensor">
+Per-channel mean for normalising the high-resolution state.
+</ParamField>
+
+<ParamField path="stds" type="torch.Tensor">
+Per-channel standard deviation for normalising the high-resolution state.
+</ParamField>
+
+<ParamField path="invariants" type="torch.Tensor">
+Static invariant fields (e.g. land-sea mask, orography).
+</ParamField>
+
+<ParamField path="conditioning_means" type="torch.Tensor">
+Per-channel mean for normalising the low-resolution conditioning.
+</ParamField>
+
+<ParamField path="conditioning_stds" type="torch.Tensor">
+Per-channel standard deviation for normalising the low-resolution conditioning.
+</ParamField>
+
+<ParamField path="hrrr_lat_lim" type="tuple[int, int]" default="(17, 1041)">
+HRRR grid latitude limits, defaults to be the StormCastCONUS region in Continental
+United States, by default (17, 1041)
+</ParamField>
+
+<ParamField path="hrrr_lon_lim" type="tuple[int, int]" default="(3, 1795)">
+HRRR grid longitude limits, defaults to be the StormCastCONUS region in Continental
+United States, by default (3, 1795)
+</ParamField>
+
+<ParamField path="variables" type="np.ndarray" default="np.array(VARIABLES)">
+High-resolution variable names, by default ``np.array(VARIABLES)``.
+</ParamField>
+
+<ParamField path="conditioning_variables" type="np.ndarray" default="np.array(CONDITIONING_VARIABLES)">
+Low-resolution conditioning variable names, by default
+``np.array(CONDITIONING_VARIABLES)``.
+</ParamField>
+
+<ParamField path="sampler_args" type="dict" default="None">
+Overrides for the EDM sampler/scheduler. Recognised keys:
+``sigma_min``, ``sigma_max``, ``rho`` (scheduler), and
+``S_churn``, ``S_min``, ``S_max``, ``S_noise`` (solver).
+Unspecified keys use sensible defaults.
+</ParamField>
+
+<ParamField path="num_diffusion_steps" type="int" default="18">
+Number of diffusion sampling steps for the EDM (no-obs) path, by default 18.
+</ParamField>
+
+<ParamField path="num_sda_diffusion_steps" type="int" default="36">
+Number of diffusion sampling steps for the SDA (obs-guided) path, by default 36.
+</ParamField>
+
+<ParamField path="batch_size" type="int" default="1">
+Maximum batch size processed in one forward pass, by default 1.
+</ParamField>
+
+<ParamField path="time_tolerance" type="np.timedelta64, tuple[np.timedelta64, np.timedelta64], or None" default="None">
+Time window for filtering observations around each output valid time
+(one hour after the input). A single ``np.timedelta64`` creates a
+symmetric window; a 2-tuple ``(lower, upper)`` is passed directly to
+``ObsGridMapping.obs_to_grid``.
+``None`` disables time filtering, by default None.
+</ParamField>
+
+<ParamField path="sda_std_obs" type="float or dict[str, float]" default="0.1">
+Observation noise standard deviation (in physical units) used by the
+SDA denoiser when observations are provided. A scalar applies uniformly;
+a dict maps variable names to per-variable values (default 0.1 for
+unlisted variables). Dict values are converted to normalised units
+internally, by default 0.1.
+</ParamField>
+
+<ParamField path="sda_dps_norm" type="float" default="2">
+Gradient normalisation factor for DPS guidance, by default 2.
+</ParamField>
+
+<ParamField path="sda_gamma" type="float" default="0.001">
+DPS guidance step size / scale, by default 0.001.
+</ParamField>
+
+<ParamField path="use_amp" type="bool" default="True">
+Whether to run the diffusion forward pass under ``torch.autocast`` with
+bfloat16, by default True.
+</ParamField>
+
+<ParamField path="clamp_values" type="bool" default="True">
+Whether to apply reflectivity clipping in ``_forward``. When the model is
+loaded via `load_model`, this flag is also forwarded to
+`_SplitModelWrapper` to enable per-variable physical-minimum clamping,
+by default True.
+</ParamField>
+
+<Note>
+
+For more information see the following references:
+
+- https://arxiv.org/abs/2408.10958
+- https://huggingface.co/nvidia/stormcast-conus
+
+</Note>
+
+<ParamField path="x" type="ndarray">
+Native projected x coordinates derived from the input signature.
+</ParamField>
+
+<ParamField path="y" type="ndarray">
+Native projected y coordinates derived from the input signature.
+</ParamField>
+<Anchor id="earth2studio-models-px-stormcastconus-StormCastCONUS-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcastconus.StormCastCONUS.__call__(
+    x: xarray.DataArray,
+    conditioning: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Predict one hour ahead using caller-provided conditioning, without hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+Conditioning on the model grid at the next forecast valid time.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+First hourly forecast matching ``output_coords(x)``.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcastconus-StormCastCONUS-compile_model">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcastconus.StormCastCONUS.compile_model() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compile the diffusion model forward pass with ``torch.compile``.
+
+For a `_SplitModelWrapper` only the routed denoising is compiled,
+so binding a regional crop stays outside the graph.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcastconus-StormCastCONUS-create_iterator">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcastconus.StormCastCONUS.create_iterator(
+    x: xarray.DataArray,
+    conditioning: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, xarray.DataArray | tuple[xarray.DataArray, ...] | None, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield hourly forecasts, receiving new conditioning through ``send``.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+Initial conditioning for the first forecast time on the model grid.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcastconus-StormCastCONUS-default_sources">
+
+<CodeBlock links={{"earth2studio.data.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcastconus.StormCastCONUS.default_sources() -> tuple[earth2studio.data.DataSource, earth2studio.data.DataSource | earth2studio.data.ForecastSource]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend HRRR inputs and GFS conditioning on the model grid.
+
+**Returns:** `tuple[` [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `,` [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../../data/base.mdx#earth2studio-data-base-ForecastSource) `]`
+
+HRRR input source followed by GFS forecasts bilinearly regridded from
+the global 0.25 degree grid onto the model grid. To condition on
+another source, such as a global model's forecast, supply it to the
+runner on the model grid, for example as a
+`RegriddedSource`.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcastconus-StormCastCONUS-denormalize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcastconus.StormCastCONUS.denormalize(
+    x: torch.Tensor,
+    in_place: bool = False
+) -> torch.Tensor
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Denormalise ``x`` back to physical units.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcastconus-StormCastCONUS-forcing_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcastconus.StormCastCONUS.forcing_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Describe caller-regridded conditioning for the next forecast time.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free conditioning signature on the model grid at relative
+lead time one hour. Each step consumes its next forecast-time frame.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcastconus-StormCastCONUS-get_obs_mapping">
+
+<CodeBlock links={{"earth2studio.utils.obs.ObsGridMapping":"../../utils/obs.mdx#earth2studio-utils-obs-ObsGridMapping"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcastconus.StormCastCONUS.get_obs_mapping(
+    device: torch.device | None
+) -> earth2studio.utils.obs.ObsGridMapping
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the obs grid mapping, (re-)creating it if the device has changed.
+
+Building the ``LinearNDInterpolator`` over the full HRRR grid is
+expensive, so the mapping is cached and only rebuilt on a device change.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcastconus-StormCastCONUS-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcastconus.StormCastCONUS.initialize(
+    x: xarray.DataArray,
+    conditioning: xarray.DataArray
+) -> tuple[xarray.DataArray, tuple[int, dict[str, torch.Tensor]]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first prediction and capture the isolated sampling stream.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+Fields matching ``forcing_coords()`` at the forecast valid time, on
+the model grid.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[int, dict[str, torch.Tensor]]]`
+
+First hourly forecast and continuation seed and RNG state tensors.
+Iterator hooks are not applied.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcastconus-StormCastCONUS-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcastconus.StormCastCONUS.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature on the cropped HRRR
+projected grid.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcastconus-StormCastCONUS-load_default_package">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcastconus.StormCastCONUS.load_default_package() -> earth2studio.models.auto.Package
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load prognostic package
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcastconus-StormCastCONUS-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.px.stormcastconus.StormCastCONUS":"#earth2studio-models-px-stormcastconus-StormCastCONUS"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcastconus.StormCastCONUS.load_model(
+    package: earth2studio.models.auto.Package,
+    model_kwargs: typing.Any = {}
+) -> earth2studio.models.px.stormcastconus.StormCastCONUS
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load a `StormCastCONUS` model from a package.
+
+**Parameters:**
+
+<ParamField path="package" type="Package">
+[`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — Package to load model from
+</ParamField>
+
+<ParamField path="**model_kwargs" type="Any" default="&#123;&#125;">
+Additional keyword arguments forwarded to the model constructor
+(e.g. ``hrrr_lat_lim``, ``num_diffusion_steps``, ``use_amp``,
+``clamp_values``). ``clamp_values`` is additionally applied to
+the internal `_SplitModelWrapper`.
+</ParamField>
+
+**Returns:** [`StormCastCONUS`](#earth2studio-models-px-stormcastconus-StormCastCONUS)
+
+StormCast-CONUS model
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcastconus-StormCastCONUS-normalize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcastconus.StormCastCONUS.normalize(
+    x: torch.Tensor,
+    in_place: bool = False
+) -> torch.Tensor
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Normalise ``x`` to zero mean, unit variance.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcastconus-StormCastCONUS-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcastconus.StormCastCONUS.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the prognostic model.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform,
+with absolute forecast lead times.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray output signature one hour after the input,
+preserving the input grid and leading dimensions.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcastconus-StormCastCONUS-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcastconus.StormCastCONUS.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed the CONUS diffusion sampler's latent and churn noise.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for diffusion sampling.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset existing sampling state, by default True.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcastconus-StormCastCONUS-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcastconus.StormCastCONUS.step(
+    y: xarray.DataArray,
+    conditioning: xarray.DataArray,
+    state: tuple[int, dict[str, torch.Tensor]]
+) -> tuple[xarray.DataArray, tuple[int, dict[str, torch.Tensor]]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance from the supplied forecast, forcing, and sampling state.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+New conditioning fields one hour after ``y``, on the model grid.
+</ParamField>
+
+<ParamField path="state" type="tuple[int, dict[str, torch.Tensor]]">
+Seed and RNG state tensors returned by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[int, dict[str, torch.Tensor]]]`
+
+Next hourly forecast and updated sampling state, without hooks.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcastconus-StormCastCONUS-with_region">
+
+<CodeBlock links={{"earth2studio.grids.Region":"../../grids/region.mdx#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcastconus.StormCastCONUS.with_region(
+    region: earth2studio.grids.Region
+) -> typing.Self
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return a view of this model covering a geographic box.
+
+The view shares the loaded sub-models and runs on the smallest block of
+the full CONUS footprint containing the box: the cells whose centers lie
+inside it plus one bracketing row and column per side, grown outward to
+the DiT patch grid and to at least the attention kernel. Positional
+embeddings stay whole on the shared networks; each forward selects the
+view's portion. A view's ``with_region`` reaches the whole footprint.
+
+Views share networks, so run them in sequence, not concurrently. Moving
+one view moves the shared networks; the others follow on their next
+forecast.
+
+**Parameters:**
+
+<ParamField path="region" type="Region">
+[`Region`](../../grids/region.mdx#earth2studio-grids-region-Region) — Box (`box`) inside the CONUS
+footprint, not crossing the antimeridian.
+</ParamField>
+
+**Returns:** `Self`
+
+View whose ``hrrr_lat_lim`` / ``hrrr_lon_lim`` give its block on the
+HRRR grid, with a copy of this model's `set_rng` stream.
+
+**Raises:**
+
+- `ValueError`: If the region is not a box, is not inside the footprint, selects no
+gridpoint, or the model cannot be cropped.
+
+</Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Running StormCast Ensemble Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/04_nowcasting/02_stormcast_ensemble_example">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

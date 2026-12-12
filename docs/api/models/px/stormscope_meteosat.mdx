@@ -1,0 +1,702 @@
+---
+layout: overview
+title: earth2studio.models.px.stormscope_meteosat
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`StormScopeMeteosatEU`](#earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU) | Generative diffusion nowcasting model for MTG-I1 FCI satellite imagery. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU(
+    model_spec: list[dict[str, typing.Any]],
+    means: torch.Tensor,
+    stds: torch.Tensor,
+    scale_factor: torch.Tensor,
+    add_offset: torch.Tensor,
+    invariants: torch.Tensor,
+    latitudes: torch.Tensor,
+    longitudes: torch.Tensor,
+    earth_mask: torch.Tensor,
+    y_coords: numpy.ndarray,
+    x_coords: numpy.ndarray,
+    variables: numpy.ndarray = np.array(VARIABLES),
+    sampler_args: dict[str, float | int] | None = None,
+    input_times: numpy.ndarray = np.arange(-5, 1) * np.timed...,
+    output_times: numpy.ndarray = np.array([np.timedelta64(10...,
+    ir_38_warm_scale_factor: float = 0.024222141,
+    ir_38_warm_threshold: float = 4095.0,
+    batch_size: int = 1,
+    amp: bool = True,
+    compile: bool = False
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin), [PrognosticMixin](./utils.mdx#earth2studio-models-px-utils-PrognosticMixin)
+
+Generative diffusion nowcasting model for MTG-I1 FCI satellite imagery.
+
+Predicts MTG Full Combined Imager (FCI) frames from ``len(input_times)``
+consecutive input frames at 10-min resolution. Uses an "ensemble of experts"
+denoising strategy: the diffusion sampler is invoked in stages, each using a
+different set of model weights applicable to a specific sigma range, as defined
+by ``model_spec``.
+
+The model runs on a crop of the 2 km FCI full-disk grid
+(``mtg-fci-fulldisk-2km``) over Europe, labelled by FCI scan angles.
+`default_sources` fetches every channel on that crop, block-averaging the
+1 km visible and near-infrared channels. Regional views from
+`with_region` run on the full domain, because the networks' positional
+embeddings fix their input size, and `crop_output` crops forecasts to the
+requested region.
+
+**Badges:** `region:eu` `class:nowcasting` `product:sat` `year:2026` `gpu:80gb` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="model_spec" type="list[dict[str, Any]]">
+Sequence of stage specifications. Each entry must contain:
+
+- ``model``: torch.nn.Module
+- ``sigma_min``: float
+- ``sigma_max``: float
+
+The sigma interval determines which expert is applied during denoising.
+The ranges must combine to a single continuous interval with no gaps or overlaps.
+</ParamField>
+
+<ParamField path="means" type="torch.Tensor">
+Per-channel mean of raw pixel counts used for normalisation, shape ``(C, 1, 1)``.
+</ParamField>
+
+<ParamField path="stds" type="torch.Tensor">
+Per-channel standard deviation of raw pixel counts used for normalisation,
+shape ``(C, 1, 1)``.
+</ParamField>
+
+<ParamField path="scale_factor" type="torch.Tensor">
+Per-channel multiplicative factor for the raw-to-physical radiance conversion,
+shape ``(C, 1, 1)``.
+</ParamField>
+
+<ParamField path="add_offset" type="torch.Tensor">
+Per-channel additive offset for the raw-to-physical radiance conversion,
+shape ``(C, 1, 1)``.
+</ParamField>
+
+<ParamField path="invariants" type="torch.Tensor">
+Static invariant fields (e.g. orography, land-sea mask) on the model grid,
+shape ``(1, C_inv, H, W)``.
+</ParamField>
+
+<ParamField path="latitudes" type="torch.Tensor">
+Latitudes of the model grid used for solar angles, shape ``(H, W)``.
+</ParamField>
+
+<ParamField path="longitudes" type="torch.Tensor">
+Longitudes of the model grid used for solar angles, shape ``(H, W)``.
+</ParamField>
+
+<ParamField path="earth_mask" type="torch.Tensor">
+Boolean mask where ``True`` indicates pixels over Earth (land or ocean),
+shape ``(H, W)``.
+</ParamField>
+
+<ParamField path="y_coords" type="np.ndarray">
+FCI y scan angles (radians) of the model grid rows, a contiguous run of the
+2 km full-disk grid, shape ``(H,)``.
+</ParamField>
+
+<ParamField path="x_coords" type="np.ndarray">
+FCI x scan angles (radians) of the model grid columns, a contiguous run of
+the 2 km full-disk grid, shape ``(W,)``.
+</ParamField>
+
+<ParamField path="variables" type="np.ndarray" default="np.array(VARIABLES)">
+Channel names corresponding to the 16 FCI bands,
+by default ``np.array(VARIABLES)``
+</ParamField>
+
+<ParamField path="sampler_args" type="dict[str, float | int] | None" default="None">
+Overrides for the EDM sampler/scheduler. Recognised keys:
+``sigma_min``, ``sigma_max``, ``rho`` (scheduler), ``num_steps``
+(sampling steps, 48 by default) and ``S_churn``, ``S_min``, ``S_max``,
+``S_noise`` (solver).
+``sigma_min``/``sigma_max`` must fall within the combined sigma range
+spanned by ``model_spec`` and default to that combined range if not
+given. Other unspecified keys use sensible defaults, by default None
+</ParamField>
+
+<ParamField path="input_times" type="np.ndarray" default="np.arange(-5, 1) * np.timedelta64(10, 'm')">
+Context-window time offsets relative to the analysis time; each element is a
+``np.timedelta64``. The number of elements ``L`` determines the sliding-window
+length, by default a 6-frame window ``[-50 min, …, 0 min]``
+</ParamField>
+
+<ParamField path="output_times" type="np.ndarray" default="np.array([np.timedelta64(10, 'm')])">
+Output time offsets relative to the analysis time; single-step prediction
+only, by default ``[10 min]``
+</ParamField>
+
+<ParamField path="ir_38_warm_scale_factor" type="float" default="0.024222141">
+Multiplier applied to the above-threshold branch of the ir_38 channel after
+raw-to-physical conversion, by default 0.024222141
+</ParamField>
+
+<ParamField path="ir_38_warm_threshold" type="float" default="4095.0">
+Raw digital-count boundary (the 12-bit maximum) above which the warm/HDR
+ir_38 scaling is applied, by default 4095.0
+</ParamField>
+
+<ParamField path="batch_size" type="int" default="1">
+Maximum number of samples processed per forward pass, by default 1
+</ParamField>
+
+<ParamField path="amp" type="bool" default="True">
+Whether to use automatic mixed precision (bfloat16) during the diffusion
+forward pass, by default True
+</ParamField>
+
+<ParamField path="compile" type="bool" default="False">
+Compile each denoising expert with ``torch.compile``; see
+`compile_experts`. Default is False.
+</ParamField>
+
+<ParamField path="_rng_seed" type="int | None = None">
+</ParamField>
+
+<ParamField path="_rng_states" type="dict[str, Tensor] | None = None">
+</ParamField>
+
+<ParamField path="_signature" type="DataArray | None = None">
+</ParamField>
+
+<ParamField path="experts">
+</ParamField>
+
+<ParamField path="grid">
+</ParamField>
+
+<ParamField path="ir_38_channel" type="int | None = None">
+</ParamField>
+
+<ParamField path="region_info" type="RegionInfo | None = None">
+</ParamField>
+
+<ParamField path="sampler_args">
+</ParamField>
+
+<ParamField path="scheduler">
+</ParamField>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first Meteosat imagery forecast without iterator hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Imagery history matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Forecast imagery matching ``output_coords(x)`` with off-Earth
+pixels masked to zero.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-compile_experts">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.compile_experts() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compile each denoising expert in place with ``torch.compile``.
+
+Compilation is lazy, so this is safe before or after moving the model to a
+device. Repeated calls are a no-op.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-create_iterator">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.create_iterator(
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, None, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield imagery forecasts beginning with the first prediction.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial imagery history matching ``input_coords()``.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-crop_output">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.crop_output(
+    y: xarray.DataArray,
+    mask: bool = True
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Crop a forecast of a regional view to its requested box, for presentation.
+
+Keep stepping with the uncropped forecast. Models without a region return
+forecasts unchanged.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Forecast on the model grid, with ``y`` and ``x`` trailing.
+</ParamField>
+
+<ParamField path="mask" type="bool" default="True">
+Set gridpoints outside the requested box, or off the Earth's disk, to
+NaN, by default True.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Forecast on the smallest rectangle of gridpoints containing the box.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend MTG FCI imagery on the model grid.
+
+Combines two `MeteosatFCI` sources cropped to
+the model domain: 2 km channels selected onto the model grid, and the
+remaining channels, available only at 1 km, averaged over the 2x2 blocks
+of 1 km pixels that form each 2 km pixel.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+FCI source returning every model variable on the model grid.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-denormalize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.denormalize(
+    x: torch.Tensor,
+    in_place: bool = False
+) -> torch.Tensor
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Denormalise model output ``x`` to physical units.
+
+The model is trained on raw uint16 values from FCI normalized to zero mean
+and unit variance. To get from model outputs to physical values, we first
+convert the outputs to the scale of the raw data, then convert the raw values
+to physical radiances.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, dict]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Predict the first frame and retain missing context and sampling state.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial radiance history matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict]`
+
+First forecast and native normalized context, missing history,
+published reference and RNG state. Iterator hooks are not applied.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature on the 2 km FCI grid crop.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-load_default_package">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.load_default_package() -> earth2studio.models.auto.Package
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load prognostic package
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.load_model(
+    package: earth2studio.models.auto.Package,
+    amp: bool = True,
+    compile: bool = False
+) -> earth2studio.models.px.base.PrognosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load the prognostic model from a package.
+
+**Parameters:**
+
+<ParamField path="package" type="Package">
+[`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — Model package containing checkpoints and metadata.
+</ParamField>
+
+<ParamField path="amp" type="bool" default="True">
+Use automatic mixed precision (bfloat16) in the experts, by default True
+</ParamField>
+
+<ParamField path="compile" type="bool" default="False">
+Compile each expert with ``torch.compile``, by default False
+</ParamField>
+
+**Returns:** [`PrognosticModel`](./base.mdx#earth2studio-models-px-base-PrognosticModel)
+
+Loaded and initialised `StormScopeMeteosatEU` model.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-normalize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.normalize(
+    x: torch.Tensor,
+    in_place: bool = False
+) -> torch.Tensor
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Normalise physical radiances ``x`` to zero mean, unit variance.
+
+Opposite of ``denormalize``.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-normalized_to_raw">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.normalized_to_raw(
+    x: torch.Tensor,
+    in_place: bool = False
+) -> torch.Tensor
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Convert ``x`` from zero mean, unit variance to raw values.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the prognostic model.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray output signature on the checkpoint pixel
+grid.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-physical_to_raw">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.physical_to_raw(
+    x: torch.Tensor,
+    in_place: bool = False
+) -> torch.Tensor
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Convert physical values to raw MTG data file values.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-raw_to_normalized">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.raw_to_normalized(
+    x: torch.Tensor,
+    in_place: bool = False
+) -> torch.Tensor
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Convert ``x`` from raw values to zero mean, unit variance.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-raw_to_physical">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.raw_to_physical(
+    x: torch.Tensor,
+    in_place: bool = False
+) -> torch.Tensor
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Convert raw MTG data file values to physical values.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed Meteosat latent sampling and EDM churn noise.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for diffusion sampling.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset existing sampling state, by default True.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.step(
+    y: xarray.DataArray,
+    state: dict
+) -> tuple[xarray.DataArray, dict]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance the sliding context using explicit history and RNG state.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous radiance forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="state" type="dict">
+Native context, history, published reference and RNG state returned
+by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict]`
+
+Next forecast and updated state, without iterator hooks.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormscope_meteosat-StormScopeMeteosatEU-with_region">
+
+<CodeBlock links={{"earth2studio.grids.Region":"../../grids/region.mdx#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormscope_meteosat.StormScopeMeteosatEU.with_region(
+    region: earth2studio.grids.Region
+) -> typing.Self
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return a view of this model covering a geographic box.
+
+The view runs on the full model domain, because the experts' positional
+embeddings fix their input size, and shares the loaded experts. It records
+the requested region so that `crop_output` can present forecasts on
+it. Neither this model nor other views change.
+
+**Parameters:**
+
+<ParamField path="region" type="Region">
+[`Region`](../../grids/region.mdx#earth2studio-grids-region-Region) — Box (`box`) inside the model domain
+and on the Earth's disk.
+</ParamField>
+
+**Returns:** `Self`
+
+View with the same coordinate signatures as this model.
+
+**Raises:**
+
+- `ValueError`: If the region is not a box, or extends outside the model domain.
+
+</Indent>
+</Indent>

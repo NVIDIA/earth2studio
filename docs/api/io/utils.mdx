@@ -1,0 +1,275 @@
+---
+layout: overview
+title: earth2studio.io.utils
+---
+Shared helpers for DataArray IO backends and output planning.
+
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`ArrayPlan`](#earth2studio-io-utils-ArrayPlan) | Storage an IO template requires. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+| [`output_template`](#earth2studio-io-utils-output_template) | Concretize a planning signature into an IO template. |
+| [`plan_arrays`](#earth2studio-io-utils-plan_arrays) | Describe and validate the storage an IO template requires. |
+| [`plan_read`](#earth2studio-io-utils-plan_read) | Validate a read and locate its labels in a store. |
+| [`plan_write`](#earth2studio-io-utils-plan_write) | Validate a write and locate it in a store before anything is written. |
+
+### API
+
+<Anchor id="earth2studio-io-utils-ArrayPlan">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.io.utils.ArrayPlan(
+    names: tuple[str, ...],
+    dims: tuple[collections.abc.Hashable, ...],
+    shape: tuple[int, ...],
+    coords: dict[collections.abc.Hashable, xarray.Variable],
+    dtype: numpy.dtype,
+    fill_value: typing.Any,
+    attrs: dict[collections.abc.Hashable, typing.Any]
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Dataclass</Badge>
+
+Storage an IO template requires.
+
+<ParamField path="attrs" type="dict[Hashable, Any]">
+Attributes to persist on every stored array.
+</ParamField>
+
+<ParamField path="coords" type="dict[Hashable, Variable]">
+Dimension and auxiliary coordinates missing from the store, with their
+attributes.
+</ParamField>
+
+<ParamField path="dims" type="tuple[Hashable, ...]">
+Dimensions of each stored array, in template order without ``variable``.
+</ParamField>
+
+<ParamField path="dtype" type="dtype">
+Field dtype.
+</ParamField>
+
+<ParamField path="fill_value" type="Any">
+Value of unwritten positions: NaN for inexact dtypes, otherwise zero.
+</ParamField>
+
+<ParamField path="names" type="tuple[str, ...]">
+Stored array names, one per ``variable`` label or the template name.
+</ParamField>
+
+<ParamField path="shape" type="tuple[int, ...]">
+Size of each dimension in ``dims``.
+</ParamField>
+</Indent>
+
+<Anchor id="earth2studio-io-utils-output_template">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.utils.output_template(
+    signature: xarray.DataArray,
+    leading: collections.abc.Mapping[str, numpy.typing.ArrayLike],
+    coords: collections.abc.Mapping[str, numpy.typing.ArrayLike] | None = None
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Concretize a planning signature into an IO template.
+
+**Parameters:**
+
+<ParamField path="signature" type="xr.DataArray">
+Coordinate signature, typically ``model.output_coords(...)``. Its dynamic
+leading dimensions are replaced; a signature without any gains ``leading``
+as new leading dimensions.
+</ParamField>
+
+<ParamField path="leading" type="Mapping[str, ArrayLike]">
+Concrete leading dimensions and labels, in order, such as ``ensemble`` and
+``time``.
+</ParamField>
+
+<ParamField path="coords" type="Mapping[str, ArrayLike]" default="None">
+Replacement labels for fixed, non-spatial dimensions, such as the run's
+``lead_time`` extent. Replacing a dimension drops its dependent auxiliary
+coordinates.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free template with no dynamic dimensions, preserving grid
+metadata, auxiliary coordinates, dtype, name and attributes.
+
+**Raises:**
+
+- `ValueError`: If a leading dimension duplicates a fixed dimension, a replacement names an
+unknown or spatial dimension, or a resulting dimension is empty.
+
+</Indent>
+
+<Anchor id="earth2studio-io-utils-plan_arrays">
+
+<CodeBlock links={{"earth2studio.io.utils.ArrayPlan":"#earth2studio-io-utils-ArrayPlan"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.utils.plan_arrays(
+    template: xarray.DataArray,
+    existing: collections.abc.Mapping[collections.abc.Hashable, xarray.Variable] | None = None
+) -> earth2studio.io.utils.ArrayPlan
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Describe and validate the storage an IO template requires.
+
+**Parameters:**
+
+<ParamField path="template" type="xr.DataArray">
+Concrete template. Field values are never read.
+</ParamField>
+
+<ParamField path="existing" type="Mapping[Hashable, xr.Variable]" default="None">
+Coordinates already in the store.
+</ParamField>
+
+**Returns:** [`ArrayPlan`](#earth2studio-io-utils-ArrayPlan)
+
+Array names, dimensions, missing coordinates, dtype and attributes.
+Coordinates depending on ``variable`` cannot be stored per array and are
+omitted.
+
+**Raises:**
+
+- `ValueError`: If the template is not concrete, has repeated labels, names an array after a
+coordinate, or has coordinates that differ from the store.
+
+</Indent>
+
+<Anchor id="earth2studio-io-utils-plan_read">
+
+<CodeBlock links={{"earth2studio.io.utils.Indexer":"#earth2studio-io-utils-Indexer"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.utils.plan_read(
+    selection: xarray.DataArray | collections.abc.Mapping[collections.abc.Hashable, numpy.typing.ArrayLike],
+    arrays: collections.abc.Mapping[str, collections.abc.Mapping[collections.abc.Hashable, int]],
+    coords: collections.abc.Mapping[collections.abc.Hashable, numpy.ndarray]
+) -> tuple[xarray.DataArray, tuple[str, ...], dict[collections.abc.Hashable, earth2studio.io.utils.Indexer]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Validate a read and locate its labels in a store.
+
+**Parameters:**
+
+<ParamField path="selection" type="xr.DataArray | Mapping[Hashable, ArrayLike]">
+Template or field, or an ordered mapping from every dimension to its
+labels, in any dimension order. ``variable`` labels select arrays;
+without a ``variable`` dimension, a DataArray's name does. Field values
+are never read.
+</ParamField>
+
+<ParamField path="arrays" type="Mapping[str, Mapping[Hashable, int]]">
+Stored array names and their dimension sizes, in dimension order.
+</ParamField>
+
+<ParamField path="coords" type="Mapping[Hashable, np.ndarray]">
+Stored dimension labels. Dimensions without labels are read in full.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[str, ...], dict[Hashable,` [`Indexer`](#earth2studio-io-utils-Indexer) `]]`
+
+The selection as a DataArray, the array names to read, and positional
+indexers in the selection's label order (slices for ascending contiguous
+runs).
+
+**Raises:**
+
+- `ValueError`: If an array is unknown, dimensions differ, or a label is unknown or
+duplicated.
+
+<Note>
+
+Unlike `plan_write`, the position arrays follow the selection's label
+order and may therefore descend or step backwards. Backends whose indexing
+requires ascending positions, such as zarr's orthogonal indexing, must read
+sorted positions and restore the requested order afterwards.
+
+</Note>
+
+</Indent>
+
+<Anchor id="earth2studio-io-utils-plan_write">
+
+<CodeBlock links={{"earth2studio.io.utils.Indexer":"#earth2studio-io-utils-Indexer"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.utils.plan_write(
+    x: xarray.DataArray,
+    arrays: collections.abc.Mapping[str, collections.abc.Mapping[collections.abc.Hashable, int]],
+    coords: collections.abc.Mapping[collections.abc.Hashable, numpy.ndarray]
+) -> list[tuple[str, dict[collections.abc.Hashable, earth2studio.io.utils.Indexer], xarray.DataArray]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Validate a write and locate it in a store before anything is written.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Field to write. It is never modified.
+</ParamField>
+
+<ParamField path="arrays" type="Mapping[str, Mapping[Hashable, int]]">
+Stored array names and their dimension sizes, in dimension order.
+</ParamField>
+
+<ParamField path="coords" type="Mapping[Hashable, np.ndarray]">
+Stored dimension labels. Dimensions without labels must be written in
+full.
+</ParamField>
+
+**Returns:** `list[tuple[str, dict[Hashable,` [`Indexer`](#earth2studio-io-utils-Indexer) `], xr.DataArray]]`
+
+Per array: its name, positional indexers in its dimension order (slices
+for contiguous runs, otherwise ascending positions), and the field
+reordered to match. Fields keep the payload backing of ``x``.
+
+**Raises:**
+
+- `ValueError`: If an array is unknown, dimensions differ, or a label is unknown or
+duplicated.
+
+</Indent>

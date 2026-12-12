@@ -1,0 +1,140 @@
+---
+layout: overview
+title: earth2studio.statistics.brier
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`brier_score`](#earth2studio-statistics-brier-brier_score) | Statistic for calculating the Brier score (BS) of one array |
+
+### API
+
+<Anchor id="earth2studio-statistics-brier-brier_score">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.statistics.brier.brier_score(
+    reduction_dimensions: list[str],
+    thresholds: numpy.typing.ArrayLike,
+    ensemble_dimension: str | None = None,
+    batch_update: bool = False
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Statistic for calculating the Brier score (BS) of one array
+with respect to another over a set of given dimensions.
+
+Follows the definition here:
+https://www.ecmwf.int/sites/default/files/elibrary/2017/17626-ensemble-verification-metrics.pdf
+
+If `ensemble_dimension` is provided, the forecast probability is inferred
+by averaging over the ensemble members.
+
+**Parameters:**
+
+<ParamField path="reduction_dimensions" type="List[str]">
+A list of names corresponding to dimensions to perform the
+statistical reduction over. Example: ['lat', 'lon']
+</ParamField>
+
+<ParamField path="thresholds" type="ArrayLike[float]">
+A list of the thresholds applied when calculating BS.
+</ParamField>
+
+<ParamField path="ensemble_dimension" type="str | None = None" default="None">
+Ensemble dimension for computation of probabilistic BS. If None (default),
+forecast is interpreted as deterministic.
+</ParamField>
+
+<ParamField path="batch_update" type="bool = False" default="False">
+Whether to apply batch updates to the BS with each invocation of __call__.
+This is particularly useful when data is recieved in a stream of batches. Each
+invocation of __call__ will return the running BS.
+</ParamField>
+
+<ParamField path="mean">
+</ParamField>
+
+<ParamField path="reduction_dimensions" type="list[str]">
+</ParamField>
+
+<ParamField path="thresholds" type="= np.array(thresholds).astype(np.float32)">
+</ParamField>
+<Anchor id="earth2studio-statistics-brier-brier_score-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.statistics.brier.brier_score.__call__(
+    x: xarray.DataArray,
+    y: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Apply metric to data `x` and `y`, reducing over `reduction_dims`.
+`y` must have every dimension of `x` except the ensemble dimension, if the
+metric has one, with matching coordinate values; it is transposed to
+`x`'s order, not broadcast.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Input array, typically the forecast or prediction array.
+`reduction_dimensions` must be in the dimensions of x, as must
+`ensemble_dimension` if provided in constructor.
+</ParamField>
+
+<ParamField path="y" type="xr.DataArray">
+Input array #2 intended to be used as validation data. Must not contain
+`ensemble_dimension`. `reduction_dimensions` must be in y.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Returns Brier score array with appropriate reduced coordinates and
+a trailing threshold dimension.
+
+</Indent>
+<Anchor id="earth2studio-statistics-brier-brier_score-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.statistics.brier.brier_score.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the computed statistic, corresponding to the given input coordinates
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate system to transform into output_coords
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Coordinate system of the statistic output
+
+</Indent>
+</Indent>

@@ -1,0 +1,200 @@
+---
+layout: overview
+title: earth2studio.run.output
+---
+Output-store lifecycle for `earth2studio.run.pipeline.Pipeline`.
+
+`OutputManager` is internal: it owns one IO backend per stream and
+drives their lifecycle (``prepare``, ``write``, ``flush``, ``close``). It is
+rank-local and runs no collectives; ``Pipeline`` orders the ranks around it.
+
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`OutputManager`](#earth2studio-run-output-OutputManager) | Per-stream output stores. |
+
+### API
+
+<Anchor id="earth2studio-run-output-OutputManager">
+
+<CodeBlock links={{"earth2studio.io.base.IOBackend":"../io/base.mdx#earth2studio-io-base-IOBackend","earth2studio.io.base.FrameIOBackend":"../io/base.mdx#earth2studio-io-base-FrameIOBackend"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.run.output.OutputManager(
+    backends: collections.abc.Mapping[str, earth2studio.io.base.IOBackend | earth2studio.io.base.FrameIOBackend]
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Per-stream output stores.
+
+One IO backend is held per stream name. Streams without a backend are not
+written, so a caller may hand over a partial mapping.
+
+**Parameters:**
+
+<ParamField path="backends" type="Mapping[str, IOBackend | FrameIOBackend]">
+`Mapping[str,` [`IOBackend`](../io/base.mdx#earth2studio-io-base-IOBackend) `|` [`FrameIOBackend`](../io/base.mdx#earth2studio-io-base-FrameIOBackend) `]` — Stream name to the backend its outputs are written to: a
+`FrameIOBackend` for tabular streams, an `IOBackend` for
+the rest.
+</ParamField>
+
+<ParamField path="_unscheduled" type="set[str] = set()">
+</ParamField>
+
+<ParamField path="backends" type="dict[str, IOBackend | FrameIOBackend] = dict(backends)">
+</ParamField>
+<Anchor id="earth2studio-run-output-OutputManager-check_distributed">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.output.OutputManager.check_distributed() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Reject stores that ranks would share, after `prepare` (``X14``).
+
+Ranks write different ``time`` and ``ensemble`` positions, so a store
+is safe only with blocks of 1 along both. Backends report their stored
+layout through an optional ``write_blocks`` property; those without one
+cannot be checked and warn once per type (``X15``).
+
+**Raises:**
+
+- `ValueError`: If a store has a block wider than 1 along ``time`` or ``ensemble``.
+
+</Indent>
+<Anchor id="earth2studio-run-output-OutputManager-close">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.output.OutputManager.close() -> Exception | None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Close every backend, even after a failure. Idempotent.
+
+Closed backends are kept, so they stay readable for callers that
+return them (``I11``). A failure is returned rather than raised, so the
+caller can report it through the same failure-flag reduction as a run
+failure instead of leaving the other ranks waiting.
+
+**Returns:** `Exception | None`
+
+The first error a backend's ``close`` raised, or ``None``. Always
+``None`` on a repeated call.
+
+</Indent>
+<Anchor id="earth2studio-run-output-OutputManager-flush">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.output.OutputManager.flush() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Flush every backend, making earlier writes visible to readers (``I9``).
+
+</Indent>
+<Anchor id="earth2studio-run-output-OutputManager-prepare">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem","earth2studio.utils.type.FrameSchema":"../utils/type.mdx#earth2studio-utils-type-FrameSchema","earth2studio.run.work.WorkItem":"./work.mdx#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.output.OutputManager.prepare(
+    schemas: collections.abc.Mapping[str, earth2studio.utils.type.CoordinateSystem | earth2studio.utils.type.FrameSchema],
+    items: collections.abc.Sequence[earth2studio.run.work.WorkItem]
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Create or validate every store, spanning all work items.
+
+Each store's template comes from its stream's planning signature, the
+sorted unique item times and, for ensembles, the sorted union of
+``member_ids`` over every item. The stores therefore span the whole
+campaign, so a resume at any world size reuses them (``X8``). A stream
+with no scheduled lead times, such as a diagnostic that starts at the
+first forecast when every item ends at lead time 0, gets no store. Adding
+arrays that already exist only validates them (``I4``), so ranks after
+the first one to prepare change nothing (``X13``). A tabular stream's
+store gets its schema with leading ``ensemble`` (for ensembles) and
+``time`` columns.
+
+**Parameters:**
+
+<ParamField path="schemas" type="Mapping[str, CoordinateSystem | FrameSchema]">
+`Mapping[str,` [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) `|` [`FrameSchema`](../utils/type.mdx#earth2studio-utils-type-FrameSchema) `]` — Planning signature per stream, as a runner's ``output_coords``
+gives them: ``lead_time``, ``variable`` and the grid's dimensions
+are fixed, ``time`` and ``ensemble`` are not. Tabular streams give
+a ``FrameSchema``.
+</ParamField>
+
+<ParamField path="items" type="Sequence[WorkItem]">
+`Sequence[` [`WorkItem`](./work.mdx#earth2studio-run-work-WorkItem) `]` — Every item of the run, including the items already done.
+</ParamField>
+
+**Raises:**
+
+- `ValueError`: If a backend names a stream without a schema or does not fit its
+stream's kind, or ``items`` is empty or repeats a
+``(time, member)``.
+
+</Indent>
+<Anchor id="earth2studio-run-output-OutputManager-write">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.output.OutputManager.write(
+    stream: str,
+    x: xarray.DataArray | pandas.DataFrame | cudf.DataFrame
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Write one output, skipping streams without a backend.
+
+**Parameters:**
+
+<ParamField path="stream" type="str">
+Stream the output belongs to.
+</ParamField>
+
+<ParamField path="x" type="xr.DataArray | pd.DataFrame | cudf.DataFrame">
+Field to write, located in the store by its coordinate labels, or
+frame to write, keyed by its ``time`` and ``ensemble`` columns.
+</ParamField>
+
+</Indent>
+</Indent>

@@ -1,0 +1,655 @@
+---
+layout: overview
+title: earth2studio.run.work
+---
+Work construction, distribution, seeding, progress, and rank helpers.
+
+Implements the work layer: defining
+the unit of work, building `WorkItem` lists, splitting them across ranks,
+deriving per-member seeds, recording finished items for resume, and the thin
+``torch.distributed`` helpers everything above uses. The helpers are no-ops
+without a process group; this module never initializes one.
+
+This module is a leaf: it imports nothing from the rest of the run package, so
+runners, output supervision, and pipelines can all depend on it.
+
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`ProgressStore`](#earth2studio-run-work-ProgressStore) | Record finished work items so a run can resume. |
+| [`WorkItem`](#earth2studio-run-work-WorkItem) | One reference time, final lead time, and optional ensemble member group. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+| [`barrier`](#earth2studio-run-work-barrier) | Synchronize every rank. |
+| [`broadcast`](#earth2studio-run-work-broadcast) | Return rank 0's object on every rank. |
+| [`distribute_work`](#earth2studio-run-work-distribute_work) | Split items into one contiguous, balanced slice per rank. |
+| [`member_seed`](#earth2studio-run-work-member_seed) | Derive a per-member seed from the base seed, time, and member ID. |
+| [`raise_if_any_failed`](#earth2studio-run-work-raise_if_any_failed) | Raise on every rank if any rank failed. Collective. |
+| [`rank0_first`](#earth2studio-run-work-rank0_first) | Run ``fn`` on rank 0, barrier, then run it on the other ranks. |
+| [`rank_info`](#earth2studio-run-work-rank_info) | Return ``(rank, world_size)``, or ``(0, 1)`` without a process group. |
+| [`work_items`](#earth2studio-run-work-work_items) | Build a time-major list of work items. |
+
+### API
+
+<Anchor id="earth2studio-run-work-ProgressStore">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.run.ProgressStore(
+    path: str | os.PathLike,
+    tags: collections.abc.Mapping[str, typing.Any] | None = None,
+    overwrite: bool = False
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Record finished work items so a run can resume.
+
+Progress is recorded as ``(time, final_lead_time, member_id)`` units, with no
+member for deterministic items, so resume is free to change item order,
+rank count and the times; a partly done member group reruns in full.
+Each rank appends to its own log under ``path``, named by run attempt and
+rank, so no file ever has two writers. ``path`` must be shared by all ranks.
+
+The store is rank-local and runs no collectives. One rank calls
+`setup`; every rank then calls `open` with the attempt it
+returned:
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+attempt = broadcast(store.setup(manifest) if rank == 0 else None)
+store.open(manifest, rank, attempt)
+```
+
+</CodeBlock>
+
+**Parameters:**
+
+<ParamField path="path" type="str | os.PathLike">
+Directory holding the manifest and the progress logs. Created on
+demand.
+</ParamField>
+
+<ParamField path="tags" type="Mapping[str, Any] | None" default="None">
+Caller metadata recorded in the manifest, such as model name and
+checkpoint version, by default None
+</ParamField>
+
+<ParamField path="overwrite" type="bool" default="False">
+Clear existing logs and the manifest in `setup`, by default False
+</ParamField>
+
+<ParamField path="_attempt" type="int | None = None">
+</ParamField>
+
+<ParamField path="_done" type="set[_Unit] | None = None">
+</ParamField>
+
+<ParamField path="_handle" type="IO[str] | None = None">
+</ParamField>
+
+<ParamField path="_rank" type="= 0">
+</ParamField>
+
+<ParamField path="path" type="= Path(path)">
+</ParamField>
+
+<ParamField path="tags" type="dict[str, Any] = dict(tags or &#123;&#125;)">
+</ParamField>
+<Anchor id="earth2studio-run-work-ProgressStore-__enter__">
+
+<CodeBlock links={{"earth2studio.run.work.ProgressStore":"#earth2studio-run-work-ProgressStore"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ProgressStore.__enter__() -> earth2studio.run.work.ProgressStore
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the store, for ``with`` blocks that close the log.
+
+</Indent>
+<Anchor id="earth2studio-run-work-ProgressStore-__exit__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ProgressStore.__exit__(
+    exc_type: type[BaseException] | None,
+    exc: BaseException | None,
+    tb: types.TracebackType | None
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Close this rank's log file.
+
+</Indent>
+<Anchor id="earth2studio-run-work-ProgressStore-clear">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ProgressStore.clear() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Delete the recorded progress and manifest.
+
+</Indent>
+<Anchor id="earth2studio-run-work-ProgressStore-close">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ProgressStore.close() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Close this rank's log file; further writes reopen it.
+
+</Indent>
+<Anchor id="earth2studio-run-work-ProgressStore-is_done">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ProgressStore.is_done(
+    item: earth2studio.run.work.WorkItem
+) -> bool
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Whether every unit of an item is recorded.
+
+**Parameters:**
+
+<ParamField path="item" type="WorkItem">
+[`WorkItem`](#earth2studio-run-work-WorkItem) — Item to check.
+</ParamField>
+
+**Returns:** `bool`
+
+``True`` when all of the item's units are recorded.
+
+</Indent>
+<Anchor id="earth2studio-run-work-ProgressStore-mark_done">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ProgressStore.mark_done(
+    item: earth2studio.run.work.WorkItem
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Record an item as finished.
+
+Appends one line to this rank's log and fsyncs it, so no record
+outlives the data it describes.
+
+**Parameters:**
+
+<ParamField path="item" type="WorkItem">
+[`WorkItem`](#earth2studio-run-work-WorkItem) — The finished item.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-run-work-ProgressStore-open">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ProgressStore.open(
+    manifest: collections.abc.Mapping[str, typing.Any],
+    rank: int = 0,
+    attempt: int | None = None
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Check the manifest and load the recorded progress, after `setup`.
+
+**Parameters:**
+
+<ParamField path="manifest" type="Mapping[str, Any]">
+The run description given to `setup`, identical on every
+rank.
+</ParamField>
+
+<ParamField path="rank" type="int" default="0">
+This process's rank, which names its log, by default 0
+</ParamField>
+
+<ParamField path="attempt" type="int | None" default="None">
+The run attempt `setup` returned, which names this run's
+logs. ``None`` derives it from the logs present, which is only
+safe in a single process, by default None
+</ParamField>
+
+**Raises:**
+
+- `ValueError`: If the stored manifest differs from ``manifest``; the message
+names the differing keys.
+
+</Indent>
+<Anchor id="earth2studio-run-work-ProgressStore-remaining">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ProgressStore.remaining(
+    items: collections.abc.Sequence[earth2studio.run.work.WorkItem]
+) -> list[earth2studio.run.work.WorkItem]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the items that are not yet done.
+
+**Parameters:**
+
+<ParamField path="items" type="Sequence[WorkItem]">
+`Sequence[` [`WorkItem`](#earth2studio-run-work-WorkItem) `]` — Full item list.
+</ParamField>
+
+**Returns:** `list[` [`WorkItem`](#earth2studio-run-work-WorkItem) `]`
+
+The items with at least one unrecorded unit, in input order.
+
+</Indent>
+<Anchor id="earth2studio-run-work-ProgressStore-setup">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ProgressStore.setup(
+    manifest: collections.abc.Mapping[str, typing.Any]
+) -> int
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Prepare the directory for a run, on one rank only, before `open`.
+
+Clears the store when ``overwrite`` is set, compacts existing logs into
+one ``done`` log so the file count stays bounded, and writes the
+manifest if none exists.
+
+**Parameters:**
+
+<ParamField path="manifest" type="Mapping[str, Any]">
+JSON-serializable run description. The store's ``tags`` are merged
+in under ``"tags"``.
+</ParamField>
+
+**Returns:** `int`
+
+The run attempt every rank passes to `open`.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-run-work-WorkItem">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.run.WorkItem(
+    time: numpy.datetime64,
+    final_lead_time: numpy.timedelta64,
+    member_ids: tuple[int, ...] = ()
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Dataclass</Badge>
+
+One reference time, final lead time, and optional ensemble member group.
+
+</Indent>
+
+<Anchor id="earth2studio-run-work-barrier">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.work.barrier() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Synchronize every rank.
+
+</Indent>
+
+<Anchor id="earth2studio-run-work-broadcast">
+
+<CodeBlock links={{"earth2studio.run.work.T":"#earth2studio-run-work-T"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.work.broadcast(
+    obj: earth2studio.run.work.T | None
+) -> earth2studio.run.work.T
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return rank 0's object on every rank.
+
+**Parameters:**
+
+<ParamField path="obj" type="T | None">
+[`T`](#earth2studio-run-work-T) `| None` — The object on rank 0; ignored, and typically ``None``, elsewhere. It
+must be picklable.
+</ParamField>
+
+**Returns:** [`T`](#earth2studio-run-work-T)
+
+Rank 0's object.
+
+</Indent>
+
+<Anchor id="earth2studio-run-work-distribute_work">
+
+<CodeBlock links={{"earth2studio.run.work.T":"#earth2studio-run-work-T"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.work.distribute_work(
+    items: collections.abc.Sequence[earth2studio.run.work.T],
+    rank: int,
+    world_size: int
+) -> list[earth2studio.run.work.T]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Split items into one contiguous, balanced slice per rank.
+
+The first ``len(items) % world_size`` ranks get one extra item; ranks with
+nothing left get ``[]`` and are expected to keep joining collectives. An
+item is never split, so a member group always runs on one rank.
+
+**Parameters:**
+
+<ParamField path="items" type="Sequence[T]">
+`Sequence[` [`T`](#earth2studio-run-work-T) `]` — Full list of items, identical on every rank.
+</ParamField>
+
+<ParamField path="rank" type="int">
+This process's rank.
+</ParamField>
+
+<ParamField path="world_size" type="int">
+Number of ranks.
+</ParamField>
+
+**Returns:** `list[` [`T`](#earth2studio-run-work-T) `]`
+
+This rank's contiguous slice, possibly empty.
+
+**Raises:**
+
+- `ValueError`: If ``world_size`` is below 1 or ``rank`` is outside
+``[0, world_size)``.
+
+</Indent>
+
+<Anchor id="earth2studio-run-work-member_seed">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.work.member_seed(
+    base: int,
+    time: numpy.datetime64,
+    member_id: int
+) -> int
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Derive a per-member seed from the base seed, time, and member ID.
+
+FNV-1a 64 over ``struct.pack("&gt;qqq", base, seconds, member_id)``, with
+``time`` in integer seconds since the epoch, modulo ``2**63``. This is the
+eval recipe's derivation byte-for-byte, so eval results reproduce. Depends
+only on its arguments, never on batching or world size.
+
+**Parameters:**
+
+<ParamField path="base" type="int">
+Base seed, typically a runner's ``seed``.
+</ParamField>
+
+<ParamField path="time" type="np.datetime64">
+The work item's reference time.
+</ParamField>
+
+<ParamField path="member_id" type="int">
+Ensemble member index; deterministic items seed as member ``0``.
+</ParamField>
+
+**Returns:** `int`
+
+A seed in ``[0, 2**63)``.
+
+</Indent>
+
+<Anchor id="earth2studio-run-work-raise_if_any_failed">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.work.raise_if_any_failed(
+    error: Exception | None
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Raise on every rank if any rank failed. Collective.
+
+A rank with its own ``error`` re-raises it; the others raise
+`RuntimeError`, so no rank runs on, and none hangs at a later
+collective.
+
+**Parameters:**
+
+<ParamField path="error" type="Exception | None">
+This rank's failure, or ``None``.
+</ParamField>
+
+**Raises:**
+
+- `Exception`: This rank's ``error``, when it has one.
+- `RuntimeError`: When another rank failed and this one did not.
+
+</Indent>
+
+<Anchor id="earth2studio-run-work-rank0_first">
+
+<CodeBlock links={{"earth2studio.run.work.T":"#earth2studio-run-work-T"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.work.rank0_first(
+    fn: collections.abc.Callable[[], earth2studio.run.work.T]
+) -> earth2studio.run.work.T
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Run ``fn`` on rank 0, barrier, then run it on the other ranks.
+
+Lets rank 0 create filesystem objects, such as stores and caches, before
+the other ranks touch them.
+
+**Parameters:**
+
+<ParamField path="fn" type="Callable[[], T]">
+`Callable[[],` [`T`](#earth2studio-run-work-T) `]` — Zero-argument callable run on every rank, rank 0 first.
+</ParamField>
+
+**Returns:** [`T`](#earth2studio-run-work-T)
+
+This rank's result of ``fn``.
+
+</Indent>
+
+<Anchor id="earth2studio-run-work-rank_info">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.work.rank_info() -> tuple[int, int]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return ``(rank, world_size)``, or ``(0, 1)`` without a process group.
+
+**Returns:** `tuple[int, int]`
+
+This process's rank and the number of ranks.
+
+</Indent>
+
+<Anchor id="earth2studio-run-work-work_items">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.work_items(
+    times: collections.abc.Sequence[numpy.datetime64],
+    final_lead_time: numpy.timedelta64,
+    members: int | collections.abc.Sequence[int] | None = None,
+    member_batch: int = 1
+) -> list[earth2studio.run.work.WorkItem]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Build a time-major list of work items.
+
+Each time's members are split into consecutive groups of ``member_batch``,
+so no group spans two times. ``members=None`` gives deterministic items,
+one per time, with no member IDs. Times and ``final_lead_time`` are normalized to
+second resolution, so items compare and hash by instant.
+
+**Parameters:**
+
+<ParamField path="times" type="Sequence[np.datetime64]">
+Reference times, one or more. Repeats are rejected, since they would
+repeat a ``(time, final_lead_time, member)`` unit.
+</ParamField>
+
+<ParamField path="final_lead_time" type="np.timedelta64">
+Last lead time to produce for every item; ``0`` runs one step.
+</ParamField>
+
+<ParamField path="members" type="int | Sequence[int] | None" default="None">
+Ensemble members: a count, giving ``range(members)``, or explicit
+member IDs. ``None`` gives deterministic items, by default None
+</ParamField>
+
+<ParamField path="member_batch" type="int" default="1">
+Members per item, by default 1
+</ParamField>
+
+**Returns:** `list[` [`WorkItem`](#earth2studio-run-work-WorkItem) `]`
+
+Items ordered time-major, then by member group.
+
+**Raises:**
+
+- `ValueError`: If ``member_batch`` is below 1, ``final_lead_time`` is negative, ``members``
+is empty, negative, or repeats a member ID, ``times`` repeats a
+time, or the resulting items mix deterministic and ensemble members.
+
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Running StormCast Ensemble Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/04_nowcasting/02_stormcast_ensemble_example">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

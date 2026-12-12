@@ -1,0 +1,376 @@
+---
+layout: overview
+title: earth2studio.utils.cupy
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`Earth2StudioAccessor`](#earth2studio-utils-cupy-Earth2StudioAccessor) | Earth2Studio conversions and batching for xarray DataArrays. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+| [`backend`](#earth2studio-utils-cupy-backend) | Temporarily select the backend used by `from_torch`. |
+| [`from_torch`](#earth2studio-utils-cupy-from_torch) | Wrap a Torch tensor and coordinate system in an xarray DataArray. |
+
+### API
+
+<Anchor id="earth2studio-utils-cupy-Earth2StudioAccessor">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.utils.cupy.Earth2StudioAccessor(
+    array: xarray.DataArray
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Earth2Studio conversions and batching for xarray DataArrays.
+
+<ParamField path="is_cupy" type="bool">
+Whether the DataArray is backed by a CuPy array.
+</ParamField>
+<Anchor id="earth2studio-utils-cupy-Earth2StudioAccessor-as_cupy">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.cupy.Earth2StudioAccessor.as_cupy(
+    device: int | None = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return a CuPy-backed DataArray.
+
+Torch-backed inputs warn and detach if gradient tracking is enabled.
+Unless disabled, shared RMM allocation must precede Torch CUDA use.
+
+**Parameters:**
+
+<ParamField path="device" type="int | None" default="None">
+CUDA device index used for conversion, by default None
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+DataArray with GPU-resident CuPy data.
+
+</Indent>
+<Anchor id="earth2studio-utils-cupy-Earth2StudioAccessor-as_numpy">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.cupy.Earth2StudioAccessor.as_numpy() -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return a NumPy-backed DataArray.
+
+Torch-backed inputs warn and detach if gradient tracking is enabled.
+
+**Returns:** `xr.DataArray`
+
+DataArray with host-resident NumPy data.
+
+</Indent>
+<Anchor id="earth2studio-utils-cupy-Earth2StudioAccessor-batch">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.cupy.Earth2StudioAccessor.batch(
+    dims: collections.abc.Sequence[collections.abc.Hashable],
+    batch_dim: collections.abc.Hashable = 'batch',
+    contiguous: bool = True
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Flatten dimensions into a leading batch dimension.
+
+**Parameters:**
+
+<ParamField path="dims" type="Sequence[Hashable]">
+Dimensions to flatten, ordered within the new batch dimension.
+</ParamField>
+
+<ParamField path="batch_dim" type="Hashable" default="'batch'">
+Name of the flattened dimension, by default "batch"
+</ParamField>
+
+<ParamField path="contiguous" type="bool" default="True">
+Make copied data contiguous when a view is not possible, by default True
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+DataArray with a leading flattened batch dimension.
+
+**Raises:**
+
+- `ValueError`: If dimensions are invalid, the array is already batched, or copying is
+required while ``contiguous`` is False.
+- `NotImplementedError`: If a coordinate spans batched and unbatched dimensions.
+- `TypeError`: If the DataArray is not backed by NumPy, CuPy, or Torch.
+
+</Indent>
+<Anchor id="earth2studio-utils-cupy-Earth2StudioAccessor-to_backend">
+
+<CodeBlock links={{"earth2studio.utils.cupy.ArrayBackend":"#earth2studio-utils-cupy-ArrayBackend"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.cupy.Earth2StudioAccessor.to_backend(
+    backend: earth2studio.utils.cupy.ArrayBackend,
+    device: str | torch.device | int | None = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Convert the numerical payload while retaining coordinates and metadata.
+
+**Parameters:**
+
+<ParamField path="backend" type="ArrayBackend">
+[`ArrayBackend`](#earth2studio-utils-cupy-ArrayBackend) — Explicit output backend: auto, numpy, cupy, or torch. Auto chooses
+NumPy for CPU sources and CuPy for CUDA sources.
+</ParamField>
+
+<ParamField path="device" type="str | torch.device | int | None" default="None">
+Output device, preserving the source device when possible, by default None
+Integer values are CUDA device indices. NumPy requires CPU; CuPy
+requires CUDA. Torch supports both.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Converted array. Torch transfers preserve autograd. Exports to other
+backends warn and detach when the source requires gradients.
+
+**Raises:**
+
+- `ValueError`: If the backend or requested device is incompatible.
+- `TypeError`: If the input backend or device type is unsupported.
+- `ImportError`: If CuPy is needed but unavailable.
+- `RuntimeError`: If shared RMM allocation was not configured before Torch CUDA use.
+
+</Indent>
+<Anchor id="earth2studio-utils-cupy-Earth2StudioAccessor-to_torch">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"./type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.cupy.Earth2StudioAccessor.to_torch(
+    requires_grad: bool = False
+) -> tuple[torch.Tensor, earth2studio.utils.type.CoordSystem]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Convert to the legacy Torch tensor and coordinate representation.
+
+Dispatch uses the actual payload, independently of backend configuration.
+Torch-backed arrays return their original tensor and autograd history.
+
+**Parameters:**
+
+<ParamField path="requires_grad" type="bool" default="False">
+Enable tracking for floating/complex data if needed, by default False
+False preserves existing tracking. NumPy/CuPy inputs start new leaves;
+this cannot recover history dropped by an earlier export.
+</ParamField>
+
+**Returns:** `tuple[torch.Tensor,` [`CoordSystem`](./type.mdx#earth2studio-utils-type-CoordSystem) `]`
+
+Tensor and coordinates, sharing data memory unless NumPy strides are negative.
+
+**Raises:**
+
+- `TypeError`: If the DataArray is not backed by NumPy, CuPy, or Torch.
+- `ValueError`: If gradient tracking is requested for a non-floating/non-complex dtype.
+
+</Indent>
+<Anchor id="earth2studio-utils-cupy-Earth2StudioAccessor-unbatch">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.cupy.Earth2StudioAccessor.unbatch(
+    contiguous: bool = True
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Restore dimensions flattened by `batch`.
+
+**Parameters:**
+
+<ParamField path="contiguous" type="bool" default="True">
+Make copied data contiguous when a view is not possible, by default True
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+DataArray with its original batch dimensions restored.
+
+**Raises:**
+
+- `ValueError`: If batch metadata is missing or incompatible with the DataArray.
+- `TypeError`: If the DataArray is not backed by NumPy, CuPy, or Torch.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-utils-cupy-backend">
+
+<CodeBlock links={{"earth2studio.utils.cupy.ArrayBackend":"#earth2studio-utils-cupy-ArrayBackend"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.cupy.backend(
+    value: earth2studio.utils.cupy.ArrayBackend
+) -> collections.abc.Iterator[None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Temporarily select the backend used by `from_torch`.
+
+Explicit conversion arguments override this context-local scope, which overrides
+``EARTH2STUDIO_ARRAY_BACKEND`` (read at import, default ``auto``). Existing arrays
+retain their backend. Nested scopes restore the previous policy on exit.
+On Linux CUDA systems with RMM installed, auto/cupy configure shared allocation
+for Torch and CuPy. This process-wide configuration persists after the scope exits
+and must happen before Torch initializes its CUDA allocator.
+Set ``EARTH2STUDIO_DISABLE_RMM=1`` before import to keep existing allocators.
+
+**Parameters:**
+
+<ParamField path="value" type="ArrayBackend">
+[`ArrayBackend`](#earth2studio-utils-cupy-ArrayBackend) — ``auto``, ``numpy``, ``cupy``, or ``torch``. Auto uses NumPy on CPU and CuPy
+on CUDA. Torch preserves autograd history.
+</ParamField>
+
+**Raises:**
+
+- `ValueError`: If the backend name is invalid.
+- `RuntimeError`: If shared RMM allocation cannot be enabled before CUDA initialization.
+
+</Indent>
+
+<Anchor id="earth2studio-utils-cupy-from_torch">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"./type.mdx#earth2studio-utils-type-CoordSystem","earth2studio.utils.cupy.ArrayBackend":"#earth2studio-utils-cupy-ArrayBackend"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.utils.cupy.from_torch(
+    tensor: torch.Tensor,
+    coords: earth2studio.utils.type.CoordSystem | xarray.DataArray,
+    name: collections.abc.Hashable | None = None,
+    attrs: collections.abc.Mapping[typing.Any, typing.Any] | None = None,
+    requires_grad: bool = False,
+    backend: earth2studio.utils.cupy.ArrayBackend | None = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Wrap a Torch tensor and coordinate system in an xarray DataArray.
+
+By default, CPU tensors share memory with NumPy and CUDA tensors share memory
+with CuPy through DLPack. Select the Torch backend to retain the original tensor
+and its autograd history. NumPy/CuPy exports warn and detach tracked tensors.
+Explicit backend arguments override `backend` scopes, which override
+``EARTH2STUDIO_ARRAY_BACKEND`` (read at import, default ``auto``).
+
+**Parameters:**
+
+<ParamField path="tensor" type="torch.Tensor">
+Tensor containing the data.
+</ParamField>
+
+<ParamField path="coords" type="CoordSystem | xr.DataArray">
+[`CoordSystem`](./type.mdx#earth2studio-utils-type-CoordSystem) `| xr.DataArray` — Ordered dimension mapping or DataArray signature. A signature supplies
+all coordinates and attributes; signature-only attributes are omitted.
+</ParamField>
+
+<ParamField path="name" type="Hashable | None" default="None">
+DataArray name, by default None
+</ParamField>
+
+<ParamField path="attrs" type="Mapping[Any, Any] | None" default="None">
+DataArray attributes, by default None
+</ParamField>
+
+<ParamField path="requires_grad" type="bool" default="False">
+Enable tracking if needed for floating/complex tensors, by default False
+False preserves existing tracking. A non-Torch output still warns and
+detaches when tracking is enabled.
+</ParamField>
+
+<ParamField path="backend" type="ArrayBackend | None" default="None">
+[`ArrayBackend`](#earth2studio-utils-cupy-ArrayBackend) `| None` — Output policy (auto, numpy, cupy, torch), using the configured default
+when None, by default None
+NumPy transfers data to CPU; CuPy transfers CPU inputs to the current
+CUDA device. Torch retains the input device.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+DataArray sharing memory where the selected backend permits. Torch-backed
+arrays support selection, transpose, broadcasting, concatenation, copies,
+arithmetic, sum/mean, and batching. Unsupported operations raise rather
+than silently exporting to NumPy. Use ``.e2s.as_numpy()`` for explicit export.
+
+**Raises:**
+
+- `ValueError`: If coordinates, backend policy, or requested gradient dtype are invalid.
+- `TypeError`: If the tensor is not on a CPU or CUDA device.
+- `ImportError`: If the selected output requires CuPy and it is not installed.
+- `RuntimeError`: If shared RMM allocation was not configured before Torch CUDA use.
+
+<Warning>
+
+[&lt;griffe._internal.docstrings.models.DocstringWarn object at 0x73e3cc8be420&gt;]
+
+</Warning>
+
+</Indent>

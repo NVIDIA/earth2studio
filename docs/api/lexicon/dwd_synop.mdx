@@ -1,0 +1,87 @@
+---
+layout: overview
+title: earth2studio.lexicon.dwd_synop
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`DWDSynopLexicon`](#earth2studio-lexicon-dwd_synop-DWDSynopLexicon) | DWD SYNOP (``weather_reports``) BUFR product lexicon. |
+
+### API
+
+<Anchor id="earth2studio-lexicon-dwd_synop-DWDSynopLexicon">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.lexicon.dwd_synop.DWDSynopLexicon()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+DWD SYNOP (``weather_reports``) BUFR product lexicon.
+
+Maps Earth2Studio variable ids to the WMO BUFR element short names in DWD
+SYNOP reports. ``u10m`` / ``v10m`` are derived from ``windSpeed`` and
+``windDirection`` by the data source, so they map to ``None`` here.
+Metadata fields (station, time, lat, lon, station_elev) are defined in the DWD data
+source schema. Precipitation is intentionally omitted for now: the SYNOP
+accumulation period is not disambiguated, so a single ``tp`` variable could
+mix incompatible accumulation windows.
+
+The height-qualified ids (``t2m``, ``d2m``, ``ws10m``/``u10m``/``v10m``)
+use explicit height-qualified elements or matching sensor heights. Missing
+heights assume nominal land-SYNOP heights (2 m temperature/humidity, 10 m wind);
+explicitly conflicting heights are omitted.
+
+<Note>
+
+Additional resources:
+
+- https://opendata.dwd.de/weather/weather_reports/synoptic/
+- https://confluence.ecmwf.int/display/ECC (BUFR element names)
+
+</Note>
+
+<Anchor id="earth2studio-lexicon-dwd_synop-DWDSynopLexicon-get_item">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.lexicon.dwd_synop.DWDSynopLexicon.get_item(
+    val: str
+) -> tuple[str | None, collections.abc.Callable]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Get item from the DWD SYNOP vocabulary.
+
+**Parameters:**
+
+<ParamField path="val" type="str">
+Earth2Studio variable id.
+</ParamField>
+
+**Returns:** `tuple[str | None, Callable]`
+
+- The BUFR element short name, or ``None`` for the derived wind
+  components (``u10m`` / ``v10m``).
+- A modifier function applied to the decoded values. Mapped DWD
+  SYNOP BUFR observations are already in Earth2Studio target units
+  (temperature K, wind speed m/s, pressure Pa; wind direction is
+  decoded in degrees for the u/v derivation), so it is the identity.
+
+</Indent>
+</Indent>

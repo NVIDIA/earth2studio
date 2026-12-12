@@ -1,0 +1,304 @@
+---
+layout: overview
+title: earth2studio.io.kv
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`KVBackend`](#earth2studio-io-kv-KVBackend) | A key-value (dict) backend holding Torch tensors. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-io-kv-KVBackend">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.io.kv.KVBackend(
+    device: str = 'cpu'
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+A key-value (dict) backend holding Torch tensors.
+
+Stored arrays are Torch tensors on `device`, keyed by name in
+`root`. Dimension and auxiliary coordinates are kept in `coords`
+and the store is available as an `xarray.Dataset` from
+`to_xarray`.
+
+**Parameters:**
+
+<ParamField path="device" type="str" default="'cpu'">
+Device to keep array tensors on, by default "cpu"
+</ParamField>
+
+<ParamField path="attrs" type="dict[str, dict[Hashable, Any]] = &#123;&#125;">
+</ParamField>
+
+<ParamField path="coords" type="dict[Hashable, Variable] = &#123;&#125;">
+</ParamField>
+
+<ParamField path="dims" type="dict[str, tuple[Hashable, ...]] = &#123;&#125;">
+</ParamField>
+
+<ParamField path="root" type="dict[str, Tensor] = &#123;&#125;">
+</ParamField>
+<Anchor id="earth2studio-io-kv-KVBackend-__contains__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.kv.KVBackend.__contains__(
+    item: str
+) -> bool
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Checks if item is an array or coordinate of the KV store.
+
+**Parameters:**
+
+<ParamField path="item" type="str">
+
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-io-kv-KVBackend-__getitem__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.kv.KVBackend.__getitem__(
+    item: str
+) -> torch.Tensor | xarray.Variable
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Gets an array tensor or a coordinate of the KV store.
+
+**Parameters:**
+
+<ParamField path="item" type="str">
+
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-io-kv-KVBackend-__iter__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.kv.KVBackend.__iter__() -> collections.abc.Iterator[str]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return an iterator over stored array names.
+
+</Indent>
+<Anchor id="earth2studio-io-kv-KVBackend-__len__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.kv.KVBackend.__len__() -> int
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Gets the number of stored arrays.
+
+</Indent>
+<Anchor id="earth2studio-io-kv-KVBackend-add_array">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.kv.KVBackend.add_array(
+    template: xarray.DataArray
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Create the arrays a template describes.
+
+**Parameters:**
+
+<ParamField path="template" type="xr.DataArray">
+Concrete coordinate signature; field values are never read.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-io-kv-KVBackend-close">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.kv.KVBackend.close() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Reject later writes. The store remains readable.
+
+</Indent>
+<Anchor id="earth2studio-io-kv-KVBackend-flush">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.kv.KVBackend.flush() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Writes are synchronous; nothing to flush.
+
+</Indent>
+<Anchor id="earth2studio-io-kv-KVBackend-read">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.kv.KVBackend.read(
+    selection: xarray.DataArray | collections.abc.Mapping[collections.abc.Hashable, numpy.typing.ArrayLike],
+    device: torch.device | str = 'cpu',
+    dtype: numpy.typing.DTypeLike | None = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Read a field by coordinate label, the inverse of `write`.
+
+**Parameters:**
+
+<ParamField path="selection" type="xr.DataArray | Mapping[Hashable, ArrayLike]">
+Template or field, or an ordered mapping from every dimension to its
+labels. ``variable`` labels select arrays; without a ``variable``
+dimension, a DataArray's name does. Labels may be any subset, in any
+order; field values are never read.
+</ParamField>
+
+<ParamField path="device" type="torch.device | str" default="'cpu'">
+Destination: NumPy-backed on CPU, CuPy-backed on CUDA, by default "cpu"
+</ParamField>
+
+<ParamField path="dtype" type="DTypeLike" default="None">
+Output dtype, by default the stored dtype
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Field with the selection's dimensions and label order, stored
+coordinates and the attributes shared by the selected arrays.
+
+</Indent>
+<Anchor id="earth2studio-io-kv-KVBackend-to_xarray">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.kv.KVBackend.to_xarray(
+    xr_kwargs: typing.Any = {}
+) -> xarray.Dataset
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the store as an in-memory, NumPy-backed dataset.
+
+**Parameters:**
+
+<ParamField path="xr_kwargs" type="dict[str, Any]" default="&#123;&#125;">
+Optional keyword arguments passed to the `xarray.Dataset`
+constructor, such as global ``attrs``.
+</ParamField>
+
+**Returns:** `xr.Dataset`
+
+Dataset with one variable per stored array, the store's coordinates
+and the attributes `add_array` persisted.
+
+</Indent>
+<Anchor id="earth2studio-io-kv-KVBackend-write">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.kv.KVBackend.write(
+    x: xarray.DataArray
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Write a field at the positions its coordinate labels identify.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+NumPy-, CuPy- or Torch-backed field. It is never modified; its data
+is copied onto the store's device.
+</ParamField>
+
+</Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Running DLESyM Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/06_seasonal/02_dlesym_example">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

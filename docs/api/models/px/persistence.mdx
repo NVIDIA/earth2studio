@@ -1,0 +1,232 @@
+---
+layout: overview
+title: earth2studio.models.px.persistence
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`Persistence`](#earth2studio-models-px-persistence-Persistence) | Persistence model that generates a forecast by applying the identity operator on |
+
+### API
+
+<Anchor id="earth2studio-models-px-persistence-Persistence">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem","earth2studio.grids.GridDefinition":"../../grids/base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.persistence.Persistence(
+    variable: str | list[str],
+    domain_coords: earth2studio.utils.type.CoordSystem | earth2studio.grids.GridDefinition | str,
+    history: int = 1,
+    dt: numpy.timedelta64 = np.timedelta64(6, 'h')
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [PrognosticMixin](./utils.mdx#earth2studio-models-px-utils-PrognosticMixin)
+
+Persistence model that generates a forecast by applying the identity operator on
+the initial condition and indexing the lead time by 6 hours. Primarily used in
+testing.
+
+**Badges:** `region:global` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="variable" type="Union[str, List[str]]">
+The variable or list of variables predicted by the model.
+</ParamField>
+
+<ParamField path="domain_coords" type="CoordSystem | GridDefinition | str">
+[`CoordSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordSystem) `|` [`GridDefinition`](../../grids/base.mdx#earth2studio-grids-base-GridDefinition) `| str` — Domain coordinates, grid definition, or registered grid name.
+</ParamField>
+
+<ParamField path="history" type="int" default="1">
+Specifies the number of previous time steps to include as input, by default set
+to 1.
+</ParamField>
+
+<ParamField path="dt" type="np.timedelta64" default="np.timedelta64(6, 'h')">
+Time-step size of model between inputs and output, by default np.timedelta64(6, "h")
+</ParamField>
+
+<ParamField path="_input_coords">
+</ParamField>
+
+<ParamField path="checkpoint">
+</ParamField>
+<Anchor id="earth2studio-models-px-persistence-Persistence-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.persistence.Persistence.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Persist the final history field for one time step without hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Owned copy of the final history field on the same device, with
+lead time advanced by the configured time step.
+
+</Indent>
+<Anchor id="earth2studio-models-px-persistence-Persistence-create_iterator">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.persistence.Persistence.create_iterator(
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, None, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield forecasts starting with the first prediction after the input.
+
+With a level 2 checkpoint, the latest forecast is saved after each yield and
+a resumed run continues from it instead of re-initializing from ``x``.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-persistence-Persistence-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.persistence.Persistence.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the first prediction and no additional continuation state.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields with the configured history.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, None]`
+
+First forecast and empty state; persistence needs only its latest output.
+
+</Indent>
+<Anchor id="earth2studio-models-px-persistence-Persistence-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.persistence.Persistence.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature for the configured
+history and domain.
+
+</Indent>
+<Anchor id="earth2studio-models-px-persistence-Persistence-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.persistence.Persistence.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the prognostic model.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray output signature one step after the
+final input lead time.
+
+</Indent>
+<Anchor id="earth2studio-models-px-persistence-Persistence-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.persistence.Persistence.step(
+    y: xarray.DataArray,
+    state: None
+) -> tuple[xarray.DataArray, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Persist a previous prediction for one more time step.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast.
+</ParamField>
+
+<ParamField path="state" type="None">
+Empty continuation state returned by initialization.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, None]`
+
+Next forecast and empty state.
+
+</Indent>
+</Indent>

@@ -1,0 +1,110 @@
+---
+layout: overview
+title: earth2studio.perturbation.brown
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`Brown`](#earth2studio-perturbation-brown-Brown) | Lat/Lon 2D brown noise |
+
+### API
+
+<Anchor id="earth2studio-perturbation-brown-Brown">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.perturbation.brown.Brown(
+    noise_amplitude: float | torch.Tensor = 0.05,
+    reddening: int = 2
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Lat/Lon 2D brown noise
+
+**Parameters:**
+
+<ParamField path="noise_amplitude" type="float | Tensor" default="0.05">
+Noise amplitude, by default 0.05. If a tensor,
+this must be broadcastable with the input data.
+</ParamField>
+
+<ParamField path="reddening" type="int" default="2">
+Reddening in Fourier space, by default 2
+</ParamField>
+
+<Note>
+
+Draws from the global Torch RNG until `set_rng` seeds it, after which
+draws come from an isolated stream that leaves global RNG state untouched.
+
+</Note>
+
+<Anchor id="earth2studio-perturbation-brown-Brown-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.perturbation.brown.Brown.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Apply perturbation method
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+xarray DataArray intended to apply perturbation on, must contain "lat" and
+"lon" dimensions in the last two dims
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Perturbed DataArray with the coordinates of the input
+
+</Indent>
+<Anchor id="earth2studio-perturbation-brown-Brown-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.perturbation.brown.Brown.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Initialize or reset the perturbation's isolated random stream.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for the noise draws
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset an existing stream, by default True. If False, an already
+seeded stream is kept.
+</ParamField>
+
+</Indent>
+</Indent>
