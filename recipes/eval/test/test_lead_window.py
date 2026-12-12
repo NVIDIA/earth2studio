@@ -196,6 +196,13 @@ def test_window_means_verify_under_their_labels(base_cfg) -> None:
 
     predownload_run(cfg)
     run(cfg)
+    # Offline scoring names the stored labels too, not the runner's.
+    with open_dict(cfg):
+        cfg.scoring.variables = ["t2m", "z500"]
+    with pytest.raises(ValueError, match="stored labels"):
+        run_score(cfg, "cpu")
+    with open_dict(cfg):
+        cfg.scoring.variables = LABELS
     run_score(cfg, "cpu")
     scores = xr.open_zarr(
         store_path(cfg, str(cfg.scoring.output.store_name)), consolidated=False
