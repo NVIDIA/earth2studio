@@ -10,8 +10,7 @@ mutates them, so every component also runs alone and under its conformance
 checker.
 
 Status: `earth2studio.coupling` exports `Connector`, `CoupledRunner` and
-`CouplingError`. Tests are in `test/coupling/`; the tutorials are
-`dev/examples/10_coupling.py` and `dev/examples/11_stormscope_coupling.py`.
+`CouplingError`. Tests are in `test/coupling/`.
 `DLESyMAtmos` and `DLESyMOcean` are the atmosphere and ocean of the fused
 `DLESyM` as standalone models; `examples/06_seasonal/02_dlesym_example.py`
 couples them.

@@ -64,6 +64,21 @@ earth2studio.run.Pipeline
 earth2studio.run.Scorer
 {% endautosummary %}
 
+`stored_coords` returns the coordinates a `Pipeline` will store for each stream,
+given the runner's signatures and the same `output_variables`, `reduction` and
+`regridder` settings. Use it to set up anything that needs those coordinates before
+the pipeline runs, such as a scorer or a verification store.
+
+<!-- e2s-autosummary
+currentmodule: earth2studio.run
+template: function
+output: generated/workflows
+-->
+
+{% autosummary %}
+earth2studio.run.stored_coords
+{% endautosummary %}
+
 ## Lead Time Reductions
 
 <!-- e2s-autosummary

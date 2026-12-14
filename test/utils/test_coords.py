@@ -666,27 +666,48 @@ def test_map_coords_additional():
         map_coords(torch.randn(3), coords, output_coords)
 
 
-def test_split_coords():
+@pytest.mark.parametrize("size", [1, 3])
+def test_split_coords(size):
     """Test split_coords function"""
-    x = torch.randn(2, 3, 4)
+    x = torch.arange(8 * size).reshape(2, size, 4)
+    labels = np.array(["a", "b", "c"][:size])
     coords = OrderedDict(
         [
             ("batch", np.array([0, 1])),
-            ("variable", np.array(["a", "b", "c"])),
+            ("variable", labels),
             ("time", np.array([1, 2, 3, 4])),
         ]
     )
 
     # Test normal split
     xs, reduced_coords, values = split_coords(x, coords, "variable")
-    assert len(xs) == 3
+    assert len(xs) == size
     assert all(t.shape == (2, 4) for t in xs)
-    assert "variable" not in reduced_coords
-    assert np.array_equal(values, np.array(["a", "b", "c"]))
+    assert list(reduced_coords) == ["batch", "time"]
+    assert "variable" in coords
+    np.testing.assert_array_equal(values, labels)
+    for index, part in enumerate(xs):
+        torch.testing.assert_close(part, x[:, index, :])
 
     # Test invalid dimension
     with pytest.raises(ValueError, match="is not in coords"):
         split_coords(x, coords, "invalid_dim")
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_split_coords_empty_axis(axis):
+    dims = ["batch", "variable", "time"]
+    dims[1], dims[axis] = dims[axis], dims[1]
+    sizes = {"batch": 2, "variable": 0, "time": 3}
+    coords = OrderedDict((dim, np.arange(sizes[dim])) for dim in dims)
+    x = torch.empty(tuple(sizes[dim] for dim in dims))
+
+    parts, reduced, labels = split_coords(x, coords, "variable")
+
+    assert parts == []
+    assert labels.size == 0
+    assert list(reduced) == [dim for dim in dims if dim != "variable"]
+    assert "variable" in coords
 
 
 def test_convert_multidim_to_singledim_additional():

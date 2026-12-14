@@ -111,7 +111,10 @@ raises `ValueError`; writes never create arrays implicitly.
 written again. `add_array` wrote them once.
 - Backends may restrict which subsets they accept and must document it, raising
 `ValueError` for unsupported writes. `AsyncZarrBackend`, for example, requires
-dimensions outside its parallel dimensions to be written in full.
+dimensions outside its parallel dimensions to be written in full. It takes only
+the names of those dimensions at construction (`parallel_dims`, by default
+`ensemble`, `time` and `lead_time`); their labels come from the `add_array`
+template like any other dimension's.
 
 #### Payloads and ownership
 
@@ -277,8 +280,6 @@ latitude/longitude as auxiliary coordinates, so readers of existing stores chang
 - Should stores grow along a dimension (`time` for operational cycling, or runs
 whose extent is discovered rather than declared)? Zarr supports resizing, but
 growing a store from several ranks needs coordinated position assignment.
-- `AsyncZarrBackend` takes its parallel dimensions and their full values at
-construction. Should it derive them from the first `add_array` template instead?
 - Chunking options differ by backend (`chunks`, `chunked_coords`, `shard_coords`).
 Should they share one name and meaning?
 - Should backends export statistics as CF `cell_methods` and time bounds, alongside
