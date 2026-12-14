@@ -117,6 +117,11 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     INPUT_VARIABLES: list[str] = INPUT_VARIABLES
     OUTPUT_VARIABLES: list[str] = OUTPUT_VARIABLES
     TARGET_VARIABLES: tuple[str, ...] = WN2_TARGET_VARIABLES
+    # Cyclone fields of every predicted step. Steps are added by building a new
+    # tuple, so iterator states share one without copying it.
+    _cyclone_fields: tuple[xr.Dataset, ...]
+    # The fields the tracker last ran on, and the tracks it found in them
+    _cyclone_tracks_cache: "tuple[tuple[xr.Dataset, ...], pd.DataFrame] | None"
 
     def __init__(
         self,
@@ -133,7 +138,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         self.geopotential_at_surface = geopotential_at_surface
         self.prng_key = None
         self.track_cyclones = track_cyclones
-        self._cyclone_tracker = None
+        self._cyclone_tracker: Callable[..., "pd.DataFrame"] | None = None
         self._reset_cyclone_tracks()
         if self.track_cyclones:
             tracker_config = direct_tracker_6h_v1_config.get_config()
@@ -186,13 +191,8 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
 
     def _reset_cyclone_tracks(self) -> None:
         """Forget the cyclone fields and tracks of the previous model run."""
-        # Cyclone fields of every predicted step. Steps are added by building a
-        # new tuple, so iterator states share one without copying it, and the
-        # tracks of a tuple stay valid for as long as it is the current one.
-        self._cyclone_fields: tuple[xr.Dataset, ...] = ()
-        self._cyclone_tracks_cache: (
-            tuple[tuple[xr.Dataset, ...], pd.DataFrame] | None
-        ) = None
+        self._cyclone_fields = ()
+        self._cyclone_tracks_cache = None
 
     def _track_cyclones(self, fields: tuple[xr.Dataset, ...]) -> "pd.DataFrame":
         """Track the cyclones of every forecast in the given steps.
@@ -209,7 +209,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             Tracks of each forecast, one forecast per initial time, with the
             Earth2Studio column aliases
         """
-        if not fields:
+        if not fields or self._cyclone_tracker is None:
             return pd.DataFrame()
         forecasts: dict[np.datetime64, list[xr.Dataset]] = {}
         for step in fields:
@@ -224,9 +224,10 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             for steps in forecasts.values()
         ]
         found = [table for table in tracks if not table.empty]
-        if len(found) > 1:
-            return pd.concat(found, ignore_index=True)
-        return found[0] if found else tracks[0]
+        if not found:
+            # No cyclone in any forecast: an empty table that keeps its columns
+            return tracks[0]
+        return pd.concat(found, ignore_index=True)
 
     @staticmethod
     def _empty_initial_storms() -> "pd.DataFrame":

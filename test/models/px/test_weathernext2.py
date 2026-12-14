@@ -262,7 +262,7 @@ def test_weathernext2_call_records_cyclone_fields(mock_weathernext2_model):
 TRACK_TIMES = np.array(["2025-01-01T00:00", "2025-01-02T00:00"], dtype="datetime64[ns]")
 
 
-def _track_cyclones(model, monkeypatch):
+def _fake_tracker(model, monkeypatch):
     """Switch tracking on, with a tracker that finds one point per lead time.
 
     Returns the forecasts the tracker was called on, as (initial time, lead hours).
@@ -307,7 +307,7 @@ def _record_step(model, lead_hours, time=TRACK_TIMES[0]):
 
 def test_weathernext2_cyclones_tracked_when_read(monkeypatch, mock_weathernext2_model):
     model = mock_weathernext2_model
-    calls = _track_cyclones(model, monkeypatch)
+    calls = _fake_tracker(model, monkeypatch)
     assert model.cyclone_tracks.empty
     # Steps arrive in any order: the tracker gets them sorted by lead time
     for lead_hours in (6, 18, 12):
@@ -335,7 +335,7 @@ def test_weathernext2_cyclones_tracked_per_forecast(
     monkeypatch, mock_weathernext2_model
 ):
     model = mock_weathernext2_model
-    calls = _track_cyclones(model, monkeypatch)
+    calls = _fake_tracker(model, monkeypatch)
     for lead_hours in (6, 12):
         for time in TRACK_TIMES:
             _record_step(model, lead_hours, time)
@@ -350,7 +350,7 @@ def test_weathernext2_cyclone_tracks_skip_trackless_forecasts(
     monkeypatch, mock_weathernext2_model
 ):
     model = mock_weathernext2_model
-    _track_cyclones(model, monkeypatch)
+    _fake_tracker(model, monkeypatch)
     tracker = model._cyclone_tracker
 
     def no_tracks_in_first_forecast(fields, initial_storms_df):
@@ -369,7 +369,7 @@ def test_weathernext2_rollout_tracks_cyclones_once(
     monkeypatch, mock_weathernext2_model
 ):
     model = mock_weathernext2_model
-    calls = _track_cyclones(model, monkeypatch)
+    calls = _fake_tracker(model, monkeypatch)
     iterator = model.create_iterator(fetch_random_input(model, TRACK_TIMES))
     for _ in range(3):
         next(iterator)
@@ -381,7 +381,7 @@ def test_weathernext2_rollout_tracks_cyclones_once(
 def test_weathernext2_cyclone_tracks_follow_state(monkeypatch, mock_weathernext2_model):
     # Tracks belong to the steps of the state the model was advanced from last
     model = mock_weathernext2_model
-    calls = _track_cyclones(model, monkeypatch)
+    calls = _fake_tracker(model, monkeypatch)
     first, state = model.initialize(fetch_random_input(model))
     second, later = model.step(first, state)
     assert model.cyclone_tracks["lead_hours"].tolist() == [6, 12]
