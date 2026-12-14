@@ -29,6 +29,8 @@ queries only against the keys that the mask allows for any of them.
 """
 
 import functools
+import hashlib
+import os
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -62,6 +64,10 @@ except ImportError:
     dense = mesh_transformer = sparse_transformer = update_blocks = None
     feature_utils = transformer_utils = None
     _Block = _Transformer = _MeshSparseTransformer = object
+
+
+# Bump when the layout of the plan changes, so that stored plans are not reused.
+_PLAN_VERSION = 1
 
 
 def compact_blocks(positions: np.ndarray, block_size: int) -> np.ndarray:
@@ -143,6 +149,7 @@ def block_attention_plan(
     k_hop: int,
     positions: np.ndarray,
     block_size: int,
+    n_groups: int = 1,
 ) -> dict[str, Any]:
     """Static gather plan for block-sparse attention within ``k_hop`` edges.
 
@@ -156,20 +163,24 @@ def block_attention_plan(
         Node coordinates, shape [n, dim], used to form compact blocks
     block_size : int
         Number of query nodes per block
+    n_groups : int, optional
+        Blocks are sorted by their number of keys and split into this many
+        groups, each padded only to its own largest key set, by default 1.
+        More groups score fewer padded keys and keep less of the attention
+        in memory at once, at the cost of more, smaller kernels.
 
     Returns
     -------
     dict[str, Any]
-        ``order`` [n] node permutation, ``inverse`` [n] its inverse, ``keys``
-        [n_blocks, n_keys] key indices (in permuted numbering) of each query
-        block, ``mask_bits`` the [n_blocks, block_size, n_keys] mask packed
-        along the key axis, ``n_keys`` and ``padding`` (query padding of the
-        last block)
+        ``order`` [n] node permutation, ``inverse`` [n] its inverse,
+        ``padding`` (query padding of the last block) and ``groups``, a list
+        with, for each group of consecutive blocks, ``blocks`` (their
+        number), ``keys`` [blocks, n_keys] key indices in permuted numbering,
+        ``mask_bits`` the [blocks, block_size, n_keys] mask packed along the
+        key axis, and ``n_keys``
     """
     n = adjacency.shape[0]
     order = compact_blocks(positions, block_size)
-    inverse = np.empty(n, dtype=np.int64)
-    inverse[order] = np.arange(n)
     shells = distance_shells(scipy.sparse.csr_matrix(adjacency)[order][:, order], k_hop)
     n_blocks = -(-n // block_size)
     key_lists, masks = [], []
@@ -185,23 +196,131 @@ def block_attention_plan(
         key_list = np.flatnonzero(reach.any(axis=0))
         key_lists.append(key_list)
         masks.append(reach[:, key_list])
-    n_keys = max(len(key_list) for key_list in key_lists)
-    keys = np.zeros((n_blocks, n_keys), dtype=np.int32)
-    allowed = np.zeros((n_blocks, block_size, n_keys), dtype=bool)
-    for i, (key_list, mask) in enumerate(zip(key_lists, masks)):
-        keys[i, : len(key_list)] = key_list
-        allowed[i, :, : len(key_list)] = mask
-    # Padded queries of the last block attend to one key, so that their
-    # (discarded) softmax stays finite.
-    allowed[~allowed.any(axis=-1), 0] = True
+
+    # Sort the blocks by their number of keys, so that blocks of one group
+    # need similar padding. The last block stays last: it may be incomplete.
+    sizes = [len(key_list) for key_list in key_lists[:-1]]
+    block_order = [*np.argsort(sizes, kind="stable"), n_blocks - 1]
+    new_position = np.empty(n, dtype=np.int64)
+    for new, old in enumerate(block_order):
+        nodes = np.arange(old * block_size, min((old + 1) * block_size, n))
+        new_position[nodes] = new * block_size + nodes - old * block_size
+    order = order[np.argsort(new_position)]
+    inverse = np.empty(n, dtype=np.int64)
+    inverse[order] = np.arange(n)
+
+    groups = []
+    for members in np.array_split(np.arange(n_blocks), min(n_groups, n_blocks)):
+        n_keys = max(len(key_lists[block_order[i]]) for i in members)
+        keys = np.zeros((len(members), n_keys), dtype=np.int32)
+        allowed = np.zeros((len(members), block_size, n_keys), dtype=bool)
+        for row, i in enumerate(members):
+            key_list = key_lists[block_order[i]]
+            keys[row, : len(key_list)] = new_position[key_list]
+            allowed[row, :, : len(key_list)] = masks[block_order[i]]
+        # Padded queries of the last block attend to one key, so that their
+        # (discarded) softmax stays finite.
+        allowed[~allowed.any(axis=-1), 0] = True
+        groups.append(
+            {
+                "blocks": len(members),
+                "keys": keys,
+                "mask_bits": np.packbits(allowed, axis=-1),
+                "n_keys": n_keys,
+            }
+        )
     return {
         "order": order,
         "inverse": inverse,
-        "keys": keys,
-        "mask_bits": np.packbits(allowed, axis=-1),
-        "n_keys": n_keys,
         "padding": n_blocks * block_size - n,
+        "groups": groups,
     }
+
+
+def cached_block_attention_plan(
+    adjacency: "scipy.sparse.spmatrix",
+    k_hop: int,
+    positions: np.ndarray,
+    block_size: int,
+    n_groups: int = 1,
+    cache_dir: str | None = None,
+) -> dict[str, Any]:
+    """:func:`block_attention_plan`, kept on disk between runs.
+
+    The plan depends only on the mesh and the three settings; building it for
+    the 0.25 degree mesh takes several seconds, loading it a fraction of one.
+
+    Parameters
+    ----------
+    adjacency : scipy.sparse.spmatrix
+        Symmetric [n, n] mesh adjacency
+    k_hop : int
+        A query may attend to keys within this many edges, itself included
+    positions : np.ndarray
+        Node coordinates, shape [n, dim]
+    block_size : int
+        Number of query nodes per block
+    n_groups : int, optional
+        Number of groups of blocks, by default 1
+    cache_dir : str | None, optional
+        Directory for the stored plan, by default None, which builds the plan
+        without reading or writing a file
+
+    Returns
+    -------
+    dict[str, Any]
+        The plan, see :func:`block_attention_plan`
+    """
+    if cache_dir is None:
+        return block_attention_plan(adjacency, k_hop, positions, block_size, n_groups)
+    edges = scipy.sparse.csr_matrix(adjacency)
+    edges.sort_indices()
+    digest = hashlib.sha256()
+    for part in (
+        np.asarray([_PLAN_VERSION, k_hop, block_size, n_groups, *edges.shape]),
+        edges.indptr,
+        edges.indices,
+        np.ascontiguousarray(positions, dtype=np.float64),
+    ):
+        digest.update(np.ascontiguousarray(part).tobytes())
+    path = os.path.join(cache_dir, f"attention_plan_{digest.hexdigest()[:24]}.npz")
+    if os.path.exists(path):
+        try:
+            with np.load(path) as stored:
+                return {
+                    "order": stored["order"],
+                    "inverse": stored["inverse"],
+                    "padding": int(stored["padding"]),
+                    "groups": [
+                        {
+                            "blocks": int(stored[f"blocks_{i}"]),
+                            "keys": stored[f"keys_{i}"],
+                            "mask_bits": stored[f"mask_bits_{i}"],
+                            "n_keys": int(stored[f"n_keys_{i}"]),
+                        }
+                        for i in range(int(stored["n_groups"]))
+                    ],
+                }
+        except (OSError, KeyError, ValueError):
+            pass  # unreadable or incomplete file: build the plan again
+    plan = block_attention_plan(adjacency, k_hop, positions, block_size, n_groups)
+    arrays = {
+        "order": plan["order"],
+        "inverse": plan["inverse"],
+        "padding": plan["padding"],
+        "n_groups": len(plan["groups"]),
+    }
+    for i, group in enumerate(plan["groups"]):
+        arrays.update({f"{name}_{i}": value for name, value in group.items()})
+    try:
+        os.makedirs(cache_dir, exist_ok=True)
+        # written under another name first, so that a reader never sees half a file
+        temporary = f"{path}.{os.getpid()}.tmp.npz"
+        np.savez(temporary, **arrays)
+        os.replace(temporary, path)
+    except OSError:
+        pass  # the cache is an optimisation only
+    return plan
 
 
 def block_sparse_mha(
@@ -234,19 +353,24 @@ def block_sparse_mha(
     v = sparse_transformer.multihead_linear(x, "v", cfg)
 
     q = jnp.pad(q, ((0, 0), (0, plan["padding"]), (0, 0), (0, 0)))
-    q = q.reshape(q.shape[0], -1, block_size, *q.shape[2:])
-    keys = jnp.asarray(plan["keys"])
-    k = k[:, keys]  # [batch, n_blocks, n_keys, heads, key_size]
-    v = v[:, keys]
-    allowed = jnp.unpackbits(
-        jnp.asarray(plan["mask_bits"]), axis=-1, count=plan["n_keys"]
-    ).astype(bool)
-
     # scaling the queries instead of the logits saves a pass over the logits
-    logits = jnp.einsum("bnqhd,bnkhd->bnhqk", q * cfg.key_size**-0.5, k)
-    logits = jnp.where(allowed[None, :, None], logits, -1e30)
-    weights = transformer_utils.wrap_fn_for_upcast_downcast(logits, jax.nn.softmax)
-    out = jnp.einsum("bnhqk,bnkhd->bnqhd", weights, v)
+    q = q.reshape(q.shape[0], -1, block_size, *q.shape[2:]) * cfg.key_size**-0.5
+
+    outputs, start = [], 0
+    for group in plan["groups"]:
+        keys = jnp.asarray(group["keys"])
+        allowed = jnp.unpackbits(
+            jnp.asarray(group["mask_bits"]), axis=-1, count=group["n_keys"]
+        ).astype(bool)
+        # [batch, blocks, n_keys, heads, key_size]
+        logits = jnp.einsum(
+            "bnqhd,bnkhd->bnhqk", q[:, start : start + group["blocks"]], k[:, keys]
+        )
+        logits = jnp.where(allowed[None, :, None], logits, -1e30)
+        weights = transformer_utils.wrap_fn_for_upcast_downcast(logits, jax.nn.softmax)
+        outputs.append(jnp.einsum("bnhqk,bnkhd->bnqhd", weights, v[:, keys]))
+        start += group["blocks"]
+    out = jnp.concatenate(outputs, axis=1) if len(outputs) > 1 else outputs[0]
     out = out.reshape(out.shape[0], -1, cfg.num_heads * cfg.value_size)[:, :n]
 
     w_init = hk.initializers.VarianceScaling(cfg.attn_winit_final_mult / cfg.num_layers)
@@ -293,6 +417,10 @@ class FastTransformer(_Transformer):  # type: ignore[misc,valid-type]
         Attention reaches nodes within this many mesh edges
     block_size : int, optional
         Query nodes per attention block, by default 256
+    n_groups : int, optional
+        Groups of blocks the attention is evaluated in, by default 1
+    cache_dir : str | None, optional
+        Directory to keep the attention plan in between runs, by default None
     name : str, optional
         Module name; the default matches upstream's so that checkpoints load
     **kwargs
@@ -306,14 +434,16 @@ class FastTransformer(_Transformer):  # type: ignore[misc,valid-type]
         positions: np.ndarray,
         attention_k_hop: int,
         block_size: int = 256,
+        n_groups: int = 1,
+        cache_dir: str | None = None,
         name: str = "transformer",
         **kwargs: Any,
     ):
         hk.Module.__init__(self, name=name)
         kwargs.pop("attention_type", None)
         self._block_size = block_size
-        self._plan = block_attention_plan(
-            adj_mat, attention_k_hop, positions, block_size
+        self._plan = cached_block_attention_plan(
+            adj_mat, attention_k_hop, positions, block_size, n_groups, cache_dir
         )
         self._cfg = sparse_transformer._ModelConfig(
             mask_block_size=block_size, attention_type="mha", **kwargs
@@ -348,6 +478,10 @@ class FastMeshSparseTransformer(_MeshSparseTransformer):  # type: ignore[misc,va
         Settings of the upstream transformer
     block_size : int, optional
         Query nodes per attention block, by default 256
+    n_groups : int, optional
+        Groups of blocks the attention is evaluated in, by default 1
+    cache_dir : str | None, optional
+        Directory to keep the attention plan in between runs, by default None
     """
 
     def __init__(
@@ -357,11 +491,15 @@ class FastMeshSparseTransformer(_MeshSparseTransformer):  # type: ignore[misc,va
         mesh_name: str = "mesh",
         transformer_kwargs: Mapping[str, Any],
         block_size: int = 256,
+        n_groups: int = 1,
+        cache_dir: str | None = None,
     ):
         super().__init__(
             name=name, mesh_name=mesh_name, transformer_kwargs=transformer_kwargs
         )
         self._block_size = block_size
+        self._n_groups = n_groups
+        self._cache_dir = cache_dir
 
     def __call__(
         self,
@@ -398,6 +536,8 @@ class FastMeshSparseTransformer(_MeshSparseTransformer):  # type: ignore[misc,va
             adj_mat=adj_mat,
             positions=positions,
             block_size=self._block_size,
+            n_groups=self._n_groups,
+            cache_dir=self._cache_dir,
             **self._transformer_kwargs,
         )
         # [node, batch, features] -> [batch, node, features] and back
@@ -411,7 +551,10 @@ class FastMeshSparseTransformer(_MeshSparseTransformer):  # type: ignore[misc,va
 
 
 def use_fast_mesh_transformer(
-    mesh_model_ctor: "functools.partial[Any]", block_size: int = 256
+    mesh_model_ctor: "functools.partial[Any]",
+    block_size: int = 256,
+    n_groups: int = 1,
+    cache_dir: str | None = None,
 ) -> Callable[..., Any]:
     """Swap upstream's mesh transformer constructor for the fast one.
 
@@ -422,6 +565,10 @@ def use_fast_mesh_transformer(
         model configuration
     block_size : int, optional
         Query nodes per attention block, by default 256
+    n_groups : int, optional
+        Groups of blocks the attention is evaluated in, by default 1
+    cache_dir : str | None, optional
+        Directory to keep the attention plan in between runs, by default None
 
     Returns
     -------
@@ -433,5 +580,10 @@ def use_fast_mesh_transformer(
     return functools.partial(
         FastMeshSparseTransformer,
         *mesh_model_ctor.args,
-        **{**mesh_model_ctor.keywords, "block_size": block_size},
+        **{
+            **mesh_model_ctor.keywords,
+            "block_size": block_size,
+            "n_groups": n_groups,
+            "cache_dir": cache_dir,
+        },
     )

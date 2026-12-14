@@ -82,9 +82,10 @@ def test_compact_blocks(n, block_size):
 
 
 @pytest.mark.parametrize(
-    "splits,k_hop,block_size", [(2, 2, 16), (3, 3, 64), (3, 4, 100), (2, 1, 256)]
+    "splits,k_hop,block_size,n_groups",
+    [(2, 2, 16, 1), (3, 3, 64, 4), (3, 4, 100, 2), (2, 1, 256, 3)],
 )
-def test_fast_transformer_matches_upstream(splits, k_hop, block_size):
+def test_fast_transformer_matches_upstream(splits, k_hop, block_size, n_groups):
     adjacency, positions = _mesh(splits)
     n = adjacency.shape[0]
     kwargs = dict(
@@ -108,7 +109,11 @@ def test_fast_transformer_matches_upstream(splits, k_hop, block_size):
 
     new = hk.transform(
         lambda x, c: fast.FastTransformer(
-            adj_mat=adjacency, positions=positions, block_size=block_size, **kwargs
+            adj_mat=adjacency,
+            positions=positions,
+            block_size=block_size,
+            n_groups=n_groups,
+            **kwargs,
         )(x, global_norm_conditioning=c)
     )
     rng = np.random.default_rng(0)
@@ -133,18 +138,23 @@ def test_fast_transformer_matches_upstream(splits, k_hop, block_size):
         np.testing.assert_allclose(out, ref, rtol=0, atol=2e-5 * np.abs(ref).max())
 
 
-def test_block_attention_plan_covers_mask():
+@pytest.mark.parametrize("n_groups", [1, 3])
+def test_block_attention_plan_covers_mask(n_groups):
     adjacency, positions = _mesh(3)
     mask = (adjacency**3).tocsr()
     n, block_size = mask.shape[0], 64
-    plan = fast.block_attention_plan(adjacency, 3, positions, block_size)
-    allowed = np.unpackbits(plan["mask_bits"], axis=-1, count=plan["n_keys"]).astype(
-        bool
-    )
+    plan = fast.block_attention_plan(adjacency, 3, positions, block_size, n_groups)
+    assert len(plan["groups"]) == n_groups
     rebuilt = np.zeros((n + plan["padding"], n), dtype=bool)
-    for i, (keys, rows) in enumerate(zip(plan["keys"], allowed)):
-        for q, row in enumerate(rows):
-            rebuilt[i * block_size + q, keys[row]] = True
+    start = 0
+    for group in plan["groups"]:
+        allowed = np.unpackbits(
+            group["mask_bits"], axis=-1, count=group["n_keys"]
+        ).astype(bool)
+        for i, (keys, rows) in enumerate(zip(group["keys"], allowed)):
+            for q, row in enumerate(rows):
+                rebuilt[(start + i) * block_size + q, keys[row]] = True
+        start += group["blocks"]
     order = plan["order"]
     np.testing.assert_array_equal(
         rebuilt[:n], mask[order][:, order].toarray().astype(bool)
@@ -152,8 +162,34 @@ def test_block_attention_plan_covers_mask():
     np.testing.assert_array_equal(plan["inverse"][order], np.arange(n))
 
 
+def test_cached_block_attention_plan(tmp_path):
+    adjacency, positions = _mesh(2)
+    args = (adjacency, 2, positions, 16, 2)
+    built = fast.cached_block_attention_plan(*args, cache_dir=str(tmp_path))
+    files = list(tmp_path.iterdir())
+    assert len(files) == 1
+    loaded = fast.cached_block_attention_plan(*args, cache_dir=str(tmp_path))
+    direct = fast.block_attention_plan(*args)
+    for plan in (built, loaded):
+        assert plan["padding"] == direct["padding"]
+        np.testing.assert_array_equal(plan["order"], direct["order"])
+        np.testing.assert_array_equal(plan["inverse"], direct["inverse"])
+        for group, expected in zip(plan["groups"], direct["groups"], strict=True):
+            assert group["blocks"] == expected["blocks"]
+            assert group["n_keys"] == expected["n_keys"]
+            np.testing.assert_array_equal(group["keys"], expected["keys"])
+            np.testing.assert_array_equal(group["mask_bits"], expected["mask_bits"])
+    # other settings do not reuse the stored plan
+    fast.cached_block_attention_plan(adjacency, 2, positions, 32, 2, str(tmp_path))
+    assert len(list(tmp_path.iterdir())) == 2
+    # a damaged file is rebuilt
+    files[0].write_bytes(b"not a plan")
+    again = fast.cached_block_attention_plan(*args, cache_dir=str(tmp_path))
+    np.testing.assert_array_equal(again["order"], direct["order"])
+
+
 @pytest.fixture
-def small_config(monkeypatch):
+def small_config(monkeypatch, tmp_path):
     """Shrink the published configuration so that the real network runs in tests."""
     load = fiddle_config_io.get_fiddle_config_by_name
 
@@ -174,6 +210,9 @@ def small_config(monkeypatch):
     # select upstream's GPU attention fallback, which also runs on CPU
     monkeypatch.setattr(module.jax, "default_backend", lambda: "gpu")
     monkeypatch.setattr(module._WeatherNext2Base, "FAST_ATTENTION_BLOCK", 16)
+    monkeypatch.setattr(module.WeatherNext2CyclonesMini, "FAST_ATTENTION_BLOCK", 16)
+    monkeypatch.setattr(module._WeatherNext2Base, "FAST_ATTENTION_GROUPS", 3)
+    monkeypatch.setenv("EARTH2STUDIO_CACHE", str(tmp_path))
 
 
 def _model(cls, fast_path, track_cyclones=False):
@@ -262,3 +301,51 @@ def test_fast_step_matches_default(track_cyclones, small_config):
     assert not np.array_equal(default[0].values, default[1].values)
     if track_cyclones:
         assert default_tracks.equals(new_tracks)
+
+
+def _fast_model_with_params(monkeypatch, direct):
+    monkeypatch.setattr(module._WeatherNext2Base, "FAST_DIRECT_STEP", direct)
+    model = _model(module.WeatherNext2CyclonesMini, True)
+    x = _input(model)
+    packed, _ = glue.batch_func()._compress_array(model, x)
+    _, inputs, targets, forcings = glue._jax_inputs(
+        model, packed.isel(time=slice(0, 1)), 6, module.data_utils
+    )
+    reference = _model(module.WeatherNext2CyclonesMini, False)
+    params = jax.jit(reference._transformed.init)(
+        jax.random.PRNGKey(0), inputs, targets * np.nan, forcings
+    )
+    model.ckpt = fgn.CheckPoint(params=params, description="test", license="test")
+    model.set_rng(7)
+    return model, x.assign_coords(marker=7).rename("weather")
+
+
+@pytest.mark.slow
+def test_fast_direct_step_matches_general_route(small_config, monkeypatch):
+    runs = []
+    for direct in (False, True):
+        model, x = _fast_model_with_params(monkeypatch, direct)
+        x.encoding["note"] = "kept"
+        y, state = model.initialize(x)
+        steps = [y]
+        for _ in range(3):
+            y, state = model.step(y, state)
+            steps.append(y)
+        assert (state["history"] is None) == direct
+        # a caller-edited forecast (one variable removed) takes the general route
+        edited = y.sel(variable=[v for v in y.coords["variable"].values if v != "tp06"])
+        y, state = model.step(edited, state)
+        assert state["history"] is not None
+        steps.append(y)
+        y, state = model.step(y, state)
+        steps.append(y)
+        runs.append(steps)
+
+    for a, b in zip(*runs, strict=True):
+        assert a.dims == b.dims and a.name == b.name == "weather"
+        assert a.encoding == b.encoding == {"note": "kept"}
+        assert set(a.coords) == set(b.coords)
+        for name in a.coords:
+            assert a.coords[name].dims == b.coords[name].dims
+            np.testing.assert_array_equal(a.coords[name], b.coords[name])
+        np.testing.assert_array_equal(a.values, b.values)

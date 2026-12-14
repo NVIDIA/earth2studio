@@ -107,6 +107,8 @@ def _target_variables(variables: list[str]) -> tuple[str, ...]:
 
 WN2_TARGET_VARIABLES = _target_variables(OUTPUT_VARIABLES)
 INV_VOCAB = {v: k for k, v in WB2Lexicon.VOCAB.items()}
+_FAST_DIMS = ("time", "lead_time", "variable", "lat", "lon")
+_STEP = np.timedelta64(6, "h")
 KNOTS_TO_METERS_PER_SECOND = 0.514444
 
 
@@ -136,8 +138,14 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     # ``fast=True``; 0 keeps upstream's attention. Fastest size on an H100
     # for the 0.25 degree mesh (40962 nodes).
     FAST_ATTENTION_BLOCK: int = 512
+    # Groups of blocks the attention is evaluated in (less padding and memory)
+    FAST_ATTENTION_GROUPS: int = 1
+    # With ``fast=True``, advance directly from the previous output when it has
+    # the plain [time, lead_time, variable, lat, lon] layout of the model.
+    FAST_DIRECT_STEP: bool = True
     fast: bool = False
     _input_coords_cache: xr.DataArray | None = None
+    _fast_input_index: torch.Tensor | None = None
 
     def __init__(
         self,
@@ -445,7 +453,10 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             transformer_kwargs["attention_type"] = "triblockdiag_mha"
         if fast and self.FAST_ATTENTION_BLOCK:
             noisy_function_kwargs["mesh_model_ctor"] = use_fast_mesh_transformer(
-                noisy_function_kwargs["mesh_model_ctor"], self.FAST_ATTENTION_BLOCK
+                noisy_function_kwargs["mesh_model_ctor"],
+                self.FAST_ATTENTION_BLOCK,
+                self.FAST_ATTENTION_GROUPS,
+                cache_dir=Package.default_cache("weathernext2"),
             )
 
         config_inference = fgn.PredictorConfig(
@@ -710,8 +721,8 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 )
                 output, cyclone, next_key = self.run_forward(
                     params,
-                    key,
-                    jax.dlpack.from_dlpack(tensor[:, t].contiguous()),
+                    np.asarray(key),
+                    self._fast_state(tensor[:, t]),
                     progress_inputs,
                     progress_targets,
                 )
@@ -722,13 +733,25 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                         accumulate_predictions=len(keys) == 1,
                     )
                 results.append(torch.from_dlpack(output)[:, None, None])
-                next_keys.append(next_key)
+                # Keys are kept as host arrays, as the shared JAX forward does:
+                # a key returned by the compiled function is not the same
+                # kind of argument as a fresh one and would compile it again.
+                next_keys.append(np.asarray(next_key))
         y = restore(
             from_torch(torch.cat(results, dim=1).to(device), signature, name=x.name)
         )
         y.encoding = deepcopy(x.encoding)
+        direct = None
+        if self.FAST_DIRECT_STEP and not self.track_cyclones and x.dims == _FAST_DIMS:
+            direct = {
+                "latest": tensor[0, :, -1].clone(),
+                "time": packed.time.values.copy(),
+                "lead": lead,
+                "template": x,
+            }
         return y, {
             "history": x.isel(lead_time=slice(-1, None)).copy(deep=True),
+            "direct": direct,
             "keys": next_keys,
             # nothing to copy unless cyclones are tracked
             "tracks": (
@@ -740,6 +763,94 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 deepcopy(self._cyclone_tracks) if self.track_cyclones else None
             ),
         }
+
+    @staticmethod
+    def _fast_state(tensor: torch.Tensor) -> "jax.Array":
+        """Hand a state tensor to JAX as an array that JAX owns.
+
+        The exchange through DLPack shares memory. JAX compiles the step
+        again for a shared buffer of another origin (PyTorch, CuPy, an
+        earlier JAX output), which happened at the first step of a forecast;
+        an owned copy is always the same kind of argument.
+        """
+        return jnp.array(jax.dlpack.from_dlpack(tensor.contiguous()), copy=True)
+
+    def _fast_direct_step(
+        self, y: xr.DataArray, state: dict
+    ) -> tuple[xr.DataArray, dict] | None:
+        """Advance from a model output in the model's own layout.
+
+        Skips the general coordinate handling of :meth:`_fast_forward`, which
+        costs several milliseconds per step. Returns None when ``y`` is not
+        the plain output of the previous step (other dimensions, variables,
+        times), so that the caller takes the general route.
+        """
+        direct = state.get("direct")
+        n_out = len(self.OUTPUT_VARIABLES)
+        if (
+            direct is None
+            or y.dims != _FAST_DIMS
+            or y.shape[:3] != (len(state["keys"]), 1, n_out)
+            or y.shape[3:] != self.land_sea_mask.shape
+            or y.lead_time.values[0] != direct["lead"] + _STEP
+            or not np.array_equal(y.time.values, direct["time"])
+            or not np.array_equal(y.coords["variable"].values, self.OUTPUT_VARIABLES)
+        ):
+            return None
+        device = self.device_buffer.device
+        tensor, _ = y.e2s.to_torch()
+        tensor = tensor.detach().to(device=device, dtype=torch.float32)
+        if self._fast_input_index is None or self._fast_input_index.device != device:
+            self._fast_input_index = torch.tensor(
+                [self.OUTPUT_VARIABLES.index(v) for v in self.INPUT_VARIABLES],
+                device=device,
+            )
+        latest = tensor[:, 0].index_select(1, self._fast_input_index)
+        frames = torch.stack((direct["latest"], latest), dim=1)
+        lead = y.lead_time.values[0]
+        jax_device = self.get_jax_device_from_tensor(self.device_buffer)
+        next_keys, results = [], []
+        with jax.default_device(jax_device):
+            params = self._fast_params[jax_device]
+            for t, key in enumerate(state["keys"]):
+                progress_inputs, progress_targets = self._fast_progress(
+                    direct["time"][t] + lead, 1
+                )
+                output, _, next_key = self.run_forward(
+                    params,
+                    np.asarray(key),
+                    self._fast_state(frames[t : t + 1]),
+                    progress_inputs,
+                    progress_targets,
+                )
+                results.append(torch.from_dlpack(output))
+                next_keys.append(np.asarray(next_key))
+        signature = coord_array_like(y, {"lead_time": y.lead_time.values + _STEP})
+        y_next = from_torch(torch.cat(results)[:, None], signature, name=y.name)
+        y_next.encoding = deepcopy(y.encoding)
+        return y_next, {
+            "history": None,  # rebuilt from "direct" if the general route needs it
+            "direct": {**direct, "latest": latest, "lead": lead, "template": y},
+            "keys": next_keys,
+            "tracks": [],
+            "track_table": None,
+        }
+
+    def _fast_history(self, state: dict) -> xr.DataArray:
+        """Previous input frame of a state left by :meth:`_fast_direct_step`."""
+        if state["history"] is not None:
+            return state["history"]
+        direct = state["direct"]
+        signature = coord_array_like(
+            direct["template"].isel(lead_time=slice(-1, None)),
+            {
+                "variable": np.array(self.INPUT_VARIABLES),
+                "lead_time": np.array([direct["lead"]]),
+            },
+        )
+        return from_torch(
+            direct["latest"][:, None], signature, name=direct["template"].name
+        )
 
     def iterator_result_to_tensor(self, dataset: xr.Dataset) -> torch.Tensor:
         """Convert an xarray Dataset prediction to an Earth2Studio tensor."""
@@ -929,7 +1040,11 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         """
         if not self.fast:
             return _jax_step(self, y, state, 6, jax, data_utils)
-        history = state["history"]
+        if self.FAST_DIRECT_STEP and not self.track_cyclones:
+            result = self._fast_direct_step(y, state)
+            if result is not None:
+                return result
+        history = self._fast_history(state)
         variables = history.coords["variable"].values
         latest = y.reindex(variable=variables)
         missing = variables[~np.isin(variables, y.coords["variable"].values)]
