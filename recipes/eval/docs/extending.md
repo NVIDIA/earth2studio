@@ -90,8 +90,6 @@ yields. Everything above one item belongs to `earth2studio.run.Pipeline`,
 as [Pipeline responsibilities](#pipeline-responsibilities) lists. Write a
 runner when:
 
-* your rollout needs post-processing before storage (window means of every
-  step; see [src/runners/seasonal.py](../src/runners/seasonal.py));
 * you drive two or more models in a way `earth2studio.coupling.CoupledRunner`
   cannot express; models that exchange fields get a `CoupledRunner` from a
   builder instead, as [src/runners/stormscope.py](../src/runners/stormscope.py)
@@ -196,13 +194,11 @@ def my_builder(cfg, prefer_predownloaded: bool = True, window="30D") -> MyRunner
 
 The built-ins follow the same pattern;
 [src/runners/\_\_init\_\_.py](../src/runners/__init__.py):`BUILTIN_RUNNERS`
-lists them, and `runner: {name: window_mean, window: 30D}` is shorthand for
-the `_target_` of a built-in. A builder that wraps another runner, as
-`window_mean` wraps `forecast`, is the cheapest way to post-process a
-rollout. `WindowMeanRunner` delegates `to`, `data_requests`, and
-`supports_member_batching` to the inner runner. It rewrites the `lead_time`
-axis of every inner stream in `output_coords` and averages the inner
-`run_item` yields into one output per window.
+lists them, and `runner: {name: forecast, ...}` is shorthand for the
+`_target_` of a built-in. Post-processing over lead time needs no runner:
+`output.lead_window` has `Pipeline` reduce every stream over windows of lead
+time (see the README's
+[Window means over lead time](../README.md#window-means-over-lead-time)).
 
 ### Pre-download and verification
 
@@ -258,7 +254,6 @@ small-grid fixtures of `test/conftest.py` (`Persistence` prognostic,
 `Random` source, `compose_cfg(tmp_path, overrides)` over the real
 `cfg/default.yaml`); `test/test_runners.py` covers the `forecast` builder
 and the member layout of the library runner it returns.
-`test/test_seasonal.py` tests the worked example on CPU with fake models,
-including its builder through `build_runner`. `test/test_stormscope.py`
-does the same for the `stormscope` builder over the library's coupled
-runner. Copy their shape to start a new runner's test file.
+`test/test_stormscope.py` tests the `stormscope` builder over the library's
+coupled runner on CPU with fake models, including through `build_runner`.
+Copy its shape to start a new runner's test file.
