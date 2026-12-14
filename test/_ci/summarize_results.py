@@ -16,11 +16,10 @@
 
 """Render checkpoint and live-test outcomes from incremental pytest events."""
 
-import html
 import json
 import os
 import sys
-from collections import Counter, defaultdict
+from collections import Counter
 from pathlib import Path
 
 
@@ -68,77 +67,58 @@ def results(root: Path) -> dict:
     return cases
 
 
-def cell(value: str) -> str:
-    return html.escape(value).replace("|", "&#124;").replace("\n", " ")
-
-
 def render(root: Path) -> str:
     cases = results(root)
-    lines = [f"## Checkpoint and live-test results — {cell(root.name)}", ""]
+    lines = [f"Checkpoint and live-test results: {root.name}", ""]
     statuses = (
-        "PASSED",
         "FAILED",
+        "INTERRUPTED",
         "XFAIL",
         "XPASS",
+        "PASSED",
         "SKIPPED",
-        "INTERRUPTED",
         "NOT RUN",
     )
+    labels = {"FAILED": "FAIL", "PASSED": "PASS"}
     for kind, title in (
         ("package", "Model checkpoints"),
         ("live", "Live data sources"),
     ):
         selected = {node: case for node, case in cases.items() if kind in case["kinds"]}
-        lines.extend([f"### {title}", ""])
-        checked = sum(
-            case["status"] not in {"SKIPPED", "NOT RUN"} for case in selected.values()
+        if not selected:
+            continue
+        counts = Counter(case["status"] for case in selected.values())
+        lines.extend(
+            [
+                title
+                + ": "
+                + " / ".join(
+                    f"{counts[status]} {status.lower()}"
+                    for status in statuses
+                    if counts[status]
+                ),
+                "",
+            ]
         )
-        if not checked:
-            lines.append(
-                "No checks ran (none selected, skipped, or tests did not start)."
-            )
-        else:
-            lines.append(
-                f"{checked} test cases attempted; XFAIL is not a successful check."
-            )
+        for node, case in sorted(
+            selected.items(),
+            key=lambda item: (statuses.index(item[1]["status"]), item[0]),
+        ):
+            status = case["status"]
+            if status in {"SKIPPED", "NOT RUN"}:
+                continue
+            module, *parts = node.split("::")
+            name = Path(module).stem.removeprefix("test_")
+            test = " / ".join(parts).removeprefix(f"test_{name}_").removeprefix("test_")
+            lines.append(f"  {labels.get(status, status):<11} {name} / {test}")
+            if status != "PASSED" and case["reason"]:
+                lines.append(f"              {case['reason']}")
+        if counts["XFAIL"]:
+            lines.append("  XFAIL is not a successful check.")
         lines.append("")
-        groups = defaultdict(Counter)
-        for node, case in selected.items():
-            groups[node.split("::")[0]][case["status"]] += 1
-        if groups:
-            lines.extend(
-                [
-                    "| Model/source test module | " + " | ".join(statuses) + " |",
-                    "| --- | " + " | ".join("---:" for _ in statuses) + " |",
-                ]
-            )
-            for module, counts in sorted(groups.items()):
-                lines.append(
-                    f"| {cell(module)} | "
-                    + " | ".join(str(counts[status]) for status in statuses)
-                    + " |"
-                )
-            lines.append("")
-        issues = [
-            (node, case)
-            for node, case in sorted(selected.items())
-            if case["status"] in {"FAILED", "XFAIL", "XPASS", "INTERRUPTED"}
-        ]
-        if issues:
-            lines.extend(
-                ["<details><summary>Failures and expected failures</summary>", ""]
-            )
-            for node, case in issues[:30]:
-                lines.append(
-                    f"- **{case['status']}** {cell(node)}: "
-                    + cell(
-                        case["reason"] or "Process ended before a result was recorded"
-                    )
-                )
-            if len(issues) > 30:
-                lines.append(f"- {len(issues) - 30} more results in the artifacts.")
-            lines.extend(["", "</details>", ""])
-    lines.append(f"Full test IDs and logs: test-results-{cell(root.name)} artifact.")
+    if not cases:
+        lines.extend(["No checkpoint or live-test results were recorded.", ""])
+    lines.append(f"Full test IDs and logs: test-results-{root.name} artifact.")
     return "\n".join(lines) + "\n"
 
 
@@ -146,8 +126,9 @@ if __name__ == "__main__":
     root = Path(sys.argv[1])
     summary = render(root)
     root.mkdir(parents=True, exist_ok=True)
-    (root / "summary.md").write_text(summary)
-    print(summary)
+    markdown = "````text\n" + summary + "````\n"
+    (root / "summary.md").write_text(markdown)
+    print(summary, end="")
     if destination := os.getenv("GITHUB_STEP_SUMMARY"):
         with open(destination, "a") as stream:
-            stream.write(summary)
+            stream.write(markdown)
