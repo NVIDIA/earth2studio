@@ -1286,7 +1286,10 @@ members for each model and storm, 40 steps of 6 h (10 days),
 one WN2 network (`checkpoint_member: 1`), and TempestExtremes
 on the IFS analysis. The figures come from the comparison
 notebook. WN2 runs are not bitwise reproducible on GPU, so a
-rerun gives slightly different numbers.
+rerun gives slightly different numbers. That commit still
+had the earlier `DetectNodes` settings (warm core within 0,
+wind within 5 degrees); with the current ones, the
+TempestExtremes winds can come out slightly lower.
 
 **Tracks.** All runs find the storm in every member. After
 four days, the mean track error is about 140 to 170 km for
