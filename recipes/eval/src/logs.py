@@ -211,9 +211,11 @@ def rank0_first_checked(fn: Callable[[], T], first: bool | None = None) -> T:
     fn : Callable[[], T]
         Zero-argument callable run on every rank, rank 0 first.
     first : bool, optional
-        Whether this rank runs in the first half, by default rank 0 only.
-        Ranks loading different checkpoints each send one rank ahead, so
-        every checkpoint is downloaded once.
+        Whether this rank runs ahead of the others, after rank 0, by default
+        None: rank 0, then everyone.  Ranks loading different checkpoints
+        each send one rank ahead, so every checkpoint is downloaded once and
+        files they share, which rank 0 fetches alone, once too.  Must be
+        given on every rank or on none.
 
     Returns
     -------
@@ -221,8 +223,12 @@ def rank0_first_checked(fn: Callable[[], T], first: bool | None = None) -> T:
         This rank's result of ``fn``.
     """
     rank, _ = rank_info()
-    if first is None:
-        first = rank == 0
-    early = all_agree(fn, first)
-    late = all_agree(fn, not first)
-    return cast(T, early if first else late)
+    rounds = [rank == 0, rank != 0]
+    if first is not None:
+        rounds = [rank == 0, rank != 0 and first, rank != 0 and not first]
+    result: T | None = None
+    for run in rounds:
+        out = all_agree(fn, run)
+        if run:
+            result = out
+    return cast(T, result)

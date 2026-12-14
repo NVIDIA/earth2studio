@@ -83,7 +83,8 @@ def load_from_node(node: DictConfig | dict, kind: str = "model") -> Any:
             package = cls.load_default_package()
         return cls.load_model(package=package, **load_args)
 
-    # With load_args_by_member, one rank per checkpoint downloads it first.
+    # With load_args_by_member, rank 0 then one rank per other checkpoint
+    # load ahead of the rest, so each file is downloaded once.
     model = rank0_first_checked(load, node.get("load_first"))
     logger.success(f"Loaded {kind}: {cls.__name__}")
     return model
