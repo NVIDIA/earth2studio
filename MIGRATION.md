@@ -220,7 +220,7 @@ Targets: [Statistic / Metric](earth2studio/statistics/base.py).
 Keep `run.deterministic` / `diagnostic` / `ensemble` for single-input/output models without
 external forcing. They retain `nsteps`, dictionary `output_coords`, and initial output;
 custom iterator loops must publish initial fields separately. Update custom callbacks and
-IO using the sections above. For new orchestration, see [Pipeline](dev/examples/09_pipeline.py).
+IO using the sections above. For new orchestration, see the [execution contract](docs/specs/E2S-11_EXECUTION_CONTRACT_SPEC.md).
 
 - Runners publish the initial condition at lead 0 when a model's outputs include all of
   its inputs. Output-only variables (diagnostics such as `tp06`) are NaN at lead 0, where

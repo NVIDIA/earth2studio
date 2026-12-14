@@ -75,17 +75,22 @@ SURFACE_INPUT_VARIABLES = [
 SURFACE_OUTPUT_VARIABLES = SURFACE_INPUT_VARIABLES + ["tp06"]
 ATMOS_VARIABLES = ["t", "z", "u", "v", "w", "q"]
 PRESSURE_LEVELS = [50, 100, 150, 200, 250, 300, 400, 500, 600, 700, 850, 925, 1000]
-
-INPUT_VARIABLES = SURFACE_INPUT_VARIABLES + [
-    f"{var}{level}" for var in ATMOS_VARIABLES for level in PRESSURE_LEVELS
-]
-OUTPUT_VARIABLES = SURFACE_OUTPUT_VARIABLES + [
+LEVEL_VARIABLES = [
     f"{var}{level}" for var in ATMOS_VARIABLES for level in PRESSURE_LEVELS
 ]
 
-WN2_TARGET_VARIABLES = tuple(
-    dict.fromkeys(WB2Lexicon.VOCAB[var].split("::")[0] for var in OUTPUT_VARIABLES)
-)
+INPUT_VARIABLES = SURFACE_INPUT_VARIABLES + LEVEL_VARIABLES
+OUTPUT_VARIABLES = SURFACE_OUTPUT_VARIABLES + LEVEL_VARIABLES
+
+
+def _target_variables(variables: list[str]) -> tuple[str, ...]:
+    """WeatherNext target names of Earth2Studio variables, in first-seen order."""
+    return tuple(
+        dict.fromkeys(WB2Lexicon.VOCAB[var].split("::")[0] for var in variables)
+    )
+
+
+WN2_TARGET_VARIABLES = _target_variables(OUTPUT_VARIABLES)
 INV_VOCAB = {v: k for k, v in WB2Lexicon.VOCAB.items()}
 KNOTS_TO_METERS_PER_SECOND = 0.514444
 
@@ -109,6 +114,9 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     stochastic = True
     PARAMS_PATH: str
     SAMPLE_PATH: str
+    INPUT_VARIABLES: list[str] = INPUT_VARIABLES
+    OUTPUT_VARIABLES: list[str] = OUTPUT_VARIABLES
+    TARGET_VARIABLES: tuple[str, ...] = WN2_TARGET_VARIABLES
 
     def __init__(
         self,
@@ -278,7 +286,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             Allocation-free DataArray input signature for the six-hour
             history on the checkpoint grid.
         """
-        return _jax_signature(INPUT_VARIABLES, 6, self.land_sea_mask.shape)
+        return _jax_signature(self.INPUT_VARIABLES, 6, self.land_sea_mask.shape)
 
     def output_coords(self, input_coords: CoordinateSystem) -> CoordinateSystem:
         """Output coordinate system of the prognostic model.
@@ -294,7 +302,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             Allocation-free DataArray output signature for the next six-hour
             forecast, including accumulated precipitation.
         """
-        return _jax_output_coords(self, input_coords, OUTPUT_VARIABLES, 6)
+        return _jax_output_coords(self, input_coords, self.OUTPUT_VARIABLES, 6)
 
     @classmethod
     def load_default_package(cls) -> Package:
@@ -364,7 +372,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             else tuple(
                 variable
                 for variable in config.task.target_variables
-                if variable in WN2_TARGET_VARIABLES
+                if variable in self.TARGET_VARIABLES
             )
         )
         return dataclasses.replace(config.task, target_variables=target_variables)
@@ -424,7 +432,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     def iterator_result_to_tensor(self, dataset: xr.Dataset) -> torch.Tensor:
         """Convert an xarray Dataset prediction to an Earth2Studio tensor."""
         dataset = dataset[
-            [var for var in dataset.data_vars if var in WN2_TARGET_VARIABLES]
+            [var for var in dataset.data_vars if var in self.TARGET_VARIABLES]
         ]
         for var in list(dataset.data_vars):
             if "level" in dataset[var].dims:
@@ -447,7 +455,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         dataset = dataset.rename({key: INV_VOCAB[key] for key in dataset.data_vars})
         if "batch" in dataset.dims:
             dataarray = (
-                dataset[OUTPUT_VARIABLES]
+                dataset[self.OUTPUT_VARIABLES]
                 .to_dataarray()
                 .T.transpose(
                     ..., "batch", "time", "lead_time", "variable", "lat", "lon"
@@ -455,7 +463,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             )
         else:
             dataarray = (
-                dataset[OUTPUT_VARIABLES]
+                dataset[self.OUTPUT_VARIABLES]
                 .to_dataarray()
                 .T.transpose(..., "time", "lead_time", "variable", "lat", "lon")
             )
@@ -836,3 +844,72 @@ class WeatherNext2Cyclones(_WeatherNext2Base):
             jit_compile=jit_compile,
             track_cyclones=track_cyclones,
         )
+
+
+@check_optional_dependencies()
+class WeatherNext2(WeatherNext2Cyclones):
+    """WeatherNext 2 operational medium-range forecast model.
+
+    This wrapper uses Google DeepMind's operational 0.25 degree
+    ``WeatherNext2_<2025`` checkpoint family, trained on data through 2024,
+    fine-tuned on ECMWF HRES and designed to start from operational HRES initial
+    conditions. Four trained checkpoint members are available; ``load_model``
+    selects member 1 by default and ``checkpoint_member`` selects another.
+
+    It differs from :class:`WeatherNext2Cyclones` (an independent training run)
+    in its weights and in also taking and predicting 100 m wind (``u100m``,
+    ``v100m``). Preprocessing, rollout, random number handling and cyclone
+    tracking are shared.
+
+    Note
+    ----
+    For more information see the following references:
+
+    - https://arxiv.org/abs/2506.10772
+    - https://github.com/google-deepmind/weathernext#provided-pretrained-models
+
+    Warning
+    -------
+    The cyclone-tracking interface, including ``track_cyclones`` and
+    ``cyclone_tracks``, is in beta and may change in future releases as
+    Earth2Studio standardizes how track diagnostics are exposed.
+
+    We encourage users to familiarize themselves with the license restrictions of this
+    model's checkpoints.
+
+    Parameters
+    ----------
+    ckpt : fgn.CheckPoint
+        Model checkpoint containing weights.
+    land_sea_mask : np.ndarray
+        Land-sea mask on the WeatherNext grid.
+    geopotential_at_surface : np.ndarray
+        Surface geopotential on the WeatherNext grid.
+    jit_compile : bool, optional
+        JIT-compile the model forward pass, by default True.
+    track_cyclones : bool, optional
+        Accumulate tropical cyclone tracks in the ``cyclone_tracks`` property,
+        by default False.
+
+    Examples
+    --------
+    Load the second operational checkpoint member:
+
+    >>> model = WeatherNext2.load_model(
+    ...     WeatherNext2.load_default_package(), checkpoint_member=2
+    ... )
+    >>> x = model(x)
+
+    Badges
+    ------
+    region:global class:medium-range product:wind product:precip product:temp product:atmos
+    product:ocean year:2026 gpu:80gb provider:google backend:jax
+    """
+
+    MODEL_NAME = "WeatherNext2"
+    PARAMS_PATH = "params/WeatherNext2_<2025_model{checkpoint_member}.npz"
+    INPUT_VARIABLES = SURFACE_INPUT_VARIABLES + ["u100m", "v100m"] + LEVEL_VARIABLES
+    OUTPUT_VARIABLES = (
+        SURFACE_INPUT_VARIABLES + ["u100m", "v100m", "tp06"] + LEVEL_VARIABLES
+    )
+    TARGET_VARIABLES = _target_variables(OUTPUT_VARIABLES)

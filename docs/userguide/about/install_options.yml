@@ -256,8 +256,9 @@ categories:
       - id: weathernext
         label: WeatherNext2
         extra: weathernext
-        summary: Google DeepMind WeatherNext 2 Cyclones model dependencies.
+        summary: Google DeepMind WeatherNext 2 and WeatherNext 2 Cyclones model dependencies.
         api_refs:
+          - earth2studio.models.px.WeatherNext2
           - earth2studio.models.px.WeatherNext2Cyclones
           - earth2studio.models.px.WeatherNext2CyclonesMini
         preinstall:

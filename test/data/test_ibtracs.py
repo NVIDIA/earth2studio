@@ -345,14 +345,14 @@ class TestIBTrACSMock:
         )
 
         # Call _compile_dataframe
-        time_list = [datetime(2024, 9, 1)]
+        time_list = [datetime(2024, 9, 1), datetime(2024, 9, 1, 12)]
         variable_list = ["tcwnd"]
         schema = ds.resolve_fields(None)
 
         df = ds._compile_dataframe([task], time_list, variable_list, schema)
 
         assert not df.empty
-        assert (df["time"] == _TEST_TIME).all()
+        assert set(df["time"]) == set(time_list)
         assert "tcwnd" in df["variable"].values
         # Wind should be converted from knots to m/s
         # 100 knots * 0.514444 = 51.4444 m/s
