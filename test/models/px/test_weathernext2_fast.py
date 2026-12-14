@@ -82,9 +82,19 @@ def test_compact_blocks(n, block_size):
 
 
 @pytest.mark.parametrize(
-    "splits,k_hop,block_size", [(2, 2, 16), (3, 3, 64), (3, 4, 100), (2, 1, 256)]
+    "splits,k_hop,block_size,fused",
+    [
+        (2, 2, 16, False),
+        (3, 3, 64, False),
+        (3, 4, 100, False),
+        (2, 1, 256, False),
+        # the kernel, evaluated by plain JAX where there is no GPU
+        (2, 2, 16, True),
+        (3, 3, 64, True),
+        (2, 1, 256, True),
+    ],
 )
-def test_fast_transformer_matches_upstream(splits, k_hop, block_size):
+def test_fast_transformer_matches_upstream(splits, k_hop, block_size, fused):
     adjacency, positions = _mesh(splits)
     n = adjacency.shape[0]
     kwargs = dict(
@@ -111,6 +121,7 @@ def test_fast_transformer_matches_upstream(splits, k_hop, block_size):
             adj_mat=adjacency,
             positions=positions,
             block_size=block_size,
+            fused=fused,
             **kwargs,
         )(x, global_norm_conditioning=c)
     )
@@ -133,7 +144,31 @@ def test_fast_transformer_matches_upstream(splits, k_hop, block_size):
     out = np.asarray(new.apply(params, None, x, c))
     for attention_type in ("mha", "triblockdiag_mha"):
         ref = np.asarray(upstream(attention_type).apply(params, None, x, c))
-        np.testing.assert_allclose(out, ref, rtol=0, atol=2e-5 * np.abs(ref).max())
+        # on a GPU, XLA and the kernel multiply in TF32 (10 bit mantissa)
+        tolerance = 5e-3 if jax.devices()[0].platform == "gpu" else 2e-5
+        np.testing.assert_allclose(out, ref, rtol=0, atol=tolerance * np.abs(ref).max())
+
+
+def test_tile_attention_plan_covers_mask():
+    adjacency, positions = _mesh(3)
+    mask = (adjacency**3).tocsr()
+    n, tile_queries = mask.shape[0], 64
+    plan = fast.tile_attention_plan(adjacency, 3, positions, tile_queries)
+    rebuilt = np.zeros((n + plan["padding"], -(-n // 32) * 32), dtype=bool)
+    for i, (tiles, words) in enumerate(zip(plan["tiles"], plan["mask_words"])):
+        assert not words[plan["counts"][i, 0] :].any()
+        for tile, word in zip(tiles[: plan["counts"][i, 0]], words):
+            bits = (word[:, None] >> np.arange(32, dtype=np.uint32)) & 1
+            rebuilt[i * tile_queries : (i + 1) * tile_queries, tile * 32 :][:, :32] = (
+                bits.astype(bool)
+            )
+    order = plan["order"]
+    np.testing.assert_array_equal(
+        rebuilt[:n, :n], mask[order][:, order].toarray().astype(bool)
+    )
+    assert not rebuilt[:n, n:].any()
+    # padded queries attend to exactly one key
+    assert (rebuilt[n:].sum(axis=1) == 1).all()
 
 
 def test_block_attention_plan_covers_mask():
@@ -205,7 +240,7 @@ def small_config(monkeypatch, tmp_path):
     monkeypatch.setenv("EARTH2STUDIO_CACHE", str(tmp_path))
 
 
-def _model(cls, fast_path, track_cyclones=False):
+def _model(cls, fast_path, track_cyclones=False, precision="float32"):
     grid = np.random.default_rng(0).random((19, 36)).astype(np.float32)
     empty = fgn.CheckPoint(params={}, description="test", license="test")
     return cls(
@@ -215,6 +250,7 @@ def _model(cls, fast_path, track_cyclones=False):
         jit_compile=True,
         track_cyclones=track_cyclones,
         fast=fast_path,
+        precision=precision,
     )
 
 
@@ -293,9 +329,9 @@ def test_fast_step_matches_default(track_cyclones, small_config):
         assert default_tracks.equals(new_tracks)
 
 
-def _fast_model_with_params(monkeypatch, direct):
+def _fast_model_with_params(monkeypatch, direct, precision="float32"):
     monkeypatch.setattr(module._WeatherNext2Base, "FAST_DIRECT_STEP", direct)
-    model = _model(module.WeatherNext2CyclonesMini, True)
+    model = _model(module.WeatherNext2CyclonesMini, True, precision=precision)
     x = _input(model)
     packed, _ = glue.batch_func()._compress_array(model, x)
     _, inputs, targets, forcings = glue._jax_inputs(
@@ -354,3 +390,75 @@ def test_blocked_decoder_is_used(small_config, monkeypatch):
     monkeypatch.setattr(fast._PointsMeshGNN, "__call__", call)
     y, _ = model.initialize(x)
     assert np.isfinite(y.values).all()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "precision,kernel",
+    [("float32", "interpret"), ("bfloat16", "interpret"), ("bfloat16", False)],
+)
+def test_kernel_and_bfloat16_are_close_to_float32(
+    precision, kernel, small_config, monkeypatch
+):
+    monkeypatch.setattr(module._WeatherNext2Base, "FAST_ATTENTION_TILE", 16)
+    outputs = []
+    for setting, use_kernel in (("float32", False), (precision, kernel)):
+        monkeypatch.setattr(
+            module._WeatherNext2Base, "FAST_ATTENTION_KERNEL", use_kernel
+        )
+        model, x = _fast_model_with_params(monkeypatch, True, setting)
+        y, state = model.initialize(x)
+        assert model._fast_kernel[0] == bool(use_kernel)
+        steps = [y]
+        for _ in range(2):
+            y, state = model.step(y, state)
+            steps.append(y)
+        outputs.append(steps)
+    tolerance = {"float32": 2e-5, "bfloat16": 5e-2}[precision]
+    for a, b in zip(*outputs):
+        assert b.dtype == a.dtype
+        np.testing.assert_allclose(
+            b.values, a.values, rtol=0, atol=tolerance * np.abs(a.values).max()
+        )
+    assert not np.array_equal(outputs[0][1].values, outputs[1][1].values)
+
+
+def test_kernel_only_on_gpu(small_config, monkeypatch):
+    # the default setting uses the kernel on CUDA devices only
+    model, x = _fast_model_with_params(monkeypatch, True)
+    assert module._WeatherNext2Base.FAST_ATTENTION_KERNEL is True
+    model.initialize(x)
+    assert model._fast_kernel == (False, True)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+@pytest.mark.parametrize("precision", ["float32", "bfloat16"])
+def test_compiled_kernel_on_gpu(precision, small_config, monkeypatch):
+    monkeypatch.setattr(module._WeatherNext2Base, "FAST_ATTENTION_TILE", 16)
+    outputs = []
+    for use_kernel in (False, True):
+        monkeypatch.setattr(
+            module._WeatherNext2Base, "FAST_ATTENTION_KERNEL", use_kernel
+        )
+        model, x = _fast_model_with_params(monkeypatch, True, precision)
+        model = model.to("cuda:0")
+        y, state = model.initialize(x)
+        assert model._fast_kernel == (use_kernel, False)
+        steps = [y]
+        for _ in range(2):
+            y, state = model.step(y, state)
+            steps.append(y)
+        outputs.append([step.e2s.to_torch()[0].cpu().numpy() for step in steps])
+    # both multiply in TF32 or bfloat16, in a different order
+    tolerance = {"float32": 5e-3, "bfloat16": 5e-2}[precision]
+    for a, b in zip(*outputs):
+        np.testing.assert_allclose(b, a, rtol=0, atol=tolerance * np.abs(a).max())
+    assert not np.array_equal(outputs[0][1], outputs[1][1])
+
+
+def test_precision_is_checked(small_config):
+    with pytest.raises(ValueError, match="requires fast=True"):
+        _model(module.WeatherNext2CyclonesMini, False, precision="bfloat16")
+    with pytest.raises(ValueError, match="precision must be"):
+        _model(module.WeatherNext2CyclonesMini, True, precision="float16")

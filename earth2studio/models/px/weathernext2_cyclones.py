@@ -30,6 +30,7 @@ from earth2studio.lexicon.wb2 import WB2Lexicon
 from earth2studio.models.auto import AutoModelMixin, Package
 from earth2studio.models.batch import batch_func
 from earth2studio.models.nn.weathernext2_fast import (
+    draw_noise_in_float32,
     use_blocked_mesh_to_points,
     use_fast_mesh_transformer,
 )
@@ -65,7 +66,7 @@ try:
     import xarray_jax
     from weathernext.cyclones import constants as cyclone_constants
     from weathernext.cyclones import direct_tracker_6h_v1_config
-    from weathernext.utils import checkpoint, data_utils, fiddle_config_io
+    from weathernext.utils import casting, checkpoint, data_utils, fiddle_config_io
     from weathernext.weathernext2 import fgn
 except ImportError:
     OptionalDependencyFailure("weathernext")
@@ -147,7 +148,14 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     # With ``fast=True``, advance directly from the previous output when it has
     # the plain [time, lead_time, variable, lat, lon] layout of the model.
     FAST_DIRECT_STEP: bool = True
+    # With ``fast=True`` on a CUDA device, compute the mesh attention in one
+    # fused GPU kernel instead of the block-sparse attention. "interpret" also
+    # uses it elsewhere, evaluated by plain JAX (slow, for tests).
+    FAST_ATTENTION_KERNEL: bool | str = True
+    # Query nodes per tile of that kernel.
+    FAST_ATTENTION_TILE: int = 64
     fast: bool = False
+    precision: str = "float32"
     _input_coords_cache: xr.DataArray | None = None
     _fast_input_index: torch.Tensor | None = None
 
@@ -159,10 +167,21 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         jit_compile: bool = True,
         track_cyclones: bool = False,
         fast: bool = False,
+        precision: str = "float32",
     ):
         super().__init__()
 
+        if precision not in ("float32", "bfloat16"):
+            raise ValueError(
+                f"precision must be 'float32' or 'bfloat16', got {precision!r}"
+            )
+        if precision != "float32" and not fast:
+            raise ValueError(f"precision={precision!r} requires fast=True")
         self.fast = fast
+        self.precision = precision
+        # (use the fused attention kernel, evaluate it by plain JAX), set when
+        # the step is traced for a device
+        self._fast_kernel: tuple[bool, bool] = (False, True)
         self._fast_layout_cache: dict[str, Any] | None = None
         self._fast_params: dict[Any, Any] = {}
         self.ckpt = ckpt
@@ -374,6 +393,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         jit_compile: bool = True,
         track_cyclones: bool = False,
         fast: bool = False,
+        precision: str = "float32",
     ) -> PrognosticModel:
         """Load prognostic model from package.
 
@@ -390,6 +410,10 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             Use the GPU-resident step, which exchanges fields with JAX on the
             device and builds the model inputs inside the compiled function, by
             default False.
+        precision : str, optional
+            Activations of the network with ``fast=True``: "float32" (default)
+            as upstream, or "bfloat16" (upstream's ``Bfloat16Cast``), which is
+            faster and changes the forecast slightly.
 
         Returns
         -------
@@ -411,6 +435,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             jit_compile=jit_compile,
             track_cyclones=track_cyclones,
             fast=fast,
+            precision=precision,
         )
 
     def _load_task_config(self) -> Any:
@@ -455,11 +480,15 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         ]
         if jax.default_backend() == "gpu":
             transformer_kwargs["attention_type"] = "triblockdiag_mha"
-        if fast and self.FAST_ATTENTION_BLOCK:
+        if fast and (self.FAST_ATTENTION_KERNEL or self.FAST_ATTENTION_BLOCK):
             noisy_function_kwargs["mesh_model_ctor"] = use_fast_mesh_transformer(
                 noisy_function_kwargs["mesh_model_ctor"],
                 self.FAST_ATTENTION_BLOCK,
                 cache_dir=Package.default_cache("weathernext2"),
+                # read when the step is traced, see fast_apply
+                fused=lambda: self._fast_kernel[0],
+                interpret=lambda: self._fast_kernel[1],
+                tile_queries=self.FAST_ATTENTION_TILE,
             )
 
         if fast and self.FAST_DECODER_BLOCK:
@@ -470,11 +499,27 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 )
             )
 
+        if self.precision == "bfloat16":
+            # same ensemble member as in float32 for the same key
+            config.predictor_kwargs["noise_generator_constructor"] = (
+                draw_noise_in_float32(
+                    config.predictor_kwargs["noise_generator_constructor"]
+                )
+            )
+
         config_inference = fgn.PredictorConfig(
             task=task_config,
             predictor_constructor=config.predictor_constructor,
             predictor_kwargs=config.predictor_kwargs,
-            predictor_wrappers=config.predictor_wrappers[:-1],
+            predictor_wrappers=[
+                # innermost, so that normalisation stays in float32
+                *(
+                    [{"constructor": casting.Bfloat16Cast}]
+                    if self.precision == "bfloat16"
+                    else []
+                ),
+                *config.predictor_wrappers[:-1],
+            ],
         )
 
         @hk.transform
@@ -506,7 +551,20 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 state: "jax.Array",
                 progress_inputs: dict[str, "jax.Array"],
                 progress_targets: dict[str, "jax.Array"],
+                on_gpu: bool = False,
             ) -> tuple["jax.Array", "jax.Array", "chex.PRNGKey"]:
+                # The GPU kernel exists only for GPUs; ``on_gpu`` is a static
+                # argument, so each kind of device gets its own trace.
+                kernel = self.FAST_ATTENTION_KERNEL
+                self._fast_kernel = (
+                    bool(kernel) and (on_gpu or kernel == "interpret"),
+                    not on_gpu,
+                )
+                if not self._fast_kernel[0] and not self.FAST_ATTENTION_BLOCK:
+                    raise ValueError(
+                        "FAST_ATTENTION_BLOCK is 0 and the attention kernel "
+                        "is not available on this device"
+                    )
                 # Splitting the key here, as the shared JAX forward does before
                 # its call, keeps it out of eager dispatch.
                 next_rng, step_rng = jax.random.split(rng)
@@ -520,7 +578,9 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 )
                 return output, cyclone, next_rng
 
-            return jax.jit(fast_apply) if jit_compile else fast_apply
+            if jit_compile:
+                return jax.jit(fast_apply, static_argnames=("on_gpu",))
+            return fast_apply
 
         if jit_compile:
             return jax.jit(apply)
@@ -736,6 +796,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                     self._fast_state(tensor[:, t]),
                     progress_inputs,
                     progress_targets,
+                    on_gpu=device.type == "cuda",
                 )
                 if self.track_cyclones:
                     self._update_cyclone_tracks(
@@ -833,6 +894,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                     self._fast_state(frames[t : t + 1]),
                     progress_inputs,
                     progress_targets,
+                    on_gpu=self.device_buffer.device.type == "cuda",
                 )
                 results.append(torch.from_dlpack(output))
                 next_keys.append(np.asarray(next_key))
@@ -1270,6 +1332,7 @@ class WeatherNext2Cyclones(_WeatherNext2Base):
         track_cyclones: bool = False,
         checkpoint_member: int = 1,
         fast: bool = False,
+        precision: str = "float32",
     ) -> PrognosticModel:
         """Load the operational prognostic model from a package.
 
@@ -1286,6 +1349,10 @@ class WeatherNext2Cyclones(_WeatherNext2Base):
             Operational checkpoint member from 1 through 4, by default 1.
         fast : bool, optional
             Use the GPU-resident step, by default False.
+        precision : str, optional
+            Activations of the network with ``fast=True``: "float32" (default)
+            as upstream, or "bfloat16" (upstream's ``Bfloat16Cast``), which is
+            faster and changes the forecast slightly.
 
         Returns
         -------
@@ -1304,6 +1371,7 @@ class WeatherNext2Cyclones(_WeatherNext2Base):
             jit_compile=jit_compile,
             track_cyclones=track_cyclones,
             fast=fast,
+            precision=precision,
         )
 
 

@@ -26,6 +26,13 @@ WeatherNext 2 restricts mesh attention to a neighbourhood of each node (about
 mask bandwidth, about ten times more keys than the mask allows. The attention
 here groups nodes into spatially compact blocks and scores each block of
 queries only against the keys that the mask allows for any of them.
+
+On a GPU a fused kernel (Pallas, Triton backend, NVIDIA GPUs from Ampere on)
+goes further: it computes scores, softmax and the weighted sum tile by tile
+without writing the scores to memory. Its matrix products run on tensor cores
+in TF32, which is also what XLA uses for float32 matrix products on these GPUs
+unless asked for ``precision="highest"`` (relative error about 3e-4 instead of
+1e-6), so it is as exact as the rest of the network on a GPU.
 """
 
 import functools
@@ -48,6 +55,8 @@ try:
     import scipy.sparse
     import xarray as xr
     import xarray_jax
+    from jax import lax
+    from jax.experimental import pallas as pl
     from weathernext.utils import (
         dense,
         mesh_transformer,
@@ -66,6 +75,7 @@ try:
 except ImportError:
     OptionalDependencyFailure("weathernext")
     hk = jax = jnp = scipy = xr = xarray_jax = None  # type: ignore[assignment]
+    lax = pl = None
     dense = mesh_transformer = sparse_transformer = update_blocks = None
     points_mesh_gnn = typed_graph = None
     feature_utils = transformer_utils = None
@@ -74,6 +84,10 @@ except ImportError:
 
 # Bump when the layout of the plan changes, so that stored plans are not reused.
 _PLAN_VERSION = 2
+
+# Keys per tile of the fused kernel: the mask of one query for one key tile is
+# one 32 bit word.
+_TILE_KEYS = 32
 
 
 def compact_blocks(positions: np.ndarray, block_size: int) -> np.ndarray:
@@ -248,29 +262,50 @@ def cached_block_attention_plan(
     dict[str, Any]
         The plan, see :func:`block_attention_plan`
     """
+    return _stored_plan(
+        "attention_plan",
+        ("order", "inverse", "keys", "mask_bits", "n_keys", "padding"),
+        functools.partial(
+            block_attention_plan, adjacency, k_hop, positions, block_size
+        ),
+        (adjacency, k_hop, positions, block_size),
+        cache_dir,
+    )
+
+
+def _stored_plan(
+    prefix: str,
+    names: tuple[str, ...],
+    build: Callable[[], dict[str, Any]],
+    key: tuple["scipy.sparse.spmatrix", int, np.ndarray, int],
+    cache_dir: str | None,
+) -> dict[str, Any]:
+    """Load a plan from ``cache_dir`` or build and store it."""
     if cache_dir is None:
-        return block_attention_plan(adjacency, k_hop, positions, block_size)
+        return build()
+    adjacency, k_hop, positions, size = key
     edges = scipy.sparse.csr_matrix(adjacency)
     edges.sort_indices()
     digest = hashlib.sha256()
     for part in (
-        np.asarray([_PLAN_VERSION, k_hop, block_size, *edges.shape]),
+        np.asarray([_PLAN_VERSION, k_hop, size, *edges.shape]),
         edges.indptr,
         edges.indices,
         np.ascontiguousarray(positions, dtype=np.float64),
     ):
         digest.update(np.ascontiguousarray(part).tobytes())
-    path = os.path.join(cache_dir, f"attention_plan_{digest.hexdigest()[:24]}.npz")
-    names = ("order", "inverse", "keys", "mask_bits", "n_keys", "padding")
+    path = os.path.join(cache_dir, f"{prefix}_{digest.hexdigest()[:24]}.npz")
     if os.path.exists(path):
         try:
             with np.load(path) as stored:
                 plan = {name: stored[name] for name in names}
-            plan["n_keys"], plan["padding"] = int(plan["n_keys"]), int(plan["padding"])
+            for name in ("n_keys", "padding"):
+                if name in plan:
+                    plan[name] = int(plan[name])
             return plan
         except (OSError, KeyError, ValueError):
             pass  # unreadable or incomplete file: build the plan again
-    plan = block_attention_plan(adjacency, k_hop, positions, block_size)
+    plan = build()
     try:
         os.makedirs(cache_dir, exist_ok=True)
         # written under another name first, so that a reader never sees half a file
@@ -280,6 +315,298 @@ def cached_block_attention_plan(
     except OSError:
         pass  # the cache is an optimisation only
     return plan
+
+
+def tile_attention_plan(
+    adjacency: "scipy.sparse.spmatrix",
+    k_hop: int,
+    positions: np.ndarray,
+    tile_queries: int,
+) -> dict[str, Any]:
+    """Static plan for :func:`fused_tile_attention` within ``k_hop`` edges.
+
+    Nodes are ordered as in :func:`block_attention_plan`. Queries form tiles of
+    ``tile_queries`` nodes and keys form tiles of 32 nodes; each query tile
+    lists the key tiles that hold a key any of its queries may attend to.
+
+    Parameters
+    ----------
+    adjacency : scipy.sparse.spmatrix
+        Symmetric [n, n] mesh adjacency
+    k_hop : int
+        A query may attend to keys within this many edges, itself included
+    positions : np.ndarray
+        Node coordinates, shape [n, dim], used to form compact tiles
+    tile_queries : int
+        Number of query nodes per tile
+
+    Returns
+    -------
+    dict[str, Any]
+        ``order`` [n] node permutation, ``inverse`` [n] its inverse, ``tiles``
+        [n_tiles, n_listed] indices of the key tiles of each query tile,
+        ``counts`` [n_tiles, 1] how many of them are in use, ``mask_words``
+        [n_tiles, n_listed, tile_queries] whose bit j says whether the query
+        may attend to key j of the key tile, and ``padding`` (query padding of
+        the last tile)
+    """
+    n = adjacency.shape[0]
+    order = compact_blocks(positions, tile_queries)
+    inverse = np.empty(n, dtype=np.int64)
+    inverse[order] = np.arange(n)
+    shells = distance_shells(scipy.sparse.csr_matrix(adjacency)[order][:, order], k_hop)
+    n_tiles = -(-n // tile_queries)
+    n_key_tiles = -(-n // _TILE_KEYS)
+    reach = np.zeros((tile_queries, n_key_tiles * _TILE_KEYS), dtype=bool)
+    lists, words = [], []
+    for i in range(n_tiles):
+        reach[:] = False
+        start, stop = i * tile_queries, min((i + 1) * tile_queries, n)
+        for shell in shells:
+            rows = shell[start:stop]
+            reach[
+                np.repeat(np.arange(stop - start), np.diff(rows.indptr)), rows.indices
+            ] = True
+        by_tile = reach.reshape(tile_queries, n_key_tiles, _TILE_KEYS)
+        listed = np.flatnonzero(by_tile.any(axis=(0, 2)))
+        packed = np.packbits(by_tile[:, listed], axis=-1, bitorder="little")
+        lists.append(listed)
+        # [listed, tile_queries]
+        words.append(np.ascontiguousarray(packed).view("<u4")[..., 0].T)
+
+    n_listed = max(len(listed) for listed in lists)
+    tiles = np.zeros((n_tiles, n_listed), dtype=np.int32)
+    mask_words = np.zeros((n_tiles, n_listed, tile_queries), dtype=np.uint32)
+    for i, (listed, word) in enumerate(zip(lists, words)):
+        tiles[i, : len(listed)] = listed
+        mask_words[i, : len(listed)] = word
+    # Padded queries of the last tile attend to one key, so that their
+    # (discarded) softmax stays finite.
+    mask_words[:, 0][~mask_words.any(axis=1)] = 1
+    return {
+        "order": order,
+        "inverse": inverse,
+        "tiles": tiles,
+        "counts": np.asarray([[len(listed)] for listed in lists], dtype=np.int32),
+        "mask_words": mask_words,
+        "padding": n_tiles * tile_queries - n,
+    }
+
+
+def cached_tile_attention_plan(
+    adjacency: "scipy.sparse.spmatrix",
+    k_hop: int,
+    positions: np.ndarray,
+    tile_queries: int,
+    cache_dir: str | None = None,
+) -> dict[str, Any]:
+    """:func:`tile_attention_plan`, kept on disk between runs.
+
+    Parameters
+    ----------
+    adjacency : scipy.sparse.spmatrix
+        Symmetric [n, n] mesh adjacency
+    k_hop : int
+        A query may attend to keys within this many edges, itself included
+    positions : np.ndarray
+        Node coordinates, shape [n, dim]
+    tile_queries : int
+        Number of query nodes per tile
+    cache_dir : str | None, optional
+        Directory for the stored plan, by default None, which builds the plan
+        without reading or writing a file
+
+    Returns
+    -------
+    dict[str, Any]
+        The plan, see :func:`tile_attention_plan`
+    """
+    return _stored_plan(
+        "tile_plan",
+        ("order", "inverse", "tiles", "counts", "mask_words", "padding"),
+        functools.partial(
+            tile_attention_plan, adjacency, k_hop, positions, tile_queries
+        ),
+        (adjacency, k_hop, positions, tile_queries),
+        cache_dir,
+    )
+
+
+def fused_tile_attention(
+    q: "jax.Array",
+    k: "jax.Array",
+    v: "jax.Array",
+    plan: Mapping[str, Any],
+    tf32: bool = True,
+    interpret: bool | None = None,
+) -> "jax.Array":
+    """Masked attention in one GPU kernel, without storing scores.
+
+    Each GPU block handles one tile of queries of one head. It walks through
+    the key tiles listed for it, and for each computes the scores, masks them
+    and folds them into a running softmax (maximum, normaliser and weighted
+    value sum, as in FlashAttention). Only queries, keys, values and the mask
+    words are read and only the result is written.
+
+    Parameters
+    ----------
+    q : jax.Array
+        Queries, already scaled, [n_tiles, heads, tile_queries, key_size]
+    k : jax.Array
+        Keys [heads, n_keys, key_size], n_keys a multiple of 32
+    v : jax.Array
+        Values [heads, n_keys, value_size]
+    plan : Mapping[str, Any]
+        Result of :func:`tile_attention_plan`
+    tf32 : bool, optional
+        Compute the two matrix products on tensor cores in TF32 (10 bit
+        mantissa of the factors, float32 accumulation), by default True, as
+        XLA does for float32 matrix products on a GPU. Without it the products
+        are exact float32 and the kernel is about 25 times slower.
+    interpret : bool | None, optional
+        Evaluate the kernel with plain JAX instead of compiling it for the
+        GPU, by default None, which does so when JAX's default device is not
+        a GPU. Arrays committed to another device need an explicit value.
+
+    Returns
+    -------
+    jax.Array
+        [n_tiles, heads, tile_queries, value_size], float32 arithmetic, in the
+        dtype of ``q``
+    """
+    from jax.experimental.pallas import triton as plgpu
+
+    if interpret is None:
+        interpret = jax.devices()[0].platform != "gpu"
+    n_tiles, n_heads, tile_queries, key_size = q.shape
+    value_size = v.shape[-1]
+    n_listed = plan["tiles"].shape[1]
+    precision = lax.Precision.HIGH if tf32 else lax.Precision.HIGHEST
+
+    def kernel(
+        q_ref: Any,
+        k_ref: Any,
+        v_ref: Any,
+        tiles_ref: Any,
+        words_ref: Any,
+        count_ref: Any,
+        out_ref: Any,
+    ) -> None:
+        q_tile = q_ref[...].astype(jnp.float32)
+        bits = jnp.arange(_TILE_KEYS, dtype=jnp.uint32)[None, :]
+
+        def one_key_tile(
+            i: "jax.Array", carry: tuple["jax.Array", "jax.Array", "jax.Array"]
+        ) -> tuple["jax.Array", "jax.Array", "jax.Array"]:
+            top, total, acc = carry
+            start = tiles_ref[i] * _TILE_KEYS
+            k_tile = k_ref[pl.ds(start, _TILE_KEYS), :].astype(jnp.float32)
+            v_tile = v_ref[pl.ds(start, _TILE_KEYS), :].astype(jnp.float32)
+            scores = plgpu.dot(q_tile, k_tile, trans_b=True, precision=precision)
+            allowed = ((words_ref[i, :][:, None] >> bits) & 1) != 0
+            scores = jnp.where(allowed, scores, -1e30)
+            new_top = jnp.maximum(top, scores.max(axis=1))
+            decay = jnp.exp(top - new_top)
+            weights = jnp.exp(scores - new_top[:, None])
+            total = total * decay + weights.sum(axis=1)
+            acc = acc * decay[:, None] + plgpu.dot(weights, v_tile, precision=precision)
+            return new_top, total, acc
+
+        init = (
+            jnp.full((tile_queries,), -jnp.inf, jnp.float32),
+            jnp.zeros((tile_queries,), jnp.float32),
+            jnp.zeros((tile_queries, value_size), jnp.float32),
+        )
+        _, total, acc = lax.fori_loop(0, count_ref[0], one_key_tile, init)
+        out_ref[...] = (acc / total[:, None]).astype(out_ref.dtype)
+
+    return pl.pallas_call(
+        kernel,
+        grid=(n_tiles, n_heads),
+        in_specs=[
+            pl.BlockSpec(
+                (None, None, tile_queries, key_size), lambda g, h: (g, h, 0, 0)
+            ),
+            pl.BlockSpec((None, k.shape[1], key_size), lambda g, h: (h, 0, 0)),
+            pl.BlockSpec((None, v.shape[1], value_size), lambda g, h: (h, 0, 0)),
+            pl.BlockSpec((None, n_listed), lambda g, h: (g, 0)),
+            pl.BlockSpec((None, n_listed, tile_queries), lambda g, h: (g, 0, 0)),
+            pl.BlockSpec((None, 1), lambda g, h: (g, 0)),
+        ],
+        out_specs=pl.BlockSpec(
+            (None, None, tile_queries, value_size), lambda g, h: (g, h, 0, 0)
+        ),
+        out_shape=jax.ShapeDtypeStruct(
+            (n_tiles, n_heads, tile_queries, value_size), q.dtype
+        ),
+        # One pipeline stage: two need more shared memory than a block has.
+        compiler_params=plgpu.CompilerParams(num_warps=4, num_stages=1),
+        interpret=interpret,
+        name="weathernext2_tile_attention",
+    )(
+        q,
+        k,
+        v,
+        jnp.asarray(plan["tiles"]),
+        jnp.asarray(plan["mask_words"]),
+        jnp.asarray(plan["counts"]),
+    )
+
+
+def tile_fused_mha(
+    x: "jax.Array",
+    plan: Mapping[str, Any],
+    cfg: Any,
+    tile_queries: int,
+    interpret: bool | None = None,
+) -> "jax.Array":
+    """Masked multi-head self-attention with :func:`fused_tile_attention`.
+
+    Computes the function of ``sparse_transformer.mha`` with the mask the plan
+    was built from, on nodes in the plan's order, with the same parameter
+    names; the matrix products of the attention run in TF32.
+
+    Parameters
+    ----------
+    x : jax.Array
+        Node features [batch, n, features], in the plan's node order
+    plan : Mapping[str, Any]
+        Result of :func:`tile_attention_plan`
+    cfg : Any
+        Upstream transformer configuration
+    tile_queries : int
+        Number of query nodes per tile
+    interpret : bool | None, optional
+        See :func:`fused_tile_attention`, by default None
+
+    Returns
+    -------
+    jax.Array
+        Attention output [batch, n, d_model]
+    """
+    batch, n = x.shape[:2]
+    q = sparse_transformer.multihead_linear(x, "q", cfg)
+    k = sparse_transformer.multihead_linear(x, "k", cfg)
+    v = sparse_transformer.multihead_linear(x, "v", cfg)
+
+    # [batch, n, heads, size] -> [tiles, batch * heads, tile_queries, size]
+    q = jnp.pad(q, ((0, 0), (0, plan["padding"]), (0, 0), (0, 0)))
+    q = q.reshape(batch, -1, tile_queries, cfg.num_heads, cfg.key_size)
+    q = jnp.transpose(q, (1, 0, 3, 2, 4)) * cfg.key_size**-0.5
+    q = q.reshape(q.shape[0], batch * cfg.num_heads, tile_queries, cfg.key_size)
+
+    def by_head(y: "jax.Array") -> "jax.Array":
+        # [batch, n, heads, size] -> [batch * heads, n padded to key tiles, size]
+        y = jnp.pad(y, ((0, 0), (0, -n % _TILE_KEYS), (0, 0), (0, 0)))
+        return jnp.transpose(y, (0, 2, 1, 3)).reshape(-1, y.shape[1], y.shape[3])
+
+    out = fused_tile_attention(q, by_head(k), by_head(v), plan, interpret=interpret)
+    out = out.reshape(-1, batch, cfg.num_heads, tile_queries, cfg.value_size)
+    out = jnp.transpose(out, (1, 0, 3, 2, 4))
+    out = out.reshape(batch, -1, cfg.num_heads * cfg.value_size)[:, :n]
+
+    w_init = hk.initializers.VarianceScaling(cfg.attn_winit_final_mult / cfg.num_layers)
+    return hk.Linear(cfg.d_model, name="mha_final", w_init=w_init)(out)
 
 
 def block_sparse_mha(
@@ -333,11 +660,24 @@ def block_sparse_mha(
 class FastBlock(_Block):  # type: ignore[misc,valid-type]
     """Upstream transformer block with block-sparse attention."""
 
-    def __init__(self, cfg: Any, plan: Mapping[str, Any], block_size: int, name: str):
+    def __init__(
+        self,
+        cfg: Any,
+        plan: Mapping[str, Any],
+        block_size: int,
+        name: str,
+        fused: bool = False,
+        interpret: bool | None = None,
+    ):
         hk.Module.__init__(self, name=name)
         self._cfg = cfg
         self._plan = plan
         self._block_size = block_size
+        self._attention = (
+            functools.partial(tile_fused_mha, interpret=interpret)
+            if fused
+            else block_sparse_mha
+        )
 
     def __call__(
         self, x: "jax.Array", global_norm_conditioning: "jax.Array"
@@ -350,7 +690,7 @@ class FastBlock(_Block):  # type: ignore[misc,valid-type]
         norm = functools.partial(
             sparse_transformer.layernorm, create_scale=False, create_offset=False
         )
-        x = x + block_sparse_mha(
+        x = x + self._attention(
             norm_conditioning_layer(norm(x)), self._plan, self._cfg, self._block_size
         )
         x = x + sparse_transformer.ffw(norm_conditioning_layer(norm(x)), self._cfg)
@@ -369,9 +709,15 @@ class FastTransformer(_Transformer):  # type: ignore[misc,valid-type]
     attention_k_hop : int
         Attention reaches nodes within this many mesh edges
     block_size : int, optional
-        Query nodes per attention block, by default 256
+        Query nodes per attention block, by default 256; per query tile of the
+        kernel with ``fused``
     cache_dir : str | None, optional
         Directory to keep the attention plan in between runs, by default None
+    fused : bool, optional
+        Use the fused kernel, see :func:`fused_tile_attention`, by default
+        False
+    interpret : bool | None, optional
+        Evaluate the kernel by plain JAX, see :func:`fused_tile_attention`
     name : str, optional
         Module name; the default matches upstream's so that checkpoints load
     **kwargs
@@ -386,13 +732,18 @@ class FastTransformer(_Transformer):  # type: ignore[misc,valid-type]
         attention_k_hop: int,
         block_size: int = 256,
         cache_dir: str | None = None,
+        fused: bool = False,
+        interpret: bool | None = None,
         name: str = "transformer",
         **kwargs: Any,
     ):
         hk.Module.__init__(self, name=name)
         kwargs.pop("attention_type", None)
         self._block_size = block_size
-        self._plan = cached_block_attention_plan(
+        self._fused = fused
+        self._interpret = interpret
+        make_plan = cached_tile_attention_plan if fused else cached_block_attention_plan
+        self._plan = make_plan(
             adj_mat, attention_k_hop, positions, block_size, cache_dir
         )
         self._cfg = sparse_transformer._ModelConfig(
@@ -405,7 +756,12 @@ class FastTransformer(_Transformer):  # type: ignore[misc,valid-type]
         x = node_features[:, jnp.asarray(self._plan["order"])]
         for i_layer in range(self._cfg.num_layers):
             x = FastBlock(
-                self._cfg, self._plan, self._block_size, name="block_%02d" % i_layer
+                self._cfg,
+                self._plan,
+                self._block_size,
+                name="block_%02d" % i_layer,
+                fused=self._fused,
+                interpret=self._interpret,
             )(x, global_norm_conditioning=global_norm_conditioning)
         x = dense.LinearNormConditioning(name=self.name + "_final_norm_conditioning")(
             sparse_transformer.layernorm(x, create_scale=False, create_offset=False),
@@ -427,9 +783,16 @@ class FastMeshSparseTransformer(_MeshSparseTransformer):  # type: ignore[misc,va
     transformer_kwargs : Mapping[str, Any]
         Settings of the upstream transformer
     block_size : int, optional
-        Query nodes per attention block, by default 256
+        Query nodes per block of the block-sparse attention, by default 256
     cache_dir : str | None, optional
         Directory to keep the attention plan in between runs, by default None
+    fused : bool | Callable[[], bool], optional
+        Use the fused kernel instead, by default False. A callable is read
+        when the network is traced, for a choice that depends on the device.
+    interpret : bool | None | Callable[[], bool | None], optional
+        Evaluate the kernel by plain JAX, see :func:`fused_tile_attention`
+    tile_queries : int, optional
+        Query nodes per tile of the kernel, by default 64
     """
 
     def __init__(
@@ -440,12 +803,18 @@ class FastMeshSparseTransformer(_MeshSparseTransformer):  # type: ignore[misc,va
         transformer_kwargs: Mapping[str, Any],
         block_size: int = 256,
         cache_dir: str | None = None,
+        fused: bool | Callable[[], bool] = False,
+        interpret: bool | None | Callable[[], bool | None] = None,
+        tile_queries: int = 64,
     ):
         super().__init__(
             name=name, mesh_name=mesh_name, transformer_kwargs=transformer_kwargs
         )
         self._block_size = block_size
         self._cache_dir = cache_dir
+        self._fused = fused
+        self._interpret = interpret
+        self._tile_queries = tile_queries
 
     def __call__(
         self,
@@ -478,11 +847,15 @@ class FastMeshSparseTransformer(_MeshSparseTransformer):  # type: ignore[misc,va
             ),
             axis=-1,
         )
+        fused = self._fused() if callable(self._fused) else self._fused
+        interpret = self._interpret() if callable(self._interpret) else self._interpret
         transformer = FastTransformer(
             adj_mat=adj_mat,
             positions=positions,
-            block_size=self._block_size,
+            block_size=self._tile_queries if fused else self._block_size,
             cache_dir=self._cache_dir,
+            fused=fused,
+            interpret=interpret,
             **self._transformer_kwargs,
         )
         # [node, batch, features] -> [batch, node, features] and back
@@ -499,6 +872,9 @@ def use_fast_mesh_transformer(
     mesh_model_ctor: "functools.partial[Any]",
     block_size: int = 256,
     cache_dir: str | None = None,
+    fused: bool | Callable[[], bool] = False,
+    interpret: bool | None | Callable[[], bool | None] = None,
+    tile_queries: int = 64,
 ) -> Callable[..., Any]:
     """Swap upstream's mesh transformer constructor for the fast one.
 
@@ -511,6 +887,13 @@ def use_fast_mesh_transformer(
         Query nodes per attention block, by default 256
     cache_dir : str | None, optional
         Directory to keep the attention plan in between runs, by default None
+    fused : bool | Callable[[], bool], optional
+        Use the fused kernel instead of the block-sparse attention, by default
+        False; a callable is read when the network is traced
+    interpret : bool | None | Callable[[], bool | None], optional
+        Evaluate the kernel by plain JAX, see :func:`fused_tile_attention`
+    tile_queries : int, optional
+        Query nodes per tile of the kernel, by default 64
 
     Returns
     -------
@@ -526,8 +909,41 @@ def use_fast_mesh_transformer(
             **mesh_model_ctor.keywords,
             "block_size": block_size,
             "cache_dir": cache_dir,
+            "fused": fused,
+            "interpret": interpret,
+            "tile_queries": tile_queries,
         },
     )
+
+
+def draw_noise_in_float32(noise_generator: Callable[..., Any]) -> Callable[..., Any]:
+    """Make a WeatherNext 2 noise generator independent of the compute dtype.
+
+    Upstream draws the noise in the dtype of the inputs. Under bfloat16 the
+    same key then gives other numbers than under float32, that is another
+    ensemble member. Drawing in float32 and casting keeps the member.
+
+    Parameters
+    ----------
+    noise_generator : Callable[..., Any]
+        Upstream noise generator, called as
+        ``noise_generator(inputs, forcings, default_dtype=..., **kwargs)``
+
+    Returns
+    -------
+    Callable[..., Any]
+        Generator with the same interface
+    """
+
+    def draw(
+        inputs: "xr.Dataset", forcings: "xr.Dataset", default_dtype: Any, **kwargs: Any
+    ) -> tuple["xr.Dataset", "xr.Dataset"]:
+        inputs, forcings = noise_generator(
+            inputs, forcings, default_dtype=jnp.float32, **kwargs
+        )
+        return inputs.astype(default_dtype), forcings.astype(default_dtype)
+
+    return draw
 
 
 @check_optional_dependencies()
@@ -649,7 +1065,7 @@ class BlockedMeshToPointsGNN(_PointsMeshGNN):  # type: ignore[misc,valid-type]
         raw = np.pad(raw, ((0, fill * k), (0, 0), (0, 0)))
         senders = np.pad(senders, (0, fill * k)).astype(np.int32)
         points = jnp.pad(points_main, ((0, fill),) + ((0, 0),) * (points_main.ndim - 1))
-        local_receivers = np.repeat(np.arange(block), k)
+        local_receivers: np.ndarray = np.repeat(np.arange(block), k)
 
         batch_size = max(
             triangular_mesh_data.point_dims_shape[1],
