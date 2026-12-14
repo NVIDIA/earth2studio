@@ -82,10 +82,9 @@ def test_compact_blocks(n, block_size):
 
 
 @pytest.mark.parametrize(
-    "splits,k_hop,block_size,n_groups",
-    [(2, 2, 16, 1), (3, 3, 64, 4), (3, 4, 100, 2), (2, 1, 256, 3)],
+    "splits,k_hop,block_size", [(2, 2, 16), (3, 3, 64), (3, 4, 100), (2, 1, 256)]
 )
-def test_fast_transformer_matches_upstream(splits, k_hop, block_size, n_groups):
+def test_fast_transformer_matches_upstream(splits, k_hop, block_size):
     adjacency, positions = _mesh(splits)
     n = adjacency.shape[0]
     kwargs = dict(
@@ -112,7 +111,6 @@ def test_fast_transformer_matches_upstream(splits, k_hop, block_size, n_groups):
             adj_mat=adjacency,
             positions=positions,
             block_size=block_size,
-            n_groups=n_groups,
             **kwargs,
         )(x, global_norm_conditioning=c)
     )
@@ -138,23 +136,18 @@ def test_fast_transformer_matches_upstream(splits, k_hop, block_size, n_groups):
         np.testing.assert_allclose(out, ref, rtol=0, atol=2e-5 * np.abs(ref).max())
 
 
-@pytest.mark.parametrize("n_groups", [1, 3])
-def test_block_attention_plan_covers_mask(n_groups):
+def test_block_attention_plan_covers_mask():
     adjacency, positions = _mesh(3)
     mask = (adjacency**3).tocsr()
     n, block_size = mask.shape[0], 64
-    plan = fast.block_attention_plan(adjacency, 3, positions, block_size, n_groups)
-    assert len(plan["groups"]) == n_groups
+    plan = fast.block_attention_plan(adjacency, 3, positions, block_size)
+    allowed = np.unpackbits(plan["mask_bits"], axis=-1, count=plan["n_keys"]).astype(
+        bool
+    )
     rebuilt = np.zeros((n + plan["padding"], n), dtype=bool)
-    start = 0
-    for group in plan["groups"]:
-        allowed = np.unpackbits(
-            group["mask_bits"], axis=-1, count=group["n_keys"]
-        ).astype(bool)
-        for i, (keys, rows) in enumerate(zip(group["keys"], allowed)):
-            for q, row in enumerate(rows):
-                rebuilt[(start + i) * block_size + q, keys[row]] = True
-        start += group["blocks"]
+    for i, (keys, rows) in enumerate(zip(plan["keys"], allowed)):
+        for q, row in enumerate(rows):
+            rebuilt[i * block_size + q, keys[row]] = True
     order = plan["order"]
     np.testing.assert_array_equal(
         rebuilt[:n], mask[order][:, order].toarray().astype(bool)
@@ -164,7 +157,7 @@ def test_block_attention_plan_covers_mask(n_groups):
 
 def test_cached_block_attention_plan(tmp_path):
     adjacency, positions = _mesh(2)
-    args = (adjacency, 2, positions, 16, 2)
+    args = (adjacency, 2, positions, 16)
     built = fast.cached_block_attention_plan(*args, cache_dir=str(tmp_path))
     files = list(tmp_path.iterdir())
     assert len(files) == 1
@@ -172,15 +165,11 @@ def test_cached_block_attention_plan(tmp_path):
     direct = fast.block_attention_plan(*args)
     for plan in (built, loaded):
         assert plan["padding"] == direct["padding"]
-        np.testing.assert_array_equal(plan["order"], direct["order"])
-        np.testing.assert_array_equal(plan["inverse"], direct["inverse"])
-        for group, expected in zip(plan["groups"], direct["groups"], strict=True):
-            assert group["blocks"] == expected["blocks"]
-            assert group["n_keys"] == expected["n_keys"]
-            np.testing.assert_array_equal(group["keys"], expected["keys"])
-            np.testing.assert_array_equal(group["mask_bits"], expected["mask_bits"])
+        assert plan["n_keys"] == direct["n_keys"]
+        for name in ("order", "inverse", "keys", "mask_bits"):
+            np.testing.assert_array_equal(plan[name], direct[name])
     # other settings do not reuse the stored plan
-    fast.cached_block_attention_plan(adjacency, 2, positions, 32, 2, str(tmp_path))
+    fast.cached_block_attention_plan(adjacency, 2, positions, 32, str(tmp_path))
     assert len(list(tmp_path.iterdir())) == 2
     # a damaged file is rebuilt
     files[0].write_bytes(b"not a plan")
@@ -211,7 +200,8 @@ def small_config(monkeypatch, tmp_path):
     monkeypatch.setattr(module.jax, "default_backend", lambda: "gpu")
     monkeypatch.setattr(module._WeatherNext2Base, "FAST_ATTENTION_BLOCK", 16)
     monkeypatch.setattr(module.WeatherNext2CyclonesMini, "FAST_ATTENTION_BLOCK", 16)
-    monkeypatch.setattr(module._WeatherNext2Base, "FAST_ATTENTION_GROUPS", 3)
+    # 684 grid points: seven blocks, the last one partly filled
+    monkeypatch.setattr(module._WeatherNext2Base, "FAST_DECODER_BLOCK", 100)
     monkeypatch.setenv("EARTH2STUDIO_CACHE", str(tmp_path))
 
 
@@ -349,3 +339,18 @@ def test_fast_direct_step_matches_general_route(small_config, monkeypatch):
             assert a.coords[name].dims == b.coords[name].dims
             np.testing.assert_array_equal(a.coords[name], b.coords[name])
         np.testing.assert_array_equal(a.values, b.values)
+
+
+def test_blocked_decoder_is_used(small_config, monkeypatch):
+    """The fast model evaluates the mesh-to-grid network in blocks, not upstream's way."""
+    upstream_call = fast._PointsMeshGNN.__call__
+
+    def call(self, *args, **kwargs):
+        assert not self._is_mesh_to_points, "upstream's mesh-to-grid network was used"
+        return upstream_call(self, *args, **kwargs)
+
+    # the parameters are initialised with upstream's network, before the check
+    model, x = _fast_model_with_params(monkeypatch, True)
+    monkeypatch.setattr(fast._PointsMeshGNN, "__call__", call)
+    y, _ = model.initialize(x)
+    assert np.isfinite(y.values).all()

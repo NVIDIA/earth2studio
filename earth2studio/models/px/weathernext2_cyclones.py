@@ -29,7 +29,10 @@ from earth2studio.data.base import DataSource
 from earth2studio.lexicon.wb2 import WB2Lexicon
 from earth2studio.models.auto import AutoModelMixin, Package
 from earth2studio.models.batch import batch_func
-from earth2studio.models.nn.weathernext2_fast import use_fast_mesh_transformer
+from earth2studio.models.nn.weathernext2_fast import (
+    use_blocked_mesh_to_points,
+    use_fast_mesh_transformer,
+)
 from earth2studio.models.px.aurora import _aurora_history
 from earth2studio.models.px.base import PrognosticModel
 from earth2studio.models.px.graphcast_operational import (
@@ -138,8 +141,9 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     # ``fast=True``; 0 keeps upstream's attention. Fastest size on an H100
     # for the 0.25 degree mesh (40962 nodes).
     FAST_ATTENTION_BLOCK: int = 512
-    # Groups of blocks the attention is evaluated in (less padding and memory)
-    FAST_ATTENTION_GROUPS: int = 1
+    # Grid points per block of the mesh-to-grid decoder used with ``fast=True``
+    # (bounds its memory); 0 keeps upstream's decoder.
+    FAST_DECODER_BLOCK: int = 32768
     # With ``fast=True``, advance directly from the previous output when it has
     # the plain [time, lead_time, variable, lat, lon] layout of the model.
     FAST_DIRECT_STEP: bool = True
@@ -455,8 +459,15 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             noisy_function_kwargs["mesh_model_ctor"] = use_fast_mesh_transformer(
                 noisy_function_kwargs["mesh_model_ctor"],
                 self.FAST_ATTENTION_BLOCK,
-                self.FAST_ATTENTION_GROUPS,
                 cache_dir=Package.default_cache("weathernext2"),
+            )
+
+        if fast and self.FAST_DECODER_BLOCK:
+            noisy_function_kwargs["mesh_to_grid_model_ctor"] = (
+                use_blocked_mesh_to_points(
+                    noisy_function_kwargs["mesh_to_grid_model_ctor"],
+                    self.FAST_DECODER_BLOCK,
+                )
             )
 
         config_inference = fgn.PredictorConfig(

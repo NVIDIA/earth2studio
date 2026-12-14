@@ -46,10 +46,14 @@ try:
     import jax
     import jax.numpy as jnp
     import scipy.sparse
+    import xarray as xr
+    import xarray_jax
     from weathernext.utils import (
         dense,
         mesh_transformer,
+        points_mesh_gnn,
         sparse_transformer,
+        typed_graph,
         update_blocks,
     )
     from weathernext.utils import model_utils as feature_utils
@@ -58,16 +62,18 @@ try:
     _Block = sparse_transformer.Block
     _Transformer = sparse_transformer.Transformer
     _MeshSparseTransformer = mesh_transformer.MeshSparseTransformer
+    _PointsMeshGNN = points_mesh_gnn.PointsMeshTypedGraphGNN
 except ImportError:
     OptionalDependencyFailure("weathernext")
-    hk = jax = jnp = scipy = None  # type: ignore[assignment]
+    hk = jax = jnp = scipy = xr = xarray_jax = None  # type: ignore[assignment]
     dense = mesh_transformer = sparse_transformer = update_blocks = None
+    points_mesh_gnn = typed_graph = None
     feature_utils = transformer_utils = None
-    _Block = _Transformer = _MeshSparseTransformer = object
+    _Block = _Transformer = _MeshSparseTransformer = _PointsMeshGNN = object
 
 
 # Bump when the layout of the plan changes, so that stored plans are not reused.
-_PLAN_VERSION = 1
+_PLAN_VERSION = 2
 
 
 def compact_blocks(positions: np.ndarray, block_size: int) -> np.ndarray:
@@ -149,7 +155,6 @@ def block_attention_plan(
     k_hop: int,
     positions: np.ndarray,
     block_size: int,
-    n_groups: int = 1,
 ) -> dict[str, Any]:
     """Static gather plan for block-sparse attention within ``k_hop`` edges.
 
@@ -163,24 +168,20 @@ def block_attention_plan(
         Node coordinates, shape [n, dim], used to form compact blocks
     block_size : int
         Number of query nodes per block
-    n_groups : int, optional
-        Blocks are sorted by their number of keys and split into this many
-        groups, each padded only to its own largest key set, by default 1.
-        More groups score fewer padded keys and keep less of the attention
-        in memory at once, at the cost of more, smaller kernels.
 
     Returns
     -------
     dict[str, Any]
-        ``order`` [n] node permutation, ``inverse`` [n] its inverse,
-        ``padding`` (query padding of the last block) and ``groups``, a list
-        with, for each group of consecutive blocks, ``blocks`` (their
-        number), ``keys`` [blocks, n_keys] key indices in permuted numbering,
-        ``mask_bits`` the [blocks, block_size, n_keys] mask packed along the
-        key axis, and ``n_keys``
+        ``order`` [n] node permutation, ``inverse`` [n] its inverse, ``keys``
+        [n_blocks, n_keys] key indices (in permuted numbering) of each query
+        block, ``mask_bits`` the [n_blocks, block_size, n_keys] mask packed
+        along the key axis, ``n_keys`` and ``padding`` (query padding of the
+        last block)
     """
     n = adjacency.shape[0]
     order = compact_blocks(positions, block_size)
+    inverse = np.empty(n, dtype=np.int64)
+    inverse[order] = np.arange(n)
     shells = distance_shells(scipy.sparse.csr_matrix(adjacency)[order][:, order], k_hop)
     n_blocks = -(-n // block_size)
     key_lists, masks = [], []
@@ -197,43 +198,22 @@ def block_attention_plan(
         key_lists.append(key_list)
         masks.append(reach[:, key_list])
 
-    # Sort the blocks by their number of keys, so that blocks of one group
-    # need similar padding. The last block stays last: it may be incomplete.
-    sizes = [len(key_list) for key_list in key_lists[:-1]]
-    block_order = [*np.argsort(sizes, kind="stable"), n_blocks - 1]
-    new_position = np.empty(n, dtype=np.int64)
-    for new, old in enumerate(block_order):
-        nodes = np.arange(old * block_size, min((old + 1) * block_size, n))
-        new_position[nodes] = new * block_size + nodes - old * block_size
-    order = order[np.argsort(new_position)]
-    inverse = np.empty(n, dtype=np.int64)
-    inverse[order] = np.arange(n)
-
-    groups = []
-    for members in np.array_split(np.arange(n_blocks), min(n_groups, n_blocks)):
-        n_keys = max(len(key_lists[block_order[i]]) for i in members)
-        keys = np.zeros((len(members), n_keys), dtype=np.int32)
-        allowed = np.zeros((len(members), block_size, n_keys), dtype=bool)
-        for row, i in enumerate(members):
-            key_list = key_lists[block_order[i]]
-            keys[row, : len(key_list)] = new_position[key_list]
-            allowed[row, :, : len(key_list)] = masks[block_order[i]]
-        # Padded queries of the last block attend to one key, so that their
-        # (discarded) softmax stays finite.
-        allowed[~allowed.any(axis=-1), 0] = True
-        groups.append(
-            {
-                "blocks": len(members),
-                "keys": keys,
-                "mask_bits": np.packbits(allowed, axis=-1),
-                "n_keys": n_keys,
-            }
-        )
+    n_keys = max(len(key_list) for key_list in key_lists)
+    keys = np.zeros((n_blocks, n_keys), dtype=np.int32)
+    allowed = np.zeros((n_blocks, block_size, n_keys), dtype=bool)
+    for i, (key_list, mask) in enumerate(zip(key_lists, masks)):
+        keys[i, : len(key_list)] = key_list
+        allowed[i, :, : len(key_list)] = mask
+    # Padded queries of the last block attend to one key, so that their
+    # (discarded) softmax stays finite.
+    allowed[~allowed.any(axis=-1), 0] = True
     return {
         "order": order,
         "inverse": inverse,
+        "keys": keys,
+        "mask_bits": np.packbits(allowed, axis=-1),
+        "n_keys": n_keys,
         "padding": n_blocks * block_size - n,
-        "groups": groups,
     }
 
 
@@ -242,12 +222,11 @@ def cached_block_attention_plan(
     k_hop: int,
     positions: np.ndarray,
     block_size: int,
-    n_groups: int = 1,
     cache_dir: str | None = None,
 ) -> dict[str, Any]:
     """:func:`block_attention_plan`, kept on disk between runs.
 
-    The plan depends only on the mesh and the three settings; building it for
+    The plan depends only on the mesh and the two settings; building it for
     the 0.25 degree mesh takes several seconds, loading it a fraction of one.
 
     Parameters
@@ -260,8 +239,6 @@ def cached_block_attention_plan(
         Node coordinates, shape [n, dim]
     block_size : int
         Number of query nodes per block
-    n_groups : int, optional
-        Number of groups of blocks, by default 1
     cache_dir : str | None, optional
         Directory for the stored plan, by default None, which builds the plan
         without reading or writing a file
@@ -272,51 +249,33 @@ def cached_block_attention_plan(
         The plan, see :func:`block_attention_plan`
     """
     if cache_dir is None:
-        return block_attention_plan(adjacency, k_hop, positions, block_size, n_groups)
+        return block_attention_plan(adjacency, k_hop, positions, block_size)
     edges = scipy.sparse.csr_matrix(adjacency)
     edges.sort_indices()
     digest = hashlib.sha256()
     for part in (
-        np.asarray([_PLAN_VERSION, k_hop, block_size, n_groups, *edges.shape]),
+        np.asarray([_PLAN_VERSION, k_hop, block_size, *edges.shape]),
         edges.indptr,
         edges.indices,
         np.ascontiguousarray(positions, dtype=np.float64),
     ):
         digest.update(np.ascontiguousarray(part).tobytes())
     path = os.path.join(cache_dir, f"attention_plan_{digest.hexdigest()[:24]}.npz")
+    names = ("order", "inverse", "keys", "mask_bits", "n_keys", "padding")
     if os.path.exists(path):
         try:
             with np.load(path) as stored:
-                return {
-                    "order": stored["order"],
-                    "inverse": stored["inverse"],
-                    "padding": int(stored["padding"]),
-                    "groups": [
-                        {
-                            "blocks": int(stored[f"blocks_{i}"]),
-                            "keys": stored[f"keys_{i}"],
-                            "mask_bits": stored[f"mask_bits_{i}"],
-                            "n_keys": int(stored[f"n_keys_{i}"]),
-                        }
-                        for i in range(int(stored["n_groups"]))
-                    ],
-                }
+                plan = {name: stored[name] for name in names}
+            plan["n_keys"], plan["padding"] = int(plan["n_keys"]), int(plan["padding"])
+            return plan
         except (OSError, KeyError, ValueError):
             pass  # unreadable or incomplete file: build the plan again
-    plan = block_attention_plan(adjacency, k_hop, positions, block_size, n_groups)
-    arrays = {
-        "order": plan["order"],
-        "inverse": plan["inverse"],
-        "padding": plan["padding"],
-        "n_groups": len(plan["groups"]),
-    }
-    for i, group in enumerate(plan["groups"]):
-        arrays.update({f"{name}_{i}": value for name, value in group.items()})
+    plan = block_attention_plan(adjacency, k_hop, positions, block_size)
     try:
         os.makedirs(cache_dir, exist_ok=True)
         # written under another name first, so that a reader never sees half a file
         temporary = f"{path}.{os.getpid()}.tmp.npz"
-        np.savez(temporary, **arrays)
+        np.savez(temporary, **{name: plan[name] for name in names})
         os.replace(temporary, path)
     except OSError:
         pass  # the cache is an optimisation only
@@ -355,22 +314,16 @@ def block_sparse_mha(
     q = jnp.pad(q, ((0, 0), (0, plan["padding"]), (0, 0), (0, 0)))
     # scaling the queries instead of the logits saves a pass over the logits
     q = q.reshape(q.shape[0], -1, block_size, *q.shape[2:]) * cfg.key_size**-0.5
+    keys = jnp.asarray(plan["keys"])
+    allowed = jnp.unpackbits(
+        jnp.asarray(plan["mask_bits"]), axis=-1, count=plan["n_keys"]
+    ).astype(bool)
 
-    outputs, start = [], 0
-    for group in plan["groups"]:
-        keys = jnp.asarray(group["keys"])
-        allowed = jnp.unpackbits(
-            jnp.asarray(group["mask_bits"]), axis=-1, count=group["n_keys"]
-        ).astype(bool)
-        # [batch, blocks, n_keys, heads, key_size]
-        logits = jnp.einsum(
-            "bnqhd,bnkhd->bnhqk", q[:, start : start + group["blocks"]], k[:, keys]
-        )
-        logits = jnp.where(allowed[None, :, None], logits, -1e30)
-        weights = transformer_utils.wrap_fn_for_upcast_downcast(logits, jax.nn.softmax)
-        outputs.append(jnp.einsum("bnhqk,bnkhd->bnqhd", weights, v[:, keys]))
-        start += group["blocks"]
-    out = jnp.concatenate(outputs, axis=1) if len(outputs) > 1 else outputs[0]
+    # k[:, keys] is [batch, n_blocks, n_keys, heads, key_size]
+    logits = jnp.einsum("bnqhd,bnkhd->bnhqk", q, k[:, keys])
+    logits = jnp.where(allowed[None, :, None], logits, -1e30)
+    weights = transformer_utils.wrap_fn_for_upcast_downcast(logits, jax.nn.softmax)
+    out = jnp.einsum("bnhqk,bnkhd->bnqhd", weights, v[:, keys])
     out = out.reshape(out.shape[0], -1, cfg.num_heads * cfg.value_size)[:, :n]
 
     w_init = hk.initializers.VarianceScaling(cfg.attn_winit_final_mult / cfg.num_layers)
@@ -417,8 +370,6 @@ class FastTransformer(_Transformer):  # type: ignore[misc,valid-type]
         Attention reaches nodes within this many mesh edges
     block_size : int, optional
         Query nodes per attention block, by default 256
-    n_groups : int, optional
-        Groups of blocks the attention is evaluated in, by default 1
     cache_dir : str | None, optional
         Directory to keep the attention plan in between runs, by default None
     name : str, optional
@@ -434,7 +385,6 @@ class FastTransformer(_Transformer):  # type: ignore[misc,valid-type]
         positions: np.ndarray,
         attention_k_hop: int,
         block_size: int = 256,
-        n_groups: int = 1,
         cache_dir: str | None = None,
         name: str = "transformer",
         **kwargs: Any,
@@ -443,7 +393,7 @@ class FastTransformer(_Transformer):  # type: ignore[misc,valid-type]
         kwargs.pop("attention_type", None)
         self._block_size = block_size
         self._plan = cached_block_attention_plan(
-            adj_mat, attention_k_hop, positions, block_size, n_groups, cache_dir
+            adj_mat, attention_k_hop, positions, block_size, cache_dir
         )
         self._cfg = sparse_transformer._ModelConfig(
             mask_block_size=block_size, attention_type="mha", **kwargs
@@ -478,8 +428,6 @@ class FastMeshSparseTransformer(_MeshSparseTransformer):  # type: ignore[misc,va
         Settings of the upstream transformer
     block_size : int, optional
         Query nodes per attention block, by default 256
-    n_groups : int, optional
-        Groups of blocks the attention is evaluated in, by default 1
     cache_dir : str | None, optional
         Directory to keep the attention plan in between runs, by default None
     """
@@ -491,14 +439,12 @@ class FastMeshSparseTransformer(_MeshSparseTransformer):  # type: ignore[misc,va
         mesh_name: str = "mesh",
         transformer_kwargs: Mapping[str, Any],
         block_size: int = 256,
-        n_groups: int = 1,
         cache_dir: str | None = None,
     ):
         super().__init__(
             name=name, mesh_name=mesh_name, transformer_kwargs=transformer_kwargs
         )
         self._block_size = block_size
-        self._n_groups = n_groups
         self._cache_dir = cache_dir
 
     def __call__(
@@ -536,7 +482,6 @@ class FastMeshSparseTransformer(_MeshSparseTransformer):  # type: ignore[misc,va
             adj_mat=adj_mat,
             positions=positions,
             block_size=self._block_size,
-            n_groups=self._n_groups,
             cache_dir=self._cache_dir,
             **self._transformer_kwargs,
         )
@@ -553,7 +498,6 @@ class FastMeshSparseTransformer(_MeshSparseTransformer):  # type: ignore[misc,va
 def use_fast_mesh_transformer(
     mesh_model_ctor: "functools.partial[Any]",
     block_size: int = 256,
-    n_groups: int = 1,
     cache_dir: str | None = None,
 ) -> Callable[..., Any]:
     """Swap upstream's mesh transformer constructor for the fast one.
@@ -565,8 +509,6 @@ def use_fast_mesh_transformer(
         model configuration
     block_size : int, optional
         Query nodes per attention block, by default 256
-    n_groups : int, optional
-        Groups of blocks the attention is evaluated in, by default 1
     cache_dir : str | None, optional
         Directory to keep the attention plan in between runs, by default None
 
@@ -583,7 +525,227 @@ def use_fast_mesh_transformer(
         **{
             **mesh_model_ctor.keywords,
             "block_size": block_size,
-            "n_groups": n_groups,
             "cache_dir": cache_dir,
         },
+    )
+
+
+@check_optional_dependencies()
+class BlockedMeshToPointsGNN(_PointsMeshGNN):  # type: ignore[misc,valid-type]
+    """Upstream's mesh-to-points graph network, evaluated in blocks of points.
+
+    Upstream builds every per-edge tensor for all edges at once; for the
+    0.25 degree grid three such tensors of 8.9 GiB are alive together and set
+    the memory peak of the whole model. Each point receives from a fixed
+    number of mesh nodes and no point depends on another, so the same
+    sub-modules can be applied to one block of points after the other.
+
+    Applies to graphs from the mesh to the points in which every point has the
+    same number of incoming edges; anything else is passed to upstream.
+
+    Parameters
+    ----------
+    block_points : int, optional
+        Points per block, by default 32768
+    **kwargs
+        Arguments of upstream's ``PointsMeshTypedGraphGNN``
+    """
+
+    # Sub-modules made in the constructor are named as if made in the call,
+    # as upstream does, so that their parameters keep upstream's names.
+    @hk.name_like("__call__")
+    def __init__(self, *, block_points: int = 32768, **kwargs: Any):
+        super().__init__(**kwargs)
+        self._block_points = block_points
+
+    def __call__(
+        self,
+        triangular_mesh_data: Any,
+        lat_lon_points_data: Any,
+        global_data: Any = None,
+        is_training: bool = False,
+    ) -> tuple[Any, Any]:
+        def upstream() -> tuple[Any, Any]:
+            return _PointsMeshGNN.__call__(
+                self,
+                triangular_mesh_data,
+                lat_lon_points_data,
+                global_data,
+                is_training,
+            )
+
+        if not self._is_mesh_to_points or self._stacked_points_inputs:
+            return upstream()
+        mesh_main, mesh_norm, _ = update_blocks.separate_combined_arrays(
+            triangular_mesh_data
+        )
+        points_main, points_norm, _ = update_blocks.separate_combined_arrays(
+            lat_lon_points_data
+        )
+        if mesh_norm is not None or points_norm is not None:
+            raise NotImplementedError("Spatial norm conditioning is not supported.")
+        global_conditioning = None
+        if global_data is not None:
+            global_main, global_conditioning, _ = (
+                update_blocks.separate_combined_arrays(global_data)
+            )
+            if global_main is not None:
+                raise NotImplementedError("Global main inputs are not supported.")
+
+        # The graph, exactly as upstream builds it
+        point_lat, point_lon = (
+            points_mesh_gnn._get_static_lat_lon_removing_trailing_padding(
+                lat_lon_points_data
+            )
+        )
+        mesh_lat, mesh_lon = (
+            points_mesh_gnn._get_static_lat_lon_removing_trailing_padding(
+                triangular_mesh_data
+            )
+        )
+        point_index, mesh_index = self._get_edge_indices(
+            point_lat, point_lon, mesh_lat, mesh_lon, triangular_mesh_data.finest_faces
+        )
+        sorting = np.argsort(point_index)
+        senders, receivers = mesh_index[sorting], point_index[sorting]
+        n_points = points_main.shape[0]
+        per_point = np.bincount(receivers, minlength=n_points)
+        k = int(per_point[0])
+        if (
+            k == 0
+            or np.any(per_point != k)
+            or len(point_lat) != n_points
+            or n_points <= self._block_points
+        ):
+            return upstream()
+
+        raw = feature_utils.get_edge_features(
+            sender_lat=triangular_mesh_data.lat.squeeze(1),
+            sender_lon=triangular_mesh_data.lon.squeeze(1),
+            receiver_lat=lat_lon_points_data.lat.squeeze(1),
+            receiver_lon=lat_lon_points_data.lon.squeeze(1),
+            sender_indices=senders,
+            receiver_indices=receivers,
+            **self._spatial_edge_features_kwargs,
+        )
+        raw = (
+            xr.Dataset(
+                {
+                    name: xr.DataArray(value[:, None], dims=("points", "batch"))
+                    for name, value in raw.items()
+                }
+            )
+            .astype(mesh_main.dtype)
+            .to_dataarray(dim="feature")
+        )
+        feature_names = raw.coords["feature"].values
+        raw = np.asarray(raw.transpose("points", "batch", "feature").values)
+
+        # Blocks of points; the last one is filled up with points that read
+        # mesh node 0 and are dropped again.
+        block = self._block_points
+        n_blocks = -(-n_points // block)
+        fill = n_blocks * block - n_points
+        raw = np.pad(raw, ((0, fill * k), (0, 0), (0, 0)))
+        senders = np.pad(senders, (0, fill * k)).astype(np.int32)
+        points = jnp.pad(points_main, ((0, fill),) + ((0, 0),) * (points_main.ndim - 1))
+        local_receivers = np.repeat(np.arange(block), k)
+
+        batch_size = max(
+            triangular_mesh_data.point_dims_shape[1],
+            lat_lon_points_data.point_dims_shape[1],
+        )
+        mesh_features = points_mesh_gnn._broadcast_batch_dim(
+            mesh_main, batch_size, np_=jnp
+        )
+        network_conditioning = (
+            None
+            if global_conditioning is None
+            else jnp.expand_dims(global_conditioning, axis=0)
+        )
+        n_mesh = mesh_features.shape[0]
+        edge_key = typed_graph.EdgeSetKey(
+            "mesh_to_points_nodes",
+            (points_mesh_gnn.MESH_NODES_NAME, points_mesh_gnn.POINT_NODES_NAME),
+        )
+
+        def one_block(_: None, inputs: tuple) -> tuple[None, "jax.Array"]:
+            block_points, block_senders, block_raw = inputs
+            spatial = xarray_jax.DataArray(
+                jnp.moveaxis(block_raw, -1, 0),
+                dims=("feature", "points", "batch"),
+                coords={"feature": feature_names},
+            )
+            edges = self._edge_encoder_dense(dict(spatial=spatial), global_conditioning)
+            graph = typed_graph.TypedGraph(
+                context=typed_graph.Context(n_graph=np.array([1]), features=()),
+                nodes={
+                    points_mesh_gnn.MESH_NODES_NAME: typed_graph.NodeSet(
+                        n_node=np.array([n_mesh]), features=mesh_features
+                    ),
+                    points_mesh_gnn.POINT_NODES_NAME: typed_graph.NodeSet(
+                        n_node=np.array([block]),
+                        features=points_mesh_gnn._broadcast_batch_dim(
+                            block_points, batch_size, np_=jnp
+                        ),
+                    ),
+                },
+                edges={
+                    edge_key: typed_graph.EdgeSet(
+                        n_edge=np.array([block * k]),
+                        indices=typed_graph.EdgesIndices(
+                            senders=block_senders, receivers=local_receivers
+                        ),
+                        features=points_mesh_gnn._broadcast_batch_dim(
+                            edges, batch_size, np_=jnp
+                        ),
+                    )
+                },
+            )
+            updated = self._typed_graph_gnn(graph, network_conditioning)
+            return None, updated.nodes[points_mesh_gnn.POINT_NODES_NAME].features
+
+        _, updated_points = hk.scan(
+            one_block,
+            None,
+            (
+                points.reshape(n_blocks, block, *points.shape[1:]),
+                jnp.asarray(senders.reshape(n_blocks, block * k)),
+                jnp.asarray(raw.reshape(n_blocks, block * k, *raw.shape[1:])),
+            ),
+        )
+        updated_points = updated_points.reshape(-1, *updated_points.shape[2:])[
+            :n_points
+        ]
+        # Upstream also returns updated mesh features; nothing reads them for a
+        # mesh-to-points graph, and they are not computed here.
+        return triangular_mesh_data, update_blocks.update_main_data(
+            lat_lon_points_data, updated_points
+        )
+
+
+def use_blocked_mesh_to_points(
+    model_ctor: "functools.partial[Any]", block_points: int = 32768
+) -> Callable[..., Any]:
+    """Swap upstream's mesh-to-points graph network constructor for the blocked one.
+
+    Parameters
+    ----------
+    model_ctor : functools.partial
+        ``functools.partial`` of upstream's ``PointsMeshTypedGraphGNN`` from the
+        model configuration
+    block_points : int, optional
+        Points per block, by default 32768
+
+    Returns
+    -------
+    Callable[..., Any]
+        Constructor of :class:`BlockedMeshToPointsGNN` with the same settings
+    """
+    if getattr(model_ctor, "func", None) is not _PointsMeshGNN:
+        raise ValueError("Expected a partial of weathernext's PointsMeshTypedGraphGNN")
+    return functools.partial(
+        BlockedMeshToPointsGNN,
+        *model_ctor.args,
+        **{**model_ctor.keywords, "block_points": block_points},
     )
