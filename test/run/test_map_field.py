@@ -16,6 +16,7 @@
 
 """``map_field`` selects within a source and refuses to extrapolate beyond it."""
 
+import tracemalloc
 from collections import OrderedDict
 
 import numpy as np
@@ -23,6 +24,7 @@ import pytest
 import xarray as xr
 
 from earth2studio.run import map_field
+from earth2studio.run._fields import _nearest_covering
 
 
 def _field(lat: np.ndarray, lon: np.ndarray) -> xr.DataArray:
@@ -99,3 +101,41 @@ def test_unsigned_source_labels_are_covered() -> None:
     np.testing.assert_array_equal(mapped["lat"], [5.0, 10.0])
     with pytest.raises(ValueError, match="beyond the source's range"):
         map_field(field, OrderedDict(lat=np.array([25.0])))
+
+
+def test_nearest_labels_use_memory_linear_in_labels() -> None:
+    # A source x target distance matrix of these labels would take 122 MiB
+    source = np.arange(4000, dtype=np.float64)
+    field = xr.DataArray(
+        np.zeros(len(source), dtype=np.float32), dims=("lon",), coords={"lon": source}
+    )
+    target = source + 0.25
+    tracemalloc.start()
+    try:
+        mapped = map_field(field, OrderedDict(lon=target))
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    np.testing.assert_array_equal(mapped.lon, target)
+    assert peak < 16 * 2**20
+
+
+@pytest.mark.parametrize(
+    "source, target",
+    [
+        (np.arange(4.0), np.array([0.5, 1.5, 2.5])),  # half-way ties
+        (GLOBAL_LAT, np.arange(89.5, -90, -1.0)),  # descending, half-way ties
+        (np.array([3.0, 1.0, 0.0, 2.0]), np.array([0.5, 2.5, 1.2])),  # unsorted
+        (np.array([2.0, 0.0, 1.0, 1.0, 0.0]), np.array([0.5, 0.9])),  # repeated labels
+        (np.array([0.0, 0.0, 0.0, 0.0, 2.0]), np.array([0.1, 1.9])),  # long repeat
+        # Distinct labels whose distances round to the same value
+        (np.array([5e-18, 4e-18, 3e-18, 2e-18, 1e-18, -1.0]), np.array([-0.4])),
+        (np.array([0.0, np.nan, 1.0, 2.0]), np.array([0.4, 1.6])),  # non-finite
+    ],
+)
+def test_nearest_covering_matches_distance_matrix(
+    source: np.ndarray, target: np.ndarray
+) -> None:
+    # Same pick as argmin over all distances: ties go to the lowest source index
+    expected = np.abs(source[:, None] - target[None, :]).argmin(axis=0)
+    np.testing.assert_array_equal(_nearest_covering("x", source, target), expected)
