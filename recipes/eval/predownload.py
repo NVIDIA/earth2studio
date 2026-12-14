@@ -100,6 +100,7 @@ from src.logs import (
     init_distributed,
     rank0_first_checked,
 )
+from src.models import has_member_load_args, resolve_member_load_args
 from src.output import (
     OutputRegridder,
     progress_path,
@@ -784,6 +785,10 @@ def run(cfg: DictConfig, device: torch.device | str = "cpu") -> None:
     rank, world_size = rank_info()
     overwrite = bool(cfg.predownload.get("overwrite", False))
 
+    if has_member_load_args(cfg):
+        # The model is loaded for its coordinates only: any member will do.
+        ensemble_size = int(cfg.get("ensemble_size", 1) or 1)
+        resolve_member_load_args(cfg, (0,), ensemble_size, lead=rank == 0)
     runner = build_runner(cfg, prefer_predownloaded=False)
     items = build_items(cfg, runner)
 

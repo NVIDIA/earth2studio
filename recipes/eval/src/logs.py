@@ -198,7 +198,7 @@ def all_agree(fn: Callable[[], T], run: bool = True) -> T | None:
     return result
 
 
-def rank0_first_checked(fn: Callable[[], T]) -> T:
+def rank0_first_checked(fn: Callable[[], T], first: bool | None = None) -> T:
     """Run ``fn`` on rank 0, then on the other ranks, failing together.
 
     :func:`earth2studio.run.work.rank0_first` lets rank 0 create a store
@@ -210,6 +210,10 @@ def rank0_first_checked(fn: Callable[[], T]) -> T:
     ----------
     fn : Callable[[], T]
         Zero-argument callable run on every rank, rank 0 first.
+    first : bool, optional
+        Whether this rank runs in the first half, by default rank 0 only.
+        Ranks loading different checkpoints each send one rank ahead, so
+        every checkpoint is downloaded once.
 
     Returns
     -------
@@ -217,6 +221,8 @@ def rank0_first_checked(fn: Callable[[], T]) -> T:
         This rank's result of ``fn``.
     """
     rank, _ = rank_info()
-    first = all_agree(fn, rank == 0)
-    second = all_agree(fn, rank != 0)
-    return cast(T, first if rank == 0 else second)
+    if first is None:
+        first = rank == 0
+    early = all_agree(fn, first)
+    late = all_agree(fn, not first)
+    return cast(T, early if first else late)

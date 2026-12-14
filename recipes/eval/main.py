@@ -47,6 +47,7 @@ from src.logs import (
     init_distributed,
     rank0_first_checked,
 )
+from src.models import has_member_load_args, resolve_member_load_args
 from src.output import (
     build_backend,
     build_regridders,
@@ -128,6 +129,27 @@ def run(cfg: DictConfig, device: torch.device | str = "cpu") -> None:
     rank, world_size = rank_info()
     online = online_scoring(cfg)
     resume = bool(cfg.get("resume", False))
+
+    if has_member_load_args(cfg):
+        # Pick this rank's checkpoint before the model is loaded.  Online
+        # scoring keeps a rank on the same members for every initial time;
+        # offline runs can give a rank members of different checkpoints.
+        if not online:
+            raise ValueError(
+                "load_args_by_member needs scoring.mode=online: offline runs "
+                "can give one rank members of different checkpoints"
+            )
+        from src.online import group_for_rank, parse_online_settings, plan_groups
+
+        ensemble_size = int(cfg.get("ensemble_size", 1) or 1)
+        group = group_for_rank(
+            rank,
+            world_size,
+            *plan_groups(parse_online_settings(cfg), ensemble_size),
+        )
+        resolve_member_load_args(
+            cfg, group.member_ids, ensemble_size, lead=group.block == 0
+        )
 
     runner = build_runner(cfg)
     # Loading a model can move the process's current CUDA device: initialising
