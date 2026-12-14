@@ -149,6 +149,24 @@ def test_fast_transformer_matches_upstream(splits, k_hop, block_size, fused):
         np.testing.assert_allclose(out, ref, rtol=0, atol=tolerance * np.abs(ref).max())
 
 
+@pytest.mark.parametrize("products,tolerance", [("float16", 5e-3), ("bfloat16", 5e-2)])
+def test_kernel_products(products, tolerance, monkeypatch):
+    """Half-precision factors in the kernel's products stay close to float32."""
+    adjacency, positions = _mesh(3)
+    plan = fast.tile_attention_plan(adjacency, 3, positions, 64)
+    rng = np.random.default_rng(0)
+    n_tiles, n_keys = plan["tiles"].shape[0], -(-adjacency.shape[0] // 32) * 32
+    q = rng.standard_normal((n_tiles, 2, 64, 16)).astype(np.float32) / 4
+    k = rng.standard_normal((2, n_keys, 16)).astype(np.float32)
+    v = rng.standard_normal((2, n_keys, 24)).astype(np.float32)
+    ref = np.asarray(fast.fused_tile_attention(q, k, v, plan))
+    monkeypatch.setitem(fast.KERNEL_SETTINGS, "products", products)
+    out = np.asarray(fast.fused_tile_attention(q, k, v, plan))
+    assert out.dtype == np.float32
+    np.testing.assert_allclose(out, ref, rtol=0, atol=tolerance * np.abs(ref).max())
+    assert not np.array_equal(out, ref)
+
+
 def test_tile_attention_plan_covers_mask():
     adjacency, positions = _mesh(3)
     mask = (adjacency**3).tocsr()
@@ -237,6 +255,9 @@ def small_config(monkeypatch, tmp_path):
     monkeypatch.setattr(module.WeatherNext2CyclonesMini, "FAST_ATTENTION_BLOCK", 16)
     # 684 grid points: seven blocks, the last one partly filled
     monkeypatch.setattr(module._WeatherNext2Base, "FAST_DECODER_BLOCK", 100)
+    # 162 mesh nodes and 684 grid points: several blocks, the last ones partly filled
+    monkeypatch.setattr(module._WeatherNext2Base, "FAST_ENCODER_BLOCK", 50)
+    monkeypatch.setattr(module._WeatherNext2Base, "FAST_ENCODER_POINTS", 200)
     monkeypatch.setenv("EARTH2STUDIO_CACHE", str(tmp_path))
 
 
@@ -377,13 +398,11 @@ def test_fast_direct_step_matches_general_route(small_config, monkeypatch):
         np.testing.assert_array_equal(a.values, b.values)
 
 
-def test_blocked_decoder_is_used(small_config, monkeypatch):
-    """The fast model evaluates the mesh-to-grid network in blocks, not upstream's way."""
-    upstream_call = fast._PointsMeshGNN.__call__
+def test_blocked_encoder_and_decoder_are_used(small_config, monkeypatch):
+    """The fast model evaluates both points-mesh networks in blocks, not upstream's way."""
 
     def call(self, *args, **kwargs):
-        assert not self._is_mesh_to_points, "upstream's mesh-to-grid network was used"
-        return upstream_call(self, *args, **kwargs)
+        raise AssertionError("upstream's points-mesh network was used")
 
     # the parameters are initialised with upstream's network, before the check
     model, x = _fast_model_with_params(monkeypatch, True)

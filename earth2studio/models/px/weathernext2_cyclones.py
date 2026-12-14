@@ -32,6 +32,7 @@ from earth2studio.models.batch import batch_func
 from earth2studio.models.nn.weathernext2_fast import (
     draw_noise_in_float32,
     use_blocked_mesh_to_points,
+    use_blocked_points_to_mesh,
     use_fast_mesh_transformer,
 )
 from earth2studio.models.px.aurora import _aurora_history
@@ -145,6 +146,11 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     # Grid points per block of the mesh-to-grid decoder used with ``fast=True``
     # (bounds its memory); 0 keeps upstream's decoder.
     FAST_DECODER_BLOCK: int = 32768
+    # Mesh nodes per block of the grid-to-mesh encoder used with ``fast=True``
+    # (bounds its memory); 0 keeps upstream's encoder. Off until measured on
+    # an H100. FAST_ENCODER_POINTS: grid points per block of its point update.
+    FAST_ENCODER_BLOCK: int = 0
+    FAST_ENCODER_POINTS: int = 65536
     # With ``fast=True``, advance directly from the previous output when it has
     # the plain [time, lead_time, variable, lat, lon] layout of the model.
     FAST_DIRECT_STEP: bool = True
@@ -496,6 +502,15 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 use_blocked_mesh_to_points(
                     noisy_function_kwargs["mesh_to_grid_model_ctor"],
                     self.FAST_DECODER_BLOCK,
+                )
+            )
+
+        if fast and self.FAST_ENCODER_BLOCK:
+            noisy_function_kwargs["points_to_mesh_model_ctor"] = (
+                use_blocked_points_to_mesh(
+                    noisy_function_kwargs["points_to_mesh_model_ctor"],
+                    self.FAST_ENCODER_BLOCK,
+                    self.FAST_ENCODER_POINTS,
                 )
             )
 

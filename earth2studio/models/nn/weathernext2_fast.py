@@ -89,6 +89,12 @@ _PLAN_VERSION = 2
 # one 32 bit word.
 _TILE_KEYS = 32
 
+# Settings of the fused kernel. ``products``: arithmetic of its two matrix
+# products, "tf32", "float16" or "bfloat16" (all accumulate in float32).
+# ``warps`` and ``stages`` are Triton's threads per block (in units of 32) and
+# software pipeline depth.
+KERNEL_SETTINGS: dict[str, Any] = {"warps": 4, "stages": 1, "products": "tf32"}
+
 
 def compact_blocks(positions: np.ndarray, block_size: int) -> np.ndarray:
     """Order points so that consecutive runs of ``block_size`` are compact.
@@ -481,7 +487,11 @@ def fused_tile_attention(
     n_tiles, n_heads, tile_queries, key_size = q.shape
     value_size = v.shape[-1]
     n_listed = plan["tiles"].shape[1]
-    precision = lax.Precision.HIGH if tf32 else lax.Precision.HIGHEST
+    products = KERNEL_SETTINGS["products"] if tf32 else "float32"
+    precision = lax.Precision.HIGHEST if products == "float32" else lax.Precision.HIGH
+    factor = {"float16": jnp.float16, "bfloat16": jnp.bfloat16}.get(
+        products, jnp.float32
+    )
 
     def kernel(
         q_ref: Any,
@@ -492,7 +502,7 @@ def fused_tile_attention(
         count_ref: Any,
         out_ref: Any,
     ) -> None:
-        q_tile = q_ref[...].astype(jnp.float32)
+        q_tile = q_ref[...].astype(factor)
         bits = jnp.arange(_TILE_KEYS, dtype=jnp.uint32)[None, :]
 
         def one_key_tile(
@@ -500,8 +510,8 @@ def fused_tile_attention(
         ) -> tuple["jax.Array", "jax.Array", "jax.Array"]:
             top, total, acc = carry
             start = tiles_ref[i] * _TILE_KEYS
-            k_tile = k_ref[pl.ds(start, _TILE_KEYS), :].astype(jnp.float32)
-            v_tile = v_ref[pl.ds(start, _TILE_KEYS), :].astype(jnp.float32)
+            k_tile = k_ref[pl.ds(start, _TILE_KEYS), :].astype(factor)
+            v_tile = v_ref[pl.ds(start, _TILE_KEYS), :].astype(factor)
             scores = plgpu.dot(q_tile, k_tile, trans_b=True, precision=precision)
             allowed = ((words_ref[i, :][:, None] >> bits) & 1) != 0
             scores = jnp.where(allowed, scores, -1e30)
@@ -509,7 +519,9 @@ def fused_tile_attention(
             decay = jnp.exp(top - new_top)
             weights = jnp.exp(scores - new_top[:, None])
             total = total * decay + weights.sum(axis=1)
-            acc = acc * decay[:, None] + plgpu.dot(weights, v_tile, precision=precision)
+            acc = acc * decay[:, None] + plgpu.dot(
+                weights.astype(factor), v_tile, precision=precision
+            )
             return new_top, total, acc
 
         init = (
@@ -539,8 +551,11 @@ def fused_tile_attention(
         out_shape=jax.ShapeDtypeStruct(
             (n_tiles, n_heads, tile_queries, value_size), q.dtype
         ),
-        # One pipeline stage: two need more shared memory than a block has.
-        compiler_params=plgpu.CompilerParams(num_warps=4, num_stages=1),
+        # Two pipeline stages need more shared memory than a block has with
+        # tiles of 64 queries.
+        compiler_params=plgpu.CompilerParams(
+            num_warps=KERNEL_SETTINGS["warps"], num_stages=KERNEL_SETTINGS["stages"]
+        ),
         interpret=interpret,
         name="weathernext2_tile_attention",
     )(
@@ -1138,6 +1153,279 @@ class BlockedMeshToPointsGNN(_PointsMeshGNN):  # type: ignore[misc,valid-type]
         return triangular_mesh_data, update_blocks.update_main_data(
             lat_lon_points_data, updated_points
         )
+
+
+@check_optional_dependencies()
+class BlockedPointsToMeshGNN(_PointsMeshGNN):  # type: ignore[misc,valid-type]
+    """Upstream's points-to-mesh graph network, evaluated in blocks.
+
+    With one message passing step the network is two independent parts: each
+    mesh node is updated from the edges it receives, and each point from its
+    own features. The first part runs over blocks of mesh nodes with their
+    incoming edges, the second over blocks of points, so that no per-edge or
+    per-point activation needs to exist for the whole grid at once. Both use
+    upstream's sub-modules on small graphs; the part of the network that a
+    pass does not need is not computed, since nothing reads its result.
+    Measured at 0.25 degree on an RTX A6000 with the fused attention kernel
+    and the blocked decoder: runs with 12 GiB instead of 20, 9 % slower.
+
+    Applies to graphs from the points to the mesh with one message passing
+    step; anything else is passed to upstream.
+
+    Parameters
+    ----------
+    block_mesh_nodes : int, optional
+        Mesh nodes per block (each has about 40 incoming edges on the
+        0.25 degree grid), by default 2048
+    block_points : int, optional
+        Points per block of the point update, by default 65536
+    **kwargs
+        Arguments of upstream's ``PointsMeshTypedGraphGNN``
+    """
+
+    @hk.name_like("__call__")
+    def __init__(
+        self, *, block_mesh_nodes: int = 2048, block_points: int = 65536, **kwargs: Any
+    ):
+        super().__init__(**kwargs)
+        self._block_mesh_nodes = block_mesh_nodes
+        self._block_points = block_points
+
+    def __call__(
+        self,
+        triangular_mesh_data: Any,
+        lat_lon_points_data: Any,
+        global_data: Any = None,
+        is_training: bool = False,
+    ) -> tuple[Any, Any]:
+        def upstream() -> tuple[Any, Any]:
+            return _PointsMeshGNN.__call__(
+                self,
+                triangular_mesh_data,
+                lat_lon_points_data,
+                global_data,
+                is_training,
+            )
+
+        gnn = self._deep_gnn_kwargs
+        if (
+            not self._is_points_to_mesh
+            or self._stacked_points_inputs
+            or gnn.get("num_message_passing_steps") != 1
+            or gnn.get("num_processor_repetitions", 1) != 1
+        ):
+            return upstream()
+        mesh_main, mesh_norm, _ = update_blocks.separate_combined_arrays(
+            triangular_mesh_data
+        )
+        points_main, points_norm, _ = update_blocks.separate_combined_arrays(
+            lat_lon_points_data
+        )
+        if mesh_norm is not None or points_norm is not None:
+            raise NotImplementedError("Spatial norm conditioning is not supported.")
+        global_conditioning = None
+        if global_data is not None:
+            global_main, global_conditioning, _ = (
+                update_blocks.separate_combined_arrays(global_data)
+            )
+            if global_main is not None:
+                raise NotImplementedError("Global main inputs are not supported.")
+
+        # The graph, exactly as upstream builds it: edges sorted by receiver
+        point_lat, point_lon = (
+            points_mesh_gnn._get_static_lat_lon_removing_trailing_padding(
+                lat_lon_points_data
+            )
+        )
+        mesh_lat, mesh_lon = (
+            points_mesh_gnn._get_static_lat_lon_removing_trailing_padding(
+                triangular_mesh_data
+            )
+        )
+        point_index, mesh_index = self._get_edge_indices(
+            point_lat, point_lon, mesh_lat, mesh_lon, triangular_mesh_data.finest_faces
+        )
+        sorting = np.argsort(mesh_index)
+        senders, receivers = point_index[sorting], mesh_index[sorting]
+        n_points, n_mesh = points_main.shape[0], mesh_main.shape[0]
+        block = self._block_mesh_nodes
+        if (
+            len(point_lat) != n_points
+            or len(mesh_lat) != n_mesh
+            or n_mesh <= block
+            or n_points <= self._block_points
+        ):
+            return upstream()
+
+        raw = feature_utils.get_edge_features(
+            sender_lat=lat_lon_points_data.lat.squeeze(1),
+            sender_lon=lat_lon_points_data.lon.squeeze(1),
+            receiver_lat=triangular_mesh_data.lat.squeeze(1),
+            receiver_lon=triangular_mesh_data.lon.squeeze(1),
+            sender_indices=senders,
+            receiver_indices=receivers,
+            **self._spatial_edge_features_kwargs,
+        )
+        raw = (
+            xr.Dataset(
+                {
+                    name: xr.DataArray(value[:, None], dims=("points", "batch"))
+                    for name, value in raw.items()
+                }
+            )
+            .astype(mesh_main.dtype)
+            .to_dataarray(dim="feature")
+        )
+        feature_names = raw.coords["feature"].values
+        raw = np.asarray(raw.transpose("points", "batch", "feature").values)
+
+        # Blocks of mesh nodes; the edges of a block are contiguous.
+        n_blocks = -(-n_mesh // block)
+        bounds = np.asarray(np.searchsorted(receivers, np.arange(n_blocks + 1) * block))
+
+        batch_size = max(
+            triangular_mesh_data.point_dims_shape[1],
+            lat_lon_points_data.point_dims_shape[1],
+        )
+        mesh_features = points_mesh_gnn._broadcast_batch_dim(
+            mesh_main, batch_size, np_=jnp
+        )
+        point_features = points_mesh_gnn._broadcast_batch_dim(
+            points_main, batch_size, np_=jnp
+        )
+        network_conditioning = (
+            None
+            if global_conditioning is None
+            else jnp.expand_dims(global_conditioning, axis=0)
+        )
+        edge_key = typed_graph.EdgeSetKey(
+            "points_to_mesh_nodes",
+            (points_mesh_gnn.POINT_NODES_NAME, points_mesh_gnn.MESH_NODES_NAME),
+        )
+
+        def encode_edges(values: "jax.Array") -> "jax.Array":
+            spatial = xarray_jax.DataArray(
+                jnp.moveaxis(values, -1, 0),
+                dims=("feature", "points", "batch"),
+                coords={"feature": feature_names},
+            )
+            edges = self._edge_encoder_dense(dict(spatial=spatial), global_conditioning)
+            return points_mesh_gnn._broadcast_batch_dim(edges, batch_size, np_=jnp)
+
+        def graph(
+            mesh: "jax.Array",
+            points: "jax.Array",
+            edges: "jax.Array",
+            edge_senders: Any,
+            edge_receivers: Any,
+        ) -> Any:
+            return typed_graph.TypedGraph(
+                context=typed_graph.Context(n_graph=np.array([1]), features=()),
+                nodes={
+                    points_mesh_gnn.MESH_NODES_NAME: typed_graph.NodeSet(
+                        n_node=np.array([mesh.shape[0]]), features=mesh
+                    ),
+                    points_mesh_gnn.POINT_NODES_NAME: typed_graph.NodeSet(
+                        n_node=np.array([points.shape[0]]), features=points
+                    ),
+                },
+                edges={
+                    edge_key: typed_graph.EdgeSet(
+                        n_edge=np.array([edges.shape[0]]),
+                        indices=typed_graph.EdgesIndices(
+                            senders=edge_senders, receivers=edge_receivers
+                        ),
+                        features=edges,
+                    )
+                },
+            )
+
+        # 1. mesh nodes: each block with the points its edges come from, one
+        # point node per edge. Upstream's aggregation needs edge indices that
+        # are known when the function is compiled, and blocks differ in their
+        # edges, so this is a plain loop over blocks and not a scan.
+        mesh_parts = []
+        for i in range(n_blocks):
+            start, stop = int(bounds[i]), int(bounds[i + 1])
+            updated = self._typed_graph_gnn(
+                graph(
+                    mesh_features[i * block : (i + 1) * block],
+                    point_features[senders[start:stop]],
+                    encode_edges(jnp.asarray(raw[start:stop])),
+                    np.arange(stop - start),
+                    receivers[start:stop] - i * block,
+                ),
+                network_conditioning,
+            )
+            mesh_parts.append(updated.nodes[points_mesh_gnn.MESH_NODES_NAME].features)
+        updated_mesh = jnp.concatenate(mesh_parts, axis=0)
+
+        # 2. points: blocks of points with a one-node, one-edge mesh side
+        point_block = self._block_points
+        n_point_blocks = -(-n_points // point_block)
+        point_fill = n_point_blocks * point_block - n_points
+        points_padded = jnp.pad(
+            point_features, ((0, point_fill),) + ((0, 0),) * (point_features.ndim - 1)
+        )
+        one_edge = jnp.asarray(raw[:1])
+        zero: np.ndarray = np.zeros(1, dtype=np.int32)
+
+        def points_block(_: None, points: "jax.Array") -> tuple[None, "jax.Array"]:
+            updated = self._typed_graph_gnn(
+                graph(mesh_features[:1], points, encode_edges(one_edge), zero, zero),
+                network_conditioning,
+            )
+            return None, updated.nodes[points_mesh_gnn.POINT_NODES_NAME].features
+
+        _, updated_points = hk.scan(
+            points_block,
+            None,
+            points_padded.reshape(
+                n_point_blocks, point_block, *points_padded.shape[1:]
+            ),
+        )
+        updated_points = updated_points.reshape(-1, *updated_points.shape[2:])[
+            :n_points
+        ]
+        return (
+            update_blocks.update_main_data(triangular_mesh_data, updated_mesh),
+            update_blocks.update_main_data(lat_lon_points_data, updated_points),
+        )
+
+
+def use_blocked_points_to_mesh(
+    model_ctor: "functools.partial[Any]",
+    block_mesh_nodes: int = 2048,
+    block_points: int = 65536,
+) -> Callable[..., Any]:
+    """Swap upstream's points-to-mesh graph network constructor for the blocked one.
+
+    Parameters
+    ----------
+    model_ctor : functools.partial
+        ``functools.partial`` of upstream's ``PointsMeshTypedGraphGNN`` from the
+        model configuration
+    block_mesh_nodes : int, optional
+        Mesh nodes per block, by default 2048
+    block_points : int, optional
+        Points per block of the point update, by default 65536
+
+    Returns
+    -------
+    Callable[..., Any]
+        Constructor of :class:`BlockedPointsToMeshGNN` with the same settings
+    """
+    if getattr(model_ctor, "func", None) is not _PointsMeshGNN:
+        raise ValueError("Expected a partial of weathernext's PointsMeshTypedGraphGNN")
+    return functools.partial(
+        BlockedPointsToMeshGNN,
+        *model_ctor.args,
+        **{
+            **model_ctor.keywords,
+            "block_mesh_nodes": block_mesh_nodes,
+            "block_points": block_points,
+        },
+    )
 
 
 def use_blocked_mesh_to_points(
