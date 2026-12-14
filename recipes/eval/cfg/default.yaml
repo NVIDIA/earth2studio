@@ -289,11 +289,11 @@ scoring:
         # verification_prefetch is the read-ahead depth: that many future
         # leads are read on background threads while the model steps (0 =
         # on demand).  Depth 1 calls the source from one thread at a time;
-        # deeper read-ahead calls it from several threads at once, which
-        # sources that delete a temporary directory after each call with
-        # cache=False (GFS), the ECMWF open-data client and ARCO ERA5 (its
-        # lazy first-read initialization is not guarded) do not support.  A
-        # failed read on one rank fails every rank of the group.
+        # deeper read-ahead (for slow remote sources, e.g. ARCO ERA5) calls it
+        # from several threads at once, which sources that delete a temporary
+        # directory after each call with cache=False (GFS) and the ECMWF
+        # open-data client do not support.  A failed read on one rank fails
+        # every rank of the group.
         verification_shard: family      # off | variable | family
         verification_prefetch: 1
         validate_coords: true          # cross-check lead steps within a group

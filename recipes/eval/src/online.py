@@ -977,8 +977,8 @@ class FieldCache:
         read-ahead calls it from several threads at once, so use it only with
         sources that support that: sources that delete a per-instance
         temporary directory after each call when ``cache=False`` (``GFS``,
-        for one), the ECMWF open-data client (it blocks the shared event
-        loop) and ``ARCO_ERA5`` (unguarded lazy initialization) do not
+        for one) and the ECMWF open-data client (it blocks the shared event
+        loop) do not
     Raises
     ------
     ValueError
