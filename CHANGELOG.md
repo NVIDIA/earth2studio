@@ -51,10 +51,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default, with improved forecast skill. Hugging Face pinned to a commit; healda moved
   to 0.2.0.
 - Eval recipe online fair CRPS uses a faster sort-based kernel from 8 members up.
-- Eval recipe online scoring splits the verification read across the ranks of
-  an ensemble group (`scoring.online.verification_shard`, default `family`) and
-  reads the next lead on a background thread (`verification_prefetch`, default
-  1); the group gathers exactly the field a whole read returns.
 
 ### Deprecated
 

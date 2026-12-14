@@ -181,10 +181,15 @@ class IndexSource:
         A valid time whose read raises, by default None
     delay : float, optional
         Seconds each call sleeps, by default 0
+    lon_first : bool, optional
+        Return ``lon`` before ``lat``, by default False
     """
 
-    def __init__(self, names, units=None, fail=None, delay=0.0) -> None:
+    def __init__(
+        self, names, units=None, fail=None, delay=0.0, lon_first=False
+    ) -> None:
         self.names = list(names)
+        self.lon_first = lon_first
         self.fail = None if fail is None else np.datetime64(fail, "ns")
         self.delay = delay
         self.calls: list[list[str]] = []
@@ -218,7 +223,7 @@ class IndexSource:
         finally:
             with self._lock:
                 self.active -= 1
-        return xr.DataArray(
+        da = xr.DataArray(
             data,
             dims=("time", "variable", "lat", "lon"),
             coords={
@@ -228,6 +233,7 @@ class IndexSource:
                 "lon": SMALL_LON,
             },
         )
+        return da.transpose("time", "variable", "lon", "lat") if self.lon_first else da
 
     async def fetch(self, time_, variable) -> xr.DataArray:
         return self(time_, variable)
@@ -1196,6 +1202,7 @@ class TestParallelStatsWrite:
         assert float(backend["extra"][1, 0]) == 2.0
         assert float(backend["v0"][1, 0]) == 1.0
 
+
 class TestReadSplit:
     NAMES = [
         "msl",
@@ -1333,6 +1340,18 @@ class TestReadAhead:
         cache = self._cache(source, prefetch=1)
         reference = self._cache(IndexSource(self.NAMES))
         cache.prefetch(self.TIMES[0])
+        assert torch.equal(cache.get(self.TIMES[1]), reference.get(self.TIMES[1]))
+        assert source.most_active == 1
+        cache.close()
+
+    def test_miss_after_a_dropped_read_waits_for_it(self) -> None:
+        # An item ends with its read under way; the next item's first get is
+        # a miss.  Depth 1 still calls the source from one thread at a time.
+        source = IndexSource(self.NAMES, delay=0.2)
+        cache = self._cache(source, prefetch=1)
+        reference = self._cache(IndexSource(self.NAMES))
+        cache.prefetch(self.TIMES[0])
+        cache.discard_pending()
         assert torch.equal(cache.get(self.TIMES[1]), reference.get(self.TIMES[1]))
         assert source.most_active == 1
         cache.close()
@@ -1833,7 +1852,15 @@ def _torchrun_crps_check() -> int:
                         expected = _all_pairs(members.to(wire), weights, regional)
                         assert bool((expected > 0).all()), expected
                         torch.testing.assert_close(out, expected, rtol=1e-6, atol=0)
+    finally:
+        dist.barrier()
+        dist.destroy_process_group()
+    return 0
 
+
+@pytest.mark.skipif(
+    os.environ.get("E2S_EVAL_SKIP_MULTIRANK") == "1", reason="multi-rank test disabled"
+)
 def test_four_rank_verification_reads_match_an_inline_read() -> None:
     """Split reads on two groups (one rooted at rank 2) and on one group of four."""
     _run_two_ranks("--read-check", nproc=4)
@@ -1888,27 +1915,32 @@ def _torchrun_read_check() -> int:
         # One read unit: the group root reads everything and broadcasts.
         read = check(names, comm, "family", units=[names])
         assert read == (sorted(names) if member == 0 else []), (rank, read)
-        # A read failing on one rank fails both ranks of its group, no hang.
-        cache = FieldCache(
-            IndexSource(names, fail=times[1] if member == 1 else None),
-            names,
-            GRID,
-            SPATIAL,
-            cpu,
-            comm=comm,
-            prefetch=1,
-        )
-        cache.prefetch(times[0])
-        cache.get(times[0])
-        cache.prefetch(times[1])
-        try:
-            cache.get(times[1])
-        except (OSError, RuntimeError) as error:
-            expected = "cannot read" if member == 1 else "another rank"
-            assert expected in str(error), (rank, error)
-        else:
-            raise AssertionError(f"rank {rank}: the failed read did not raise")
-        cache.close()
+        # The broadcast sends (variable, lat, lon) also from a lon-first source.
+        check(names, comm, "family", units=[names], lon_first=True)
+        # A read failing on one rank fails both ranks of its group, no hang,
+        # also when the read is not split.
+        for split in ("family", "off"):
+            cache = FieldCache(
+                IndexSource(names, fail=times[1] if member == 1 else None),
+                names,
+                GRID,
+                SPATIAL,
+                cpu,
+                comm=comm,
+                prefetch=1,
+                split=split,
+            )
+            cache.prefetch(times[0])
+            cache.get(times[0])
+            cache.prefetch(times[1])
+            try:
+                cache.get(times[1])
+            except (OSError, RuntimeError) as error:
+                expected = "cannot read" if member == 1 else "another rank"
+                assert expected in str(error), (rank, split, error)
+            else:
+                raise AssertionError(f"rank {rank}: the failed read did not raise")
+            cache.close()
         # read_units that depend on the rank are refused on every rank.
         units = [names] if member == 0 else [[n] for n in names]
         try:

@@ -977,8 +977,8 @@ class FieldCache:
         read-ahead calls it from several threads at once, so use it only with
         sources that support that: sources that delete a per-instance
         temporary directory after each call when ``cache=False`` (``GFS``,
-        for one) and the ECMWF open-data client (it blocks the shared event
-        loop) do not
+        for one), the ECMWF open-data client (it blocks the shared event
+        loop) and ``ARCO_ERA5`` (unguarded lazy initialization) do not
     Raises
     ------
     ValueError
@@ -1014,9 +1014,11 @@ class FieldCache:
         self._valid_ranges = dict(valid_ranges or {})
         self._label = label
         self._cache: OrderedDict[int, torch.Tensor] = OrderedDict()
-        self._comm = (
-            comm if comm is not None and comm.active and split != "off" else None
-        )
+        # The group agrees on every read's outcome, also when it does not split
+        # the read (off): a rank whose read failed must not leave its peers
+        # waiting in the next collective.
+        self._group = comm if comm is not None and comm.active else None
+        self._comm = self._group if split != "off" else None
         n_shares = 1 if self._comm is None else self._comm.group.group_size
         # A source may declare which variables it reads together, through an
         # optional read_units(variables) -> list of name groups.
@@ -1126,11 +1128,14 @@ class FieldCache:
         # a group the field goes to the device directly, as before.
         staged = self._regrid is None and self._comm is not None
         if not self._share:
-            # The sizes _check_spatial_coords requires of a field.
+            # The sizes _check_spatial_coords requires of a field; a rank that
+            # only receives a broadcast needs no padding.
             shape = tuple(len(v) for v in self._spatial_coords.values())
-            return torch.zeros((self._share_size, *shape), dtype=torch.float32)
-        if self._device.type == "cuda" and not staged:
-            # CuPy kernels launch on the thread's current device.
+            rows = 0 if self._sole_holder is not None else self._share_size
+            return torch.zeros((rows, *shape), dtype=torch.float32)
+        if self._device.type == "cuda":
+            # CuPy kernels launch on the thread's current device, also when
+            # the field then goes to the host.
             torch.cuda.set_device(self._device)
         da = fetch_data(
             self._source,
@@ -1153,8 +1158,10 @@ class FieldCache:
                 (self._share_size - tensor.shape[0], *tensor.shape[1:])
             )
             tensor = torch.cat([tensor, pad])
+        # Collectives send storage order: rows must be (variable, *spatial).
+        tensor = tensor.contiguous()
         if staged and self._device.type == "cuda":
-            tensor = tensor.contiguous().pin_memory()
+            tensor = tensor.pin_memory()
         return tensor
 
     def _read_share_async(self, valid_time: np.datetime64) -> torch.Tensor:
@@ -1168,13 +1175,13 @@ class FieldCache:
     def _fetch(self, valid_time: np.datetime64) -> torch.Tensor:
         key = int(valid_time.astype("int64"))
         pending = self._pending.pop(key, None)
-        passed = [f for k, f in self._pending.items() if k < key]
         # Reads started for times the scorer has since passed are dropped.
         self.discard_pending(before=valid_time)
-        if pending is None:
-            # Only reached when a scored lead was never yielded: let reads
-            # under way finish so the inline read below is the only call.
-            wait([*passed, *self._pending.values()])
+        if pending is None and self._pool is not None:
+            # A time never read ahead goes through the pool too, so the
+            # source never sees more than the read-ahead depth of calls, also
+            # behind a dropped read still under way.
+            pending = self._pool.submit(self._read_share_async, valid_time)
         share: torch.Tensor | None = None
         failure: Exception | None = None
         try:
@@ -1183,13 +1190,27 @@ class FieldCache:
                 if pending is not None
                 else self._read_share(valid_time)
             )
+            # Staging and the receive buffer can run out of memory: allocate
+            # them before the group agrees that every rank is ready.
+            if (
+                self._sole_holder is not None
+                and self._comm is not None
+                and self._comm.group.group_rank != self._sole_holder
+            ):
+                share = torch.empty(
+                    (len(self._variables), *share.shape[1:]),
+                    dtype=share.dtype,
+                    device=self._device,
+                )
+            else:
+                share = share.to(device=self._device, non_blocking=True)
         except Exception as error:  # noqa: BLE001 - raised on every rank below
             failure = error
-        if self._comm is not None:
-            # Each rank reads its own share, so a read can fail on one rank
-            # only: agree before the collectives below, and fail together.
+        if self._group is not None:
+            # A read can fail on one rank only: agree before the collectives
+            # that follow, here or in the scorer, and fail together.
             ok = torch.tensor([failure is None], device=self._device)
-            if not bool(self._comm.all_and(ok)[0]):
+            if not bool(self._group.all_and(ok)[0]):
                 if failure is not None:
                     raise failure
                 raise RuntimeError(
@@ -1200,18 +1221,11 @@ class FieldCache:
             raise failure
         if share is None:  # unreachable: narrowed for mypy
             raise RuntimeError(f"{self._label} read at {valid_time} returned nothing")
-        share = share.to(device=self._device, non_blocking=True)
         if self._comm is None:
             tensor = share
         elif self._sole_holder is not None:
             # One rank holds every variable: broadcast instead of gathering
             # padding from the others.
-            if self._comm.group.group_rank != self._sole_holder:
-                share = torch.empty(
-                    (len(self._variables), *share.shape[1:]),
-                    dtype=share.dtype,
-                    device=self._device,
-                )
             tensor = self._comm.broadcast(share, self._sole_holder)
         else:
             buffers, _ = self._comm.all_gather(share)
