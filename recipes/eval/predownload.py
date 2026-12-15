@@ -68,6 +68,7 @@ Also pre-fetch verification data::
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import shutil
@@ -83,7 +84,7 @@ import torch
 import xarray as xr
 from loguru import logger
 from omegaconf import DictConfig
-from src.campaign import build_items
+from src.campaign import build_items, online_scoring
 from src.data import (
     FrameRequest,
     frame_filename,
@@ -99,7 +100,11 @@ from src.logs import (
     init_distributed,
     rank0_first_checked,
 )
-from src.models import has_member_load_args, resolve_member_load_args
+from src.models import (
+    check_member_campaign,
+    has_member_load_args,
+    resolve_member_load_args,
+)
 from src.output import (
     OutputRegridder,
     check_scored_labels,
@@ -778,8 +783,11 @@ def run(cfg: DictConfig, device: torch.device | str = "cpu") -> None:
     overwrite = bool(cfg.predownload.get("overwrite", False))
 
     if has_member_load_args(cfg):
-        # The model is loaded for its coordinates only: any member will do.
-        ensemble_size = int(cfg.get("ensemble_size", 1) or 1)
+        # The same refusals as main.py.  The model is loaded for its
+        # coordinates only, so member 0's checkpoint will do; the ranks per
+        # checkpoint are checked when main.py runs on its own layout.
+        ensemble_size = check_member_campaign(cfg, online_scoring(cfg))
+        cfg = copy.deepcopy(cfg)
         resolve_member_load_args(cfg, (0,), ensemble_size, lead=rank == 0)
     runner = build_runner(cfg, prefer_predownloaded=False)
     items = build_items(cfg, runner)

@@ -114,7 +114,7 @@ def test_member_load_args_resolve_nested_model_nodes() -> None:
 
 @pytest.mark.parametrize(
     ("values", "member_ids", "match"),
-    [([1, 2, 3], (0,), "evenly"), ([1, 2, 3, 4], (2, 3, 4, 5), "different values")],
+    [([1, 2, 3], (0,), "evenly"), ([1, 2, 3, 4], (0, 1, 2), "divisor of 4")],
 )
 def test_member_load_args_refuse_bad_layouts(values, member_ids, match) -> None:
     with pytest.raises(ValueError, match=match):
@@ -149,3 +149,70 @@ def test_unresolved_member_load_args_are_refused() -> None:
     # one checkpoint silently.
     with pytest.raises(ValueError, match="load_args_by_member"):
         models.load_from_node(_member_cfg([3, 4]).model)
+
+
+@pytest.mark.parametrize(
+    ("model", "match"),
+    [
+        # A container: nothing loads cfg.model of a DA or StormScope campaign.
+        (
+            {
+                "load_args_by_member": {"k": [1, 2]},
+                "da": {"architecture": "x.DA"},
+                "forecast": {"architecture": "x.Px"},
+            },
+            "prognostic model node",
+        ),
+        # The analysis is computed once per ensemble group and shared.
+        (
+            {
+                "da": {"architecture": "x.DA", "load_args_by_member": {"k": [1, 2]}},
+                "forecast": {"architecture": "x.Px"},
+            },
+            "model.da",
+        ),
+        ({"architecture": "x.Px", "load_args_by_member": {"k": "12"}}, "list"),
+        ({"architecture": "x.Px", "load_args_by_member": {"k": 3}}, "list"),
+        (
+            {"architecture": "x.Px", "load_args_by_member": {"a": [1, 2], "b": [1]}},
+            "same number",
+        ),
+    ],
+)
+def test_member_load_args_refuse_nodes_and_values(model, match) -> None:
+    cfg = OmegaConf.create({"model": model})
+    with pytest.raises(ValueError, match=match):
+        models.resolve_member_load_args(cfg, (0,), 4, True)
+
+
+def test_member_load_args_accept_stormscope_style_nested_models() -> None:
+    node = {"architecture": "x.Px", "load_args_by_member": {"k": [1, 2]}}
+    cfg = OmegaConf.create({"model": {"goes": node, "mrms": {"architecture": "x.M"}}})
+    models.resolve_member_load_args(cfg, (2, 3), 4, True)
+    assert cfg.model.goes.load_args.k == 2
+
+
+def test_duplicate_values_download_once() -> None:
+    # Blocks 0 and 1 share checkpoint 1: only block 0's first rank leads.
+    firsts = []
+    for start in (0, 2, 4, 6):
+        cfg = _member_cfg([1, 1, 2, 2])
+        models.resolve_member_load_args(cfg, (start, start + 1), 8, True)
+        firsts.append((cfg.model.load_args.checkpoint_member, cfg.model.load_first))
+    assert firsts == [(1, True), (1, False), (2, True), (2, False)]
+
+
+def test_detection_does_not_resolve_other_nodes() -> None:
+    # A ??? or an interpolation elsewhere under cfg.model is not read here.
+    cfg = OmegaConf.create(
+        {"model": {"architecture": "x.Px", "unset": "???", "ref": "${nowhere}"}}
+    )
+    assert not models.has_member_load_args(cfg)
+    cfg.model.load_args_by_member = {"k": [1, 2]}
+    assert models.has_member_load_args(cfg)
+
+
+def test_target_node_with_member_load_args_is_refused() -> None:
+    node = OmegaConf.create({"_target_": "x.Y", "load_args_by_member": {"k": [1]}})
+    with pytest.raises(ValueError, match="load_args_by_member"):
+        models.load_from_node(node)

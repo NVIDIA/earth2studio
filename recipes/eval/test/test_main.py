@@ -98,9 +98,11 @@ def test_member_load_args_need_fixed_members(base_cfg, mode) -> None:
             "architecture": "test.test_models._FakeAuto",
             "load_args_by_member": {"checkpoint_member": [1, 2]},
         }
-    match = "different values" if mode == "online" else "scoring.mode=online"
+    match = "divisor of 2" if mode == "online" else "scoring.mode=online"
     with pytest.raises(ValueError, match=match):
         run(base_cfg)
+    # run() resolves a copy: the caller's config keeps the option.
+    assert "load_args_by_member" in base_cfg.model
 
 
 def test_unknown_scoring_mode_is_rejected(base_cfg) -> None:

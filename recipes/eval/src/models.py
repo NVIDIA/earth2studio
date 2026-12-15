@@ -29,7 +29,7 @@ from typing import Any
 
 import hydra
 from loguru import logger
-from omegaconf import DictConfig, open_dict
+from omegaconf import DictConfig, ListConfig, open_dict
 
 from earth2studio.models.dx import DiagnosticModel
 from earth2studio.models.px import PrognosticModel
@@ -55,6 +55,13 @@ def load_from_node(node: DictConfig | dict, kind: str = "model") -> Any:
     Any
         The loaded model, not yet placed on a device.
     """
+    if _sets_member_args(node):
+        # Resolution replaces the key on every node it supports; one left
+        # here would silently load a single checkpoint for every member.
+        raise ValueError(
+            f"The {kind} node sets load_args_by_member, which only prognostic "
+            "model nodes of an online-scored campaign support"
+        )
     if "_target_" in node:
         model = rank0_first_checked(lambda: hydra.utils.instantiate(node))
         logger.success(f"Instantiated {kind}: {type(model).__name__}")
@@ -63,11 +70,6 @@ def load_from_node(node: DictConfig | dict, kind: str = "model") -> Any:
         raise ValueError(
             f"A {kind} node needs '_target_' or 'architecture'; got keys "
             f"{list(node.keys())}"
-        )
-    if node.get("load_args_by_member"):
-        raise ValueError(
-            f"The {kind} node sets load_args_by_member, which only the "
-            "prognostic model of an online-scored campaign supports"
         )
     cls = hydra.utils.get_class(node["architecture"])
     load_args: dict[str, Any] = dict(node.get("load_args", {}) or {})
@@ -90,19 +92,131 @@ def load_from_node(node: DictConfig | dict, kind: str = "model") -> Any:
     return model
 
 
-def _member_nodes(node: Any) -> Iterator[DictConfig]:
-    """Every config node under ``node`` that sets ``load_args_by_member``."""
+def _sets_member_args(node: Any) -> bool:
+    """Whether ``node`` itself has a ``load_args_by_member`` key (unresolved)."""
+    if isinstance(node, DictConfig):
+        return node._get_node("load_args_by_member", validate_access=False) is not None
+    return isinstance(node, dict) and "load_args_by_member" in node
+
+
+def _member_nodes(node: Any, path: str = "model") -> Iterator[tuple[str, DictConfig]]:
+    """Every config node under ``node`` that sets ``load_args_by_member``.
+
+    Walks the raw nodes without resolving interpolations, so a ``???`` or an
+    interpolation elsewhere under ``cfg.model`` stays its own reader's concern.
+    """
     if not isinstance(node, DictConfig):
         return
-    if node.get("load_args_by_member"):
-        yield node
-    for value in node.values():
-        yield from _member_nodes(value)
+    if _sets_member_args(node):
+        yield path, node
+    for key in node.keys():
+        yield from _member_nodes(
+            node._get_node(key, validate_access=False), f"{path}.{key}"
+        )
 
 
 def has_member_load_args(cfg: DictConfig) -> bool:
     """Whether any node under ``cfg.model`` sets ``load_args_by_member``."""
-    return next(_member_nodes(cfg.get("model")), None) is not None
+    return (
+        next(_member_nodes(cfg._get_node("model", validate_access=False)), None)
+        is not None
+    )
+
+
+def member_values(cfg: DictConfig, ensemble_size: int) -> list[tuple[str, DictConfig]]:
+    """Check every ``load_args_by_member`` under ``cfg.model``; return the nodes.
+
+    The option gives each block of ensemble members its own checkpoint of a
+    prognostic model.  It is accepted only on a model node (one with
+    ``architecture``) other than ``cfg.model.da``: a container such as
+    ``cfg.model`` of a data assimilation or StormScope campaign is never
+    loaded, and the analysis of an online data assimilation forecast is
+    computed once per ensemble group and shared, so per-member values would
+    be ignored there.  Every key lists the same number of values, and the
+    ensemble splits evenly among them.  The same checks run on every rank.
+
+    Parameters
+    ----------
+    cfg : DictConfig
+        Campaign config.
+    ensemble_size : int
+        Ensemble size ``M``.
+
+    Returns
+    -------
+    list[tuple[str, DictConfig]]
+        ``(path, node)`` of every node that sets the option.
+
+    Raises
+    ------
+    ValueError
+        On a node or value list the option does not support.
+    """
+    nodes = list(_member_nodes(cfg._get_node("model", validate_access=False)))
+    for path, node in nodes:
+        if path == "model.da":
+            raise ValueError(
+                "load_args_by_member is not supported on model.da: the analysis "
+                "is computed once per ensemble group and shared by its members; "
+                "set it on the prognostic model node instead"
+            )
+        if node._get_node("architecture", validate_access=False) is None:
+            raise ValueError(
+                f"load_args_by_member on {path} must be set on a prognostic model "
+                "node, one with 'architecture' (for example model or "
+                f"model.forecast), not on {path}"
+            )
+        by_member = node.load_args_by_member
+        lengths = set()
+        for name, values in by_member.items():
+            if not isinstance(values, (ListConfig, list, tuple)) or not values:
+                raise ValueError(
+                    f"{path}.load_args_by_member.{name} must be a non-empty list "
+                    f"of values, one per checkpoint; got {values!r}"
+                )
+            lengths.add(len(values))
+        if len(lengths) != 1:
+            raise ValueError(
+                f"{path}.load_args_by_member: every key needs the same number "
+                f"of values; got lengths {sorted(lengths)}"
+            )
+        (n,) = lengths
+        if ensemble_size % n:
+            raise ValueError(
+                f"{path}.load_args_by_member: {ensemble_size} members cannot be "
+                f"shared evenly among {n} values"
+            )
+    return nodes
+
+
+def check_member_campaign(cfg: DictConfig, online: bool) -> int:
+    """Refuse ``load_args_by_member`` where a campaign cannot honour it.
+
+    Shared by ``main.py`` and ``predownload.py``, so both refuse the same
+    configs.  Online scoring keeps a rank on the same members for every
+    initial time; offline runs split the work by initial time, which can give
+    a rank members of different checkpoints.
+
+    Parameters
+    ----------
+    cfg : DictConfig
+        Campaign config that sets the option somewhere under ``cfg.model``.
+    online : bool
+        Whether the campaign scores online.
+
+    Returns
+    -------
+    int
+        The ensemble size ``M``.
+    """
+    if not online:
+        raise ValueError(
+            "load_args_by_member needs scoring.mode=online: offline runs "
+            "can give one rank members of different checkpoints"
+        )
+    ensemble_size = int(cfg.get("ensemble_size", 1) or 1)
+    member_values(cfg, ensemble_size)
+    return ensemble_size
 
 
 def resolve_member_load_args(
@@ -114,59 +228,50 @@ def resolve_member_load_args(
     checkpoint.  The members are shared out evenly in order: with
     ``{checkpoint_member: [1, 2, 3, 4]}`` and 16 members, members 0-3 get
     checkpoint 1, members 4-7 checkpoint 2, and so on.  A rank loads one
-    model, so all its members must get the same value.  Handles every node
-    under ``cfg.model``, replaces the key by ``load_args``, and sets
-    ``load_first`` on the one rank that loads each value ahead of the others,
-    so every checkpoint is downloaded once.
+    model, so its ``K`` members must lie in one block: ``K`` divides the
+    members per block.  Every rank carries ``K`` members, so every rank
+    reaches the same verdict.  Replaces the key by ``load_args`` and sets
+    ``load_first`` on the first rank of the first block with each distinct
+    set of values, which loads ahead of the others so every checkpoint is
+    downloaded once.
 
     Parameters
     ----------
     cfg : DictConfig
-        Campaign config; modified in place.
+        Campaign config; modified in place (callers pass a copy).
     member_ids : Sequence[int]
-        Ensemble members this rank runs.
+        Ensemble members this rank runs, consecutive.
     ensemble_size : int
         Ensemble size ``M``.
     lead : bool
-        Whether this rank is the lowest-numbered rank running these members.
+        Whether this rank is in the first ensemble group running these members.
 
     Raises
     ------
     ValueError
-        If the node is a ``_target_`` block, ``M`` members cannot be shared
-        evenly among the values, or this rank's members would need different
-        values.
+        As :func:`member_values`, or if the members per rank do not divide the
+        members per block.
     """
-    for node in list(_member_nodes(cfg.get("model"))):
-        if "_target_" in node:
+    for path, node in member_values(cfg, ensemble_size):
+        by_member = {str(k): list(v) for k, v in node.load_args_by_member.items()}
+        n = len(next(iter(by_member.values())))
+        per_block = ensemble_size // n
+        if per_block % len(member_ids):
             raise ValueError(
-                "load_args_by_member needs an 'architecture' model node; a "
-                "'_target_' node has no load_args"
+                f"{path}.load_args_by_member: {len(member_ids)} members per rank "
+                f"do not divide the {per_block} members of each of the {n} "
+                f"checkpoints; set scoring.online.members_per_rank to a divisor "
+                f"of {per_block}"
             )
-        resolved: dict[str, Any] = {}
-        first = lead
-        for name, values in node.load_args_by_member.items():
-            values = list(values)
-            if not values or ensemble_size % len(values):
-                raise ValueError(
-                    f"load_args_by_member.{name}: {ensemble_size} members cannot "
-                    f"be shared evenly among {len(values)} values"
-                )
-            blocks = {m * len(values) // ensemble_size for m in member_ids}
-            if len(blocks) != 1:
-                raise ValueError(
-                    f"load_args_by_member.{name}: this rank's members "
-                    f"{list(member_ids)} would need {len(blocks)} different "
-                    "values; set scoring.online.members_per_rank to a divisor "
-                    f"of {ensemble_size // len(values)}"
-                )
-            resolved[str(name)] = values[blocks.pop()]
-            first = first and min(member_ids) % (ensemble_size // len(values)) == 0
+        combos = list(zip(*by_member.values()))
+        block = min(member_ids) // per_block
+        resolved = dict(zip(by_member, combos[block]))
+        first = lead and min(member_ids) == combos.index(combos[block]) * per_block
         with open_dict(node):
             node.load_args = {**dict(node.get("load_args") or {}), **resolved}
             node.load_first = first
             del node["load_args_by_member"]
-        logger.info(f"Members {list(member_ids)}: load_args {resolved}")
+        logger.info(f"Members {list(member_ids)}: {path} load_args {resolved}")
 
 
 def load_prognostic(cfg: DictConfig, node: DictConfig | None = None) -> PrognosticModel:

@@ -100,8 +100,14 @@ requires:
   checkpoints, so they refuse the option.
 * An `ensemble_size` divisible by the number of checkpoints (16 members,
   4 checkpoints: 4 members each).
-* A `scoring.online.members_per_rank` small enough that a rank never gets
-  members of two checkpoints (here 1, 2 or 4, not 8).
+* A `scoring.online.members_per_rank` that divides the members per
+  checkpoint (here 1, 2 or 4, not 3 or 8), so no rank gets members of two
+  checkpoints.
+* The key on the prognostic model node itself, the one with `architecture`:
+  `model`, or `model.forecast` in a data assimilation campaign. A container
+  node such as `model` of a data assimilation or StormScope campaign is
+  refused, and so is `model.da`: the analysis is computed once per ensemble
+  group and shared, so per-member assimilation checkpoints are not supported.
 
 If your rollout needs a different iteration pattern (outputs reduced
 before storage, sources the model protocol cannot express), skip to the
