@@ -25,43 +25,47 @@ multiplies float32 matrices in TF32 and upstream's forward pass differs from
 call to call at rounding level, so the tolerance is wider there.
 """
 
+import dataclasses
 import functools
+import importlib
+import subprocess
+import sys
 
+import haiku as hk
+import jax
 import numpy as np
 import pytest
 import torch
-
-pytest.importorskip("weathernext")
-import haiku as hk  # noqa: E402
-import jax  # noqa: E402
-from weathernext.utils import (  # noqa: E402
+from test_graphcast import _require_device
+from weathernext.utils import (
     data_modalities,
     fiddle_config_io,
     mesh_transformer,
     sparse_transformer,
 )
-from weathernext.utils import model_utils as feature_utils  # noqa: E402
-from weathernext.weathernext2 import fgn  # noqa: E402
+from weathernext.weathernext2 import fgn
 
-import earth2studio.models.px.graphcast_operational as glue  # noqa: E402
-import earth2studio.models.px.weathernext2_cyclones as module  # noqa: E402
-from earth2studio.models.conformance import check_prognostic_contract  # noqa: E402
-from earth2studio.models.nn import weathernext2_fast as fast  # noqa: E402
-from earth2studio.utils import from_torch  # noqa: E402
-from earth2studio.utils.coords import coord_array_like  # noqa: E402
+import earth2studio.models.px.graphcast_operational as glue
+import earth2studio.models.px.weathernext2_cyclones as module
+from earth2studio.models.conformance import check_prognostic_contract
+from earth2studio.models.nn import weathernext2_fast as nn_fast
+from earth2studio.utils import from_torch
+from earth2studio.utils.coords import coord_array_like
 
 TIME = np.array([np.datetime64("2024-10-07T06:00")])
 ON_GPU = jax.devices()[0].platform == "gpu"
 # The test mesh has 162 nodes and the test grid 684 points: these sizes give
-# several blocks everywhere, the last ones partly filled.
+# several blocks everywhere, the last ones partly filled. The block-sparse
+# attention is plain JAX, so that equality with upstream can be asserted.
 SMALL = module.FastSettings(
     attention_block=16,
     attention_kernel=False,
-    attention_tile=16,
     decoder_block=100,
     encoder_block=50,
     sender_block=200,
 )
+# upstream initialises these to zero, which would hide the attention
+VISIBLE_ATTENTION = dict(attn_winit_final_mult=2.0, ffw_winit_final_mult=2.0)
 
 
 def _mesh(splits):
@@ -69,13 +73,7 @@ def _mesh(splits):
         data=None, splits_list=[2] * splits
     )
     adjacency = mesh_transformer._get_adjacency_matrix(mesh, add_self_edges=True)
-    positions = np.stack(
-        feature_utils.lat_lon_to_cartesian(
-            np.asarray(mesh.lat).reshape(-1), np.asarray(mesh.lon).reshape(-1)
-        ),
-        axis=-1,
-    )
-    return adjacency, positions
+    return adjacency, nn_fast.mesh_positions(mesh)
 
 
 @pytest.fixture
@@ -88,13 +86,7 @@ def small_config(monkeypatch, tmp_path):
         kwargs = config.predictor_kwargs["noisy_function_kwargs"]
         kwargs["mesh_num_splits"] = 2
         transformer = kwargs["mesh_model_ctor"].keywords["transformer_kwargs"]
-        transformer.update(
-            num_layers=2,
-            attention_k_hop=2,
-            # upstream initialises these to zero, which would hide the attention
-            attn_winit_final_mult=2.0,
-            ffw_winit_final_mult=2.0,
-        )
+        transformer.update(num_layers=2, attention_k_hop=2, **VISIBLE_ATTENTION)
         return config
 
     monkeypatch.setattr(module.fiddle_config_io, "get_fiddle_config_by_name", small)
@@ -103,28 +95,39 @@ def small_config(monkeypatch, tmp_path):
     monkeypatch.setenv("EARTH2STUDIO_CACHE", str(tmp_path))
 
 
-def _model(fast_path=False, cls=module.WeatherNext2CyclonesMini, **kwargs):
-    """Model on the 10 degree test grid with upstream-initialised parameters."""
-    grid = np.random.default_rng(0).random((19, 36)).astype(np.float32)
-    empty = fgn.CheckPoint(params={}, description="test", license="test")
-    model = cls(empty, grid, 2 * grid, fast=fast_path, **kwargs)
-    reference = cls(
-        empty, grid, 2 * grid, track_cyclones=kwargs.get("track_cyclones", False)
-    )
+GRID = np.random.default_rng(0).random((19, 36)).astype(np.float32)
+
+
+def _checkpoint(params):
+    return fgn.CheckPoint(params=params, description="test", license="test")
+
+
+@functools.cache
+def _upstream_params(cls, track_cyclones):
+    """Parameters of the small network, initialised by upstream's modules."""
+    reference = cls(_checkpoint({}), GRID, 2 * GRID, track_cyclones=track_cyclones)
     packed, _ = glue.batch_func()._compress_array(reference, _input(reference))
     _, inputs, targets, forcings = glue._jax_inputs(
         reference, packed.isel(time=slice(0, 1)), 6, module.data_utils
     )
-    params = jax.jit(reference._transformed.init)(
+    return jax.jit(reference._transform().init)(
         jax.random.PRNGKey(0), inputs, targets * np.nan, forcings
     )
-    model.ckpt = fgn.CheckPoint(params=params, description="test", license="test")
+
+
+def _model(fast=False, cls=module.WeatherNext2CyclonesMini, **kwargs):
+    """Model on the 10 degree test grid with upstream-initialised parameters.
+
+    Needs the ``small_config`` fixture.
+    """
+    params = _upstream_params(cls, kwargs.get("track_cyclones", False))
+    model = cls(_checkpoint(params), GRID, 2 * GRID, fast=fast, **kwargs)
     model.set_rng(7)
     return model
 
 
-def _input(model, seed=0):
-    signature = coord_array_like(model.input_coords(), {"time": TIME})
+def _input(model, times=TIME, seed=0):
+    signature = coord_array_like(model.input_coords(), {"time": times})
     signature = coord_array_like(signature, {"batch": [0]})
     values = torch.randn(signature.shape, generator=torch.Generator().manual_seed(seed))
     return from_torch(values, signature).isel(batch=0, drop=True)
@@ -146,11 +149,32 @@ def _assert_close(got, expected, tolerance):
     )
 
 
+# ---- optional dependency -----------------------------------------------------
+def test_import_without_weathernext():
+    """The models package imports when the optional dependency is missing."""
+    code = (
+        "import sys; sys.modules['haiku'] = None; "
+        "import earth2studio.models.px; "
+        "from earth2studio.models.nn import weathernext2_fast as m; "
+        "assert m.hk is None"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)  # noqa: S603
+
+
+def test_upstream_private_names_exist():
+    """An upstream release that renames a private helper fails here, clearly."""
+    for module_name, name in nn_fast._UPSTREAM_PRIVATE:
+        upstream = importlib.import_module(f"weathernext.utils.{module_name}")
+        assert hasattr(upstream, name), f"weathernext.utils.{module_name}.{name}"
+    gnn = nn_fast._PointsMeshGNN
+    assert callable(gnn._get_edge_indices)
+
+
 # ---- node order and attention plans ----------------------------------------
 @pytest.mark.parametrize("n,block_size", [(100, 16), (257, 64), (64, 64), (10, 16)])
 def test_compact_blocks(n, block_size):
     positions = np.random.default_rng(0).standard_normal((n, 3))
-    order = fast.compact_blocks(positions, block_size)
+    order = nn_fast.compact_blocks(positions, block_size)
     assert sorted(order.tolist()) == list(range(n))
     # the first split separates the points along their widest coordinate
     if n > 2 * block_size:
@@ -188,8 +212,8 @@ def _mask_of_tile_plan(plan, n, tile_queries):
 @pytest.mark.parametrize(
     "build,rebuild",
     [
-        (fast.block_attention_plan, _mask_of_block_plan),
-        (fast.tile_attention_plan, _mask_of_tile_plan),
+        (nn_fast.block_attention_plan, _mask_of_block_plan),
+        (nn_fast.tile_attention_plan, _mask_of_tile_plan),
     ],
 )
 def test_attention_plan_covers_mask(build, rebuild):
@@ -208,36 +232,43 @@ def test_attention_plan_covers_mask(build, rebuild):
 
 def test_cached_plan(tmp_path):
     adjacency, positions = _mesh(2)
-    args = (fast.block_attention_plan, adjacency, 2, positions, 16)
-    direct = fast.block_attention_plan(*args[1:])
-    built = fast.cached_plan(*args, cache_dir=str(tmp_path))
+    args = (nn_fast.block_attention_plan, adjacency, 2, positions, 16)
+    direct = nn_fast.block_attention_plan(*args[1:])
+    built = nn_fast.cached_plan(*args, cache_dir=str(tmp_path))
     files = list(tmp_path.iterdir())
     assert len(files) == 1
-    loaded = fast.cached_plan(*args, cache_dir=str(tmp_path))
+    loaded = nn_fast.cached_plan(*args, cache_dir=str(tmp_path))
     for plan in (built, loaded):
         assert set(plan) == set(direct)
         for name in direct:
             np.testing.assert_array_equal(plan[name], direct[name])
     # other settings and the other kind of plan do not reuse the stored plan
-    fast.cached_plan(
-        fast.block_attention_plan, adjacency, 2, positions, 32, str(tmp_path)
+    nn_fast.cached_plan(
+        nn_fast.block_attention_plan, adjacency, 2, positions, 32, str(tmp_path)
     )
-    fast.cached_plan(
-        fast.tile_attention_plan, adjacency, 2, positions, 16, str(tmp_path)
+    nn_fast.cached_plan(
+        nn_fast.tile_attention_plan, adjacency, 2, positions, 16, str(tmp_path)
     )
     assert len(list(tmp_path.iterdir())) == 3
     # a damaged file is rebuilt
     files[0].write_bytes(b"not a plan")
-    again = fast.cached_plan(*args, cache_dir=str(tmp_path))
+    again = nn_fast.cached_plan(*args, cache_dir=str(tmp_path))
     np.testing.assert_array_equal(again["order"], direct["order"])
+    # without a directory nothing is read or written
+    nn_fast.cached_plan(nn_fast.block_attention_plan, adjacency, 2, positions, 8)
+    assert len(list(tmp_path.iterdir())) == 3
 
 
 # ---- mesh attention ---------------------------------------------------------
 @pytest.mark.parametrize(
-    "attention", [fast.BlockSparseAttention, fast.FusedTileAttention]
+    "attention,settings",
+    [
+        (nn_fast.BlockSparseAttention, {}),
+        (nn_fast.FusedTileAttention, {"products": "tf32"}),
+    ],
 )
 @pytest.mark.parametrize("splits,k_hop,queries", [(2, 2, 16), (3, 3, 64), (2, 1, 256)])
-def test_fast_transformer_matches_upstream(attention, splits, k_hop, queries):
+def test_fast_transformer_matches_upstream(attention, settings, splits, k_hop, queries):
     adjacency, positions = _mesh(splits)
     n = adjacency.shape[0]
     kwargs = dict(
@@ -247,9 +278,7 @@ def test_fast_transformer_matches_upstream(attention, splits, k_hop, queries):
         d_model=32,
         num_layers=2,
         ffw_hidden=64,
-        # upstream initialises these to zero, which would hide the attention
-        attn_winit_final_mult=2.0,
-        ffw_winit_final_mult=2.0,
+        **VISIBLE_ATTENTION,
     )
 
     def upstream(attention_type):
@@ -260,10 +289,11 @@ def test_fast_transformer_matches_upstream(attention, splits, k_hop, queries):
         )
 
     new = hk.transform(
-        lambda x, c: fast.FastTransformer(
+        lambda x, c: nn_fast.FastTransformer(
             adj_mat=adjacency,
             positions=positions,
-            attention=functools.partial(attention, queries=queries),
+            # the arithmetic of XLA, so that the tolerance is that of rounding
+            attention=functools.partial(attention, queries=queries, **settings),
             **kwargs,
         )(x, global_norm_conditioning=c)
     )
@@ -289,45 +319,50 @@ def test_fast_transformer_matches_upstream(attention, splits, k_hop, queries):
         _assert_close(out, ref, 5e-3 if ON_GPU else 2e-5)
 
 
-@pytest.mark.parametrize("products,tolerance", [("float16", 5e-3), ("bfloat16", 5e-2)])
-def test_kernel_products(products, tolerance):
-    """Half-precision factors in the kernel's products stay close to float32."""
+def test_kernel_products():
+    """float16 factors in the kernel's products stay close to float32 ones."""
     adjacency, positions = _mesh(3)
     n = adjacency.shape[0]
     rng = np.random.default_rng(0)
     q = rng.standard_normal((1, n, 2, 16)).astype(np.float32) / 4
     k = rng.standard_normal((1, n, 2, 16)).astype(np.float32)
     v = rng.standard_normal((1, n, 2, 32)).astype(np.float32)
-    exact = fast.FusedTileAttention(adjacency, 3, positions, products="float32")
-    half = fast.FusedTileAttention(adjacency, 3, positions, products=products)
-    ref, out = np.asarray(exact(q, k, v)), np.asarray(half(q, k, v))
+    kernel = functools.partial(nn_fast.FusedTileAttention, adjacency, 3, positions)
+    ref = np.asarray(kernel(products="tf32")(q, k, v))
+    out = np.asarray(kernel(products="float16")(q, k, v))
     assert out.shape == (1, n, 2, 32) and out.dtype == np.float32
-    _assert_close(out, ref, tolerance)
+    _assert_close(out, ref, 5e-3)
     assert not np.array_equal(out, ref)
-    # converting the inputs once before the kernel gives the same numbers
-    once = fast.FusedTileAttention(
-        adjacency, 3, positions, products=products, cast_once=True
-    )
-    again = np.asarray(once(q, k, v))
-    assert again.dtype == np.float32
-    np.testing.assert_array_equal(again, out)
 
 
 def test_kernel_arguments_are_checked():
     adjacency, positions = _mesh(2)
     with pytest.raises(ValueError, match="Unknown arithmetic"):
-        fast.FusedTileAttention(adjacency, 2, positions, products="float8")
+        nn_fast.FusedTileAttention(adjacency, 2, positions, products="float8")
     # the compiled kernel cannot work on sizes that are not powers of two
-    compiled = fast.FusedTileAttention(adjacency, 2, positions, interpret=False)
+    compiled = nn_fast.FusedTileAttention(adjacency, 2, positions, interpret=False)
     q = np.zeros((1, adjacency.shape[0], 2, 16), dtype=np.float32)
     with pytest.raises(ValueError, match="powers of two"):
         compiled(q, q, q[..., :12])
 
 
+@pytest.mark.parametrize(
+    "settings,match",
+    [
+        ({"sender_block": 0}, "positive"),
+        ({"kernel_products": "bfloat16"}, "Unknown kernel_products"),
+        ({"decoder_block": -1}, "negative"),
+    ],
+)
+def test_settings_are_checked(settings, match):
+    with pytest.raises(ValueError, match=match):
+        module.FastSettings(**settings)
+
+
 # ---- model: inputs, steps, state --------------------------------------------
 @pytest.mark.parametrize("cls", [module.WeatherNext2CyclonesMini, module.WeatherNext2])
 def test_fast_inputs_match_default(cls, small_config):
-    """The network sees exactly the datasets that today's path builds."""
+    """The network sees exactly the datasets that the default path builds."""
     model = _model(SMALL, cls, track_cyclones=True)
     packed, _ = glue.batch_func()._compress_array(model, _input(model))
     _, *expected = glue._jax_inputs(
@@ -361,32 +396,67 @@ def test_fast_inputs_match_default(cls, small_config):
             np.testing.assert_array_equal(np.asarray(got[name].data), ref[name].values)
 
 
-@pytest.mark.slow
-@pytest.mark.parametrize("track_cyclones", [False, True])
-def test_fast_step_matches_default(track_cyclones, small_config):
-    runs = []
-    for fast_path in (False, SMALL):
-        model = _model(fast_path, track_cyclones=track_cyclones)
-        forecasts, _ = _roll(model, _input(model), 2)
-        runs.append((forecasts, model.cyclone_tracks if track_cyclones else None))
-
-    (default, default_tracks), (new, new_tracks) = runs
-    for a, b in zip(default, new, strict=True):
-        assert a.dims == b.dims
+def _assert_same_forecasts(expected, forecasts, tolerance):
+    for a, b in zip(expected, forecasts, strict=True):
+        assert a.dims == b.dims and a.dtype == b.dtype
         for name in a.coords:
             np.testing.assert_array_equal(a.coords[name], b.coords[name])
-        _assert_close(b.values, a.values, 2e-5)
-    # the two paths must not agree trivially
-    assert not np.array_equal(default[0].values, default[1].values)
-    if track_cyclones:
-        assert default_tracks.equals(new_tracks)
+        _assert_close(b.values, a.values, tolerance)
+    # the forecast changes from step to step, so the agreement is not trivial
+    assert not np.array_equal(expected[0].values, expected[1].values)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("track_cyclones", [False, True])
+def test_fast_step_matches_default(track_cyclones, small_config, monkeypatch):
+    tracked = {False: [], True: []}
+    update = module._WeatherNext2Base._update_cyclone_tracks
+
+    def record(self, predictions, *args, **kwargs):
+        if self.track_cyclones:
+            tracked[self.fast].append(predictions)
+        return update(self, predictions, *args, **kwargs)
+
+    monkeypatch.setattr(module._WeatherNext2Base, "_update_cyclone_tracks", record)
+    runs = []
+    for fast in (False, SMALL):
+        model = _model(fast, track_cyclones=track_cyclones)
+        runs.append(_roll(model, _input(model), 2)[0])
+    _assert_same_forecasts(*runs, 2e-5)
+
+    # The tracker receives the same cyclone fields on both paths (the default
+    # path passes them within the whole prediction).
+    assert len(tracked[False]) == len(tracked[True]) == (3 if track_cyclones else 0)
+    for a, b in zip(tracked[False], tracked[True]):
+        assert len(b.data_vars) > 0
+        for name, field in b.data_vars.items():
+            expected = a[name].transpose(*field.dims).values
+            _assert_close(field.values, expected, 2e-5)
+            assert expected.any()
+
+
+@pytest.mark.slow
+def test_fast_step_with_times_and_ensemble_matches_default(small_config):
+    """Several initial times and a leading ensemble dimension, on both routes."""
+    times = TIME + np.array([0, 6], dtype="timedelta64[h]")
+    runs = {}
+    for name, fast in (("default", False), ("fast", SMALL)):
+        model = _model(fast)
+        x = _input(model, times)
+        # two initial times take the direct step with two keys
+        runs[name, "times"] = _roll(model, x, 2)[0]
+        model.set_rng(7)
+        members = x.expand_dims(ensemble=[0, 1]).copy()
+        runs[name, "ensemble"] = _roll(model, members, 2)[0]
+    for case in ("times", "ensemble"):
+        _assert_same_forecasts(runs["default", case], runs["fast", case], 2e-5)
 
 
 @pytest.mark.slow
 def test_fast_direct_step_matches_general_route(small_config):
     runs = []
     for direct in (False, True):
-        model = _model(module.FastSettings(**{**vars(SMALL), "direct_step": direct}))
+        model = _model(dataclasses.replace(SMALL, direct_step=direct))
         x = _input(model).assign_coords(marker=7).rename("weather")
         x.encoding["note"] = "kept"
         forecasts, state = _roll(model, x, 3)
@@ -410,15 +480,17 @@ def test_fast_direct_step_matches_general_route(small_config):
         np.testing.assert_array_equal(a.values, b.values)
 
 
+@pytest.mark.slow
 def test_fast_conformance(small_config):
     check_prognostic_contract(_model(SMALL))
 
 
 # ---- encoder and decoder in blocks -------------------------------------------
+@pytest.mark.slow
 def test_blocked_points_mesh_gnn_matches_upstream(small_config, monkeypatch):
     """Both node sets of the encoder and of the decoder, against upstream's network."""
-    blocked_call = fast.BlockedPointsMeshGNN.__call__
-    upstream_call = fast._PointsMeshGNN.__call__
+    blocked_call = nn_fast.BlockedPointsMeshGNN.__call__
+    upstream_call = nn_fast._PointsMeshGNN.__call__
     compared = []
 
     def both(self, *args, **kwargs):
@@ -435,8 +507,8 @@ def test_blocked_points_mesh_gnn_matches_upstream(small_config, monkeypatch):
         raise AssertionError("the blocked network fell back to upstream's")
 
     model = _model(SMALL)
-    monkeypatch.setattr(fast.BlockedPointsMeshGNN, "__call__", both)
-    monkeypatch.setattr(fast._PointsMeshGNN, "__call__", unused)
+    monkeypatch.setattr(nn_fast.BlockedPointsMeshGNN, "__call__", both)
+    monkeypatch.setattr(nn_fast._PointsMeshGNN, "__call__", unused)
     model.initialize(_input(model))
     jax.effects_barrier()
     assert len(compared) == 2  # the encoder and the decoder
@@ -447,58 +519,94 @@ def test_blocked_points_mesh_gnn_matches_upstream(small_config, monkeypatch):
         assert not np.array_equal(mesh, points[:162])
 
 
-# ---- settings -----------------------------------------------------------------
+# ---- kernel and precision in the model -------------------------------------------
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "precision,kernel",
-    [("float32", "interpret"), ("bfloat16", "interpret"), ("bfloat16", False)],
+    "precision,settings,tolerance",
+    [
+        # the kernel with the arithmetic of XLA only reorders the sums
+        ("float32", {"attention_kernel": "interpret", "kernel_products": "tf32"}, 2e-5),
+        # the kernel as shipped: float16 products
+        ("float32", {"attention_kernel": "interpret"}, 5e-3),
+        ("bfloat16", {"attention_kernel": "interpret"}, 5e-2),
+        ("bfloat16", {}, 5e-2),
+    ],
 )
-def test_kernel_and_bfloat16_are_close_to_float32(precision, kernel, small_config):
+def test_kernel_and_bfloat16_are_close_to_float32(
+    precision, settings, tolerance, small_config
+):
     reference = _model(SMALL)
-    settings = module.FastSettings(**{**vars(SMALL), "attention_kernel": kernel})
-    model = _model(settings, precision=precision)
+    model = _model(dataclasses.replace(SMALL, **settings), precision=precision)
     expected, _ = _roll(reference, _input(reference), 2)
     forecasts, _ = _roll(model, _input(model), 2)
-    for a, b in zip(expected, forecasts, strict=True):
-        assert b.dtype == a.dtype
-        _assert_close(b.values, a.values, 2e-5 if precision == "float32" else 5e-2)
+    _assert_same_forecasts(expected, forecasts, tolerance)
     assert not np.array_equal(expected[1].values, forecasts[1].values)
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
 @pytest.mark.parametrize("precision", ["float32", "bfloat16"])
 def test_compiled_kernel_on_gpu(precision, small_config):
+    """The kernel as shipped (float16 products), compiled, against block-sparse."""
+    _require_device(module, "cuda:0")
     runs = []
     for kernel in (False, True):
-        settings = module.FastSettings(**{**vars(SMALL), "attention_kernel": kernel})
+        settings = dataclasses.replace(SMALL, attention_kernel=kernel)
         model = _model(settings, precision=precision).to("cuda:0")
         forecasts, _ = _roll(model, _input(model), 2)
         runs.append([y.e2s.to_torch()[0].cpu().numpy() for y in forecasts])
-    # both multiply in TF32 or bfloat16, in a different order
     for a, b in zip(*runs, strict=True):
         _assert_close(b, a, 5e-3 if precision == "float32" else 5e-2)
     assert not np.array_equal(runs[0][1], runs[1][1])
 
 
+@pytest.mark.slow
+def test_model_follows_device(small_config):
+    """The compiled step and the parameters follow the model to another device."""
+    _require_device(module, "cuda:0")
+    model = _model(SMALL)
+    on_cpu, _ = _roll(model, _input(model), 1)
+    model.to("cuda:0").set_rng(7)
+    on_gpu, _ = _roll(model, _input(model), 1)
+    assert set(model._fast_steps) == {False, True}
+    for a, b in zip(on_cpu, on_gpu, strict=True):
+        _assert_close(b.e2s.to_torch()[0].cpu().numpy(), a.values, 5e-3)
+
+
+# ---- settings -----------------------------------------------------------------
+def _bare(cls=module.WeatherNext2CyclonesMini, **kwargs):
+    """Model without parameters, for what is decided before the network runs."""
+    return cls(_checkpoint({}), GRID, 2 * GRID, **kwargs)
+
+
 def test_attention_follows_device_and_settings(small_config):
-    model = _model(True)
-    assert model.fast and model.fast_settings == module.WeatherNext2CyclonesMini.FAST
+    model = _bare(fast=True)
+    assert model.fast and model.fast_settings == module.FastSettings()
     # the default settings use the fused kernel on CUDA devices only
-    assert model._fast_attention(on_gpu=True).func is fast.FusedTileAttention
-    assert model._fast_attention(on_gpu=False).func is fast.BlockSparseAttention
+    kernel = model._fast_attention(on_gpu=True)
+    assert kernel.func is nn_fast.FusedTileAttention
+    assert kernel.keywords["products"] == "float16"
+    assert model._fast_attention(on_gpu=False).func is nn_fast.BlockSparseAttention
+    # the block size is the model's own unless the settings name one
     assert model._fast_attention(on_gpu=False).keywords["queries"] == 128
+    assert (
+        _bare(module.WeatherNext2Cyclones, fast=True)
+        ._fast_attention(on_gpu=False)
+        .keywords["queries"]
+        == 512
+    )
+    model = _bare(fast=module.FastSettings(attention_block=64, encoder_block=4096))
+    assert model._fast_attention(on_gpu=False).keywords["queries"] == 64
 
-    model = _model(module.FastSettings(attention_kernel="interpret"))
+    model = _bare(fast=module.FastSettings(attention_kernel="interpret"))
     kernel = model._fast_attention(on_gpu=False)
-    assert kernel.func is fast.FusedTileAttention and kernel.keywords["interpret"]
+    assert kernel.func is nn_fast.FusedTileAttention and kernel.keywords["interpret"]
 
-    model = _model(module.FastSettings(attention_kernel=False, attention_block=0))
+    model = _bare(fast=module.FastSettings(attention_kernel=False, attention_block=0))
     assert model._fast_attention(on_gpu=True) is None  # upstream's attention
 
 
-def test_precision_is_checked(small_config):
+def test_precision_is_checked():
     with pytest.raises(ValueError, match="requires fast=True"):
-        _model(False, precision="bfloat16")
+        _bare(precision="bfloat16")
     with pytest.raises(ValueError, match="precision must be"):
-        _model(True, precision="float16")
+        _bare(fast=True, precision="float16")

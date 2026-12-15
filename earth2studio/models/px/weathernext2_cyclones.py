@@ -18,8 +18,7 @@ import copy
 import dataclasses
 import functools
 from collections.abc import Callable, Iterator
-from copy import deepcopy
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple, get_args
 
 import numpy as np
 import torch
@@ -33,6 +32,7 @@ from earth2studio.models.batch import batch_func
 from earth2studio.models.nn.weathernext2_fast import (
     BlockSparseAttention,
     FusedTileAttention,
+    KernelProducts,
     draw_noise_in_float32,
     use_blocked_points_mesh,
     use_fast_mesh_transformer,
@@ -73,6 +73,7 @@ try:
     from weathernext.weathernext2 import fgn
 except ImportError:
     OptionalDependencyFailure("weathernext")
+    casting = None
     chex = None
     checkpoint = None
     data_utils = None
@@ -123,74 +124,102 @@ KNOTS_TO_METERS_PER_SECOND = 0.514444
 class FastSettings:
     """Tuning of the GPU-resident path of WeatherNext 2 (``fast=True``).
 
-    The defaults are the fastest measured settings for the 0.25 degree models
-    on an H100. Pass an instance as ``fast`` to trade speed for memory, for
-    example ``fast=FastSettings(encoder_block=4096)``. Sizes of 0 keep
-    upstream's module.
+    The defaults are the fastest measured settings. Pass an instance as
+    ``fast`` to trade speed for memory, for example
+    ``fast=FastSettings(encoder_block=4096)``.
+
+    Each setting states its effect on the forecast and on speed. Step times
+    are for one ensemble member on one H100, 0.25 degree model (1 degree
+    Mini model in brackets); the default path takes 5.3 s (0.385 s). "Equal"
+    means equal to the default path up to floating point rounding, which is
+    asserted in the tests.
 
     Parameters
     ----------
     direct_step : bool, optional
         Advance directly from the previous output when it has the plain
         [time, lead_time, variable, lat, lon] layout of the model, by default
-        True
-    attention_block : int, optional
-        Query nodes per block of the block-sparse mesh attention, by default
-        512. Used where the fused kernel is not.
+        True. Forecast: identical. Speed: saves the coordinate handling of a
+        step on the host, several milliseconds.
+    attention_block : int | None, optional
+        Query nodes per block of the block-sparse mesh attention, which is
+        used where the fused kernel is not. By default None, the model's own
+        size (512, Mini models 128); 0 keeps upstream's attention. Forecast:
+        equal. Speed: 0.53 s (0.032 s) per step; the network alone takes
+        about 3 s with upstream's GPU attention.
     attention_kernel : bool | Literal["interpret"], optional
         On a CUDA device, compute the mesh attention in one fused GPU kernel
         instead, by default True. "interpret" uses the kernel on every device
         and evaluates it with plain JAX off the GPU (slow; for tests).
-    attention_tile : int, optional
-        Query nodes per tile of the fused kernel, by default 64
-    kernel_products : Literal["tf32", "float16", "bfloat16", "float32"], optional
-        Arithmetic of the matrix products in the fused kernel, by default
-        "float16": the kernel is limited by memory traffic, and half-width
-        factors score like "tf32" (how XLA multiplies float32 matrices on a
-        GPU) in a year of ensemble forecasts. Sums stay in float32.
-    kernel_warps : int, optional
-        Triton warps per GPU block of the fused kernel, by default 4
-    kernel_stages : int, optional
-        Triton pipeline stages of the fused kernel, by default 1
-    kernel_cast_once : bool, optional
-        Convert the kernel's inputs to the type of its products once before
-        the kernel instead of inside it, by default True. Same result; the
-        kernel reads half the bytes with half-width products.
+        Forecast: see ``kernel_products``. Speed: 0.26 s (0.020 s) per step
+        instead of 0.53 s (0.032 s).
+    kernel_products : KernelProducts, optional
+        Arithmetic of the two matrix products in the fused kernel, whose sums
+        stay in float32, by default "float16".
+
+        - "float16": factors rounded to float16. Forecast: differs from
+          "tf32" by less than two GPU runs of the default path differ; in
+          50-member forecasts from 678 dates of 2025 the CRPS changes by
+          +0.01 % on average. Speed: 0.26 s (0.020 s).
+        - "tf32": the arithmetic XLA uses for every float32 matrix product
+          on a GPU. Forecast: equal up to the order of the sums. Speed:
+          0.44 s (0.029 s).
     decoder_block : int, optional
-        Grid points per block of the mesh-to-grid decoder, by default 65536.
-        Bounds its memory.
+        Grid points per block of the mesh-to-grid decoder, by default 65536;
+        0 keeps upstream's decoder. Forecast: equal. Speed: 1.5 % slower than
+        upstream's decoder, and 18 % slower with 32768. Memory: the 0.25
+        degree model runs in 20 GiB instead of more than 24 GiB (16 GiB with
+        32768).
     encoder_block : int, optional
-        Mesh nodes per block of the grid-to-mesh encoder, by default 0.
-        Bounds its memory; about 4 % slower.
+        Mesh nodes per block of the grid-to-mesh encoder, by default 0, which
+        keeps upstream's encoder. Forecast: equal. Speed: about 4 % slower
+        with blocks of 1024 to 8192. Memory: the 0.25 degree model then runs
+        in 10 GiB.
     sender_block : int, optional
-        Sending nodes per block of the encoder and decoder, by default 65536
+        Sending nodes per block of the blocked encoder and decoder, by
+        default 65536. Forecast: equal. Bounds memory; its effect on speed
+        was not measured separately.
     """
 
     direct_step: bool = True
-    attention_block: int = 512
+    attention_block: int | None = None
     attention_kernel: bool | Literal["interpret"] = True
-    attention_tile: int = 64
-    kernel_products: Literal["tf32", "float16", "bfloat16", "float32"] = "float16"
-    kernel_warps: int = 4
-    kernel_stages: int = 1
-    kernel_cast_once: bool = True
+    kernel_products: KernelProducts = "float16"
     decoder_block: int = 65536
     encoder_block: int = 0
     sender_block: int = 65536
+
+    def __post_init__(self) -> None:
+        for name in ("attention_block", "decoder_block", "encoder_block"):
+            if (getattr(self, name) or 0) < 0:
+                raise ValueError(f"{name} must not be negative")
+        if self.sender_block < 1:
+            raise ValueError("sender_block must be positive")
+        if self.kernel_products not in get_args(KernelProducts):
+            raise ValueError(f"Unknown kernel_products: {self.kernel_products!r}")
+
+
+class _InputField(NamedTuple):
+    """One input variable of the network and where its values come from."""
+
+    name: str
+    dims: tuple[str, ...]
+    # "state": ``value`` is the index or indices along the variable axis of the
+    # state array; "static": ``value`` is the constant array; "progress": a
+    # time feature, computed per step.
+    kind: Literal["state", "static", "progress"]
+    value: Any
 
 
 @dataclasses.dataclass(frozen=True)
 class _FastLayout:
     """How the Earth2Studio state array maps to WeatherNext's datasets.
 
-    Captured once from the datasets that today's path builds, so that the
+    Captured once from the datasets that the default path builds, so that the
     fast path gives the network exactly the same inputs.
     """
 
-    # Input variables as (name, dims, kind, value): kind "state" takes
-    # ``value`` (index or indices along the variable axis) from the state
-    # array, "static" is the constant array ``value``, "progress" a time feature.
-    inputs: list[tuple[str, tuple, str, Any]]
+    inputs: list[_InputField]
     # Output variables in Earth2Studio order as (WeatherNext name, level index).
     outputs: list[tuple[str, int | None]]
     # Coordinates (dims, values) of the three datasets, without the batch.
@@ -207,6 +236,16 @@ class _FastLayout:
     cyclone: list[str]
     lat: np.ndarray
     lon: np.ndarray
+
+
+@dataclasses.dataclass(frozen=True)
+class _DirectState:
+    """What the direct step keeps from the previous step."""
+
+    latest: torch.Tensor  # newest input frame [time, variable, lat, lon]
+    time: np.ndarray  # initialisation times
+    lead: np.timedelta64  # lead time of ``latest``
+    template: xr.DataArray  # array whose coordinates and name the output takes
 
 
 def _add_e2s_cyclone_columns(tracks: "pd.DataFrame") -> "pd.DataFrame":
@@ -231,12 +270,12 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     INPUT_VARIABLES: list[str] = INPUT_VARIABLES
     OUTPUT_VARIABLES: list[str] = OUTPUT_VARIABLES
     TARGET_VARIABLES: tuple[str, ...] = WN2_TARGET_VARIABLES
-    # Tuning of the path selected with ``fast=True``, see FastSettings.
-    FAST: FastSettings = FastSettings()
+    # Query nodes per block of the block-sparse attention of the fast path:
+    # the fastest size on an H100 for the mesh of the model.
+    ATTENTION_BLOCK: int = 512
     fast: bool = False
     precision: str = "float32"
     _input_coords_cache: xr.DataArray | None = None
-    _fast_input_index: torch.Tensor | None = None
 
     def __init__(
         self,
@@ -257,12 +296,21 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         if precision != "float32" and not fast:
             raise ValueError(f"precision={precision!r} requires fast=True")
         self.fast = bool(fast)
-        self.fast_settings = fast if isinstance(fast, FastSettings) else self.FAST
+        self.fast_settings = fast if isinstance(fast, FastSettings) else FastSettings()
         self.precision = precision
         self._jit_compile = jit_compile
         self._fast_steps: dict[bool, Callable] = {}  # compiled step per kind of device
-        self._fast_layout_cache: _FastLayout | None = None
-        self._fast_params: dict[Any, Any] = {}  # checkpoint on the device in use
+        # (JAX device, parameters on it): the checkpoint on the device in use
+        self._fast_params: tuple[Any, Any] | None = None
+        if self.fast:
+            # position of every input variable in the output, for the direct step
+            self.register_buffer(
+                "_fast_input_index",
+                torch.tensor(
+                    [self.OUTPUT_VARIABLES.index(v) for v in self.INPUT_VARIABLES]
+                ),
+                persistent=False,
+            )
         self.ckpt = ckpt
         self.land_sea_mask = land_sea_mask
         self.geopotential_at_surface = geopotential_at_surface
@@ -489,13 +537,15 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             Use the GPU-resident path: fields stay on the device between
             PyTorch and JAX, the model inputs are built inside the compiled
             step, and the mesh attention only scores the keys its mask allows.
-            About ten times faster on a GPU and equal to the default path up
-            to rounding. Pass a :class:`FastSettings` to tune it. By default
-            False.
+            Much faster on a GPU; forecasts agree with the default path to
+            within its own run-to-run differences there. Pass a
+            :class:`FastSettings` to tune it. By default False.
         precision : str, optional
             Activations of the network with ``fast``: "float32" (default) as
-            upstream, or "bfloat16" (upstream's ``Bfloat16Cast``), which is
-            faster and changes the forecast slightly.
+            upstream, or "bfloat16" (upstream's ``Bfloat16Cast``). On an H100
+            "bfloat16" takes 0.24 s instead of 0.26 s per step of the 0.25
+            degree model, and its CRPS in ensemble forecasts of 2025 is 0.3
+            to 0.4 % higher on average.
 
         Returns
         -------
@@ -538,7 +588,6 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     def _load_run_forward_from_checkpoint(self, jit_compile: bool = True) -> Callable:
         """Build WeatherNext 2 inference function from checkpoint."""
         run_forward = self._transform()
-        self._transformed = run_forward
 
         def apply(
             rng: "chex.PRNGKey",
@@ -605,7 +654,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
 
     # ---- GPU-resident path (fast=True) ------------------------------------
     #
-    # Today's path converts the state to xarray datasets on the host for every
+    # The default path converts the state to xarray datasets on the host for every
     # step. The fast path keeps it on the device: one compiled function maps
     # the Earth2Studio state array to the output array (_fast_step), xarray
     # only describes the layout while that function is traced (_fast_layout,
@@ -646,24 +695,23 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     def _fast_attention(self, on_gpu: bool) -> Callable | None:
         """Mesh attention of the fast path on a kind of device, None for upstream's."""
         settings = self.fast_settings
-        cache_dir = Package.default_cache("weathernext2")
+        cache_dir = Package.default_cache("weathernext2_attention_plans")
         kernel = settings.attention_kernel
         if kernel and (on_gpu or kernel == "interpret"):
+            logger.debug("WeatherNext 2 fast path: fused attention kernel")
             return functools.partial(
                 FusedTileAttention,
-                queries=settings.attention_tile,
                 cache_dir=cache_dir,
                 products=settings.kernel_products,
-                warps=settings.kernel_warps,
-                stages=settings.kernel_stages,
-                cast_once=settings.kernel_cast_once,
                 interpret=not on_gpu,
             )
-        if settings.attention_block:
+        block = settings.attention_block
+        if block is None:
+            block = self.ATTENTION_BLOCK
+        if block:
+            logger.debug("WeatherNext 2 fast path: block-sparse attention")
             return functools.partial(
-                BlockSparseAttention,
-                queries=settings.attention_block,
-                cache_dir=cache_dir,
+                BlockSparseAttention, queries=block, cache_dir=cache_dir
             )
         return None
 
@@ -696,10 +744,9 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             self._fast_steps[on_gpu] = jax.jit(step) if self._jit_compile else step
         return self._fast_steps[on_gpu]
 
+    @functools.cached_property
     def _fast_layout(self) -> _FastLayout:
-        """Dataset layout of today's path, captured once from a zero input."""
-        if self._fast_layout_cache is not None:
-            return self._fast_layout_cache
+        """Dataset layout of the default path, captured once from a zero input."""
         signature = coord_array_like(
             self.input_coords(),
             {"time": np.array(["2000-01-01T00:00"], dtype="datetime64[ns]")},
@@ -722,18 +769,19 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             index = [in_names.index(INV_VOCAB[k]) for k in keys]
             return index if "level" in dims else index[0]
 
-        input_fields: list[tuple[str, tuple, str, Any]] = []
+        input_fields: list[_InputField] = []
         for name, var in inputs.data_vars.items():
             index = state_index(name, var.dims)
             if index is not None:
                 expect = ("batch", "time") + (("level",) if "level" in var.dims else ())
                 if var.dims != expect + ("lat", "lon"):
                     raise ValueError(f"Unexpected layout of {name}: {var.dims}")
-                input_fields.append((name, var.dims, "state", index))
+                field = _InputField(name, var.dims, "state", index)
             elif "batch" not in var.dims:
-                input_fields.append((name, var.dims, "static", np.asarray(var.values)))
+                field = _InputField(name, var.dims, "static", np.asarray(var.values))
             else:
-                input_fields.append((name, var.dims, "progress", None))
+                field = _InputField(name, var.dims, "progress", None)
+            input_fields.append(field)
 
         output_fields = []
         for variable in self.OUTPUT_VARIABLES:
@@ -747,7 +795,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 if k != "batch"
             }
 
-        self._fast_layout_cache = _FastLayout(
+        return _FastLayout(
             inputs=input_fields,
             outputs=output_fields,
             input_coords=static_coords(inputs),
@@ -759,15 +807,14 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             ],
             forcings=[(str(k), v.dims) for k, v in forcings.data_vars.items()],
             progress={
-                name: inputs[name].dtype
-                for name, _, kind, _ in input_fields
-                if kind == "progress"
+                field.name: inputs[field.name].dtype
+                for field in input_fields
+                if field.kind == "progress"
             },
             cyclone=[str(k) for k in targets.data_vars if k.startswith("cyclone")],
             lat=np.asarray(inputs.coords["lat"].values),
             lon=np.asarray(inputs.coords["lon"].values),
         )
-        return self._fast_layout_cache
 
     def _fast_apply(
         self,
@@ -784,7 +831,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         order (latitude descending). xarray only describes the layout here; no
         field data leaves the device.
         """
-        layout = self._fast_layout()
+        layout = self._fast_layout
         n_batch = state.shape[0]
         batch = {"batch": (("batch",), np.arange(n_batch))}
         state = state[..., ::-1, :]  # WeatherNext latitudes ascend
@@ -843,8 +890,8 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         self, start: np.datetime64, n_batch: int
     ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
         """Year and day progress features of the two input times and the target."""
-        layout = self._fast_layout()
-        offsets = np.array([-6, 0, 6], dtype="timedelta64[h]")
+        layout = self._fast_layout
+        offsets = np.array([-1, 0, 1]) * _STEP  # the two inputs and the target
         datetimes = np.broadcast_to(start + offsets, (n_batch, 3))
         dataset = xr.Dataset(
             coords={
@@ -901,11 +948,12 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         step = self._fast_step(self.device_buffer.device.type == "cuda")
         outputs, cyclones, next_keys = [], [], []
         with jax.default_device(jax_device):
-            if jax_device not in self._fast_params:
-                self._fast_params = {
-                    jax_device: jax.device_put(self.ckpt.params, jax_device)
-                }
-            params = self._fast_params[jax_device]
+            if self._fast_params is None or self._fast_params[0] != jax_device:
+                self._fast_params = (
+                    jax_device,
+                    jax.device_put(self.ckpt.params, jax_device),
+                )
+            params = self._fast_params[1]
             for state, valid_time, key in zip(states, valid_times, keys):
                 output, cyclone, next_key = step(
                     params,
@@ -921,6 +969,45 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 next_keys.append(np.asarray(next_key))
         return outputs, cyclones, next_keys
 
+    def _fast_tensor(self, x: xr.DataArray) -> torch.Tensor:
+        """Values of ``x`` in float32 on the model's device."""
+        tensor, _ = x.e2s.to_torch()
+        return tensor.detach().to(device=self.device_buffer.device, dtype=torch.float32)
+
+    def _fast_track(
+        self, cyclones: list["jax.Array"], packed: xr.DataArray, accumulate: bool
+    ) -> None:
+        """Pass the cyclone fields of each forecast of a call to the tracker."""
+        layout = self._fast_layout
+        for t, cyclone in enumerate(cyclones):
+            fields = np.asarray(cyclone)
+            self._update_cyclone_tracks(
+                xr.Dataset(
+                    {
+                        name: (("batch", "time", "lat", "lon"), fields[:, i, None])
+                        for i, name in enumerate(layout.cyclone)
+                    },
+                    coords={"lat": layout.lat, "lon": layout.lon},
+                ),
+                self.output_coords(packed.isel(time=slice(t, t + 1))),
+                accumulate_predictions=accumulate,
+            )
+
+    def _fast_carry(
+        self, history: xr.DataArray | None, direct: _DirectState | None, keys: list[Any]
+    ) -> dict[str, Any]:
+        """State for the next step: the entries of the default path and ``direct``."""
+        tracked = self.track_cyclones  # nothing to copy otherwise
+        return {
+            "history": history,
+            "direct": direct,
+            "keys": keys,
+            "tracks": (
+                copy.deepcopy(self._cyclone_prediction_history) if tracked else []
+            ),
+            "track_table": copy.deepcopy(self._cyclone_tracks) if tracked else None,
+        }
+
     def _fast_forward(
         self, x: xr.DataArray, keys: list[Any]
     ) -> tuple[xr.DataArray, dict[str, Any]]:
@@ -928,62 +1015,33 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         handshake_time(x)
         packed, restore = batch_func()._compress_array(self, x)
         signature = self.output_coords(packed)  # validates the input as well
-        device = self.device_buffer.device
-        tensor, _ = packed.e2s.to_torch()
-        tensor = tensor.detach().to(device=device, dtype=torch.float32)
+        tensor = self._fast_tensor(packed)
         lead = packed.lead_time.values[-1]
         outputs, cyclones, next_keys = self._fast_run(
             list(tensor.unbind(dim=1)), list(packed.time.values + lead), keys
         )
         if self.track_cyclones:
-            layout = self._fast_layout()
-            for t, cyclone in enumerate(cyclones):
-                fields = np.asarray(cyclone)
-                self._update_cyclone_tracks(
-                    xr.Dataset(
-                        {
-                            name: (("batch", "time", "lat", "lon"), fields[:, i, None])
-                            for i, name in enumerate(layout.cyclone)
-                        },
-                        coords={"lat": layout.lat, "lon": layout.lon},
-                    ),
-                    self.output_coords(packed.isel(time=slice(t, t + 1))),
-                    accumulate_predictions=len(keys) == 1,
-                )
+            self._fast_track(cyclones, packed, accumulate=len(keys) == 1)
         y = restore(
-            from_torch(
-                torch.stack(outputs, dim=1)[:, :, None].to(device),
-                signature,
-                name=x.name,
-            )
+            from_torch(torch.stack(outputs, dim=1)[:, :, None], signature, name=x.name)
         )
-        y.encoding = deepcopy(x.encoding)
+        y.encoding = copy.deepcopy(x.encoding)
         direct = None
+        # An input in the plain layout has no batch dimensions, so that the
+        # packed batch axis has size one.
         if (
             self.fast_settings.direct_step
             and not self.track_cyclones
             and x.dims == _FAST_DIMS
         ):
-            direct = {
-                "latest": tensor[0, :, -1].clone(),
-                "time": packed.time.values.copy(),
-                "lead": lead,
-                "template": x,
-            }
-        return y, {
-            "history": x.isel(lead_time=slice(-1, None)).copy(deep=True),
-            "direct": direct,
-            "keys": next_keys,
-            # nothing to copy unless cyclones are tracked
-            "tracks": (
-                deepcopy(self._cyclone_prediction_history)
-                if self.track_cyclones
-                else []
-            ),
-            "track_table": (
-                deepcopy(self._cyclone_tracks) if self.track_cyclones else None
-            ),
-        }
+            direct = _DirectState(
+                latest=tensor[0, :, -1].clone(),
+                time=packed.time.values.copy(),
+                lead=lead,
+                template=x,
+            )
+        history = x.isel(lead_time=slice(-1, None)).copy(deep=True)
+        return y, self._fast_carry(history, direct, next_keys)
 
     def _fast_direct_step(
         self, y: xr.DataArray, state: dict
@@ -993,62 +1051,49 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         Skips the general coordinate handling of :meth:`_fast_forward`, which
         costs several milliseconds per step. Returns None when ``y`` is not
         the plain output of the previous step (other dimensions, variables,
-        times), so that the caller takes the general route.
+        times) or the previous step left no direct state, so that the caller
+        takes the general route.
         """
-        direct = state.get("direct")
+        direct: _DirectState | None = state.get("direct")
         n_out = len(self.OUTPUT_VARIABLES)
         if (
             direct is None
             or y.dims != _FAST_DIMS
             or y.shape[:3] != (len(state["keys"]), 1, n_out)
             or y.shape[3:] != self.land_sea_mask.shape
-            or y.lead_time.values[0] != direct["lead"] + _STEP
-            or not np.array_equal(y.time.values, direct["time"])
+            or y.lead_time.values[0] != direct.lead + _STEP
+            or not np.array_equal(y.time.values, direct.time)
             or not np.array_equal(y.coords["variable"].values, self.OUTPUT_VARIABLES)
         ):
             return None
-        device = self.device_buffer.device
-        tensor, _ = y.e2s.to_torch()
-        tensor = tensor.detach().to(device=device, dtype=torch.float32)
-        if self._fast_input_index is None or self._fast_input_index.device != device:
-            self._fast_input_index = torch.tensor(
-                [self.OUTPUT_VARIABLES.index(v) for v in self.INPUT_VARIABLES],
-                device=device,
-            )
-        latest = tensor[:, 0].index_select(1, self._fast_input_index)
-        frames = torch.stack((direct["latest"], latest), dim=1)
+        latest = self._fast_tensor(y)[:, 0].index_select(1, self._fast_input_index)
+        frames = torch.stack((direct.latest, latest), dim=1)
         lead = y.lead_time.values[0]
         outputs, _, next_keys = self._fast_run(
             list(frames[:, None].unbind(dim=0)),
-            list(direct["time"] + lead),
+            list(direct.time + lead),
             state["keys"],
         )
         signature = coord_array_like(y, {"lead_time": y.lead_time.values + _STEP})
         y_next = from_torch(torch.cat(outputs)[:, None], signature, name=y.name)
-        y_next.encoding = deepcopy(y.encoding)
-        return y_next, {
-            "history": None,  # rebuilt from "direct" if the general route needs it
-            "direct": {**direct, "latest": latest, "lead": lead, "template": y},
-            "keys": next_keys,
-            "tracks": [],
-            "track_table": None,
-        }
+        y_next.encoding = copy.deepcopy(y.encoding)
+        direct = dataclasses.replace(direct, latest=latest, lead=lead, template=y)
+        # the history is rebuilt from ``direct`` if the general route needs it
+        return y_next, self._fast_carry(None, direct, next_keys)
 
     def _fast_history(self, state: dict) -> xr.DataArray:
-        """Previous input frame of a state left by :meth:`_fast_direct_step`."""
+        """Previous input frame of a state, rebuilt if the direct step left none."""
         if state["history"] is not None:
             return state["history"]
-        direct = state["direct"]
+        direct: _DirectState = state["direct"]
         signature = coord_array_like(
-            direct["template"].isel(lead_time=slice(-1, None)),
+            direct.template.isel(lead_time=slice(-1, None)),
             {
                 "variable": np.array(self.INPUT_VARIABLES),
-                "lead_time": np.array([direct["lead"]]),
+                "lead_time": np.array([direct.lead]),
             },
         )
-        return from_torch(
-            direct["latest"][:, None], signature, name=direct["template"].name
-        )
+        return from_torch(direct.latest[:, None], signature, name=direct.template.name)
 
     def iterator_result_to_tensor(self, dataset: xr.Dataset) -> torch.Tensor:
         """Convert an xarray Dataset prediction to an Earth2Studio tensor."""
@@ -1239,10 +1284,9 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         """
         if not self.fast:
             return _jax_step(self, y, state, 6, jax, data_utils)
-        if self.fast_settings.direct_step and not self.track_cyclones:
-            result = self._fast_direct_step(y, state)
-            if result is not None:
-                return result
+        result = self._fast_direct_step(y, state)
+        if result is not None:
+            return result
         # as the shared _jax_step, with the forward that stays on the device
         history = self._fast_history(state)
         variables = history.coords["variable"].values
@@ -1251,8 +1295,8 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         if len(missing):
             latest.loc[{"variable": missing}] = history.sel(variable=missing).data
         if self.track_cyclones:
-            self._cyclone_prediction_history = deepcopy(state["tracks"])
-            self._cyclone_tracks = deepcopy(state["track_table"])
+            self._cyclone_prediction_history = copy.deepcopy(state["tracks"])
+            self._cyclone_tracks = copy.deepcopy(state["track_table"])
         return self._fast_forward(_aurora_history(history, latest), state["keys"])
 
     def create_iterator(self, x: xr.DataArray) -> Iterator[xr.DataArray]:
@@ -1318,12 +1362,13 @@ class WeatherNext2CyclonesMini(_WeatherNext2Base):
         Accumulate tropical cyclone tracks in the ``cyclone_tracks`` property,
         by default False.
     fast : bool | FastSettings, optional
-        Use the GPU-resident path, about ten times faster on a GPU and equal
-        to the default path up to rounding; pass a :class:`FastSettings` to
-        tune it. By default False.
+        Use the GPU-resident path, which is much faster on a GPU and agrees
+        with the default path to within its own run-to-run differences there;
+        pass a :class:`FastSettings` to tune it. By default False.
     precision : str, optional
         Activations of the network with ``fast``: "float32" (default) or
-        "bfloat16", which is faster and changes the forecast slightly.
+        "bfloat16", which is about 8 % faster (20 % for the Mini model) and
+        raises the CRPS of ensemble forecasts by 0.3 to 0.4 % on average.
 
     Examples
     --------
@@ -1345,8 +1390,7 @@ class WeatherNext2CyclonesMini(_WeatherNext2Base):
     duration threshold is set by
     `model._cyclone_tracker.cyclogenesis_minimum_duration`.
 
-    Run the GPU-resident path, about ten times faster on a GPU, and trade
-    some of its speed for memory:
+    Run the GPU-resident path, and trade some of its speed for memory:
 
     >>> from earth2studio.models.px.weathernext2_cyclones import FastSettings
     >>> package = WeatherNext2CyclonesMini.load_default_package()
@@ -1362,8 +1406,7 @@ class WeatherNext2CyclonesMini(_WeatherNext2Base):
     """
 
     MODEL_NAME = "WeatherNextCyclones_Mini"
-    # fastest size on an H100 for the 1 degree mesh (10242 nodes)
-    FAST = FastSettings(attention_block=128)
+    ATTENTION_BLOCK = 128  # the 1 degree mesh has 10242 nodes
     PARAMS_PATH = "params/WeatherNextCyclones_Mini_<2024.npz"
     SAMPLE_PATH = (
         "dataset/source-hres_forecast_init-2024-10-07 00:00:00_"
@@ -1428,12 +1471,13 @@ class WeatherNext2Cyclones(_WeatherNext2Base):
         Accumulate tropical cyclone tracks in the ``cyclone_tracks`` property,
         by default False.
     fast : bool | FastSettings, optional
-        Use the GPU-resident path, about ten times faster on a GPU and equal
-        to the default path up to rounding; pass a :class:`FastSettings` to
-        tune it. By default False.
+        Use the GPU-resident path, which is much faster on a GPU and agrees
+        with the default path to within its own run-to-run differences there;
+        pass a :class:`FastSettings` to tune it. By default False.
     precision : str, optional
         Activations of the network with ``fast``: "float32" (default) or
-        "bfloat16", which is faster and changes the forecast slightly.
+        "bfloat16", which is about 8 % faster (20 % for the Mini model) and
+        raises the CRPS of ensemble forecasts by 0.3 to 0.4 % on average.
 
     Examples
     --------
@@ -1455,8 +1499,7 @@ class WeatherNext2Cyclones(_WeatherNext2Base):
     duration threshold is set by
     `model._cyclone_tracker.cyclogenesis_minimum_duration`.
 
-    Run the GPU-resident path, about ten times faster on a GPU, and trade
-    some of its speed for memory:
+    Run the GPU-resident path, and trade some of its speed for memory:
 
     >>> from earth2studio.models.px.weathernext2_cyclones import FastSettings
     >>> package = WeatherNext2Cyclones.load_default_package()
@@ -1512,13 +1555,15 @@ class WeatherNext2Cyclones(_WeatherNext2Base):
             Use the GPU-resident path: fields stay on the device between
             PyTorch and JAX, the model inputs are built inside the compiled
             step, and the mesh attention only scores the keys its mask allows.
-            About ten times faster on a GPU and equal to the default path up
-            to rounding. Pass a :class:`FastSettings` to tune it. By default
-            False.
+            Much faster on a GPU; forecasts agree with the default path to
+            within its own run-to-run differences there. Pass a
+            :class:`FastSettings` to tune it. By default False.
         precision : str, optional
             Activations of the network with ``fast``: "float32" (default) as
-            upstream, or "bfloat16" (upstream's ``Bfloat16Cast``), which is
-            faster and changes the forecast slightly.
+            upstream, or "bfloat16" (upstream's ``Bfloat16Cast``). On an H100
+            "bfloat16" takes 0.24 s instead of 0.26 s per step of the 0.25
+            degree model, and its CRPS in ensemble forecasts of 2025 is 0.3
+            to 0.4 % higher on average.
 
         Returns
         -------
@@ -1586,12 +1631,13 @@ class WeatherNext2(WeatherNext2Cyclones):
         Accumulate tropical cyclone tracks in the ``cyclone_tracks`` property,
         by default False.
     fast : bool | FastSettings, optional
-        Use the GPU-resident path, about ten times faster on a GPU and equal
-        to the default path up to rounding; pass a :class:`FastSettings` to
-        tune it. By default False.
+        Use the GPU-resident path, which is much faster on a GPU and agrees
+        with the default path to within its own run-to-run differences there;
+        pass a :class:`FastSettings` to tune it. By default False.
     precision : str, optional
         Activations of the network with ``fast``: "float32" (default) or
-        "bfloat16", which is faster and changes the forecast slightly.
+        "bfloat16", which is about 8 % faster (20 % for the Mini model) and
+        raises the CRPS of ensemble forecasts by 0.3 to 0.4 % on average.
 
     Examples
     --------
@@ -1602,8 +1648,7 @@ class WeatherNext2(WeatherNext2Cyclones):
     ... )
     >>> x = model(x)
 
-    Run the GPU-resident path, about ten times faster on a GPU, and trade
-    some of its speed for memory:
+    Run the GPU-resident path, and trade some of its speed for memory:
 
     >>> from earth2studio.models.px.weathernext2_cyclones import FastSettings
     >>> package = WeatherNext2.load_default_package()

@@ -72,3 +72,17 @@ earth2studio.models.px.WeatherNext2CyclonesMini
 {% endautosummary %}
 
 <!-- mkdocs-badges:end -->
+
+## Model settings
+
+Settings classes that a model accepts at load time.
+
+<!-- e2s-autosummary
+currentmodule: earth2studio.models.px.weathernext2_cyclones
+template: class
+output: generated/models/px
+-->
+
+{% autosummary %}
+earth2studio.models.px.weathernext2_cyclones.FastSettings
+{% endautosummary %}

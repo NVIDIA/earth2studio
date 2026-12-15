@@ -50,17 +50,24 @@ Noise
 
 Precision on GPUs: XLA computes float32 matrix products on tensor cores in
 TF32 unless asked for ``precision="highest"`` (relative error about 3e-4
-instead of 1e-6). The fused kernel does the same by default, so it is as
-exact as the rest of the network on a GPU.
+instead of 1e-6). The fused kernel multiplies float16 factors by default and
+can do the same as XLA (``products="tf32"``); both accumulate in float32.
+
+Written against ``weathernext`` at revision 9c034db, of which it uses a
+number of private helpers (listed in ``_UPSTREAM_PRIVATE``).
 """
 
+import abc
 import functools
 import hashlib
 import os
 from collections.abc import Callable, Iterator, Sequence
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 import numpy as np
+import scipy.sparse
+import xarray as xr
+from loguru import logger
 
 from earth2studio.utils.imports import (
     OptionalDependencyFailure,
@@ -71,11 +78,8 @@ try:
     import haiku as hk
     import jax
     import jax.numpy as jnp
-    import scipy.sparse
-    import xarray as xr
     import xarray_jax
     from jax import lax
-    from jax.experimental import pallas as pl
     from weathernext.utils import (
         dense,
         mesh_transformer,
@@ -91,18 +95,34 @@ try:
     _Transformer = sparse_transformer.Transformer
     _MeshSparseTransformer = mesh_transformer.MeshSparseTransformer
     _PointsMeshGNN = points_mesh_gnn.PointsMeshTypedGraphGNN
+    # Sub-modules made in a constructor are named as if made in the call, as
+    # upstream does, so that their parameters keep upstream's names.
+    _named_like_call = hk.name_like("__call__")
 except ImportError:
     OptionalDependencyFailure("weathernext")
-    hk = jax = jnp = scipy = xr = xarray_jax = None  # type: ignore[assignment]
-    lax = pl = None
+    hk = jax = jnp = xarray_jax = lax = None  # type: ignore[assignment]
     dense = mesh_transformer = sparse_transformer = update_blocks = None
     points_mesh_gnn = typed_graph = None
     feature_utils = transformer_utils = None
     _Block = _Transformer = _MeshSparseTransformer = _PointsMeshGNN = object
 
+    def _named_like_call(method: Callable[..., Any]) -> Callable[..., Any]:
+        return method
+
+
+#: Arithmetic of the two matrix products of the fused kernel
+KernelProducts = Literal["float16", "tf32"]
+
+# Private helpers of upstream that this module relies on, as (module, name).
+_UPSTREAM_PRIVATE = (
+    ("sparse_transformer", "_ModelConfig"),
+    ("mesh_transformer", "_get_adjacency_matrix"),
+    ("points_mesh_gnn", "_broadcast_batch_dim"),
+    ("points_mesh_gnn", "_get_static_lat_lon_removing_trailing_padding"),
+)
 
 # Bump when the content of a plan changes, so that stored plans are not reused.
-_PLAN_VERSION = 3
+_PLAN_VERSION = 1
 
 # Keys per tile of the fused kernel: the mask of one query for one key tile is
 # one 32 bit word.
@@ -113,9 +133,7 @@ _TILE_KEYS = 32
 _MASKED = -1e30
 
 
-# ---------------------------------------------------------------------------
-# Node order and attention plans (NumPy, computed once per mesh)
-# ---------------------------------------------------------------------------
+# ---- Node order and attention plans (NumPy, computed once per mesh) ----
 def compact_blocks(positions: np.ndarray, block_size: int) -> np.ndarray:
     """Order points so that consecutive runs of ``block_size`` are compact.
 
@@ -194,33 +212,42 @@ def _reach_by_block(
     adjacency: "scipy.sparse.spmatrix",
     k_hop: int,
     order: np.ndarray,
-    block_size: int,
+    queries: int,
     n_columns: int,
 ) -> Iterator[np.ndarray]:
     """Attention mask of one block of queries after the other.
 
-    Yields, for every block of ``block_size`` consecutive nodes of ``order``,
-    the boolean [block_size, n_columns] matrix of the nodes (in the same
+    Yields, for every block of ``queries`` consecutive nodes of ``order``,
+    the boolean [queries, n_columns] matrix of the nodes (in the same
     order) that each query of the block may attend to. The array is reused
     from block to block; rows of queries beyond the last node are False.
     """
     shells = distance_shells(scipy.sparse.csr_matrix(adjacency)[order][:, order], k_hop)
-    reach: np.ndarray = np.zeros((block_size, n_columns), dtype=bool)
-    for start in range(0, len(order), block_size):
+    reach: np.ndarray = np.zeros((queries, n_columns), dtype=bool)
+    for start in range(0, len(order), queries):
         reach[:] = False
         for shell in shells:
-            rows = shell[start : start + block_size]
+            rows = shell[start : start + queries]
             reach[
                 np.repeat(np.arange(rows.shape[0]), np.diff(rows.indptr)), rows.indices
             ] = True
         yield reach
 
 
+def _stack_ragged(rows: Sequence[np.ndarray], dtype: Any) -> np.ndarray:
+    """Stack arrays that differ in their first axis, filled up with zeros."""
+    longest = max(len(row) for row in rows)
+    stacked: np.ndarray = np.zeros((len(rows), longest, *rows[0].shape[1:]), dtype)
+    for i, row in enumerate(rows):
+        stacked[i, : len(row)] = row
+    return stacked
+
+
 def block_attention_plan(
     adjacency: "scipy.sparse.spmatrix",
     k_hop: int,
     positions: np.ndarray,
-    block_size: int,
+    queries: int,
 ) -> dict[str, np.ndarray]:
     """Static gather plan of :class:`BlockSparseAttention`.
 
@@ -232,7 +259,7 @@ def block_attention_plan(
         A query may attend to keys within this many edges, itself included
     positions : np.ndarray
         Node coordinates, shape [n, dim], used to form compact blocks
-    block_size : int
+    queries : int
         Number of query nodes per block
 
     Returns
@@ -241,28 +268,23 @@ def block_attention_plan(
         ``order`` [n] node permutation and ``inverse`` [n] its inverse;
         ``keys`` [n_blocks, n_keys] the keys (in permuted numbering) that the
         queries of each block may attend to, padded with key 0; ``mask_bits``
-        the [n_blocks, block_size, n_keys] mask, packed along the key axis
+        the [n_blocks, queries, n_keys] mask, packed along the key axis
     """
-    order = compact_blocks(positions, block_size)
+    order = compact_blocks(positions, queries)
     key_lists, masks = [], []
-    for reach in _reach_by_block(adjacency, k_hop, order, block_size, len(order)):
+    for reach in _reach_by_block(adjacency, k_hop, order, queries, len(order)):
         key_list = np.flatnonzero(reach.any(axis=0))
         key_lists.append(key_list)
-        masks.append(reach[:, key_list])
+        masks.append(reach[:, key_list].T)  # [keys, queries]
 
-    n_keys = max(len(key_list) for key_list in key_lists)
-    keys: np.ndarray = np.zeros((len(key_lists), n_keys), dtype=np.int32)
-    allowed: np.ndarray = np.zeros((len(key_lists), block_size, n_keys), dtype=bool)
-    for i, (key_list, mask) in enumerate(zip(key_lists, masks)):
-        keys[i, : len(key_list)] = key_list
-        allowed[i, :, : len(key_list)] = mask
+    allowed = _stack_ragged(masks, bool).transpose(0, 2, 1)
     # Padded queries of the last block attend to one key, so that their
     # (discarded) softmax stays finite.
     allowed[~allowed.any(axis=-1), 0] = True
     return {
         "order": order,
         "inverse": np.argsort(order),
-        "keys": keys,
+        "keys": _stack_ragged(key_lists, np.int32),
         "mask_bits": np.packbits(allowed, axis=-1),
     }
 
@@ -271,11 +293,11 @@ def tile_attention_plan(
     adjacency: "scipy.sparse.spmatrix",
     k_hop: int,
     positions: np.ndarray,
-    tile_queries: int,
+    queries: int,
 ) -> dict[str, np.ndarray]:
     """Static plan of :class:`FusedTileAttention`.
 
-    Queries form tiles of ``tile_queries`` nodes and keys form tiles of 32
+    Queries form tiles of ``queries`` nodes and keys form tiles of 32
     nodes; each query tile lists the key tiles that hold a key any of its
     queries may attend to.
 
@@ -287,7 +309,7 @@ def tile_attention_plan(
         A query may attend to keys within this many edges, itself included
     positions : np.ndarray
         Node coordinates, shape [n, dim], used to form compact tiles
-    tile_queries : int
+    queries : int
         Number of query nodes per tile
 
     Returns
@@ -296,37 +318,30 @@ def tile_attention_plan(
         ``order`` [n] node permutation and ``inverse`` [n] its inverse;
         ``tiles`` [n_tiles, n_listed] the key tiles of each query tile and
         ``counts`` [n_tiles, 1] how many of them are in use; ``mask_words``
-        [n_tiles, n_listed, tile_queries] whose bit j says whether the query
+        [n_tiles, n_listed, queries] whose bit j says whether the query
         may attend to key j of the key tile
     """
-    order = compact_blocks(positions, tile_queries)
+    order = compact_blocks(positions, queries)
     n_key_tiles = -(-len(order) // _TILE_KEYS)
     lists, words = [], []
     for reach in _reach_by_block(
-        adjacency, k_hop, order, tile_queries, n_key_tiles * _TILE_KEYS
+        adjacency, k_hop, order, queries, n_key_tiles * _TILE_KEYS
     ):
-        by_tile = reach.reshape(tile_queries, n_key_tiles, _TILE_KEYS)
+        by_tile = reach.reshape(queries, n_key_tiles, _TILE_KEYS)
         listed = np.flatnonzero(by_tile.any(axis=(0, 2)))
         packed = np.packbits(by_tile[:, listed], axis=-1, bitorder="little")
         lists.append(listed)
-        # [listed, tile_queries]
+        # [listed, queries]
         words.append(np.ascontiguousarray(packed).view("<u4")[..., 0].T)
 
-    n_listed = max(len(listed) for listed in lists)
-    tiles: np.ndarray = np.zeros((len(lists), n_listed), dtype=np.int32)
-    mask_words: np.ndarray = np.zeros(
-        (len(lists), n_listed, tile_queries), dtype=np.uint32
-    )
-    for i, (listed, word) in enumerate(zip(lists, words)):
-        tiles[i, : len(listed)] = listed
-        mask_words[i, : len(listed)] = word
+    mask_words = _stack_ragged(words, np.uint32)
     # Padded queries of the last tile attend to one key, so that their
     # (discarded) softmax stays finite.
     mask_words[:, 0][~mask_words.any(axis=1)] = 1
     return {
         "order": order,
         "inverse": np.argsort(order),
-        "tiles": tiles,
+        "tiles": _stack_ragged(lists, np.int32),
         "counts": np.asarray([[len(listed)] for listed in lists], dtype=np.int32),
         "mask_words": mask_words,
     }
@@ -337,7 +352,7 @@ def cached_plan(
     adjacency: "scipy.sparse.spmatrix",
     k_hop: int,
     positions: np.ndarray,
-    block_size: int,
+    queries: int,
     cache_dir: str | None = None,
 ) -> dict[str, np.ndarray]:
     """Build an attention plan, or load it from ``cache_dir``.
@@ -355,7 +370,7 @@ def cached_plan(
         A query may attend to keys within this many edges, itself included
     positions : np.ndarray
         Node coordinates, shape [n, dim]
-    block_size : int
+    queries : int
         Number of query nodes per block
     cache_dir : str | None, optional
         Directory for stored plans, by default None, which builds the plan
@@ -367,12 +382,12 @@ def cached_plan(
         The plan, see ``build``
     """
     if cache_dir is None:
-        return build(adjacency, k_hop, positions, block_size)
+        return build(adjacency, k_hop, positions, queries)
     edges = scipy.sparse.csr_matrix(adjacency)
     edges.sort_indices()
     digest = hashlib.sha256(build.__name__.encode())
     for part in (
-        np.asarray([_PLAN_VERSION, k_hop, block_size, *edges.shape]),
+        np.asarray([_PLAN_VERSION, k_hop, queries, *edges.shape]),
         edges.indptr,
         edges.indices,
         np.ascontiguousarray(positions, dtype=np.float64),
@@ -383,29 +398,29 @@ def cached_plan(
         try:
             with np.load(path) as stored:
                 return {name: stored[name] for name in stored.files}
-        except (OSError, KeyError, ValueError):
-            pass  # unreadable or incomplete file: build the plan again
-    plan = build(adjacency, k_hop, positions, block_size)
+        except (OSError, KeyError, ValueError) as error:
+            logger.debug(f"Rebuilding the attention plan, {path} is unusable: {error}")
+    logger.debug(f"Building the attention plan of {edges.shape[0]} mesh nodes")
+    plan = build(adjacency, k_hop, positions, queries)
     try:
         os.makedirs(cache_dir, exist_ok=True)
         # written under another name first, so that a reader never sees half a file
         temporary = f"{path}.{os.getpid()}.tmp.npz"
         np.savez(temporary, **plan)  # type: ignore[arg-type]
         os.replace(temporary, path)
-    except OSError:
-        pass  # the cache is an optimisation only
+    except OSError as error:
+        # the cache is an optimisation only
+        logger.debug(f"Could not store the attention plan in {cache_dir}: {error}")
     return plan
 
 
-# ---------------------------------------------------------------------------
-# Mesh attention
-# ---------------------------------------------------------------------------
+# ---- Mesh attention ----
 def _pad_nodes(x: "jax.Array", multiple: int) -> "jax.Array":
     """Pad the node axis of [batch, node, ...] to a multiple of ``multiple``."""
     return jnp.pad(x, ((0, 0), (0, -x.shape[1] % multiple)) + ((0, 0),) * (x.ndim - 2))
 
 
-class MeshAttention:
+class MeshAttention(abc.ABC):
     """Masked attention among mesh nodes, evaluated on blocks of queries.
 
     The base class of the two implementations. An instance holds the static
@@ -453,6 +468,7 @@ class MeshAttention:
         """Permutation that restores the original node order."""
         return self.plan["inverse"]
 
+    @abc.abstractmethod
     def __call__(self, q: "jax.Array", k: "jax.Array", v: "jax.Array") -> "jax.Array":
         """Attention output of every query.
 
@@ -470,7 +486,6 @@ class MeshAttention:
         jax.Array
             [batch, n, heads, value_size]
         """
-        raise NotImplementedError
 
 
 class BlockSparseAttention(MeshAttention):
@@ -525,12 +540,12 @@ class FusedTileAttention(MeshAttention):
         Query nodes per tile, by default 64
     cache_dir : str | None, optional
         Directory to keep the plan in between runs, by default None
-    products : str, optional
+    products : KernelProducts, optional
         Arithmetic of the kernel's two matrix products, which all accumulate
-        in float32. "tf32" (default): float32 factors on tensor cores, as XLA
-        multiplies float32 matrices on a GPU. "float16" and "bfloat16":
-        factors of that type, faster. "float32": exact, about 25 times slower
-        than "tf32" because it cannot use tensor cores.
+        in float32. "float16" (default): factors rounded to float16; the
+        fastest, because the kernel is limited by the bytes it reads. "tf32":
+        float32 factors on tensor cores, as XLA multiplies float32 matrices
+        on a GPU (exact float32 where the kernel is evaluated with plain JAX).
     warps : int, optional
         Triton's number of warps (32 threads each) per GPU block, by default 4
     stages : int, optional
@@ -540,10 +555,6 @@ class FusedTileAttention(MeshAttention):
         Evaluate the kernel with plain JAX instead of compiling it for the
         GPU. By default None, which does so when JAX's default device is not
         a GPU; arrays committed to another device need an explicit value.
-    cast_once : bool, optional
-        With "float16" or "bfloat16" products, convert queries, keys and
-        values to that type once before the kernel instead of tile by tile
-        inside it, by default False. The kernel then reads half the bytes.
     """
 
     build_plan = staticmethod(tile_attention_plan)
@@ -555,20 +566,20 @@ class FusedTileAttention(MeshAttention):
         positions: np.ndarray,
         queries: int = 64,
         cache_dir: str | None = None,
-        products: str = "tf32",
+        products: KernelProducts = "float16",
         warps: int = 4,
         stages: int = 1,
         interpret: bool | None = None,
-        cast_once: bool = False,
     ):
         super().__init__(adjacency, k_hop, positions, queries, cache_dir)
-        if products not in ("tf32", "float16", "bfloat16", "float32"):
+        if products not in ("float16", "tf32"):
             raise ValueError(f"Unknown arithmetic of the products: {products!r}")
         self.products = products
+        # type of the factors of the two products
+        self._factor = "float16" if products == "float16" else "float32"
         self.warps = warps
         self.stages = stages
         self.interpret = interpret
-        self.cast_once = cast_once
 
     def __call__(self, q: "jax.Array", k: "jax.Array", v: "jax.Array") -> "jax.Array":
         batch, n, heads, _ = q.shape
@@ -586,8 +597,9 @@ class FusedTileAttention(MeshAttention):
 
         dtype = q.dtype
         k, v = by_head(k), by_head(v)
-        if self.cast_once and self.products in ("float16", "bfloat16"):
-            q, k, v = (x.astype(self.products) for x in (q, k, v))
+        # Converted once here, not tile by tile in the kernel, which then
+        # reads half the bytes with half-width factors.
+        q, k, v = (x.astype(self._factor) for x in (q, k, v))
         out = self._kernel(q, k, v, dtype)
         out = out.reshape(-1, batch, heads, self.queries, out.shape[-1])
         out = jnp.transpose(out, (1, 0, 3, 2, 4))
@@ -599,9 +611,12 @@ class FusedTileAttention(MeshAttention):
         """Run the kernel.
 
         ``q`` is [n_tiles, heads, tile, key_size], ``k`` and ``v`` are
-        [heads, n_keys, size] with n_keys a multiple of 32; the result is
-        [n_tiles, heads, tile, value_size] in ``dtype``.
+        [heads, n_keys, size] with n_keys a multiple of 32, all in the type
+        of the factors; the result is [n_tiles, heads, tile, value_size] in
+        ``dtype``.
         """
+        # Imported here: the rest of the fast path does not need Pallas.
+        from jax.experimental import pallas as pl
         from jax.experimental.pallas import triton as plgpu
 
         interpret = self.interpret
@@ -615,12 +630,8 @@ class FusedTileAttention(MeshAttention):
                 f"and the sizes per head, got {tile}, {key_size} and {value_size}."
             )
         n_listed = self.plan["tiles"].shape[1]
-        factor = {"float16": jnp.float16, "bfloat16": jnp.bfloat16}.get(
-            self.products, jnp.float32
-        )
-        precision = (
-            lax.Precision.HIGHEST if self.products == "float32" else lax.Precision.HIGH
-        )
+        factor = jnp.dtype(self._factor)
+        precision = lax.Precision.HIGH  # exact products would not use tensor cores
 
         def kernel(
             q_ref: Any,
@@ -631,7 +642,7 @@ class FusedTileAttention(MeshAttention):
             count_ref: Any,
             out_ref: Any,
         ) -> None:
-            q_tile = q_ref[...].astype(factor)
+            q_tile = q_ref[...]
             bits = jnp.arange(_TILE_KEYS, dtype=jnp.uint32)[None, :]
 
             def one_key_tile(
@@ -639,8 +650,8 @@ class FusedTileAttention(MeshAttention):
             ) -> tuple["jax.Array", "jax.Array", "jax.Array"]:
                 top, total, acc = carry
                 start = tiles_ref[i] * _TILE_KEYS
-                k_tile = k_ref[pl.ds(start, _TILE_KEYS), :].astype(factor)
-                v_tile = v_ref[pl.ds(start, _TILE_KEYS), :].astype(factor)
+                k_tile = k_ref[pl.ds(start, _TILE_KEYS), :]
+                v_tile = v_ref[pl.ds(start, _TILE_KEYS), :]
                 scores = plgpu.dot(q_tile, k_tile, trans_b=True, precision=precision)
                 allowed = ((words_ref[i, :][:, None] >> bits) & 1) != 0
                 scores = jnp.where(allowed, scores, _MASKED)
@@ -691,6 +702,38 @@ class FusedTileAttention(MeshAttention):
         )
 
 
+def mesh_positions(mesh: Any) -> np.ndarray:
+    """Cartesian coordinates [n, 3] of the nodes of upstream's mesh data."""
+    return np.stack(
+        feature_utils.lat_lon_to_cartesian(
+            np.asarray(mesh.lat).reshape(-1), np.asarray(mesh.lon).reshape(-1)
+        ),
+        axis=-1,
+    )
+
+
+def _main_features(global_data: Any, *data: Any) -> tuple[Any, ...]:
+    """Main features of each modality, followed by the global norm conditioning.
+
+    The fast modules cover what WeatherNext 2 uses: no spatial norm
+    conditioning and no global main inputs.
+    """
+    features = []
+    for modality in data:
+        main, norm_conditioning, _ = update_blocks.separate_combined_arrays(modality)
+        if norm_conditioning is not None:
+            raise NotImplementedError("Spatial norm conditioning is not supported.")
+        features.append(main)
+    global_norm_conditioning = None
+    if global_data is not None:
+        global_main, global_norm_conditioning, _ = (
+            update_blocks.separate_combined_arrays(global_data)
+        )
+        if global_main is not None:
+            raise NotImplementedError("Global main inputs are not supported.")
+    return (*features, global_norm_conditioning)
+
+
 def sparse_mha(x: "jax.Array", cfg: Any, attention: MeshAttention) -> "jax.Array":
     """Masked multi-head self-attention with one of the fast implementations.
 
@@ -719,11 +762,13 @@ def sparse_mha(x: "jax.Array", cfg: Any, attention: MeshAttention) -> "jax.Array
     return hk.Linear(cfg.d_model, name="mha_final", w_init=w_init)(out)
 
 
+@check_optional_dependencies()
 class FastBlock(_Block):  # type: ignore[misc,valid-type]
     """Upstream's transformer block with a fast attention.
 
     Mirrors ``sparse_transformer.Block.__call__``, which selects its attention
-    by name and offers no way to add one.
+    by name and offers no way to add one. Upstream's constructor is skipped:
+    it takes the mask of upstream's attention kernels, which is not built here.
     """
 
     def __init__(self, cfg: Any, attention: MeshAttention, name: str):
@@ -745,8 +790,13 @@ class FastBlock(_Block):  # type: ignore[misc,valid-type]
         return x
 
 
+@check_optional_dependencies()
 class FastTransformer(_Transformer):  # type: ignore[misc,valid-type]
     """Upstream's mesh transformer with a fast attention.
+
+    Upstream's constructor is skipped: it raises the adjacency to the power
+    of ``attention_k_hop`` for the mask of its own attention kernels, which
+    takes most of the model's start-up time and is not needed here.
 
     Parameters
     ----------
@@ -787,7 +837,7 @@ class FastTransformer(_Transformer):  # type: ignore[misc,valid-type]
     ) -> "jax.Array":
         x = node_features[:, jnp.asarray(self._attention.order)]
         for i_layer in range(self._cfg.num_layers):
-            x = FastBlock(self._cfg, self._attention, name="block_%02d" % i_layer)(
+            x = FastBlock(self._cfg, self._attention, name=f"block_{i_layer:02d}")(
                 x, global_norm_conditioning=global_norm_conditioning
             )
         x = dense.LinearNormConditioning(name=self.name + "_final_norm_conditioning")(
@@ -832,18 +882,9 @@ class FastMeshSparseTransformer(_MeshSparseTransformer):  # type: ignore[misc,va
         global_data: Any = None,
         is_training: bool | None = None,
     ) -> Any:
-        features, norm_conditioning, _ = update_blocks.separate_combined_arrays(
-            triangular_mesh_data
+        features, global_norm_conditioning = _main_features(
+            global_data, triangular_mesh_data
         )
-        if norm_conditioning is not None:
-            raise NotImplementedError("Spatial norm conditioning is not supported.")
-        global_norm_conditioning = None
-        if global_data is not None:
-            global_main, global_norm_conditioning, _ = (
-                update_blocks.separate_combined_arrays(global_data)
-            )
-            if global_main is not None:
-                raise NotImplementedError("Global main inputs are not supported.")
         if features.ndim != 3:
             raise ValueError(f"Expected mesh features of rank 3, got {features.ndim}.")
 
@@ -851,13 +892,7 @@ class FastMeshSparseTransformer(_MeshSparseTransformer):  # type: ignore[misc,va
             adj_mat=mesh_transformer._get_adjacency_matrix(
                 triangular_mesh_data=triangular_mesh_data, add_self_edges=True
             ),
-            positions=np.stack(
-                feature_utils.lat_lon_to_cartesian(
-                    np.asarray(triangular_mesh_data.lat).reshape(-1),
-                    np.asarray(triangular_mesh_data.lon).reshape(-1),
-                ),
-                axis=-1,
-            ),
+            positions=mesh_positions(triangular_mesh_data),
             attention=self._attention,
             **self._transformer_kwargs,
         )
@@ -871,9 +906,7 @@ class FastMeshSparseTransformer(_MeshSparseTransformer):  # type: ignore[misc,va
         )
 
 
-# ---------------------------------------------------------------------------
-# Grid encoder and decoder
-# ---------------------------------------------------------------------------
+# ---- Grid encoder and decoder ----
 class _Edges(NamedTuple):
     """Edges between grid points and mesh nodes, sorted by receiver."""
 
@@ -939,22 +972,21 @@ class BlockedPointsMeshGNN(_PointsMeshGNN):  # type: ignore[misc,valid-type]
     ----------
     receiver_block : int
         Receiving nodes per block (decoder: grid points, encoder: mesh nodes)
-    sender_block : int, optional
-        Sending nodes per block (decoder: mesh nodes, encoder: grid points),
-        by default 65536
+    sender_block : int
+        Sending nodes per block (decoder: mesh nodes, encoder: grid points)
     **kwargs
         Arguments of upstream's ``PointsMeshTypedGraphGNN``
     """
 
-    # Sub-modules made in the constructor are named as if made in the call,
-    # as upstream does, so that their parameters keep upstream's names.
-    @hk.name_like("__call__")
-    def __init__(
-        self, *, receiver_block: int, sender_block: int = 65536, **kwargs: Any
-    ):
+    @_named_like_call
+    def __init__(self, *, receiver_block: int, sender_block: int, **kwargs: Any):
         super().__init__(**kwargs)
         self._receiver_block = receiver_block
         self._sender_block = sender_block
+
+    def _by_direction(self, points: Any, mesh: Any) -> tuple[Any, Any]:
+        """The sending and the receiving one of the two node sets."""
+        return (points, mesh) if self._is_points_to_mesh else (mesh, points)
 
     def __call__(
         self,
@@ -963,24 +995,10 @@ class BlockedPointsMeshGNN(_PointsMeshGNN):  # type: ignore[misc,valid-type]
         global_data: Any = None,
         is_training: bool = False,
     ) -> tuple[Any, Any]:
-        mesh, mesh_norm, _ = update_blocks.separate_combined_arrays(
-            triangular_mesh_data
+        mesh, points, conditioning = _main_features(
+            global_data, triangular_mesh_data, lat_lon_points_data
         )
-        points, points_norm, _ = update_blocks.separate_combined_arrays(
-            lat_lon_points_data
-        )
-        if mesh_norm is not None or points_norm is not None:
-            raise NotImplementedError("Spatial norm conditioning is not supported.")
-        conditioning = None
-        if global_data is not None:
-            global_main, conditioning, _ = update_blocks.separate_combined_arrays(
-                global_data
-            )
-            if global_main is not None:
-                raise NotImplementedError("Global main inputs are not supported.")
-
-        to_mesh = self._is_points_to_mesh
-        senders, receivers = (points, mesh) if to_mesh else (mesh, points)
+        senders, receivers = self._by_direction(points, mesh)
         edges = None
         if (
             not self._stacked_points_inputs
@@ -1021,9 +1039,8 @@ class BlockedPointsMeshGNN(_PointsMeshGNN):  # type: ignore[misc,valid-type]
             self._sender_block,
         )
 
-        new_points, new_mesh = (
-            (new_senders, new_receivers) if to_mesh else (new_receivers, new_senders)
-        )
+        # the same swap maps (senders, receivers) back to (points, mesh)
+        new_points, new_mesh = self._by_direction(new_senders, new_receivers)
         return (
             update_blocks.update_main_data(triangular_mesh_data, new_mesh),
             update_blocks.update_main_data(lat_lon_points_data, new_points),
@@ -1129,10 +1146,14 @@ class BlockedPointsMeshGNN(_PointsMeshGNN):  # type: ignore[misc,valid-type]
             Updated sending and receiving nodes. The one that is not used
             costs nothing: the compiler drops what nothing reads.
         """
-        node_sets = (points_mesh_gnn.POINT_NODES_NAME, points_mesh_gnn.MESH_NODES_NAME)
-        edge_name = "points_to_mesh_nodes"
-        if not self._is_points_to_mesh:
-            node_sets, edge_name = node_sets[::-1], "mesh_to_points_nodes"
+        node_sets = self._by_direction(
+            points_mesh_gnn.POINT_NODES_NAME, points_mesh_gnn.MESH_NODES_NAME
+        )
+        edge_name = (
+            "points_to_mesh_nodes"
+            if self._is_points_to_mesh
+            else "mesh_to_points_nodes"
+        )
         spatial = xarray_jax.DataArray(
             jnp.moveaxis(jnp.asarray(raw), -1, 0),
             dims=("feature", "points", "batch"),
@@ -1167,8 +1188,10 @@ class BlockedPointsMeshGNN(_PointsMeshGNN):  # type: ignore[misc,valid-type]
         return tuple(updated.nodes[name].features for name in node_sets)  # type: ignore[return-value]
 
     def _edges(self, mesh_data: Any, points_data: Any, dtype: Any) -> _Edges | None:
-        """The graph exactly as upstream builds it, or None if it has no edges
-        or the data carry padding."""
+        """The graph exactly as upstream builds it.
+
+        None if it has no edges or the data carry padding.
+        """
         point_lat, point_lon = (
             points_mesh_gnn._get_static_lat_lon_removing_trailing_padding(points_data)
         )
@@ -1185,20 +1208,8 @@ class BlockedPointsMeshGNN(_PointsMeshGNN):  # type: ignore[misc,valid-type]
         )
         if len(point_index) == 0:
             return None
-        if self._is_points_to_mesh:
-            senders, receivers, sender_data, receiver_data = (
-                point_index,
-                mesh_index,
-                points_data,
-                mesh_data,
-            )
-        else:
-            senders, receivers, sender_data, receiver_data = (
-                mesh_index,
-                point_index,
-                mesh_data,
-                points_data,
-            )
+        senders, receivers = self._by_direction(point_index, mesh_index)
+        sender_data, receiver_data = self._by_direction(points_data, mesh_data)
         sorting = np.argsort(receivers)
         senders, receivers = senders[sorting], receivers[sorting]
         features = feature_utils.get_edge_features(
@@ -1228,9 +1239,7 @@ class BlockedPointsMeshGNN(_PointsMeshGNN):  # type: ignore[misc,valid-type]
         )
 
 
-# ---------------------------------------------------------------------------
-# Hooks into the model configuration
-# ---------------------------------------------------------------------------
+# ---- Hooks into the model configuration ----
 def _swap_constructor(
     constructor: "functools.partial[Any]",
     upstream: type,
@@ -1274,7 +1283,7 @@ def use_fast_mesh_transformer(
 
 
 def use_blocked_points_mesh(
-    model_ctor: "functools.partial[Any]", receiver_block: int, sender_block: int = 65536
+    model_ctor: "functools.partial[Any]", receiver_block: int, sender_block: int
 ) -> Callable[..., Any]:
     """Swap upstream's points-mesh graph network constructor for the blocked one.
 
@@ -1285,8 +1294,8 @@ def use_blocked_points_mesh(
         model configuration (encoder or decoder)
     receiver_block : int
         Receiving nodes per block (decoder: grid points, encoder: mesh nodes)
-    sender_block : int, optional
-        Sending nodes per block, by default 65536
+    sender_block : int
+        Sending nodes per block
 
     Returns
     -------
@@ -1302,9 +1311,7 @@ def use_blocked_points_mesh(
     )
 
 
-# ---------------------------------------------------------------------------
-# Noise
-# ---------------------------------------------------------------------------
+# ---- Noise ----
 def draw_noise_in_float32(noise_generator: Callable[..., Any]) -> Callable[..., Any]:
     """Make a WeatherNext 2 noise generator independent of the compute dtype.
 

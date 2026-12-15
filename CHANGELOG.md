@@ -38,11 +38,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lightweight environment of their own; all units metric.
 - `WeatherNext2` prognostic model: Google DeepMind's operational WeatherNext 2, with its
   four checkpoints.
-- WeatherNext 2 models (`WeatherNext2`, `WeatherNext2Cyclones` and their Mini variants):
-  opt-in `fast=True` runs the forecast step on the GPU without host copies, with a
-  block-sparse or fused mesh attention and a blocked decoder (`FastSettings`), on the
-  unmodified upstream package and checkpoints; `precision="bfloat16"` in addition.
-  Today's path stays the default.
 - `NomadsGDASObsConv(dump="gfs")` reads the early-cutoff GFS observation dump, posted
   about 3 h after the cycle time instead of about 6 h for the GDAS dump.
 

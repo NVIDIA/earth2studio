@@ -119,6 +119,7 @@ _TEST_DEPENDENCIES: dict[str, list[str]] = {
     "test/models/px/test_stormscope.py": ["stormscope"],
     "test/models/px/test_stormscope_flash.py": ["stormscope"],
     "test/models/px/test_stormscope_meteosat.py": ["stormscope"],
+    "test/models/px/test_weathernext2_fast.py": ["weathernext"],
     "test/models/px/test_dxwrapper.py": [
         "fcn3",
         "corrdiff",
