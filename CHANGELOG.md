@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   four checkpoints.
 - `NomadsGDASObsConv(dump="gfs")` reads the early-cutoff GFS observation dump, posted
   about 3 h after the cycle time instead of about 6 h for the GDAS dump.
+- Scorecard updates: a WeatherNext 2 scorecard, IFS analysis initial conditions, and a
+  restructured docs page.
 
 ### Changed
 
