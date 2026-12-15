@@ -159,6 +159,14 @@ def run(cfg: DictConfig, device: torch.device | str = "cpu") -> None:
         )
     spatial_coords = spatial_coords_from_dataset(prediction_ds)
     variables = [str(v) for v in cfg.scoring.variables]
+    absent = [v for v in variables if v not in prediction_ds]
+    if absent:
+        raise ValueError(
+            f"scoring.variables {absent} are not in the prediction store, which "
+            f"holds {sorted(prediction_ds.data_vars)}. Under output.lead_window "
+            "the store holds relabelled means such as t2m:mean:168h; set "
+            "scoring.variables to the stored labels."
+        )
     template = build_input_coords_template(prediction_ds, lead_times, variables)
 
     # --- Metrics and chunking ----------------------------------------------
