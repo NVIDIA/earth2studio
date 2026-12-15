@@ -396,7 +396,7 @@ def test_component_starting_after_the_end_does_nothing(model) -> None:
     # Ending at +3 h, the late component fetches, runs and streams nothing.
     final = np.timedelta64(3, "h")
     assert "late" not in _streams(runner, 3)
-    assert "late" not in runner.output_coords(final)
+    assert runner.output_coords(final)["late"].sizes["lead_time"] == 0
     requests = runner.data_requests(WorkItem(T0, final))
     assert all(r.source is not late_ic for r in requests)
     assert late_ic.times == []
@@ -404,6 +404,26 @@ def test_component_starting_after_the_end_does_nothing(model) -> None:
     assert _streams(runner, 8)["late"] == {6: 6.0, 7: 7.0, 8: 8.0}
     history = [T0 + 6 * H] if model is Clock else [T0, T0 + 6 * H]
     assert late_ic.times == history
+
+
+def test_component_starting_after_the_end_under_pipeline() -> None:
+    runner = CoupledRunner(
+        {"base": Clock(), "late": Clock()},
+        sources={"base": Analysis(), "late": Analysis()},
+        init_offsets={"late": np.timedelta64(6, "h")},
+    )
+    # The same stores serve items that end before and after the late start.
+    for hours, late in ((3, None), (8, [6, 7, 8])):
+        stores = {"base": KVBackend(), "late": KVBackend()}
+        Pipeline(runner, output=stores, device="cpu").run(
+            work_items([T0], np.timedelta64(hours, "h"))
+        )
+        base = stores["base"]["g"].numpy()[0, :, 0, 0]
+        np.testing.assert_array_equal(base, np.arange(hours + 1))
+        if late is None:
+            assert "g" not in stores["late"].root
+        else:
+            np.testing.assert_array_equal(stores["late"]["g"].numpy()[0, :, 0, 0], late)
 
 
 @pytest.mark.parametrize("order", [("global", "regional"), ("regional", "global")])

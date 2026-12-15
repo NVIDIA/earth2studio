@@ -518,10 +518,10 @@ class CoupledRunner:
                 values = np.unique(
                     np.array(leads.get((name, slot), []), dtype=np.int64)
                 )
-                # Frames before the item time feed consumers only.
+                # Frames before the item time feed consumers only. A stream
+                # with no frames keeps an empty lead axis, so Pipeline can
+                # still map a backend to it and skip its store.
                 values = values[(values >= 0) & (values <= final)]
-                if not values.size:
-                    continue
                 dtype = (
                     output["lead_time"].dtype
                     if "lead_time" in output.coords
