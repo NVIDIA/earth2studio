@@ -145,16 +145,19 @@ class FastSettings:
         Query nodes per tile of the fused kernel, by default 64
     kernel_products : Literal["tf32", "float16", "bfloat16", "float32"], optional
         Arithmetic of the matrix products in the fused kernel, by default
-        "tf32", which is how XLA multiplies float32 matrices on a GPU
+        "float16": the kernel is limited by memory traffic, and half-width
+        factors score like "tf32" (how XLA multiplies float32 matrices on a
+        GPU) in a year of ensemble forecasts. Sums stay in float32.
     kernel_warps : int, optional
         Triton warps per GPU block of the fused kernel, by default 4
     kernel_stages : int, optional
         Triton pipeline stages of the fused kernel, by default 1
     kernel_cast_once : bool, optional
         Convert the kernel's inputs to the type of its products once before
-        the kernel instead of inside it, by default False
+        the kernel instead of inside it, by default True. Same result; the
+        kernel reads half the bytes with half-width products.
     decoder_block : int, optional
-        Grid points per block of the mesh-to-grid decoder, by default 32768.
+        Grid points per block of the mesh-to-grid decoder, by default 65536.
         Bounds its memory.
     encoder_block : int, optional
         Mesh nodes per block of the grid-to-mesh encoder, by default 0.
@@ -167,11 +170,11 @@ class FastSettings:
     attention_block: int = 512
     attention_kernel: bool | Literal["interpret"] = True
     attention_tile: int = 64
-    kernel_products: Literal["tf32", "float16", "bfloat16", "float32"] = "tf32"
+    kernel_products: Literal["tf32", "float16", "bfloat16", "float32"] = "float16"
     kernel_warps: int = 4
     kernel_stages: int = 1
-    kernel_cast_once: bool = False
-    decoder_block: int = 32768
+    kernel_cast_once: bool = True
+    decoder_block: int = 65536
     encoder_block: int = 0
     sender_block: int = 65536
 
