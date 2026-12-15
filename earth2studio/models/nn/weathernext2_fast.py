@@ -54,18 +54,20 @@ instead of 1e-6). The fused kernel multiplies float16 factors by default and
 can do the same as XLA (``products="tf32"``); both accumulate in float32.
 
 Written against ``weathernext`` at revision 9c034db, of which it uses a
-number of private helpers (listed in ``_UPSTREAM_PRIVATE``).
+number of private helpers (the module-level ones are listed in
+``_UPSTREAM_PRIVATE``; the two drop-in classes also read private attributes of
+the classes they extend).
 """
 
 import abc
 import functools
 import hashlib
 import os
+import zipfile
 from collections.abc import Callable, Iterator, Sequence
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, get_args
 
 import numpy as np
-import scipy.sparse
 import xarray as xr
 from loguru import logger
 
@@ -78,6 +80,7 @@ try:
     import haiku as hk
     import jax
     import jax.numpy as jnp
+    import scipy.sparse
     import xarray_jax
     from jax import lax
     from weathernext.utils import (
@@ -100,7 +103,7 @@ try:
     _named_like_call = hk.name_like("__call__")
 except ImportError:
     OptionalDependencyFailure("weathernext")
-    hk = jax = jnp = xarray_jax = lax = None  # type: ignore[assignment]
+    hk = jax = jnp = scipy = xarray_jax = lax = None  # type: ignore[assignment]
     dense = mesh_transformer = sparse_transformer = update_blocks = None
     points_mesh_gnn = typed_graph = None
     feature_utils = transformer_utils = None
@@ -190,6 +193,11 @@ def distance_shells(
     list[scipy.sparse.csr_matrix]
         ``k_hop + 1`` matrices; entry (i, j) of matrix ``d`` is set where node
         ``j`` is exactly ``d`` edges from node ``i``
+
+    Note
+    ----
+    Paths are counted in int8 to save memory, which is exact for nodes with
+    fewer than 128 neighbours.
     """
     edges = scipy.sparse.csr_matrix(adjacency, dtype=np.int8)
     edges.data[:] = 1
@@ -398,7 +406,7 @@ def cached_plan(
         try:
             with np.load(path) as stored:
                 return {name: stored[name] for name in stored.files}
-        except (OSError, KeyError, ValueError) as error:
+        except (OSError, KeyError, ValueError, EOFError, zipfile.BadZipFile) as error:
             logger.debug(f"Rebuilding the attention plan, {path} is unusable: {error}")
     logger.debug(f"Building the attention plan of {edges.shape[0]} mesh nodes")
     plan = build(adjacency, k_hop, positions, queries)
@@ -572,9 +580,8 @@ class FusedTileAttention(MeshAttention):
         interpret: bool | None = None,
     ):
         super().__init__(adjacency, k_hop, positions, queries, cache_dir)
-        if products not in ("float16", "tf32"):
+        if products not in get_args(KernelProducts):
             raise ValueError(f"Unknown arithmetic of the products: {products!r}")
-        self.products = products
         # type of the factors of the two products
         self._factor = "float16" if products == "float16" else "float32"
         self.warps = warps
@@ -616,8 +623,15 @@ class FusedTileAttention(MeshAttention):
         ``dtype``.
         """
         # Imported here: the rest of the fast path does not need Pallas.
-        from jax.experimental import pallas as pl
-        from jax.experimental.pallas import triton as plgpu
+        try:
+            from jax.experimental import pallas as pl
+            from jax.experimental.pallas import triton as plgpu
+        except ImportError as error:
+            raise ImportError(
+                "The fused attention kernel needs jax.experimental.pallas with its "
+                "Triton backend. Use the block-sparse attention instead, for "
+                "WeatherNext 2 models with fast=FastSettings(attention_kernel=False)."
+            ) from error
 
         interpret = self.interpret
         if interpret is None:
@@ -964,9 +978,10 @@ class BlockedPointsMeshGNN(_PointsMeshGNN):  # type: ignore[misc,valid-type]
     (encoder) upstream's aggregation needs the edge indices of each block
     when the function is compiled, and the blocks run as a plain loop.
 
-    Works for both directions; anything else (stacked inputs, more than one
-    message passing step, graphs that fit into one block) is passed to
-    upstream.
+    Works for both directions; stacked inputs, more than one message passing
+    step and graphs that fit into one block are passed to upstream. As in
+    WeatherNext 2, spatial norm conditioning and global main inputs are not
+    supported.
 
     Parameters
     ----------

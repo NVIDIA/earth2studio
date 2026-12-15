@@ -20,9 +20,10 @@ The network is the published one with a smaller mesh and fewer layers, and its
 parameters are always initialised with upstream's modules, so that the fast
 modules must accept upstream's parameters.
 
-Equality is asserted on CPU, where results are repeatable. On a GPU XLA
-multiplies float32 matrices in TF32 and upstream's forward pass differs from
-call to call at rounding level, so the tolerance is wider there.
+Equality is asserted on CPU, where results are repeatable; the models of the
+tests stay on the CPU unless a test moves them. On a GPU XLA multiplies
+float32 matrices in TF32 and upstream's forward pass differs from call to
+call at rounding level, so tests that run there use a wider tolerance.
 """
 
 import dataclasses
@@ -47,6 +48,7 @@ from weathernext.weathernext2 import fgn
 
 import earth2studio.models.px.graphcast_operational as glue
 import earth2studio.models.px.weathernext2_cyclones as module
+from earth2studio.grids.base import E2S_GRID_ID
 from earth2studio.models.conformance import check_prognostic_contract
 from earth2studio.models.nn import weathernext2_fast as nn_fast
 from earth2studio.utils import from_torch
@@ -150,10 +152,11 @@ def _assert_close(got, expected, tolerance):
 
 
 # ---- optional dependency -----------------------------------------------------
+@pytest.mark.slow
 def test_import_without_weathernext():
-    """The models package imports when the optional dependency is missing."""
+    """The models package imports when the optional dependencies are missing."""
     code = (
-        "import sys; sys.modules['haiku'] = None; "
+        "import sys; sys.modules['haiku'] = sys.modules['scipy'] = None; "
         "import earth2studio.models.px; "
         "from earth2studio.models.nn import weathernext2_fast as m; "
         "assert m.hk is None"
@@ -250,10 +253,13 @@ def test_cached_plan(tmp_path):
         nn_fast.tile_attention_plan, adjacency, 2, positions, 16, str(tmp_path)
     )
     assert len(list(tmp_path.iterdir())) == 3
-    # a damaged file is rebuilt
-    files[0].write_bytes(b"not a plan")
-    again = nn_fast.cached_plan(*args, cache_dir=str(tmp_path))
-    np.testing.assert_array_equal(again["order"], direct["order"])
+    # a damaged or truncated file is rebuilt
+    stored = files[0].read_bytes()
+    for damaged in (b"not a plan", stored[: len(stored) // 2]):
+        files[0].write_bytes(damaged)
+        again = nn_fast.cached_plan(*args, cache_dir=str(tmp_path))
+        np.testing.assert_array_equal(again["order"], direct["order"])
+        assert len(files[0].read_bytes()) == len(stored)
     # without a directory nothing is read or written
     nn_fast.cached_plan(nn_fast.block_attention_plan, adjacency, 2, positions, 8)
     assert len(list(tmp_path.iterdir())) == 3
@@ -351,6 +357,8 @@ def test_kernel_arguments_are_checked():
     [
         ({"sender_block": 0}, "positive"),
         ({"kernel_products": "bfloat16"}, "Unknown kernel_products"),
+        ({"attention_kernel": "triton"}, "Unknown attention_kernel"),
+        ({"decoder_block": 1e5}, "integer"),
         ({"decoder_block": -1}, "negative"),
     ],
 )
@@ -421,8 +429,11 @@ def test_fast_step_matches_default(track_cyclones, small_config, monkeypatch):
     runs = []
     for fast in (False, SMALL):
         model = _model(fast, track_cyclones=track_cyclones)
-        runs.append(_roll(model, _input(model), 2)[0])
+        forecasts, state = _roll(model, _input(model), 2)
+        runs.append(forecasts)
     _assert_same_forecasts(*runs, 2e-5)
+    # the direct step would drop the cyclone fields: it is off while tracking
+    assert (state["direct"] is None) == track_cyclones
 
     # The tracker receives the same cyclone fields on both paths (the default
     # path passes them within the whole prediction).
@@ -444,12 +455,37 @@ def test_fast_step_with_times_and_ensemble_matches_default(small_config):
         model = _model(fast)
         x = _input(model, times)
         # two initial times take the direct step with two keys
-        runs[name, "times"] = _roll(model, x, 2)[0]
+        runs[name, "times"], state = _roll(model, x, 2)
+        assert (state["history"] is None) == bool(fast) and len(state["keys"]) == 2
         model.set_rng(7)
         members = x.expand_dims(ensemble=[0, 1]).copy()
         runs[name, "ensemble"] = _roll(model, members, 2)[0]
     for case in ("times", "ensemble"):
         _assert_same_forecasts(runs["default", case], runs["fast", case], 2e-5)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "settings,kwargs",
+    [({"attention_block": 0}, {}), ({}, {"jit_compile": False})],
+    ids=["upstream attention", "not compiled"],
+)
+def test_fast_variants_match_default(settings, kwargs, small_config):
+    reference = _model(False)
+    model = _model(dataclasses.replace(SMALL, **settings), **kwargs)
+    expected, _ = _roll(reference, _input(reference), 1)
+    forecasts, _ = _roll(model, _input(model), 1)
+    _assert_same_forecasts(expected, forecasts, 2e-5)
+
+
+@pytest.mark.slow
+def test_fast_step_from_default_state(small_config):
+    """A state of the default path continues on the fast path."""
+    reference, model = _model(False), _model(SMALL)
+    y, state = reference.initialize(_input(reference))
+    expected, _ = reference.step(y, state)
+    forecast, _ = model.step(y, state)
+    _assert_close(forecast.values, expected.values, 2e-5)
 
 
 @pytest.mark.slow
@@ -461,6 +497,12 @@ def test_fast_direct_step_matches_general_route(small_config):
         x.encoding["note"] = "kept"
         forecasts, state = _roll(model, x, 3)
         assert (state["history"] is None) == direct
+        # a forecast on another grid is not advanced directly
+        flipped = forecasts[-1].isel(lat=slice(None, None, -1))
+        assert model._fast_direct_step(flipped, state) is None
+        relabelled = forecasts[-1].copy()
+        relabelled.attrs[E2S_GRID_ID] = "another grid"
+        assert model._fast_direct_step(relabelled, state) is None
         # a caller-edited forecast (one variable removed) takes the general route
         y = forecasts[-1]
         edited = y.sel(variable=[v for v in y.coords["variable"].values if v != "tp06"])
@@ -564,8 +606,15 @@ def test_model_follows_device(small_config):
     """The compiled step and the parameters follow the model to another device."""
     _require_device(module, "cuda:0")
     model = _model(SMALL)
-    on_cpu, _ = _roll(model, _input(model), 1)
-    model.to("cuda:0").set_rng(7)
+    y, state = model.initialize(_input(model))
+    on_cpu = [y, model.step(y, state)[0]]
+    model.to("cuda:0")
+    # a state from before the move continues on the new device, directly
+    moved, moved_state = model.step(y, state)
+    assert moved_state["history"] is None
+    _assert_close(moved.e2s.to_torch()[0].cpu().numpy(), on_cpu[1].values, 5e-3)
+    # and a forecast started there
+    model.set_rng(7)
     on_gpu, _ = _roll(model, _input(model), 1)
     assert set(model._fast_steps) == {False, True}
     for a, b in zip(on_cpu, on_gpu, strict=True):

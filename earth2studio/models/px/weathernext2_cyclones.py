@@ -26,6 +26,7 @@ import xarray as xr
 from loguru import logger
 
 from earth2studio.data.base import DataSource
+from earth2studio.grids.base import E2S_GRID_ID
 from earth2studio.lexicon.wb2 import WB2Lexicon
 from earth2studio.models.auto import AutoModelMixin, Package
 from earth2studio.models.batch import batch_func
@@ -137,8 +138,9 @@ class FastSettings:
     direct_step : bool, optional
         Advance directly from the previous output when it has the plain
         [time, lead_time, variable, lat, lon] layout of the model, by default
-        True. Forecast: identical. Speed: saves the coordinate handling of a
-        step on the host, several milliseconds.
+        True. Not used while cyclones are tracked. Forecast: identical. Speed:
+        saves the coordinate handling of a step on the host, several
+        milliseconds.
     attention_block : int | None, optional
         Query nodes per block of the block-sparse mesh attention, which is
         used where the fused kernel is not. By default None, the model's own
@@ -147,8 +149,9 @@ class FastSettings:
         about 3 s with upstream's GPU attention.
     attention_kernel : bool | Literal["interpret"], optional
         On a CUDA device, compute the mesh attention in one fused GPU kernel
-        instead, by default True. "interpret" uses the kernel on every device
-        and evaluates it with plain JAX off the GPU (slow; for tests).
+        instead, by default True; needs ``jax.experimental.pallas`` with its
+        Triton backend. "interpret" uses the kernel on every device and
+        evaluates it with plain JAX off the GPU (slow; for tests).
         Forecast: see ``kernel_products``. Speed: 0.26 s (0.020 s) per step
         instead of 0.53 s (0.032 s).
     kernel_products : KernelProducts, optional
@@ -188,11 +191,17 @@ class FastSettings:
     sender_block: int = 65536
 
     def __post_init__(self) -> None:
-        for name in ("attention_block", "decoder_block", "encoder_block"):
-            if (getattr(self, name) or 0) < 0:
+        sizes = ("attention_block", "decoder_block", "encoder_block", "sender_block")
+        for name in sizes:
+            size = getattr(self, name)
+            if not isinstance(size, int) and not (name == sizes[0] and size is None):
+                raise ValueError(f"{name} must be an integer")
+            if (size or 0) < 0:
                 raise ValueError(f"{name} must not be negative")
         if self.sender_block < 1:
             raise ValueError("sender_block must be positive")
+        if self.attention_kernel not in (True, False, "interpret"):
+            raise ValueError(f"Unknown attention_kernel: {self.attention_kernel!r}")
         if self.kernel_products not in get_args(KernelProducts):
             raise ValueError(f"Unknown kernel_products: {self.kernel_products!r}")
 
@@ -243,7 +252,7 @@ class _DirectState:
     latest: torch.Tensor  # newest input frame [time, variable, lat, lon]
     time: np.ndarray  # initialisation times
     lead: np.timedelta64  # lead time of ``latest``
-    template: xr.DataArray  # array whose coordinates and name the output takes
+    template: xr.DataArray  # signature whose coordinates and name the output takes
 
 
 def _add_e2s_cyclone_columns(tracks: "pd.DataFrame") -> "pd.DataFrame":
@@ -994,7 +1003,11 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     def _fast_carry(
         self, history: xr.DataArray | None, direct: _DirectState | None, keys: list[Any]
     ) -> dict[str, Any]:
-        """State for the next step: the entries of the default path and ``direct``."""
+        """State for the next step: the entries of the default path and ``direct``.
+
+        After a direct step ``history`` is None; :meth:`_fast_history` rebuilds
+        it for the general route, so such a state is for this model only.
+        """
         return {
             "history": history,
             "direct": direct,
@@ -1033,7 +1046,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 latest=tensor[0, :, -1].clone(),
                 time=packed.time.values.copy(),
                 lead=lead,
-                template=x,
+                template=coord_array_like(x),
             )
         history = x.isel(lead_time=slice(-1, None)).copy(deep=True)
         return y, self._fast_carry(history, direct, next_keys)
@@ -1046,7 +1059,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         Skips the general coordinate handling of :meth:`_fast_forward`, which
         costs several milliseconds per step. Returns None when ``y`` is not
         the plain output of the previous step (other dimensions, variables,
-        times) or the previous step left no direct state, so that the caller
+        times, grid) or the previous step left no direct state, so that the caller
         takes the general route.
         """
         direct: _DirectState | None = state.get("direct")
@@ -1059,10 +1072,19 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             or y.lead_time.values[0] != direct.lead + _STEP
             or not np.array_equal(y.time.values, direct.time)
             or not np.array_equal(y.coords["variable"].values, self.OUTPUT_VARIABLES)
+            # the grid of the previous step: same identity, same coordinates
+            or y.attrs.get(E2S_GRID_ID) != direct.template.attrs.get(E2S_GRID_ID)
+            or not all(
+                np.array_equal(
+                    y.coords[name].values, direct.template.coords[name].values
+                )
+                for name in ("lat", "lon")
+            )
         ):
             return None
         latest = self._fast_tensor(y)[:, 0].index_select(1, self._fast_input_index)
-        frames = torch.stack((direct.latest, latest), dim=1)
+        # the model may have moved to another device since the previous step
+        frames = torch.stack((direct.latest.to(latest.device), latest), dim=1)
         lead = y.lead_time.values[0]
         outputs, _, next_keys = self._fast_run(
             list(frames[:, None].unbind(dim=0)),
@@ -1072,7 +1094,9 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         signature = coord_array_like(y, {"lead_time": y.lead_time.values + _STEP})
         y_next = from_torch(torch.cat(outputs)[:, None], signature, name=y.name)
         y_next.encoding = copy.deepcopy(y.encoding)
-        direct = dataclasses.replace(direct, latest=latest, lead=lead, template=y)
+        direct = dataclasses.replace(
+            direct, latest=latest, lead=lead, template=coord_array_like(y)
+        )
         # the history is rebuilt from ``direct`` if the general route needs it
         return y_next, self._fast_carry(None, direct, next_keys)
 
