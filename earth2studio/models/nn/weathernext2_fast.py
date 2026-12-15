@@ -540,6 +540,10 @@ class FusedTileAttention(MeshAttention):
         Evaluate the kernel with plain JAX instead of compiling it for the
         GPU. By default None, which does so when JAX's default device is not
         a GPU; arrays committed to another device need an explicit value.
+    cast_once : bool, optional
+        With "float16" or "bfloat16" products, convert queries, keys and
+        values to that type once before the kernel instead of tile by tile
+        inside it, by default False. The kernel then reads half the bytes.
     """
 
     build_plan = staticmethod(tile_attention_plan)
@@ -555,6 +559,7 @@ class FusedTileAttention(MeshAttention):
         warps: int = 4,
         stages: int = 1,
         interpret: bool | None = None,
+        cast_once: bool = False,
     ):
         super().__init__(adjacency, k_hop, positions, queries, cache_dir)
         if products not in ("tf32", "float16", "bfloat16", "float32"):
@@ -563,6 +568,7 @@ class FusedTileAttention(MeshAttention):
         self.warps = warps
         self.stages = stages
         self.interpret = interpret
+        self.cast_once = cast_once
 
     def __call__(self, q: "jax.Array", k: "jax.Array", v: "jax.Array") -> "jax.Array":
         batch, n, heads, _ = q.shape
@@ -578,17 +584,23 @@ class FusedTileAttention(MeshAttention):
             x = _pad_nodes(x, _TILE_KEYS)
             return jnp.transpose(x, (0, 2, 1, 3)).reshape(-1, x.shape[1], x.shape[3])
 
-        out = self._kernel(q, by_head(k), by_head(v))
+        dtype = q.dtype
+        k, v = by_head(k), by_head(v)
+        if self.cast_once and self.products in ("float16", "bfloat16"):
+            q, k, v = (x.astype(self.products) for x in (q, k, v))
+        out = self._kernel(q, k, v, dtype)
         out = out.reshape(-1, batch, heads, self.queries, out.shape[-1])
         out = jnp.transpose(out, (1, 0, 3, 2, 4))
         return out.reshape(batch, -1, heads, out.shape[-1])[:, :n]
 
-    def _kernel(self, q: "jax.Array", k: "jax.Array", v: "jax.Array") -> "jax.Array":
+    def _kernel(
+        self, q: "jax.Array", k: "jax.Array", v: "jax.Array", dtype: Any
+    ) -> "jax.Array":
         """Run the kernel.
 
         ``q`` is [n_tiles, heads, tile, key_size], ``k`` and ``v`` are
         [heads, n_keys, size] with n_keys a multiple of 32; the result is
-        [n_tiles, heads, tile, value_size] in the dtype of ``q``.
+        [n_tiles, heads, tile, value_size] in ``dtype``.
         """
         from jax.experimental.pallas import triton as plgpu
 
@@ -663,9 +675,7 @@ class FusedTileAttention(MeshAttention):
             out_specs=pl.BlockSpec(
                 (None, None, tile, value_size), lambda g, h: (g, h, 0, 0)
             ),
-            out_shape=jax.ShapeDtypeStruct(
-                (n_tiles, n_heads, tile, value_size), q.dtype
-            ),
+            out_shape=jax.ShapeDtypeStruct((n_tiles, n_heads, tile, value_size), dtype),
             compiler_params=plgpu.CompilerParams(
                 num_warps=self.warps, num_stages=self.stages
             ),

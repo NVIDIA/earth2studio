@@ -304,6 +304,13 @@ def test_kernel_products(products, tolerance):
     assert out.shape == (1, n, 2, 32) and out.dtype == np.float32
     _assert_close(out, ref, tolerance)
     assert not np.array_equal(out, ref)
+    # converting the inputs once before the kernel gives the same numbers
+    once = fast.FusedTileAttention(
+        adjacency, 3, positions, products=products, cast_once=True
+    )
+    again = np.asarray(once(q, k, v))
+    assert again.dtype == np.float32
+    np.testing.assert_array_equal(again, out)
 
 
 def test_kernel_arguments_are_checked():

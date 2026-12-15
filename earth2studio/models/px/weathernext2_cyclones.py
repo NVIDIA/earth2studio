@@ -150,6 +150,9 @@ class FastSettings:
         Triton warps per GPU block of the fused kernel, by default 4
     kernel_stages : int, optional
         Triton pipeline stages of the fused kernel, by default 1
+    kernel_cast_once : bool, optional
+        Convert the kernel's inputs to the type of its products once before
+        the kernel instead of inside it, by default False
     decoder_block : int, optional
         Grid points per block of the mesh-to-grid decoder, by default 32768.
         Bounds its memory.
@@ -167,6 +170,7 @@ class FastSettings:
     kernel_products: Literal["tf32", "float16", "bfloat16", "float32"] = "tf32"
     kernel_warps: int = 4
     kernel_stages: int = 1
+    kernel_cast_once: bool = False
     decoder_block: int = 32768
     encoder_block: int = 0
     sender_block: int = 65536
@@ -649,6 +653,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 products=settings.kernel_products,
                 warps=settings.kernel_warps,
                 stages=settings.kernel_stages,
+                cast_once=settings.kernel_cast_once,
                 interpret=not on_gpu,
             )
         if settings.attention_block:
