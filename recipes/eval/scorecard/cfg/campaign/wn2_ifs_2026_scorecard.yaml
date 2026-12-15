@@ -1,0 +1,216 @@
+# @package _global_
+# SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ---------------------------------------------------------------------------
+# WeatherNext 2 — 14-day scorecard, autumn 2026, 64-member ensemble,
+# INITIALIZED FROM AND VERIFIED AGAINST IFS ANALYSES, scored online.
+#
+# A scorecard of its own like aurora1p5ens_ifs_2026_scorecard, with the
+# same 17 initial conditions: from 2026-10-20 12 UTC every 54 hours to
+# 2026-11-25 12 UTC.  Initial conditions and truth come from the IFS HRES
+# analyses of ECMWF open data; sea-surface temperature is not in the open
+# data and comes from ARCO ERA5T for the initial conditions only.  The
+# truth of the six-hour precipitation tp06 is the 0-6 h accumulation of the
+# previous IFS cycle.
+#
+# Details:
+#   * 64 members: the four operational checkpoints with 16 members each,
+#     one member per rank, so one ensemble group is 64 ranks (eight 8-GPU
+#     nodes) and rank g of a group loads checkpoint g // 16 + 1
+#   * 56 steps of 6 h = 14 days on the 721 x 1440 ERA5 grid (no regridding)
+#   * everything streams: no predownload, online scoring writes only
+#     stats.zarr and scores.zarr
+#   * 85 scored variables: every WeatherNext 2 output but sst, which has no
+#     IFS analysis to verify against
+# ---------------------------------------------------------------------------
+
+defaults:
+    - /regions/standard
+    - override /model: null   # self-contained: the model is defined right here
+
+model:
+    architecture: scorecard.utils.models.WeatherNext2Members
+    # Four checkpoints x 16 members: rank g of a 64-rank group loads
+    # checkpoint g // 16 + 1 (scorecard/utils/models.py).
+    load_args:
+        ensemble_size: ${ensemble_size}
+        members_per_rank: ${scoring.online.members_per_rank}
+        members_per_checkpoint: 16
+        scoring_mode: ${scoring.mode}
+
+project: wn2_ifs
+run_id: 2026_scorecard
+
+start_times:
+    - "2026-10-20 12:00:00"
+    - "2026-10-22 18:00:00"
+    - "2026-10-25 00:00:00"
+    - "2026-10-27 06:00:00"
+    - "2026-10-29 12:00:00"
+    - "2026-10-31 18:00:00"
+    - "2026-11-03 00:00:00"
+    - "2026-11-05 06:00:00"
+    - "2026-11-07 12:00:00"
+    - "2026-11-09 18:00:00"
+    - "2026-11-12 00:00:00"
+    - "2026-11-14 06:00:00"
+    - "2026-11-16 12:00:00"
+    - "2026-11-18 18:00:00"
+    - "2026-11-21 00:00:00"
+    - "2026-11-23 06:00:00"
+    - "2026-11-25 12:00:00"
+
+nsteps: 56
+ensemble_size: 64
+random_seed: 42
+resume: true
+perturbation: null   # stochastic model: every member draws its own noise
+require_predownload: false
+
+ic_source:
+    _target_: earth2studio.data.CompositeSource
+    sources:
+        ifs:
+            _target_: earth2studio.data.IFS
+            source: google
+            cache: false
+            verbose: false
+        era5t:
+            _target_: scorecard.utils.sources.ARCO_ERA5T
+            cache: false
+            verbose: false
+    variables:
+        ifs: ${output.variables}
+        era5t: [sst]
+
+output:
+    path: ${oc.env:SCORECARD_OUT,/code/earth2studio_eval/recipes/eval/scorecard/models/wn2_ifs/outputs}/${project}_${run_id}
+    retain: none
+    thread_writers: 4
+    chunks:
+        time: 1
+        lead_time: 1
+    variables:
+        - t2m
+        - msl
+        - u10m
+        - v10m
+        - u100m
+        - v100m
+        - tp06
+        - z1000
+        - z925
+        - z850
+        - z700
+        - z600
+        - z500
+        - z400
+        - z300
+        - z250
+        - z200
+        - z150
+        - z100
+        - z50
+        - q1000
+        - q925
+        - q850
+        - q700
+        - q600
+        - q500
+        - q400
+        - q300
+        - q250
+        - q200
+        - q150
+        - q100
+        - q50
+        - t1000
+        - t925
+        - t850
+        - t700
+        - t600
+        - t500
+        - t400
+        - t300
+        - t250
+        - t200
+        - t150
+        - t100
+        - t50
+        - u1000
+        - u925
+        - u850
+        - u700
+        - u600
+        - u500
+        - u400
+        - u300
+        - u250
+        - u200
+        - u150
+        - u100
+        - u50
+        - v1000
+        - v925
+        - v850
+        - v700
+        - v600
+        - v500
+        - v400
+        - v300
+        - v250
+        - v200
+        - v150
+        - v100
+        - v50
+        - w1000
+        - w925
+        - w850
+        - w700
+        - w600
+        - w500
+        - w400
+        - w300
+        - w250
+        - w200
+        - w150
+        - w100
+        - w50
+
+scoring:
+    mode: online
+    variables: ${output.variables}
+    lat_weights: true
+    # As in the Aurora IFS campaign, a NaN grid point drops out of the scores
+    # instead of turning the whole field NaN.  sst is not scored here.
+    nan_policy: mask
+    online:
+        members_per_rank: 1
+        mae: true
+        lsd: true
+        nccl_timeout_s: 7200
+    resume: true
+
+verification_source:
+    _target_: earth2studio.data.IFS
+    source: google
+    cache: false
+    verbose: false
+
+predownload:
+    verification:
+        enabled: false   # bring-your-own above
+runner: forecast

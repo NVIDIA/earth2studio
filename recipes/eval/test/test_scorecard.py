@@ -25,11 +25,14 @@ configs from the scorecard's config directory without loading a model.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import os
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -47,15 +50,18 @@ from scorecard.run_scorecard import (
     source_labels,
 )
 from scorecard.utils.baselines import ClimatologyForecast, PersistenceBaseline
+from scorecard.utils.models import WeatherNext2Members, checkpoint_for_rank
 from scorecard.utils.sources import (
+    ARCO_ERA5T,
     STORMCAST_LAT_LIM,
     STORMCAST_LON_LIM,
     stormcast_conditioning,
     stormcast_grid,
 )
 
-from earth2studio.data import RegriddedSource
+from earth2studio.data import ARCO_ERA5, RegriddedSource
 from earth2studio.grids import LatLonGrid, resolve_grid
+from earth2studio.models.px import WeatherNext2
 from earth2studio.run import PrognosticRunner, work_items
 from test.conftest import SMALL_LAT, SMALL_LON, VARIABLES, compose_cfg
 
@@ -221,6 +227,110 @@ class TestPersistenceBaseline:
         assert inputs.lat.values[0] == 90.0 and inputs.lat.values[-1] == -90.0
         with pytest.raises(ValueError, match="variables"):
             PersistenceBaseline.load_model(variables=None)
+
+
+class TestARCOERA5T:
+    @pytest.fixture
+    def opened(self, monkeypatch):
+        """ARCO_ERA5T over a fake store whose ERA5T months end on 2026-12-05."""
+
+        async def open_store(self) -> None:
+            self.zarr_group = SimpleNamespace(
+                attrs={
+                    "valid_time_stop": "2026-08-31",
+                    "valid_time_stop_era5t": "2026-12-05",
+                }
+            )
+            ARCO_ERA5.ARCO_TIME_STOP = datetime(2026, 8, 31)
+
+        monkeypatch.setattr(ARCO_ERA5, "_async_init", open_store)
+        monkeypatch.setattr(ARCO_ERA5, "ARCO_TIME_STOP", ARCO_ERA5.ARCO_TIME_STOP)
+        source = ARCO_ERA5T(cache=False, verbose=False)
+        asyncio.run(source._async_init())
+        yield source
+        # The source sets its own class-level stop; drop it again.
+        if "ARCO_TIME_STOP" in vars(ARCO_ERA5T):
+            del ARCO_ERA5T.ARCO_TIME_STOP
+
+    def test_accepts_the_era5t_months(self, opened) -> None:
+        opened._validate_time([datetime(2026, 9, 15), datetime(2026, 12, 5)])
+        # Like ARCO_ERA5, it stops at 00 UTC of the stop date: a later hour of a
+        # partly ingested day would read as fill.
+        with pytest.raises(ValueError, match="on or before"):
+            opened._validate_time([datetime(2026, 12, 5, 6)])
+
+    def test_leaves_the_final_era5_range_to_arco_era5(self, opened) -> None:
+        with pytest.raises(ValueError, match="on or before"):
+            ARCO_ERA5._validate_time([datetime(2026, 9, 15)])
+
+    def test_caches_apart_from_arco_era5(self, tmp_path, monkeypatch) -> None:
+        monkeypatch.setenv("EARTH2STUDIO_DATA_CACHE", str(tmp_path))
+        era5t = ARCO_ERA5T(cache=True, verbose=False)
+        assert era5t.cache == os.path.join(tmp_path, "arco_era5t")
+        assert era5t.cache != ARCO_ERA5(cache=True, verbose=False).cache
+        temporary = ARCO_ERA5T(cache=False, verbose=False)
+        assert os.path.dirname(temporary.cache) == era5t.cache
+        # Fetches create the folder and calls remove it: one per instance.
+        assert temporary.cache == temporary.cache
+
+
+class TestWeatherNext2Members:
+    def test_each_checkpoint_supplies_one_block_of_members(self) -> None:
+        # 64 members, one per rank: two blocks of 64 ranks.
+        got = [checkpoint_for_rank(r, 64, 1, 16) for r in range(128)]
+        assert got[:64] == [1] * 16 + [2] * 16 + [3] * 16 + [4] * 16
+        assert got[64:] == got[:64]
+        # Four members per rank: 16 ranks per block, four ranks per checkpoint.
+        assert [checkpoint_for_rank(r, 64, 4, 16) for r in range(16)] == [
+            c for c in (1, 2, 3, 4) for _ in range(4)
+        ]
+
+    @pytest.mark.parametrize(
+        "ensemble_size, members_per_rank, members_per_checkpoint, match",
+        [
+            (64, 3, 16, "must divide ensemble_size"),
+            (48, 1, 16, "4 checkpoints"),
+            (64, 32, 16, "span two checkpoints"),
+        ],
+    )
+    def test_rejects_layouts_that_mix_checkpoints(
+        self, ensemble_size, members_per_rank, members_per_checkpoint, match
+    ) -> None:
+        with pytest.raises(ValueError, match=match):
+            checkpoint_for_rank(
+                0, ensemble_size, members_per_rank, members_per_checkpoint
+            )
+
+    def test_loads_the_checkpoint_of_its_rank(self, monkeypatch) -> None:
+        calls = []
+
+        def load_model(package, jit_compile=True, checkpoint_member=1):
+            calls.append((package, jit_compile, checkpoint_member))
+            return "model"
+
+        monkeypatch.setattr(WeatherNext2, "load_model", load_model)
+        monkeypatch.setenv("RANK", "37")
+        assert WeatherNext2Members.load_model("pkg", jit_compile=False) == "model"
+        assert calls == [("pkg", False, 3)]
+
+    @pytest.mark.parametrize("rank, fetched", [("0", [1, 2, 3, 4]), ("16", [])])
+    def test_rank_zero_fetches_every_checkpoint(
+        self, monkeypatch, rank, fetched
+    ) -> None:
+        # Rank 0 loads first and fills the package cache with all four
+        # checkpoints, so no two ranks download the same files at once.
+        resolved = []
+        package = SimpleNamespace(resolve=lambda path: resolved.append(path) or path)
+        monkeypatch.setattr(WeatherNext2, "load_model", lambda *a, **k: "model")
+        monkeypatch.setenv("RANK", rank)
+        WeatherNext2Members.load_model(package)
+        assert resolved == [WeatherNext2._params_path(c) for c in fetched]
+
+    def test_needs_online_scoring(self, monkeypatch) -> None:
+        # Only online scoring gives each rank the members of one checkpoint.
+        monkeypatch.setattr(WeatherNext2, "load_model", lambda *a, **k: "model")
+        with pytest.raises(ValueError, match="online scoring"):
+            WeatherNext2Members.load_model("pkg", scoring_mode="offline")
 
 
 class TestStormCastSources:
@@ -467,6 +577,12 @@ def test_launcher_stamps_the_store_scoring_wrote(tmp_path, monkeypatch) -> None:
         ("climatology_2025_scorecard", "ARCO_ERA5", "ARCO_ERA5", True),
         ("aurora_2025_scorecard", "ARCO_ERA5", "ARCO_ERA5", True),
         ("aurora1p5ens_2025_scorecard", "ARCO_ERA5", "ARCO_ERA5", True),
+        # IFS analyses with ERA5T sea ice, scored against IFS analyses.
+        ("aurora1p5ens_ifs_2026_scorecard", "IFS+ARCO_ERA5T", "IFS", True),
+        ("wn2_2025_scorecard", "ARCO_ERA5", "ARCO_ERA5", True),
+        ("wn2_healda_2025_scorecard", "HealDAv2", "ARCO_ERA5", True),
+        # IFS analyses with ERA5T sea-surface temperature.
+        ("wn2_ifs_2026_scorecard", "IFS+ARCO_ERA5T", "IFS", True),
     ],
 )
 def test_source_labels_follow_the_recipes_resolution(
@@ -493,7 +609,7 @@ class TestCampaignConfigs:
             cfg = compose(config_name="default", overrides=overrides)
         return request.param, cfg
 
-    @pytest.mark.parametrize("model", ["aurora1p5ens", "atlas_crps"])
+    @pytest.mark.parametrize("model", ["aurora1p5ens", "atlas_crps", "wn2"])
     def test_healda_campaign_differs_from_era5_only_in_its_ics(self, model) -> None:
         # The two campaigns compare initializations like for like, so everything
         # but the initial conditions has to stay in step.
@@ -530,6 +646,23 @@ class TestCampaignConfigs:
             "verification_source",
         ):
             assert OmegaConf.select(healda, key) == OmegaConf.select(era5, key), key
+
+    def test_wn2_healda_takes_sst_from_era5(self) -> None:
+        # healda before 0.2.0 writes sst of 290 K over land, where the fields
+        # WeatherNext 2 learned from have none; the campaign takes sst from its
+        # ERA5 source, as its published scores did.
+        with initialize_config_dir(
+            config_dir=str(RECIPE_DIR / "cfg"), version_base=None
+        ):
+            cfg = compose(
+                config_name="default",
+                overrides=[
+                    "campaign=wn2_healda_2025_scorecard",
+                    f'hydra.searchpath=["file://{SCORECARD_CFG}"]',
+                ],
+            )
+        assert list(cfg.model.fill_variables) == ["sst"]
+        assert cfg.data_source._target_ == "earth2studio.data.ARCO_ERA5"
 
     def test_no_deleted_references(self) -> None:
         for name in CAMPAIGNS:

@@ -1,0 +1,235 @@
+# @package _global_
+# SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ---------------------------------------------------------------------------
+# Aurora 1.5 Ensemble — 14-day scorecard, autumn 2026, 16-member ensemble,
+# INITIALIZED FROM AND VERIFIED AGAINST IFS ANALYSES, scored online.
+#
+# The initial conditions and the truth both come from the operational IFS
+# HRES analyses of ECMWF open data (step 0 of each 00/06/12/18 UTC cycle),
+# so the scores do not compare with the ERA5-verified 2025 campaigns.
+#
+# Initial conditions: 17, from 2026-10-20 12 UTC every 54 hours (two days
+# plus six hours, so the initialization hour rotates through 00/06/12/18
+# UTC) to 2026-11-25 12 UTC.  The open-data analyses carry every Aurora
+# input from the 2026-10-20 06 UTC cycle, when the low, medium and high
+# cloud covers joined them; the first IC needs that cycle as its t-6h frame.
+# The last IC is the latest whose 14 days of analyses were published when
+# the campaign ran (2026-12-11 12 UTC).  Sea-ice cover (sic) is not in the
+# open data and comes from ARCO ERA5T for the initial conditions only.
+#
+# Details:
+#   * Aurora1p5Ensemble_6h: the ensemble checkpoint with six-hourly output,
+#     matching the six-hourly analyses (56 steps of 6 h = 14 days)
+#   * 82 scored variables: every Aurora input but sic, which has no IFS
+#     analysis to verify against
+#   * 16 members, one per rank: two 8-GPU nodes per ensemble group
+#   * initial conditions and truth read live (no predownload), so the run
+#     writes only stats.zarr and scores.zarr (output.retain: none)
+#   * output gathered onto the analyses' 721 x 1440 grid (output.regrid)
+# ---------------------------------------------------------------------------
+defaults:
+# Regional splits (bands, headline boxes, continents) — one shared choice for every
+# scorecard campaign, defined in cfg/regions/standard.yaml.
+- /regions/standard
+- override /model: null   # self-contained: the model is defined right here
+model:
+    # Set model.package_path to a local copy when the HuggingFace API
+    # rate-limits a large job.
+    architecture: earth2studio.models.px.Aurora1p5Ensemble_6h
+project: aurora1p5ens_ifs
+run_id: 2026_scorecard
+# Every 54 hours from 2026-10-20 12 UTC (see header).
+start_times:
+    - "2026-10-20 12:00:00"
+    - "2026-10-22 18:00:00"
+    - "2026-10-25 00:00:00"
+    - "2026-10-27 06:00:00"
+    - "2026-10-29 12:00:00"
+    - "2026-10-31 18:00:00"
+    - "2026-11-03 00:00:00"
+    - "2026-11-05 06:00:00"
+    - "2026-11-07 12:00:00"
+    - "2026-11-09 18:00:00"
+    - "2026-11-12 00:00:00"
+    - "2026-11-14 06:00:00"
+    - "2026-11-16 12:00:00"
+    - "2026-11-18 18:00:00"
+    - "2026-11-21 00:00:00"
+    - "2026-11-23 06:00:00"
+    - "2026-11-25 12:00:00"
+# 56 steps x 6 h = 14 days.
+nsteps: 56
+ensemble_size: 16
+random_seed: 42
+resume: true
+perturbation: null
+# Initial conditions and truth are both bring-your-own sources read live, so
+# there is no store to predownload.
+require_predownload: false
+# IFS analyses for every input but sic, which the open data does not carry:
+# ERA5T from ARCO supplies it (NaN over land, as in ERA5).
+ic_source:
+    _target_: earth2studio.data.CompositeSource
+    sources:
+        ifs:
+            _target_: earth2studio.data.IFS
+            source: google    # the AWS mirror throttles bulk reads (SlowDown)
+            cache: false
+            verbose: false
+        era5t:
+            _target_: scorecard.utils.sources.ARCO_ERA5T
+            cache: false
+            verbose: false
+    # Source name -> variables it serves (earth2studio.data.CompositeSource).
+    variables:
+        ifs: ${output.variables}
+        era5t:
+            - sic
+output:
+    path: ${oc.env:SCORECARD_OUT,/code/earth2studio_eval/recipes/eval/scorecard/models/aurora1p5ens_ifs/outputs}/${project}_${run_id}
+    # Gather the model's native 720 x 1440 output onto the analyses'
+    # 721 x 1440 grid before scoring: its 720 latitudes are the target's
+    # first 720, and the appended -90 row carries zero latitude weight.
+    regrid:
+        grid: latlon-0.25deg
+        method: nearest
+    # Online scoring: never write the raw forecast store; stats.zarr is
+    # the artifact.
+    retain: none
+    thread_writers: 4
+    chunks:
+        time: 1
+        lead_time: 1
+    variables:
+    - z1000
+    - z925
+    - z850
+    - z700
+    - z600
+    - z500
+    - z400
+    - z300
+    - z250
+    - z200
+    - z150
+    - z100
+    - z50
+    - q1000
+    - q925
+    - q850
+    - q700
+    - q600
+    - q500
+    - q400
+    - q300
+    - q250
+    - q200
+    - q150
+    - q100
+    - q50
+    - t1000
+    - t925
+    - t850
+    - t700
+    - t600
+    - t500
+    - t400
+    - t300
+    - t250
+    - t200
+    - t150
+    - t100
+    - t50
+    - u1000
+    - u925
+    - u850
+    - u700
+    - u600
+    - u500
+    - u400
+    - u300
+    - u250
+    - u200
+    - u150
+    - u100
+    - u50
+    - v1000
+    - v925
+    - v850
+    - v700
+    - v600
+    - v500
+    - v400
+    - v300
+    - v250
+    - v200
+    - v150
+    - v100
+    - v50
+    - msl
+    - u10m
+    - v10m
+    - t2m
+    - d2m
+    - tcwv
+    - tcc
+    - u100m
+    - v100m
+    - sp
+    - lcc
+    - mcc
+    - hcc
+    - skt
+    - stl1
+    - swvl1
+    - sd
+scoring:
+    mode: online
+    variables: ${output.variables}
+    lat_weights: true
+    nan_policy: mask
+    # The online path derives its metric set from the accumulated
+    # sufficient statistics (mse/rmse, ensemble_mean_mse, ensemble
+    # variance, fair CRPS, rank reliability, bias, corr) plus the opt-ins
+    # below — `scoring.metrics` does not apply here.
+    online:
+        # One member per rank: a two-member batch of Aurora 1.5 needs more
+        # than 80 GB, so the 16 members take 16 ranks, two 8-GPU nodes (set
+        # TORCHRUN_ARGS for the rendezvous).  Each member is seeded alone,
+        # so the run reproduces member by member.
+        members_per_rank: 1
+        # Per-member MAE and radially averaged log spectral distance (dB)
+        # vs the analyses.  The regional splits come from the defaults
+        # entry /regions/standard above; LSD is spectral, hence global-only.
+        mae: true
+        lsd: true
+        # Every rank downloads each analysis it scores against (about 20 s
+        # for the 82 fields), and with 17 initial conditions over four
+        # ensemble groups the last round keeps one group busy while the
+        # others wait at the closing barrier.
+        nccl_timeout_s: 7200
+    resume: true
+# Truth: the six-hourly IFS analyses, read live while scoring.
+verification_source:
+    _target_: earth2studio.data.IFS
+    source: google
+    cache: false
+    verbose: false
+predownload:
+    verification:
+        enabled: false   # bring-your-own above
+runner: forecast

@@ -27,7 +27,8 @@ scorecard/
   run_scorecard.py        predownload -> infer (scores online) -> score/prune
   export_scores.py        scores.zarr -> exports/eval_scores_<model>*.json
   utils/baselines.py      persistence and climatology baselines (prognostic models)
-  utils/sources.py        source adapters for the StormCast grid (see below)
+  utils/models.py         model adapters: WeatherNext 2 checkpoint ensemble (see below)
+  utils/sources.py        source adapters: StormCast grid, ERA5T (see below)
   models/<model>/outputs/ run data: stats.zarr + scores.zarr (not tracked)
   data/                   shared ERA5 stores (not tracked)
 ```
@@ -158,6 +159,89 @@ the year-round Region selector.
 Keep an event campaign's ensemble size and horizon comparable to the
 model's main campaign when it has one, since the docs plot draws each
 event against that campaign's curve.
+
+## Different initializations
+
+A campaign can start a model from several different initial conditions.
+An `initializations.<key>` entry in `docs/scorecard/config/default.md`
+adds the run to the model's page, under the plot's Initialization
+selector. A run from a different year than the ERA5 run also adds a
+Year selector. Its project is `<model>_<key>`, so it exports as
+`eval_scores_<model>_<key>*.json`. Some examples:
+
+* `<model>_healda_2025_scorecard` builds its initial conditions from
+  HealDA v2 analyses and changes nothing else, so the plot draws the
+  ERA5-initialized run beside it.
+* `aurora1p5ens_ifs_2026_scorecard` is a scorecard of its own, marked
+  `standalone: true`. Its initial conditions and its truth both come
+  from the IFS HRES analyses of ECMWF open data, read live. The plot
+  draws neither the ERA5 run nor the baselines beside it. From the
+  2026-10-20 06 UTC cycle on, the open data carries every Aurora input
+  except sea ice. Low, medium, and high cloud cover joined it then.
+  `utils/sources.ARCO_ERA5T` supplies the sea ice from the preliminary
+  ERA5T months of ARCO. The truth is six-hourly, so the campaign runs
+  `Aurora1p5Ensemble_6h` and does not score sea ice. Run only the
+  `infer` and `score` stages, since no store needs downloading first.
+
+```bash
+python run_scorecard.py aurora1p5ens_ifs_2026_scorecard infer score
+python export_scores.py aurora1p5ens_ifs \
+  --run models/aurora1p5ens_ifs/outputs/aurora1p5ens_ifs_2026_scorecard
+```
+
+## Checkpoint ensembles
+
+WeatherNext 2 ships four independently trained operational checkpoints.
+Its scorecard runs 16 members from each, 64 in all, as one ensemble.
+`utils/models.WeatherNext2Members` gives every rank the checkpoint of the
+members it carries. Each campaign runs one member per rank, so an
+ensemble group spans 64 ranks, eight 8-GPU nodes, and rank `g` of a group
+loads checkpoint `g // 16 + 1`. Online scoring lays the ranks out this
+way, so the adapter refuses any other `scoring.mode`. The three
+campaigns mirror the Aurora 1.5 Ensemble ones:
+
+* `wn2_2025_scorecard` starts from ARCO ERA5 and scores against it.
+* `wn2_healda_2025_scorecard` starts from HealDA v2 analyses, with the
+  HealDA checkpoint of the published Aurora and Atlas scorecards,
+  `healda_v2.checkpoint`. The Aurora and Atlas HealDA campaigns in this
+  recipe load the newer default.
+  Like the published Atlas run, it takes sea-surface temperature from
+  ERA5 (`model.fill_variables: [sst]`). Both ran on `healda` versions
+  before 0.2.0, which write 290 K over land, where ERA5 has none.
+  `healda` 0.2.0 writes NaN there, as ERA5 does. The campaign sets
+  `scoring.online.defer_pairwise_one_step: false`. With 64 members, a
+  deferred CRPS exchange holds about 20 GiB a rank into the next step.
+  That is more than a GPU can spare next to WeatherNext 2 and HealDA.
+* `wn2_ifs_2026_scorecard` starts from and scores against the IFS
+  open-data analyses, on the 17 initial conditions of the Aurora IFS run.
+  `utils/sources.ARCO_ERA5T` supplies the sea-surface temperature, which
+  the open data lacks and the campaign does not score. The six-hour
+  precipitation truth is the 0 to 6 h accumulation of the previous IFS
+  cycle.
+
+WeatherNext 2 runs on JAX next to torch on each GPU. Its 0.25° forward
+pass peaks at 34 GiB, and the JAX allocator that grows on demand fails
+when it tries to double its pool. Start each rank with one fixed pool
+instead, which leaves the rest of the GPU to torch:
+
+```bash
+export XLA_PYTHON_CLIENT_PREALLOCATE=true XLA_PYTHON_CLIENT_MEM_FRACTION=0.46
+python run_scorecard.py wn2_2025_scorecard infer score \
+  -- ++model.package_path=<local WeatherNext 2 package>
+python export_scores.py wn2 --run models/wn2/outputs/wn2_2025_scorecard
+```
+
+The HealDA campaign cannot spare that pool. Its analysis needs more
+memory on some dates than the pool leaves on the group root, so there
+JAX allocates per call and frees what each forward pass used. Its
+WeatherNext 2 model sits under `model.forecast`, so the package path
+goes there:
+
+```bash
+export XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_ALLOCATOR=platform
+python run_scorecard.py wn2_healda_2025_scorecard infer score \
+  -- ++model.forecast.package_path=<local WeatherNext 2 package>
+```
 
 ## Off-grid models and baselines
 

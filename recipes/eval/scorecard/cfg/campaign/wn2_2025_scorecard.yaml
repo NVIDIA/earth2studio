@@ -1,0 +1,228 @@
+# @package _global_
+# SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES.
+# SPDX-FileCopyrightText: All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ---------------------------------------------------------------------------
+# WeatherNext 2 — 14-day scorecard, 2025, 64-member ensemble, scored online.
+#
+# Initial conditions: the 48 of every 2025 scorecard (four per month,
+# rotating through 00/06/12/18 UTC), from ARCO ERA5; truth: ARCO ERA5.
+#
+# Details:
+#   * 64 members: the four operational checkpoints with 16 members each,
+#     one member per rank, so one ensemble group is 64 ranks (eight 8-GPU
+#     nodes) and rank g of a group loads checkpoint g // 16 + 1
+#   * 56 steps of 6 h = 14 days on the 721 x 1440 ERA5 grid (no regridding)
+#   * everything streams: no predownload, online scoring writes only
+#     stats.zarr and scores.zarr
+#   * 86 scored variables: every WeatherNext 2 output
+# ---------------------------------------------------------------------------
+
+defaults:
+    - /regions/standard
+    - override /model: null   # self-contained: the model is defined right here
+
+model:
+    architecture: scorecard.utils.models.WeatherNext2Members
+    # Four checkpoints x 16 members: rank g of a 64-rank group loads
+    # checkpoint g // 16 + 1 (scorecard/utils/models.py).
+    load_args:
+        ensemble_size: ${ensemble_size}
+        members_per_rank: ${scoring.online.members_per_rank}
+        members_per_checkpoint: 16
+        scoring_mode: ${scoring.mode}
+
+project: wn2
+run_id: 2025_scorecard
+
+start_times:
+    - "2025-01-01 00:00:00"
+    - "2025-01-08 06:00:00"
+    - "2025-01-15 12:00:00"
+    - "2025-01-22 18:00:00"
+    - "2025-02-01 00:00:00"
+    - "2025-02-08 06:00:00"
+    - "2025-02-15 12:00:00"
+    - "2025-02-22 18:00:00"
+    - "2025-03-01 00:00:00"
+    - "2025-03-08 06:00:00"
+    - "2025-03-15 12:00:00"
+    - "2025-03-22 18:00:00"
+    - "2025-04-01 00:00:00"
+    - "2025-04-08 06:00:00"
+    - "2025-04-15 12:00:00"
+    - "2025-04-22 18:00:00"
+    - "2025-05-01 00:00:00"
+    - "2025-05-08 06:00:00"
+    - "2025-05-15 12:00:00"
+    - "2025-05-22 18:00:00"
+    - "2025-06-01 00:00:00"
+    - "2025-06-08 06:00:00"
+    - "2025-06-15 12:00:00"
+    - "2025-06-22 18:00:00"
+    - "2025-07-01 00:00:00"
+    - "2025-07-08 06:00:00"
+    - "2025-07-15 12:00:00"
+    - "2025-07-22 18:00:00"
+    - "2025-08-01 00:00:00"
+    - "2025-08-08 06:00:00"
+    - "2025-08-15 12:00:00"
+    - "2025-08-22 18:00:00"
+    - "2025-09-01 00:00:00"
+    - "2025-09-08 06:00:00"
+    - "2025-09-15 12:00:00"
+    - "2025-09-22 18:00:00"
+    - "2025-10-01 00:00:00"
+    - "2025-10-08 06:00:00"
+    - "2025-10-15 12:00:00"
+    - "2025-10-22 18:00:00"
+    - "2025-11-01 00:00:00"
+    - "2025-11-08 06:00:00"
+    - "2025-11-15 12:00:00"
+    - "2025-11-22 18:00:00"
+    - "2025-12-01 00:00:00"
+    - "2025-12-08 06:00:00"
+    - "2025-12-15 12:00:00"
+    - "2025-12-22 18:00:00"
+
+nsteps: 56
+ensemble_size: 64
+random_seed: 42
+resume: true
+perturbation: null   # stochastic model: every member draws its own noise
+require_predownload: false
+
+data_source:
+    _target_: earth2studio.data.ARCO_ERA5
+    cache: false
+    verbose: false
+
+output:
+    path: ${oc.env:SCORECARD_OUT,/code/earth2studio_eval/recipes/eval/scorecard/models/wn2/outputs}/${project}_${run_id}
+    retain: none
+    thread_writers: 4
+    chunks:
+        time: 1
+        lead_time: 1
+    variables:
+        - t2m
+        - msl
+        - u10m
+        - v10m
+        - u100m
+        - v100m
+        - sst
+        - tp06
+        - z1000
+        - z925
+        - z850
+        - z700
+        - z600
+        - z500
+        - z400
+        - z300
+        - z250
+        - z200
+        - z150
+        - z100
+        - z50
+        - q1000
+        - q925
+        - q850
+        - q700
+        - q600
+        - q500
+        - q400
+        - q300
+        - q250
+        - q200
+        - q150
+        - q100
+        - q50
+        - t1000
+        - t925
+        - t850
+        - t700
+        - t600
+        - t500
+        - t400
+        - t300
+        - t250
+        - t200
+        - t150
+        - t100
+        - t50
+        - u1000
+        - u925
+        - u850
+        - u700
+        - u600
+        - u500
+        - u400
+        - u300
+        - u250
+        - u200
+        - u150
+        - u100
+        - u50
+        - v1000
+        - v925
+        - v850
+        - v700
+        - v600
+        - v500
+        - v400
+        - v300
+        - v250
+        - v200
+        - v150
+        - v100
+        - v50
+        - w1000
+        - w925
+        - w850
+        - w700
+        - w600
+        - w500
+        - w400
+        - w300
+        - w250
+        - w200
+        - w150
+        - w100
+        - w50
+
+scoring:
+    mode: online
+    variables: ${output.variables}
+    lat_weights: true
+    # sst is NaN over land: score the sea gridpoints alone.
+    nan_policy: mask
+    online:
+        members_per_rank: 1
+        mae: true
+        lsd: true
+        nccl_timeout_s: 7200
+    resume: true
+
+verification_source:
+    _target_: earth2studio.data.ARCO_ERA5
+    cache: false
+    verbose: false
+
+predownload:
+    verification:
+        enabled: false   # bring-your-own above
+runner: forecast

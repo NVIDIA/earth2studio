@@ -10,5 +10,6 @@
 !utils/
 utils/*
 !utils/baselines.py
+!utils/models.py
 !utils/sources.py
 !utils/rank_entry.sh

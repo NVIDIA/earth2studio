@@ -29,29 +29,29 @@ baselines:
 # initializations: alternative initial-condition sources. A model scored
 #         from these analyses is exported as eval_scores_<model>_<key>*.json
 #         beside its ERA5 run; its page gets an Initialization selector in
-#         the plot, an Initialization section (the `description`) ahead of
-#         the plot, and the `reference` joins the page's Reference section,
-#         rather than a scorecard of its own. A plain string is the label alone.
+#         the plot, a one-line bullet (the `description`) in the
+#         Initialization section ahead of the plot, and the `reference` joins
+#         the page's Reference section, rather than a scorecard of its own.
+#         docs/scorecard/methodology.md holds the details. A plain string is
+#         the label alone.
+#         `standalone: true` marks a campaign scored against its own truth,
+#         so the plot draws no ERA5-initialized run or baselines beside it.
+#         A run from a different year than the ERA5 run adds a Year selector
+#         to the plot.
 initializations:
   healda:
     label: HealDA v2
-    description: >-
-      The Initialization selector in the plot switches between forecasts
-      started from ARCO-ERA5 and from HealDA v2. On the HealDA v2 view the
-      ERA5-initialized run stays as the dashed curve for reference, and both
-      runs are verified against ERA5. HealDA is an AI data assimilation model:
-      a neural network on a HEALPix mesh that turns a window of raw
-      conventional and satellite observations from the NNJA archive directly
-      into a global analysis. A forecast initialized from it runs from
-      observations to prediction.
-      Note : Some inputs like `tp06` are not provided by HealDA, so either
-      they can be replaced by ERA5 or a precipitation diagnostic such as
-      PrecipitationAFNOv2.
+    description: started from HealDA v2 analyses, scored against ERA5.
     reference: >-
       Gupta, A., Subramaniam, A., Pritchard, M. S., Kashinath, K., Frolov, S.,
       Lieberman, K., ... & Brenowitz, N. D. (2026). HealDA: Highlighting the
       importance of initial errors in end-to-end AI weather forecasts. arXiv
       preprint [arXiv:2601.17636](https://arxiv.org/abs/2601.17636).
+  ifs:
+    label: IFS
+    standalone: true
+    description: >-
+      a separate 2026 scorecard, started from and scored against IFS analyses.
 labels:
   fcn3: FCN3
   aurora: Aurora
@@ -73,6 +73,9 @@ data_sources:
   GFS: GFS
   HRRR: HRRR
   HealDAv2: HealDA v2 analyses
+  IFS: IFS analyses (ECMWF open data)
+  ARCO_ERA5T: ERA5T (ARCO)
+  IFS+ARCO_ERA5T: IFS analyses (ECMWF open data), filled from ERA5T
 metrics:
   lower_is_better: [rmse, mae, lsd, ensemble_mean_mse, crps, ensemble_variance]
 ---
