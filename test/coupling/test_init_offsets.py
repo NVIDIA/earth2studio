@@ -48,6 +48,7 @@ from earth2studio.data import InitOffsetSource
 from earth2studio.io import KVBackend
 from earth2studio.models.px.utils import PrognosticMixin
 from earth2studio.run import Pipeline, WorkItem, work_items
+from earth2studio.utils import coord_array_like
 from earth2studio.utils.type import CoordinateSystem
 
 
@@ -373,10 +374,22 @@ def test_offsetting_every_component_changes_nothing() -> None:
         assert set(series(shifted[name])) <= set(expected)
 
 
-def test_component_starting_after_the_end_does_nothing() -> None:
+class History(Clock):
+    """Clock with a two-frame input history, -6 h and 0 h, like FengWu."""
+
+    def input_coords(self) -> CoordinateSystem:
+        return signature(["g"], ATMOS_GRID, [-6, 0])
+
+    def output_coords(self, input_coords: CoordinateSystem) -> CoordinateSystem:
+        leads = input_coords["lead_time"].values[-1:] + self.hours * H
+        return coord_array_like(input_coords, {"lead_time": leads})
+
+
+@pytest.mark.parametrize("model", [Clock, History])
+def test_component_starting_after_the_end_does_nothing(model) -> None:
     late_ic = Analysis()
     runner = CoupledRunner(
-        {"base": Clock(), "late": Clock()},
+        {"base": Clock(), "late": model()},
         sources={"base": Analysis(), "late": late_ic},
         init_offsets={"late": np.timedelta64(6, "h")},
     )
@@ -389,7 +402,8 @@ def test_component_starting_after_the_end_does_nothing() -> None:
     assert late_ic.times == []
     # Ending at +8 h, it starts at +6 h and stops at the end.
     assert _streams(runner, 8)["late"] == {6: 6.0, 7: 7.0, 8: 8.0}
-    assert late_ic.times == [T0 + 6 * H]
+    history = [T0 + 6 * H] if model is Clock else [T0, T0 + 6 * H]
+    assert late_ic.times == history
 
 
 @pytest.mark.parametrize("order", [("global", "regional"), ("regional", "global")])

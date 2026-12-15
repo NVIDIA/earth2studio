@@ -303,8 +303,7 @@ class _Run:
         for node in self.s.nodes.values():
             if not node.stateful:
                 continue
-            gridded = [s for s in node.inputs if not s.frame and not s.static]
-            if min(int(node.initial_leads(s)[0]) for s in gridded) > self.final:
+            if self.s.start[node.name] > self.final:
                 continue
             arrays = self.executor.initial(node)
             if self.s.start[node.name] > 0:
