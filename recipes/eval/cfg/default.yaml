@@ -40,7 +40,7 @@ start_times:
 #   assimilation          — DA analysis scored against reanalysis (e.g. HealDA)
 #   assimilation_forecast — DA analysis initializes a prognostic rollout
 #   stormscope            — coupled GOES/MRMS nowcasting
-#   window_mean           — rollout stored as window means (weekly, monthly)
+# Window means over lead time (weekly, monthly) are set with output.lead_window.
 # Coupled models such as DLESyM and forced models such as StormCast run
 # through the default forecast runner.
 runner: forecast
@@ -147,6 +147,18 @@ output:
     #     method: nearest               # any registered regridder method
     #     options: {max_dist_km: auto}  # keyword arguments of the regridder
     regrid: null
+    # Store each stream reduced over fixed windows of lead time, one field per
+    # window labelled by its end, e.g. weekly means of a daily rollout.  The
+    # window covers (end - window, end], so the lead-0 initial condition
+    # enters none.  Stored variables carry the statistic in their labels
+    # (t2m -> t2m:mean:168h): scoring.variables names them that way, and
+    # verification sources with native time statistics (arco_era5) serve the
+    # same means.  null stores every step.  Example:
+    # lead_window:
+    #     window: 7D        # a whole number of model output steps
+    #     method: mean      # mean | sum | min | max
+    #     ends: null        # window ends; default window, 2 * window, ...
+    lead_window: null
     thread_writers: 4   # 0 = synchronous writes
     # time/lead_time/ensemble must keep chunk size 1 with async_zarr: they are
     # written one slice per step, and a larger chunk would let concurrent writes
@@ -227,6 +239,8 @@ scoring:
     # store:  score.py scoring.mode=offline
     #                  scoring.output.store_name=scores_offline.zarr
     mode: offline                      # offline | online
+    # Variables to score, as stored: under output.lead_window name the
+    # relabelled means, such as t2m:mean:168h, instead of output.variables.
     variables: ${output.variables}     # score the same variables as inference
     metrics:
         rmse:
