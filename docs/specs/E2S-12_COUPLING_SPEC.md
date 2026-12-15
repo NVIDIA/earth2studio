@@ -106,7 +106,7 @@ field such as SST in their own state: in the inputs `initialize` receives, at
 the input slot's lead times, and in the output each `step` advances, at its
 lead times. Several state connectors may share a slot if they overwrite
 different variables. Required times resolve as for imports, except that values
-the producer cannot supply at or before the item time are kept rather than
+the producer cannot supply at or before its start are kept rather than
 fetched. The overwrite is not published; streams carry each model's own output.
 
 ### Connectors and resolution
@@ -124,13 +124,15 @@ and slot label:
    latest frame at or before `T` that the producer published on an earlier
    tick. Qualified label: the producer's frames in `(T - w, T]` at its frame
    spacing, reduced with `apply_time_statistic`.
-3. If the producer cannot supply it and `T` is at or before the item time, a
-   stateful consumer fetches it from the slot's source. A window ending after
-   the item time whose only missing frames are at or before it, as when the
-   producer publishes no initial condition, takes those frames of the base
-   variable from the slot's source and reduces them with the producer's.
-   Otherwise the consumer waits: frames after the item time always come from
-   the producer.
+3. If the producer cannot supply it and `T` is at or before the producer's
+   start, a stateful consumer fetches it from the slot's source. A producer
+   starts at its initial condition's lead time: the item time, unless it has an
+   initialization offset; a diagnostic starts with the latest of its `exact`
+   producers. A window ending after the start whose only missing frames are at
+   or before it, as when the producer publishes no initial condition, takes
+   those frames of the base variable from the slot's source and reduces them
+   with the producer's. Otherwise the consumer waits, whatever the declaration
+   order: frames after the start always come from the producer.
 4. Stage producer frames onto the consumer's device, regrid them with the
    connector's regridder, then map onto the slot signature with the slot's
    temporal-statistics metadata.
@@ -253,7 +255,7 @@ when to run, so the runner rejects its DataFrame slots. It fits elsewhere:
 | `C6` | Required valid times follow the model contract; DataFrame slots are requested at the chunk's end, static slots only initially |
 | `C7` | `exact` waits for frames at each required time; `hold` takes the latest earlier-published frame and applies to plain labels only |
 | `C8` | Qualified labels reduce producer frames over `(T - w, T]`; the window must divide by the producer's frame spacing |
-| `C9` | Frames at or before the item time that the producer does not hold come from the slot's source, for stateful consumers only, including the early frames of a window ending later; state connectors keep the model's own values instead |
+| `C9` | Frames at or before the producer's start that it does not hold come from the slot's source, for stateful consumers only, including the early frames of a window ending later; state connectors keep the model's own values instead |
 | `C10` | An empty DataFrame from a source is passed as `None` |
 | `C11` | A stateful chunk due by the final lead time that cannot run raises, naming the cycle or the missing frame; construction checks this first |
 | `C12` | One uniquely named stream per output slot; `describe`, `output_coords` and `data_requests` come from the scheduler that runs the item; `data_requests` lists `fetch_data` calls only, not DataFrame fetches |

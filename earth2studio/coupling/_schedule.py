@@ -163,6 +163,31 @@ class _Scheduler:
                 if not nodes[dst].stateful and connector.time == "exact":
                     if dst not in self.triggered[connector.src]:
                         self.triggered[connector.src].append(dst)
+        self.start = self._starts()
+
+    def _starts(self) -> dict[str, int]:
+        """Lead time of each component's initial condition on the item's clock.
+
+        A producer never publishes a frame before its start, so only those come
+        from a consumer's source. A diagnostic starts once every producer feeding
+        it through an exact connector has.
+        """
+        start = {
+            name: node.ic_lead + node.offset
+            for name, node in self.nodes.items()
+            if node.stateful
+        }
+        for _ in self.nodes:  # resolve diagnostic chains
+            for name in self.nodes:
+                sources = [
+                    c.src
+                    for (dst, _), feeding in self.connectors.items()
+                    for c in feeding
+                    if dst == name and c.time == "exact"
+                ]
+                if name not in start and all(src in start for src in sources):
+                    start[name] = max(start[src] for src in sources)
+        return start
 
     def ticks(self, final: int) -> list[int]:
         """Lead times at which some stateful component's chunk is due.
@@ -307,12 +332,14 @@ class _Run:
     ) -> tuple[_Read, ...] | None:
         """Plan reads of ``labels`` at ``leads``, or ``None`` if one must wait.
 
-        Frames valid at or before the item time that the producer does not hold
-        fall back to the slot's source when ``fallback`` is set: a whole read at
-        or before it, or the missing early frames of a window ending after it.
-        Frames after the item time always come from the producer.
+        Frames valid at or before the producer's start (the item time, unless it
+        is offset) that it does not hold fall back to the slot's source when
+        ``fallback`` is set: a whole read at or before it, or the missing early
+        frames of a window ending after it. Later frames always come from the
+        producer, so a consumer waits for them whatever the declaration order.
         """
         buffer = self.buffers[connector.src]
+        start = self.s.start[connector.src]
         reads = []
         for lead in leads:
             lead = int(lead)
@@ -326,7 +353,7 @@ class _Run:
                     missing = tuple(f for f in window if not buffer.has(variable, f))
                     if not missing:
                         frames = window
-                    elif fallback and lead > 0 and max(missing) <= 0:
+                    elif fallback and lead > start and max(missing) <= start:
                         frames = tuple(f for f in window if f not in missing)
                         backfill = missing
                 elif connector.time == "exact":
@@ -337,7 +364,7 @@ class _Run:
                     if held is not None:
                         frames = (held,)
                 if frames is None:
-                    if not (fallback and lead <= 0):
+                    if not (fallback and lead <= start):
                         return None
                     frames = ()
                 reads.append(

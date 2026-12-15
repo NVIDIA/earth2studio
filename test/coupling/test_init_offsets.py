@@ -392,6 +392,42 @@ def test_component_starting_after_the_end_does_nothing() -> None:
     assert late_ic.times == [T0 + 6 * H]
 
 
+@pytest.mark.parametrize("order", [("global", "regional"), ("regional", "global")])
+def test_exact_reads_before_the_item_time_wait_for_the_producer(order) -> None:
+    # Both start 2 h early. The regional model's -1 h and 0 h conditioning are
+    # global forecasts, not source data, whichever component is declared first.
+    regional_forcing = Analysis()
+    regional = Regional()
+    models = {"global": Clock(), "regional": regional}
+    offset = np.timedelta64(-2, "h")
+    runner = CoupledRunner(
+        {name: models[name] for name in order},
+        [Connector("global", "regional")],
+        sources={"global": Analysis(), "regional": (Analysis(), regional_forcing)},
+        init_offsets={"global": offset, "regional": offset},
+    )
+    _streams(runner, 2)
+    assert [value for *_, value in regional.forcing] == [-1.0, 0.0, 1.0, 2.0]
+    assert regional_forcing.times == []
+
+
+def test_frames_before_a_later_producer_starts_come_from_the_source() -> None:
+    # The global model starts at +2 h: the regional model's +1 h conditioning
+    # comes from its source (the analysis), +2 h from the global initial
+    # condition, and later hours from the global forecast.
+    regional_forcing = Analysis()
+    regional = Regional()
+    runner = CoupledRunner(
+        {"regional": regional, "global": Clock()},
+        [Connector("global", "regional")],
+        sources={"global": Analysis(), "regional": (Analysis(), regional_forcing)},
+        init_offsets={"global": np.timedelta64(2, "h")},
+    )
+    _streams(runner, 4)
+    assert [value for *_, value in regional.forcing] == [1.0, 2.0, 3.0, 4.0]
+    assert regional_forcing.times == [T0 + H]
+
+
 def test_zero_offset_matches_no_offset() -> None:
     shifted, _ = _operational(offset=0)
     plain = CoupledRunner(

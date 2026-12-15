@@ -66,7 +66,7 @@ For model slots and state, consult [E2S-06][model-spec] and [E2S-07][da-spec].
   overwrites the variables it names there before each call, for models that
   carry a coupled field such as SST in their own state: in the inputs
   `initialize` receives and in the output each `step` advances. Values the
-  producer cannot supply at or before the item time are kept, not fetched. The
+  producer cannot supply at or before its start are kept, not fetched. The
   overwrite is not published; streams carry each model's own output.
 - **Resolution** per required valid time `T` and label: split the label
   (`tp:sum:24h` is base `tp`, modifier `sum:24h`) and map the base through
@@ -75,12 +75,13 @@ For model slots and state, consult [E2S-06][model-spec] and [E2S-07][da-spec].
   before `T` published on an *earlier* tick. Qualified label: the producer's
   frames in `(T - w, T]` at its frame spacing, reduced with `apply_time_statistic`
   (the frame at `T` is included). If the producer cannot supply it and `T` is at
-  or before the item time, a stateful consumer takes it from the slot's source;
-  for a window ending later whose missing frames are at or before the item time
-  (the producer publishes no initial condition), those early frames of the base
-  variable come from the source and are reduced together with the producer's.
-  Otherwise the consumer waits: frames after the item time always come from the
-  producer. Then frames are staged onto the consumer's device, regridded, and
+  or before the producer's start (its initial condition's lead: the item time
+  unless it has an `init_offsets` entry), a stateful consumer takes it from the
+  slot's source; for a window ending later whose missing frames are at or before
+  the start (the producer publishes no initial condition), those early frames of
+  the base variable come from the source and are reduced together with the
+  producer's. Otherwise the consumer waits: frames after the start always come
+  from the producer. Then frames are staged onto the consumer's device, regridded, and
   mapped onto the slot signature with its statistics metadata.
 - Required times follow the model contract: `initialize` takes the whole forcing
   window; `step` takes the window's final lead shifted by each lead of the output

@@ -15,8 +15,8 @@ no connector feeds, and unconnected slots, are fetched from sources.
 | Producer started from an earlier analysis (operational latency) | plain label | `Connector("a", "b")` and `init_offsets={"a": -6 * H}` |
 
 - Qualified labels reduce frames in `(T - window, T]`. The window must be a
-  multiple of the producer's frame spacing. Frames at or before the item time
-  that the producer never publishes (e.g. it has no initial condition) come
+  multiple of the producer's frame spacing. Frames at or before the producer's
+  start (the item time unless offset) that it never publishes (e.g. it has no initial condition) come
   from the consumer slot's source; later frames always come from the producer.
 - `hold` applies to plain labels only. For a lagged reduction, have the consumer
   declare the slot at an earlier lead time instead.
@@ -165,8 +165,8 @@ sources = {
 
 - Slots are ordered inputs first, then forcing, as in `default_sources()`.
 - `None`, or a slot left out, falls back to the model's recommendation.
-- Connected slots use their source only for frames at or before the item time
-  that the producer does not hold.
+- Connected slots use their source only for frames at or before the producer's
+  start (the item time unless offset) that the producer does not hold.
 - DataFrame slots are always fetched, and an empty frame arrives as `None`.
 
 ## Devices and seeds
