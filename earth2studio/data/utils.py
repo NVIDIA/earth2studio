@@ -559,7 +559,7 @@ def _shift_init(array: xr.DataArray, offset: np.timedelta64) -> xr.DataArray:
     """
     coords = {}
     if "time" in array.coords:
-        coords["time"] = array.coords["time"].values + offset
+        coords["time"] = _offset_times(array.coords["time"].values, offset)
     if "lead_time" in array.coords:
         coords["lead_time"] = array.coords["lead_time"].values - offset
     return array.assign_coords(coords)

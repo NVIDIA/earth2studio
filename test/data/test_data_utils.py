@@ -662,6 +662,32 @@ def test_init_offset_source_later_cycle():
     np.testing.assert_array_equal(lead, [np.timedelta64(6, "h")])
 
 
+def test_init_offset_source_climate_calendar():
+    # Dates outside the nanosecond range keep their own precision both ways.
+    class _ClimateSource:
+        def __init__(self):
+            self.requests = []
+
+        def __call__(self, time, lead_time, variable):
+            self.requests.append(np.asarray(time))
+            return xr.DataArray(
+                np.zeros((len(time), len(lead_time), len(variable))),
+                dims=("time", "lead_time", "variable"),
+                coords={"time": time, "lead_time": lead_time, "variable": variable},
+            )
+
+    time = np.array(["0311-01-01T06"], dtype="datetime64[s]")
+    wrapped = _ClimateSource()
+    source = InitOffsetSource(wrapped, np.timedelta64(-6, "h"))
+    array = source(time, np.array([np.timedelta64(0, "h")]), ["a"])
+    np.testing.assert_array_equal(
+        wrapped.requests[-1], np.array(["0311-01-01T00"], dtype="datetime64[s]")
+    )
+    assert array["time"].dtype == np.dtype("datetime64[s]")
+    np.testing.assert_array_equal(array["time"], time)
+    np.testing.assert_array_equal(array["lead_time"], [np.timedelta64(0, "h")])
+
+
 def test_init_offset_source_zero_offset_and_regridded():
     time = np.array(["2024-01-01T12"], dtype="datetime64[ns]")
     lead_time = np.array([np.timedelta64(0, "h"), np.timedelta64(6, "h")])
