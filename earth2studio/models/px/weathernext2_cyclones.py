@@ -16,9 +16,10 @@
 
 import copy
 import dataclasses
+import functools
 from collections.abc import Callable, Iterator
 from copy import deepcopy
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import torch
@@ -30,9 +31,10 @@ from earth2studio.lexicon.wb2 import WB2Lexicon
 from earth2studio.models.auto import AutoModelMixin, Package
 from earth2studio.models.batch import batch_func
 from earth2studio.models.nn.weathernext2_fast import (
+    BlockSparseAttention,
+    FusedTileAttention,
     draw_noise_in_float32,
-    use_blocked_mesh_to_points,
-    use_blocked_points_to_mesh,
+    use_blocked_points_mesh,
     use_fast_mesh_transformer,
 )
 from earth2studio.models.px.aurora import _aurora_history
@@ -117,6 +119,89 @@ _STEP = np.timedelta64(6, "h")
 KNOTS_TO_METERS_PER_SECOND = 0.514444
 
 
+@dataclasses.dataclass(frozen=True)
+class FastSettings:
+    """Tuning of the GPU-resident path of WeatherNext 2 (``fast=True``).
+
+    The defaults are the fastest measured settings for the 0.25 degree models
+    on an H100. Pass an instance as ``fast`` to trade speed for memory, for
+    example ``fast=FastSettings(encoder_block=4096)``. Sizes of 0 keep
+    upstream's module.
+
+    Parameters
+    ----------
+    direct_step : bool, optional
+        Advance directly from the previous output when it has the plain
+        [time, lead_time, variable, lat, lon] layout of the model, by default
+        True
+    attention_block : int, optional
+        Query nodes per block of the block-sparse mesh attention, by default
+        512. Used where the fused kernel is not.
+    attention_kernel : bool | Literal["interpret"], optional
+        On a CUDA device, compute the mesh attention in one fused GPU kernel
+        instead, by default True. "interpret" uses the kernel on every device
+        and evaluates it with plain JAX off the GPU (slow; for tests).
+    attention_tile : int, optional
+        Query nodes per tile of the fused kernel, by default 64
+    kernel_products : Literal["tf32", "float16", "bfloat16", "float32"], optional
+        Arithmetic of the matrix products in the fused kernel, by default
+        "tf32", which is how XLA multiplies float32 matrices on a GPU
+    kernel_warps : int, optional
+        Triton warps per GPU block of the fused kernel, by default 4
+    kernel_stages : int, optional
+        Triton pipeline stages of the fused kernel, by default 1
+    decoder_block : int, optional
+        Grid points per block of the mesh-to-grid decoder, by default 32768.
+        Bounds its memory.
+    encoder_block : int, optional
+        Mesh nodes per block of the grid-to-mesh encoder, by default 0.
+        Bounds its memory; about 4 % slower.
+    sender_block : int, optional
+        Sending nodes per block of the encoder and decoder, by default 65536
+    """
+
+    direct_step: bool = True
+    attention_block: int = 512
+    attention_kernel: bool | Literal["interpret"] = True
+    attention_tile: int = 64
+    kernel_products: Literal["tf32", "float16", "bfloat16", "float32"] = "tf32"
+    kernel_warps: int = 4
+    kernel_stages: int = 1
+    decoder_block: int = 32768
+    encoder_block: int = 0
+    sender_block: int = 65536
+
+
+@dataclasses.dataclass(frozen=True)
+class _FastLayout:
+    """How the Earth2Studio state array maps to WeatherNext's datasets.
+
+    Captured once from the datasets that today's path builds, so that the
+    fast path gives the network exactly the same inputs.
+    """
+
+    # Input variables as (name, dims, kind, value): kind "state" takes
+    # ``value`` (index or indices along the variable axis) from the state
+    # array, "static" is the constant array ``value``, "progress" a time feature.
+    inputs: list[tuple[str, tuple, str, Any]]
+    # Output variables in Earth2Studio order as (WeatherNext name, level index).
+    outputs: list[tuple[str, int | None]]
+    # Coordinates (dims, values) of the three datasets, without the batch.
+    input_coords: dict[str, tuple]
+    target_coords: dict[str, tuple]
+    forcing_coords: dict[str, tuple]
+    # Target variables as (name, dims, shape without batch, dtype).
+    targets: list[tuple[str, tuple, tuple, Any]]
+    # Forcing variables as (name, dims).
+    forcings: list[tuple[str, tuple]]
+    # Dtype of each time feature.
+    progress: dict[str, Any]
+    # Names of the cyclone target fields.
+    cyclone: list[str]
+    lat: np.ndarray
+    lon: np.ndarray
+
+
 def _add_e2s_cyclone_columns(tracks: "pd.DataFrame") -> "pd.DataFrame":
     """Add Earth2Studio TC observation aliases to WeatherNext track columns."""
     if tracks.empty:
@@ -139,27 +224,8 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     INPUT_VARIABLES: list[str] = INPUT_VARIABLES
     OUTPUT_VARIABLES: list[str] = OUTPUT_VARIABLES
     TARGET_VARIABLES: tuple[str, ...] = WN2_TARGET_VARIABLES
-    # Query nodes per block of the block-sparse mesh attention used with
-    # ``fast=True``; 0 keeps upstream's attention. Fastest size on an H100
-    # for the 0.25 degree mesh (40962 nodes).
-    FAST_ATTENTION_BLOCK: int = 512
-    # Grid points per block of the mesh-to-grid decoder used with ``fast=True``
-    # (bounds its memory); 0 keeps upstream's decoder.
-    FAST_DECODER_BLOCK: int = 32768
-    # Mesh nodes per block of the grid-to-mesh encoder used with ``fast=True``
-    # (bounds its memory); 0 keeps upstream's encoder. Off until measured on
-    # an H100. FAST_ENCODER_POINTS: grid points per block of its point update.
-    FAST_ENCODER_BLOCK: int = 0
-    FAST_ENCODER_POINTS: int = 65536
-    # With ``fast=True``, advance directly from the previous output when it has
-    # the plain [time, lead_time, variable, lat, lon] layout of the model.
-    FAST_DIRECT_STEP: bool = True
-    # With ``fast=True`` on a CUDA device, compute the mesh attention in one
-    # fused GPU kernel instead of the block-sparse attention. "interpret" also
-    # uses it elsewhere, evaluated by plain JAX (slow, for tests).
-    FAST_ATTENTION_KERNEL: bool | str = True
-    # Query nodes per tile of that kernel.
-    FAST_ATTENTION_TILE: int = 64
+    # Tuning of the path selected with ``fast=True``, see FastSettings.
+    FAST: FastSettings = FastSettings()
     fast: bool = False
     precision: str = "float32"
     _input_coords_cache: xr.DataArray | None = None
@@ -172,7 +238,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         geopotential_at_surface: np.ndarray,
         jit_compile: bool = True,
         track_cyclones: bool = False,
-        fast: bool = False,
+        fast: bool | FastSettings = False,
         precision: str = "float32",
     ):
         super().__init__()
@@ -183,13 +249,13 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             )
         if precision != "float32" and not fast:
             raise ValueError(f"precision={precision!r} requires fast=True")
-        self.fast = fast
+        self.fast = bool(fast)
+        self.fast_settings = fast if isinstance(fast, FastSettings) else self.FAST
         self.precision = precision
-        # (use the fused attention kernel, evaluate it by plain JAX), set when
-        # the step is traced for a device
-        self._fast_kernel: tuple[bool, bool] = (False, True)
-        self._fast_layout_cache: dict[str, Any] | None = None
-        self._fast_params: dict[Any, Any] = {}
+        self._jit_compile = jit_compile
+        self._fast_steps: dict[bool, Callable] = {}  # compiled step per kind of device
+        self._fast_layout_cache: _FastLayout | None = None
+        self._fast_params: dict[Any, Any] = {}  # checkpoint on the device in use
         self.ckpt = ckpt
         self.land_sea_mask = land_sea_mask
         self.geopotential_at_surface = geopotential_at_surface
@@ -205,7 +271,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             )
         self.task_config = self._load_task_config()
         self.run_forward = self._load_run_forward_from_checkpoint(
-            jit_compile=jit_compile, fast=fast
+            jit_compile=jit_compile
         )
 
         self.register_buffer("device_buffer", torch.empty(0))
@@ -398,7 +464,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         package: Package,
         jit_compile: bool = True,
         track_cyclones: bool = False,
-        fast: bool = False,
+        fast: bool | FastSettings = False,
         precision: str = "float32",
     ) -> PrognosticModel:
         """Load prognostic model from package.
@@ -412,13 +478,16 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         track_cyclones : bool, optional
             Accumulate tropical cyclone tracks in the ``cyclone_tracks`` property,
             by default False.
-        fast : bool, optional
-            Use the GPU-resident step, which exchanges fields with JAX on the
-            device and builds the model inputs inside the compiled function, by
-            default False.
+        fast : bool | FastSettings, optional
+            Use the GPU-resident path: fields stay on the device between
+            PyTorch and JAX, the model inputs are built inside the compiled
+            step, and the mesh attention only scores the keys its mask allows.
+            About ten times faster on a GPU and equal to the default path up
+            to rounding. Pass a :class:`FastSettings` to tune it. By default
+            False.
         precision : str, optional
-            Activations of the network with ``fast=True``: "float32" (default)
-            as upstream, or "bfloat16" (upstream's ``Bfloat16Cast``), which is
+            Activations of the network with ``fast``: "float32" (default) as
+            upstream, or "bfloat16" (upstream's ``Bfloat16Cast``), which is
             faster and changes the forecast slightly.
 
         Returns
@@ -459,13 +528,34 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         )
         return dataclasses.replace(config.task, target_variables=target_variables)
 
-    def _load_run_forward_from_checkpoint(
-        self, jit_compile: bool = True, fast: bool = False
-    ) -> Callable:
-        """Build WeatherNext 2 inference function from checkpoint.
+    def _load_run_forward_from_checkpoint(self, jit_compile: bool = True) -> Callable:
+        """Build WeatherNext 2 inference function from checkpoint."""
+        run_forward = self._transform()
+        self._transformed = run_forward
 
-        With ``fast`` the returned function maps the Earth2Studio state array
-        directly to the output array, see :meth:`_fast_apply`.
+        def apply(
+            rng: "chex.PRNGKey",
+            inputs: xr.Dataset,
+            targets_template: xr.Dataset,
+            forcings: xr.Dataset,
+        ) -> xr.Dataset:
+            return run_forward.apply(
+                self.ckpt.params, rng, inputs, targets_template, forcings
+            )
+
+        if jit_compile:
+            return jax.jit(apply)
+        return apply
+
+    def _transform(self, on_gpu: bool | None = None) -> "hk.Transformed":
+        """Haiku-transformed predictor of the checkpoint's configuration.
+
+        Parameters
+        ----------
+        on_gpu : bool | None, optional
+            None (default) builds upstream's network. A bool builds the
+            network of the fast path for a GPU or for another device, see
+            :meth:`_fast_configure`.
         """
         config = copy.deepcopy(
             fiddle_config_io.get_fiddle_config_by_name(
@@ -486,55 +576,13 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         ]
         if jax.default_backend() == "gpu":
             transformer_kwargs["attention_type"] = "triblockdiag_mha"
-        if fast and (self.FAST_ATTENTION_KERNEL or self.FAST_ATTENTION_BLOCK):
-            noisy_function_kwargs["mesh_model_ctor"] = use_fast_mesh_transformer(
-                noisy_function_kwargs["mesh_model_ctor"],
-                self.FAST_ATTENTION_BLOCK,
-                cache_dir=Package.default_cache("weathernext2"),
-                # read when the step is traced, see fast_apply
-                fused=lambda: self._fast_kernel[0],
-                interpret=lambda: self._fast_kernel[1],
-                tile_queries=self.FAST_ATTENTION_TILE,
-            )
-
-        if fast and self.FAST_DECODER_BLOCK:
-            noisy_function_kwargs["mesh_to_grid_model_ctor"] = (
-                use_blocked_mesh_to_points(
-                    noisy_function_kwargs["mesh_to_grid_model_ctor"],
-                    self.FAST_DECODER_BLOCK,
-                )
-            )
-
-        if fast and self.FAST_ENCODER_BLOCK:
-            noisy_function_kwargs["points_to_mesh_model_ctor"] = (
-                use_blocked_points_to_mesh(
-                    noisy_function_kwargs["points_to_mesh_model_ctor"],
-                    self.FAST_ENCODER_BLOCK,
-                    self.FAST_ENCODER_POINTS,
-                )
-            )
-
-        if self.precision == "bfloat16":
-            # same ensemble member as in float32 for the same key
-            config.predictor_kwargs["noise_generator_constructor"] = (
-                draw_noise_in_float32(
-                    config.predictor_kwargs["noise_generator_constructor"]
-                )
-            )
+        inner_wrappers = [] if on_gpu is None else self._fast_configure(config, on_gpu)
 
         config_inference = fgn.PredictorConfig(
             task=task_config,
             predictor_constructor=config.predictor_constructor,
             predictor_kwargs=config.predictor_kwargs,
-            predictor_wrappers=[
-                # innermost, so that normalisation stays in float32
-                *(
-                    [{"constructor": casting.Bfloat16Cast}]
-                    if self.precision == "bfloat16"
-                    else []
-                ),
-                *config.predictor_wrappers[:-1],
-            ],
+            predictor_wrappers=[*inner_wrappers, *config.predictor_wrappers[:-1]],
         )
 
         @hk.transform
@@ -546,64 +594,102 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 inputs, targets_template=targets_template, forcings=forcings
             )
 
-        self._transformed = run_forward
+        return run_forward
 
-        def apply(
-            rng: "chex.PRNGKey",
-            inputs: xr.Dataset,
-            targets_template: xr.Dataset,
-            forcings: xr.Dataset,
-        ) -> xr.Dataset:
-            return run_forward.apply(
-                self.ckpt.params, rng, inputs, targets_template, forcings
+    # ---- GPU-resident path (fast=True) ------------------------------------
+    #
+    # Today's path converts the state to xarray datasets on the host for every
+    # step. The fast path keeps it on the device: one compiled function maps
+    # the Earth2Studio state array to the output array (_fast_step), xarray
+    # only describes the layout while that function is traced (_fast_layout,
+    # _fast_apply), and PyTorch and JAX exchange fields through DLPack
+    # (_fast_run). initialize and step use it through _fast_forward, which
+    # handles any valid input, and _fast_direct_step, a shortcut for the
+    # plain output of the previous step.
+
+    def _fast_configure(self, config: Any, on_gpu: bool) -> list[dict[str, Any]]:
+        """Swap the fast modules into a copy of the model configuration.
+
+        Returns the predictor wrappers to apply innermost.
+        """
+        settings = self.fast_settings
+        network = config.predictor_kwargs["noisy_function_kwargs"]
+        attention = self._fast_attention(on_gpu)
+        if attention is not None:
+            network["mesh_model_ctor"] = use_fast_mesh_transformer(
+                network["mesh_model_ctor"], attention
             )
+        for constructor, block in (
+            ("mesh_to_grid_model_ctor", settings.decoder_block),
+            ("points_to_mesh_model_ctor", settings.encoder_block),
+        ):
+            if block:
+                network[constructor] = use_blocked_points_mesh(
+                    network[constructor], block, settings.sender_block
+                )
+        if self.precision != "bfloat16":
+            return []
+        # same ensemble member as in float32 for the same key
+        config.predictor_kwargs["noise_generator_constructor"] = draw_noise_in_float32(
+            config.predictor_kwargs["noise_generator_constructor"]
+        )
+        # innermost, so that normalisation stays in float32
+        return [{"constructor": casting.Bfloat16Cast}]
 
-        if fast:
+    def _fast_attention(self, on_gpu: bool) -> Callable | None:
+        """Mesh attention of the fast path on a kind of device, None for upstream's."""
+        settings = self.fast_settings
+        cache_dir = Package.default_cache("weathernext2")
+        kernel = settings.attention_kernel
+        if kernel and (on_gpu or kernel == "interpret"):
+            return functools.partial(
+                FusedTileAttention,
+                queries=settings.attention_tile,
+                cache_dir=cache_dir,
+                products=settings.kernel_products,
+                warps=settings.kernel_warps,
+                stages=settings.kernel_stages,
+                interpret=not on_gpu,
+            )
+        if settings.attention_block:
+            return functools.partial(
+                BlockSparseAttention,
+                queries=settings.attention_block,
+                cache_dir=cache_dir,
+            )
+        return None
 
-            def fast_apply(
+    def _fast_step(self, on_gpu: bool) -> Callable:
+        """Compiled step for one kind of device.
+
+        Maps (parameters, key, state, progress of the inputs, progress of the
+        target) to (output, cyclone fields, next key). The fused attention
+        kernel exists only for GPUs, so each kind of device has its own
+        network and its own compiled function.
+        """
+        if on_gpu not in self._fast_steps:
+            apply = self._transform(on_gpu).apply
+
+            def step(
                 params: Any,
                 rng: "chex.PRNGKey",
                 state: "jax.Array",
                 progress_inputs: dict[str, "jax.Array"],
                 progress_targets: dict[str, "jax.Array"],
-                on_gpu: bool = False,
             ) -> tuple["jax.Array", "jax.Array", "chex.PRNGKey"]:
-                # The GPU kernel exists only for GPUs; ``on_gpu`` is a static
-                # argument, so each kind of device gets its own trace.
-                kernel = self.FAST_ATTENTION_KERNEL
-                self._fast_kernel = (
-                    bool(kernel) and (on_gpu or kernel == "interpret"),
-                    not on_gpu,
-                )
-                if not self._fast_kernel[0] and not self.FAST_ATTENTION_BLOCK:
-                    raise ValueError(
-                        "FAST_ATTENTION_BLOCK is 0 and the attention kernel "
-                        "is not available on this device"
-                    )
                 # Splitting the key here, as the shared JAX forward does before
                 # its call, keeps it out of eager dispatch.
                 next_rng, step_rng = jax.random.split(rng)
                 output, cyclone = self._fast_apply(
-                    run_forward.apply,
-                    params,
-                    step_rng,
-                    state,
-                    progress_inputs,
-                    progress_targets,
+                    apply, params, step_rng, state, progress_inputs, progress_targets
                 )
                 return output, cyclone, next_rng
 
-            if jit_compile:
-                return jax.jit(fast_apply, static_argnames=("on_gpu",))
-            return fast_apply
+            self._fast_steps[on_gpu] = jax.jit(step) if self._jit_compile else step
+        return self._fast_steps[on_gpu]
 
-        if jit_compile:
-            return jax.jit(apply)
-        return apply
-
-    # ---- GPU-resident step (fast=True) ------------------------------------
-    def _fast_layout(self) -> dict[str, Any]:
-        """Dataset layout of the default path, captured once from a zero input."""
+    def _fast_layout(self) -> _FastLayout:
+        """Dataset layout of today's path, captured once from a zero input."""
         if self._fast_layout_cache is not None:
             return self._fast_layout_cache
         signature = coord_array_like(
@@ -628,23 +714,23 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             index = [in_names.index(INV_VOCAB[k]) for k in keys]
             return index if "level" in dims else index[0]
 
-        in_spec: list[tuple[Any, ...]] = []
+        input_fields: list[tuple[str, tuple, str, Any]] = []
         for name, var in inputs.data_vars.items():
             index = state_index(name, var.dims)
             if index is not None:
                 expect = ("batch", "time") + (("level",) if "level" in var.dims else ())
                 if var.dims != expect + ("lat", "lon"):
                     raise ValueError(f"Unexpected layout of {name}: {var.dims}")
-                in_spec.append((name, var.dims, "state", index))
+                input_fields.append((name, var.dims, "state", index))
             elif "batch" not in var.dims:
-                in_spec.append((name, var.dims, "static", np.asarray(var.values)))
+                input_fields.append((name, var.dims, "static", np.asarray(var.values)))
             else:
-                in_spec.append((name, var.dims, "progress", None))
+                input_fields.append((name, var.dims, "progress", None))
 
-        out_spec = []
+        output_fields = []
         for variable in self.OUTPUT_VARIABLES:
             name, level = WB2Lexicon.VOCAB[variable].split("::")
-            out_spec.append((name, levels.index(int(level)) if level else None))
+            output_fields.append((name, levels.index(int(level)) if level else None))
 
         def static_coords(dataset: xr.Dataset) -> dict[str, tuple]:
             return {
@@ -653,26 +739,26 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 if k != "batch"
             }
 
-        self._fast_layout_cache = {
-            "in_spec": in_spec,
-            "out_spec": out_spec,
-            "in_coords": static_coords(inputs),
-            "target_coords": static_coords(targets),
-            "forcing_coords": static_coords(forcings),
-            "targets": [
+        self._fast_layout_cache = _FastLayout(
+            inputs=input_fields,
+            outputs=output_fields,
+            input_coords=static_coords(inputs),
+            target_coords=static_coords(targets),
+            forcing_coords=static_coords(forcings),
+            targets=[
                 (str(k), v.dims, v.shape[1:], v.dtype)
                 for k, v in targets.data_vars.items()
             ],
-            "forcings": [(str(k), v.dims) for k, v in forcings.data_vars.items()],
-            "progress": {
-                str(k): v.dtype
-                for k, v in inputs.data_vars.items()
-                if any(k == n and kind == "progress" for n, _, kind, _ in in_spec)
+            forcings=[(str(k), v.dims) for k, v in forcings.data_vars.items()],
+            progress={
+                name: inputs[name].dtype
+                for name, _, kind, _ in input_fields
+                if kind == "progress"
             },
-            "cyclone": [str(k) for k in targets.data_vars if k.startswith("cyclone")],
-            "lon": np.asarray(inputs.coords["lon"].values),
-            "lat": np.asarray(inputs.coords["lat"].values),
-        }
+            cyclone=[str(k) for k in targets.data_vars if k.startswith("cyclone")],
+            lat=np.asarray(inputs.coords["lat"].values),
+            lon=np.asarray(inputs.coords["lon"].values),
+        )
         return self._fast_layout_cache
 
     def _fast_apply(
@@ -696,7 +782,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         state = state[..., ::-1, :]  # WeatherNext latitudes ascend
 
         data_vars = {}
-        for name, dims, kind, value in layout["in_spec"]:
+        for name, dims, kind, value in layout.inputs:
             if kind == "state":
                 data_vars[name] = (dims, state[:, :, value])
             elif kind == "static":
@@ -704,21 +790,20 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             else:
                 data_vars[name] = (dims, progress_inputs[name])
         inputs = xarray_jax.Dataset(
-            data_vars=data_vars, coords={**layout["in_coords"], **batch}
+            data_vars=data_vars, coords={**layout.input_coords, **batch}
         )
         targets = xarray_jax.Dataset(
             data_vars={
                 name: (dims, jnp.full((n_batch, *shape), jnp.nan, dtype=dtype))
-                for name, dims, shape, dtype in layout["targets"]
+                for name, dims, shape, dtype in layout.targets
             },
-            coords={**layout["target_coords"], **batch},
+            coords={**layout.target_coords, **batch},
         )
         forcings = xarray_jax.Dataset(
             data_vars={
-                name: (dims, progress_targets[name])
-                for name, dims in layout["forcings"]
+                name: (dims, progress_targets[name]) for name, dims in layout.forcings
             },
-            coords={**layout["forcing_coords"], **batch},
+            coords={**layout.forcing_coords, **batch},
         )
 
         prediction = apply_fn(params, rng, inputs, targets, forcings)
@@ -730,19 +815,18 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             return xarray_jax.unwrap_data(array)[:, 0]
 
         fields = {
-            name: field(name)
-            for name in dict.fromkeys(n for n, _ in layout["out_spec"])
+            name: field(name) for name in dict.fromkeys(n for n, _ in layout.outputs)
         }
         output = jnp.stack(
             [
                 fields[name] if level is None else fields[name][:, level]
-                for name, level in layout["out_spec"]
+                for name, level in layout.outputs
             ],
             axis=1,
         )[..., ::-1, :]
         cyclone = (
-            jnp.stack([field(name) for name in layout["cyclone"]], axis=1)
-            if self.track_cyclones and layout["cyclone"]
+            jnp.stack([field(name) for name in layout.cyclone], axis=1)
+            if self.track_cyclones and layout.cyclone
             else jnp.zeros((n_batch, 0), dtype=output.dtype)
         )
         return output, cyclone
@@ -757,30 +841,77 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         dataset = xr.Dataset(
             coords={
                 "datetime": (("batch", "time"), datetimes),
-                "lon": layout["lon"],
+                "lon": layout.lon,
             }
         )
         data_utils.add_derived_vars(dataset)
         values = {
             name: np.asarray(dataset[name].values, dtype=dtype)
-            for name, dtype in layout["progress"].items()
+            for name, dtype in layout.progress.items()
         }
         return (
             {name: v[:, :2] for name, v in values.items()},
             {name: v[:, 2:] for name, v in values.items()},
         )
 
-    def _fast_cyclone_dataset(self, cyclone: "jax.Array") -> xr.Dataset:
-        """Cyclone fields of one step as the Dataset the tracker expects."""
-        layout = self._fast_layout()
-        values = np.asarray(cyclone)
-        return xr.Dataset(
-            {
-                name: (("batch", "time", "lat", "lon"), values[:, i][:, None])
-                for i, name in enumerate(layout["cyclone"])
-            },
-            coords={"lat": layout["lat"], "lon": layout["lon"]},
-        )
+    @staticmethod
+    def _fast_state(tensor: torch.Tensor) -> "jax.Array":
+        """Hand a state tensor to JAX as an array that JAX owns.
+
+        The exchange through DLPack shares memory. JAX compiles the step
+        again for a shared buffer of another origin (PyTorch, CuPy, an
+        earlier JAX output), which happened at the first step of a forecast;
+        an owned copy is always the same kind of argument.
+        """
+        return jnp.array(jax.dlpack.from_dlpack(tensor.contiguous()), copy=True)
+
+    def _fast_run(
+        self,
+        states: list[torch.Tensor],
+        valid_times: list[np.datetime64],
+        keys: list[Any],
+    ) -> tuple[list[torch.Tensor], list["jax.Array"], list[np.ndarray]]:
+        """Run the compiled step for each forecast of a call.
+
+        Parameters
+        ----------
+        states : list[torch.Tensor]
+            Per forecast, the two input frames ``[batch, 2, variable, lat,
+            lon]`` on the model's device
+        valid_times : list[np.datetime64]
+            Per forecast, the valid time of its latest input frame
+        keys : list[Any]
+            Per forecast, its PRNG key
+
+        Returns
+        -------
+        tuple[list[torch.Tensor], list[jax.Array], list[np.ndarray]]
+            Per forecast: output ``[batch, variable, lat, lon]`` on the
+            device, cyclone fields (empty unless tracked) and the next key
+        """
+        jax_device = self.get_jax_device_from_tensor(self.device_buffer)
+        step = self._fast_step(self.device_buffer.device.type == "cuda")
+        outputs, cyclones, next_keys = [], [], []
+        with jax.default_device(jax_device):
+            if jax_device not in self._fast_params:
+                self._fast_params = {
+                    jax_device: jax.device_put(self.ckpt.params, jax_device)
+                }
+            params = self._fast_params[jax_device]
+            for state, valid_time, key in zip(states, valid_times, keys):
+                output, cyclone, next_key = step(
+                    params,
+                    np.asarray(key),
+                    self._fast_state(state),
+                    *self._fast_progress(valid_time, state.shape[0]),
+                )
+                outputs.append(torch.from_dlpack(output))
+                cyclones.append(cyclone)
+                # Keys are kept as host arrays, as the shared JAX forward does:
+                # a key returned by the compiled function is not the same
+                # kind of argument as a fresh one and would compile it again.
+                next_keys.append(np.asarray(next_key))
+        return outputs, cyclones, next_keys
 
     def _fast_forward(
         self, x: xr.DataArray, keys: list[Any]
@@ -793,43 +924,38 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         tensor, _ = packed.e2s.to_torch()
         tensor = tensor.detach().to(device=device, dtype=torch.float32)
         lead = packed.lead_time.values[-1]
-        jax_device = self.get_jax_device_from_tensor(self.device_buffer)
-        next_keys, results = [], []
-        with jax.default_device(jax_device):
-            if jax_device not in self._fast_params:
-                self._fast_params = {
-                    jax_device: jax.device_put(self.ckpt.params, jax_device)
-                }
-            params = self._fast_params[jax_device]
-            for t, key in enumerate(keys):
-                progress_inputs, progress_targets = self._fast_progress(
-                    packed.time.values[t] + lead, tensor.shape[0]
+        outputs, cyclones, next_keys = self._fast_run(
+            list(tensor.unbind(dim=1)), list(packed.time.values + lead), keys
+        )
+        if self.track_cyclones:
+            layout = self._fast_layout()
+            for t, cyclone in enumerate(cyclones):
+                fields = np.asarray(cyclone)
+                self._update_cyclone_tracks(
+                    xr.Dataset(
+                        {
+                            name: (("batch", "time", "lat", "lon"), fields[:, i, None])
+                            for i, name in enumerate(layout.cyclone)
+                        },
+                        coords={"lat": layout.lat, "lon": layout.lon},
+                    ),
+                    self.output_coords(packed.isel(time=slice(t, t + 1))),
+                    accumulate_predictions=len(keys) == 1,
                 )
-                output, cyclone, next_key = self.run_forward(
-                    params,
-                    np.asarray(key),
-                    self._fast_state(tensor[:, t]),
-                    progress_inputs,
-                    progress_targets,
-                    on_gpu=device.type == "cuda",
-                )
-                if self.track_cyclones:
-                    self._update_cyclone_tracks(
-                        self._fast_cyclone_dataset(cyclone),
-                        self.output_coords(packed.isel(time=slice(t, t + 1))),
-                        accumulate_predictions=len(keys) == 1,
-                    )
-                results.append(torch.from_dlpack(output)[:, None, None])
-                # Keys are kept as host arrays, as the shared JAX forward does:
-                # a key returned by the compiled function is not the same
-                # kind of argument as a fresh one and would compile it again.
-                next_keys.append(np.asarray(next_key))
         y = restore(
-            from_torch(torch.cat(results, dim=1).to(device), signature, name=x.name)
+            from_torch(
+                torch.stack(outputs, dim=1)[:, :, None].to(device),
+                signature,
+                name=x.name,
+            )
         )
         y.encoding = deepcopy(x.encoding)
         direct = None
-        if self.FAST_DIRECT_STEP and not self.track_cyclones and x.dims == _FAST_DIMS:
+        if (
+            self.fast_settings.direct_step
+            and not self.track_cyclones
+            and x.dims == _FAST_DIMS
+        ):
             direct = {
                 "latest": tensor[0, :, -1].clone(),
                 "time": packed.time.values.copy(),
@@ -850,17 +976,6 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 deepcopy(self._cyclone_tracks) if self.track_cyclones else None
             ),
         }
-
-    @staticmethod
-    def _fast_state(tensor: torch.Tensor) -> "jax.Array":
-        """Hand a state tensor to JAX as an array that JAX owns.
-
-        The exchange through DLPack shares memory. JAX compiles the step
-        again for a shared buffer of another origin (PyTorch, CuPy, an
-        earlier JAX output), which happened at the first step of a forecast;
-        an owned copy is always the same kind of argument.
-        """
-        return jnp.array(jax.dlpack.from_dlpack(tensor.contiguous()), copy=True)
 
     def _fast_direct_step(
         self, y: xr.DataArray, state: dict
@@ -895,26 +1010,13 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         latest = tensor[:, 0].index_select(1, self._fast_input_index)
         frames = torch.stack((direct["latest"], latest), dim=1)
         lead = y.lead_time.values[0]
-        jax_device = self.get_jax_device_from_tensor(self.device_buffer)
-        next_keys, results = [], []
-        with jax.default_device(jax_device):
-            params = self._fast_params[jax_device]
-            for t, key in enumerate(state["keys"]):
-                progress_inputs, progress_targets = self._fast_progress(
-                    direct["time"][t] + lead, 1
-                )
-                output, _, next_key = self.run_forward(
-                    params,
-                    np.asarray(key),
-                    self._fast_state(frames[t : t + 1]),
-                    progress_inputs,
-                    progress_targets,
-                    on_gpu=self.device_buffer.device.type == "cuda",
-                )
-                results.append(torch.from_dlpack(output))
-                next_keys.append(np.asarray(next_key))
+        outputs, _, next_keys = self._fast_run(
+            list(frames[:, None].unbind(dim=0)),
+            list(direct["time"] + lead),
+            state["keys"],
+        )
         signature = coord_array_like(y, {"lead_time": y.lead_time.values + _STEP})
-        y_next = from_torch(torch.cat(results)[:, None], signature, name=y.name)
+        y_next = from_torch(torch.cat(outputs)[:, None], signature, name=y.name)
         y_next.encoding = deepcopy(y.encoding)
         return y_next, {
             "history": None,  # rebuilt from "direct" if the general route needs it
@@ -1105,6 +1207,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         """
         if not self.fast:
             return _jax_initialize(self, x, 6, jax, data_utils)
+        # as the shared _jax_initialize, with the forward that stays on the device
         handshake_nonempty(x)
         self._reset_cyclone_tracks()
         with jax.default_device(self.get_jax_device_from_tensor(self.device_buffer)):
@@ -1128,10 +1231,11 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         """
         if not self.fast:
             return _jax_step(self, y, state, 6, jax, data_utils)
-        if self.FAST_DIRECT_STEP and not self.track_cyclones:
+        if self.fast_settings.direct_step and not self.track_cyclones:
             result = self._fast_direct_step(y, state)
             if result is not None:
                 return result
+        # as the shared _jax_step, with the forward that stays on the device
         history = self._fast_history(state)
         variables = history.coords["variable"].values
         latest = y.reindex(variable=variables)
@@ -1205,6 +1309,13 @@ class WeatherNext2CyclonesMini(_WeatherNext2Base):
     track_cyclones : bool, optional
         Accumulate tropical cyclone tracks in the ``cyclone_tracks`` property,
         by default False.
+    fast : bool | FastSettings, optional
+        Use the GPU-resident path, about ten times faster on a GPU and equal
+        to the default path up to rounding; pass a :class:`FastSettings` to
+        tune it. By default False.
+    precision : str, optional
+        Activations of the network with ``fast``: "float32" (default) or
+        "bfloat16", which is faster and changes the forecast slightly.
 
     Examples
     --------
@@ -1234,7 +1345,7 @@ class WeatherNext2CyclonesMini(_WeatherNext2Base):
 
     MODEL_NAME = "WeatherNextCyclones_Mini"
     # fastest size on an H100 for the 1 degree mesh (10242 nodes)
-    FAST_ATTENTION_BLOCK = 128
+    FAST = FastSettings(attention_block=128)
     PARAMS_PATH = "params/WeatherNextCyclones_Mini_<2024.npz"
     SAMPLE_PATH = (
         "dataset/source-hres_forecast_init-2024-10-07 00:00:00_"
@@ -1298,6 +1409,13 @@ class WeatherNext2Cyclones(_WeatherNext2Base):
     track_cyclones : bool, optional
         Accumulate tropical cyclone tracks in the ``cyclone_tracks`` property,
         by default False.
+    fast : bool | FastSettings, optional
+        Use the GPU-resident path, about ten times faster on a GPU and equal
+        to the default path up to rounding; pass a :class:`FastSettings` to
+        tune it. By default False.
+    precision : str, optional
+        Activations of the network with ``fast``: "float32" (default) or
+        "bfloat16", which is faster and changes the forecast slightly.
 
     Examples
     --------
@@ -1346,7 +1464,7 @@ class WeatherNext2Cyclones(_WeatherNext2Base):
         jit_compile: bool = True,
         track_cyclones: bool = False,
         checkpoint_member: int = 1,
-        fast: bool = False,
+        fast: bool | FastSettings = False,
         precision: str = "float32",
     ) -> PrognosticModel:
         """Load the operational prognostic model from a package.
@@ -1362,11 +1480,16 @@ class WeatherNext2Cyclones(_WeatherNext2Base):
             by default False.
         checkpoint_member : int, optional
             Operational checkpoint member from 1 through 4, by default 1.
-        fast : bool, optional
-            Use the GPU-resident step, by default False.
+        fast : bool | FastSettings, optional
+            Use the GPU-resident path: fields stay on the device between
+            PyTorch and JAX, the model inputs are built inside the compiled
+            step, and the mesh attention only scores the keys its mask allows.
+            About ten times faster on a GPU and equal to the default path up
+            to rounding. Pass a :class:`FastSettings` to tune it. By default
+            False.
         precision : str, optional
-            Activations of the network with ``fast=True``: "float32" (default)
-            as upstream, or "bfloat16" (upstream's ``Bfloat16Cast``), which is
+            Activations of the network with ``fast``: "float32" (default) as
+            upstream, or "bfloat16" (upstream's ``Bfloat16Cast``), which is
             faster and changes the forecast slightly.
 
         Returns
@@ -1434,6 +1557,13 @@ class WeatherNext2(WeatherNext2Cyclones):
     track_cyclones : bool, optional
         Accumulate tropical cyclone tracks in the ``cyclone_tracks`` property,
         by default False.
+    fast : bool | FastSettings, optional
+        Use the GPU-resident path, about ten times faster on a GPU and equal
+        to the default path up to rounding; pass a :class:`FastSettings` to
+        tune it. By default False.
+    precision : str, optional
+        Activations of the network with ``fast``: "float32" (default) or
+        "bfloat16", which is faster and changes the forecast slightly.
 
     Examples
     --------
