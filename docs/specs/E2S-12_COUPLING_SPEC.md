@@ -198,10 +198,14 @@ The component runs as it would for a work item at `time + offset`:
 - Its forecast sources read that cycle through `InitOffsetSource`, which serves
   request `(time, L)` from `(time + offset, L - offset)`; analysis sources are
   read at the same valid times either way. One mechanism offsets data and models.
-- On the item's clock its frames carry its lead times plus `offset`. Chunks due
-  at or before the item time run during initialization. Frames before the item
-  time, and those of diagnostics fed by them, feed consumers but are left out of
-  every stream: a component offset by -6 h starts its stream with its 6 h forecast.
+- On the item's clock its frames carry its lead times plus `offset`, and no
+  frame is published before its valid time. Chunks due at or before the item
+  time run on ticks of their own, after initialization. A component initialized
+  after the item time fetches its inputs during initialization but publishes its
+  initial condition on its start, a tick of its own at which a run may end.
+  Frames before the item time, and those of diagnostics fed by them, feed
+  consumers but are left out of every stream: a component offset by -6 h starts
+  its stream with its 6 h forecast.
 - Input slots are still fetched from sources. A component initialized after the
   final lead time fetches and publishes nothing in that item. Diagnostics and
   components with DataFrame slots take no offset.

@@ -428,6 +428,62 @@ def test_frames_before_a_later_producer_starts_come_from_the_source() -> None:
     assert regional_forcing.times == [T0 + H]
 
 
+class Pair:
+    """Diagnostic recording (valid hour, exact input ``a``, held input ``b``)."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[int, float, float]] = []
+
+    def input_coords(self) -> tuple[CoordinateSystem, CoordinateSystem]:
+        return signature(["a"], ATMOS_GRID), signature(["b"], ATMOS_GRID)
+
+    def output_coords(
+        self, a: CoordinateSystem, b: CoordinateSystem
+    ) -> CoordinateSystem:
+        return a.assign_coords(variable=["s"])
+
+    def to(self, device: torch.device) -> Pair:
+        return self
+
+    def __call__(self, a: xr.DataArray, b: xr.DataArray) -> xr.DataArray:
+        valid = int(a["lead_time"].values[0] / H)
+        self.calls.append((valid, float(a.mean()), float(b.mean())))
+        return a.copy(data=a.data + b.data).assign_coords(variable=["s"])
+
+
+def test_later_initial_condition_waits_for_its_valid_time() -> None:
+    # The late component's +6 h initial condition is published on the +6 h
+    # tick, so the diagnostic holds the hourly component's +5 h frame, not its
+    # +0 h frame, when it runs for +6 h.
+    pair = Pair()
+    runner = CoupledRunner(
+        {"base": Clock(), "late": Clock(), "pair": pair},
+        [
+            Connector("late", "pair", slot=0, variables={"a": "g"}),
+            Connector("base", "pair", slot=1, variables={"b": "g"}, time="hold"),
+        ],
+        sources={"base": Analysis(), "late": Analysis()},
+        init_offsets={"late": np.timedelta64(6, "h")},
+    )
+    _streams(runner, 7)
+    assert pair.calls == [(6, 6.0, 5.0), (7, 7.0, 6.0)]
+    plan = runner.describe(np.timedelta64(7, "h"))
+    assert "+6h  late  initial condition  -> +6h" in plan
+
+
+def test_run_can_end_at_a_later_initial_condition() -> None:
+    runner = CoupledRunner(
+        {"late": Clock()},
+        sources={"late": Analysis()},
+        init_offsets={"late": np.timedelta64(6, "h")},
+    )
+    assert _streams(runner, 6) == {"late": {6: 6.0}}
+    leads = runner.output_coords(np.timedelta64(6, "h"))["late"]["lead_time"]
+    np.testing.assert_array_equal(leads.values / H, [6])
+    with pytest.raises(ValueError, match="not a lead time"):
+        runner.output_coords(np.timedelta64(5, "h"))
+
+
 def test_zero_offset_matches_no_offset() -> None:
     shifted, _ = _operational(offset=0)
     plain = CoupledRunner(

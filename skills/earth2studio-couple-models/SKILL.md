@@ -100,7 +100,9 @@ For model slots and state, consult [E2S-06][model-spec] and [E2S-07][da-spec].
   declares its same-position input slot's variables on the same grid and whose
   input ends at zero. State slots come first under the model contract, so
   output-only slots (a diagnostic on another grid) and outputs of a background
-  that ends before zero start at the first chunk.
+  that ends before zero start at the first chunk. A component with an
+  `init_offsets` entry after the item time publishes its initial condition on
+  the tick of its start instead.
 - At each tick components run in declaration order whenever their imports
   resolve, repeating until nothing more can run. A consumer waiting on a frame
   published later runs later; a diagnostic runs once per valid time at which all

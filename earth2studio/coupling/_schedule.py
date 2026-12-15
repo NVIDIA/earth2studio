@@ -190,13 +190,16 @@ class _Scheduler:
         return start
 
     def ticks(self, final: int) -> list[int]:
-        """Lead times at which some stateful component's chunk is due.
+        """Lead times at which some stateful component's chunk is due or starts.
 
-        Components initialized before the item time have ticks at or before zero.
+        Components initialized before the item time have ticks at or before zero;
+        one initialized after it publishes its initial condition on its own tick.
         """
         ticks: set[int] = set()
-        for node in self.nodes.values():
+        for name, node in self.nodes.items():
             if node.stateful:
+                if 0 < self.start[name] <= final:
+                    ticks.add(self.start[name])
                 k = 0
                 while node.due(k) <= final:
                     ticks.add(node.due(k))
@@ -253,6 +256,9 @@ class _Run:
             name: [] for name, node in scheduler.nodes.items() if not node.stateful
         }
         self.queued: dict[str, set[int]] = {name: set() for name in self.pending}
+        # Inputs of components initialized after the item time, published on
+        # their start tick so that no frame appears before its valid time.
+        self.later: dict[str, tuple[Any, ...] | None] = {}
 
     # -- publication -------------------------------------------------------
 
@@ -301,24 +307,33 @@ class _Run:
             if min(int(node.initial_leads(s)[0]) for s in gridded) > self.final:
                 continue
             arrays = self.executor.initial(node)
-            buffer = self.buffers[node.name]
-            # Input history is published only where it matches an output slot's
-            # variables and grid, as initial conditions are.
-            for i, slot in enumerate(node.inputs):
-                if i not in node.ic_slots:
-                    continue
-                for j, lead in enumerate(node.initial_leads(slot)):
-                    frame = None if arrays is None else arrays[i].isel(lead_time=[j])
-                    buffer.add(int(lead), frozenset(slot.labels), 0, frame)
-            leads = np.array([node.ic_lead + node.offset], dtype=np.int64)
-            event = _Event(0, 0, node, "initial condition", 0, leads, node.ic_slots)
-            if arrays is not None:
-                event.frames = tuple(
-                    arrays[i].isel(lead_time=[-1]) for i in node.ic_slots
-                )
-            if node.ic_slots:
-                self._trigger(node.name, leads)
-            yield event
+            if self.s.start[node.name] > 0:
+                self.later[node.name] = arrays
+                continue
+            yield self._initial_condition(node, arrays, 0, 0)
+
+    def _initial_condition(
+        self, node: _Node, arrays: tuple[Any, ...] | None, ordinal: int, tick: int
+    ) -> _Event:
+        """Publish ``node``'s input history and initial condition at ``ordinal``."""
+        buffer = self.buffers[node.name]
+        # Input history is published only where it matches an output slot's
+        # variables and grid, as initial conditions are.
+        for i, slot in enumerate(node.inputs):
+            if i not in node.ic_slots:
+                continue
+            for j, lead in enumerate(node.initial_leads(slot)):
+                frame = None if arrays is None else arrays[i].isel(lead_time=[j])
+                buffer.add(int(lead), frozenset(slot.labels), ordinal, frame)
+        leads = np.array([node.ic_lead + node.offset], dtype=np.int64)
+        event = _Event(
+            ordinal, tick, node, "initial condition", 0, leads, node.ic_slots
+        )
+        if arrays is not None:
+            event.frames = tuple(arrays[i].isel(lead_time=[-1]) for i in node.ic_slots)
+        if node.ic_slots:
+            self._trigger(node.name, leads)
+        return event
 
     # -- planning ----------------------------------------------------------
 
@@ -433,6 +448,10 @@ class _Run:
 
     def drain(self, ordinal: int, tick: int) -> Iterator[_Event]:
         """Run everything that can run at ``tick`` until nothing more can."""
+        for name in [n for n in self.later if self.s.start[n] <= tick]:
+            yield self._initial_condition(
+                self.s.nodes[name], self.later.pop(name), ordinal, tick
+            )
         progress = True
         while progress:
             progress = False
