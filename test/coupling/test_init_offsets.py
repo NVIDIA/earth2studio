@@ -426,6 +426,33 @@ def test_component_starting_after_the_end_under_pipeline() -> None:
             np.testing.assert_array_equal(stores["late"]["g"].numpy()[0, :, 0, 0], late)
 
 
+@pytest.mark.parametrize(
+    "offset, leads",
+    [
+        (np.timedelta64(-1, "h"), np.arange(4) * np.timedelta64(3600, "s")),
+        (
+            np.timedelta64(-500, "ms"),
+            np.array([3599500, 7199500, 10799500], dtype="timedelta64[ms]"),
+        ),
+    ],
+)
+def test_offset_finer_than_the_model_lead_times(offset, leads) -> None:
+    runner = CoupledRunner(
+        {"base": Clock(), "shifted": Clock()},
+        sources={"base": Analysis(), "shifted": Analysis()},
+        init_offsets={"shifted": offset},
+    )
+    final = np.timedelta64(3, "h")
+    coords = runner.output_coords(final)["shifted"]["lead_time"]
+    # The model's own precision is kept unless the offset needs a finer one.
+    expected_dtype = leads.dtype if offset == np.timedelta64(-1, "h") else "m8[ns]"
+    assert coords.dtype == np.dtype(expected_dtype)
+    np.testing.assert_array_equal(coords.values, leads)
+    stores = {"base": KVBackend(), "shifted": KVBackend()}
+    Pipeline(runner, output=stores, device="cpu").run(work_items([T0], final))
+    assert stores["shifted"]["g"].shape[1] == len(leads)
+
+
 @pytest.mark.parametrize("order", [("global", "regional"), ("regional", "global")])
 def test_exact_reads_before_the_item_time_wait_for_the_producer(order) -> None:
     # Both start 2 h early. The regional model's -1 h and 0 h conditioning are

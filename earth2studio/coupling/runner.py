@@ -527,7 +527,11 @@ class CoupledRunner:
                     if "lead_time" in output.coords
                     else np.dtype("timedelta64[ns]")
                 )
-                stream_leads = values.astype("timedelta64[ns]").astype(dtype)
+                # Keep the model's precision unless an offset needs a finer one.
+                stream_leads = values.astype("timedelta64[ns]")
+                coarse = stream_leads.astype(dtype)
+                if np.array_equal(coarse, stream_leads):
+                    stream_leads = coarse
                 coords[stream] = _signature_for_stream(output, stream_leads)
         return coords
 
