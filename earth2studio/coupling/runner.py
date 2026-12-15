@@ -370,7 +370,10 @@ class CoupledRunner:
                 f"Component {name!r} takes DataFrames; initialization offsets do "
                 "not yet support DataFrame slots"
             )
-        node.offset = int(_ns(np.timedelta64(offset))[0])
+        value = np.timedelta64(offset)
+        if np.isnat(value):
+            raise CouplingError(f"Initialization offset for {name!r} is NaT")
+        node.offset = int(_ns(value)[0])
 
     def _spacing(self) -> dict[str, int]:
         """Lead-time spacing of each component's published frames."""

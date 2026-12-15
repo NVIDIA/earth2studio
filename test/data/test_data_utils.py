@@ -707,6 +707,8 @@ def test_init_offset_source_zero_offset_and_regridded():
 def test_init_offset_source_errors():
     with pytest.raises(TypeError, match="not a forecast source"):
         InitOffsetSource(_NativeSource(), np.timedelta64(-6, "h"))
+    with pytest.raises(ValueError, match="offset is NaT"):
+        InitOffsetSource(_NativeForecastSource(), np.timedelta64("NaT", "h"))
 
     class _SyncSource:
         def __call__(self, time, lead_time, variable):

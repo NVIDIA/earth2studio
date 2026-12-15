@@ -568,6 +568,8 @@ def test_init_offset_errors() -> None:
 
     with pytest.raises(CouplingError, match="unknown component 'globl'"):
         build({"globl": np.timedelta64(-6, "h")})
+    with pytest.raises(CouplingError, match="offset for 'global' is NaT"):
+        build({"global": np.timedelta64("NaT", "h")})
 
     class Diagnostic:
         def input_coords(self) -> CoordinateSystem:

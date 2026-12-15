@@ -676,6 +676,8 @@ class InitOffsetSource:
     ------
     TypeError
         If ``source`` is not a forecast source.
+    ValueError
+        If ``offset`` is NaT.
 
     Examples
     --------
@@ -695,6 +697,8 @@ class InitOffsetSource:
                 f"{type(source).__name__} is not a forecast source; "
                 "InitOffsetSource reads other forecast cycles"
             )
+        if np.isnat(np.timedelta64(offset)):
+            raise ValueError("InitOffsetSource offset is NaT")
         self.source = source
         self.offset: np.timedelta64 = np.timedelta64(offset).astype("timedelta64[ns]")
 
