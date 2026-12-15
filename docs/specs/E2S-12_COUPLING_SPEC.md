@@ -197,7 +197,7 @@ The component runs as it would for a work item at `time + offset`:
 - The model sees `time + offset` and its own lead times.
 - Its forecast sources read that cycle through `InitOffsetSource`, which serves
   request `(time, L)` from `(time + offset, L - offset)`; analysis sources are
-  read at the same valid times either way. One mechanism offsets data and models.
+  read at the same valid times either way.
 - On the item's clock its frames carry its lead times plus `offset`, and no
   frame is published before its valid time. Chunks due at or before the item
   time run on ticks of their own, after initialization. A component initialized

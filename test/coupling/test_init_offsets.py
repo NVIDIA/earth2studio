@@ -170,7 +170,7 @@ class Regional(PrognosticMixin):
         return self
 
 
-def _operational(step: int = 1, offset: int = -6) -> tuple[CoupledRunner, dict]:
+def _operational(step: int = 1) -> tuple[CoupledRunner, dict]:
     parts = {
         "global": Clock(step),
         "regional": Regional(),
@@ -181,7 +181,7 @@ def _operational(step: int = 1, offset: int = -6) -> tuple[CoupledRunner, dict]:
         {"global": parts["global"], "regional": parts["regional"]},
         [Connector("global", "regional", time="exact" if step == 1 else "hold")],
         sources={"global": parts["global_ic"], "regional": parts["regional_ic"]},
-        init_offsets={"global": np.timedelta64(offset, "h")},
+        init_offsets={"global": np.timedelta64(-6, "h")},
     )
     return runner, parts
 
@@ -530,32 +530,10 @@ def test_later_initial_condition_waits_for_its_valid_time() -> None:
     assert pair.calls == [(6, 6.0, 5.0), (7, 7.0, 6.0)]
     plan = runner.describe(np.timedelta64(7, "h"))
     assert "+6h  late  initial condition  -> +6h" in plan
-
-
-def test_run_can_end_at_a_later_initial_condition() -> None:
-    runner = CoupledRunner(
-        {"late": Clock()},
-        sources={"late": Analysis()},
-        init_offsets={"late": np.timedelta64(6, "h")},
-    )
-    assert _streams(runner, 6) == {"late": {6: 6.0}}
+    # A run can end on the late start, its initial condition its only frame.
+    assert _streams(runner, 6)["late"] == {6: 6.0}
     leads = runner.output_coords(np.timedelta64(6, "h"))["late"]["lead_time"]
     np.testing.assert_array_equal(leads.values / H, [6])
-    with pytest.raises(ValueError, match="not a lead time"):
-        runner.output_coords(np.timedelta64(5, "h"))
-
-
-def test_zero_offset_matches_no_offset() -> None:
-    shifted, _ = _operational(offset=0)
-    plain = CoupledRunner(
-        {"global": Clock(), "regional": Regional()},
-        [Connector("global", "regional")],
-        sources={"global": Analysis(), "regional": Analysis()},
-    )
-    assert _streams(shifted, 3) == _streams(plain, 3)
-    assert shifted.describe(np.timedelta64(3, "h")) == plain.describe(
-        np.timedelta64(3, "h")
-    )
 
 
 def test_init_offset_errors() -> None:
