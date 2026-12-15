@@ -1337,6 +1337,16 @@ class WeatherNext2CyclonesMini(_WeatherNext2Base):
     duration threshold is set by
     `model._cyclone_tracker.cyclogenesis_minimum_duration`.
 
+    Run the GPU-resident path, about ten times faster on a GPU, and trade
+    some of its speed for memory:
+
+    >>> from earth2studio.models.px.weathernext2_cyclones import FastSettings
+    >>> package = WeatherNext2CyclonesMini.load_default_package()
+    >>> model = WeatherNext2CyclonesMini.load_model(package, fast=True)
+    >>> model = WeatherNext2CyclonesMini.load_model(
+    ...     package, fast=FastSettings(encoder_block=4096)
+    ... )
+
     Badges
     ------
     region:global class:medium-range product:wind product:precip product:temp product:atmos
@@ -1436,6 +1446,16 @@ class WeatherNext2Cyclones(_WeatherNext2Base):
     return an empty dataframe even when cyclone tracking is active. The active
     duration threshold is set by
     `model._cyclone_tracker.cyclogenesis_minimum_duration`.
+
+    Run the GPU-resident path, about ten times faster on a GPU, and trade
+    some of its speed for memory:
+
+    >>> from earth2studio.models.px.weathernext2_cyclones import FastSettings
+    >>> package = WeatherNext2Cyclones.load_default_package()
+    >>> model = WeatherNext2Cyclones.load_model(package, fast=True)
+    >>> model = WeatherNext2Cyclones.load_model(
+    ...     package, fast=FastSettings(encoder_block=4096)
+    ... )
 
     Badges
     ------
@@ -1573,6 +1593,16 @@ class WeatherNext2(WeatherNext2Cyclones):
     ...     WeatherNext2.load_default_package(), checkpoint_member=2
     ... )
     >>> x = model(x)
+
+    Run the GPU-resident path, about ten times faster on a GPU, and trade
+    some of its speed for memory:
+
+    >>> from earth2studio.models.px.weathernext2_cyclones import FastSettings
+    >>> package = WeatherNext2.load_default_package()
+    >>> model = WeatherNext2.load_model(package, fast=True)
+    >>> model = WeatherNext2.load_model(
+    ...     package, fast=FastSettings(encoder_block=4096)
+    ... )
 
     Badges
     ------
