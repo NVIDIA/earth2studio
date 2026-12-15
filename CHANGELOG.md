@@ -66,6 +66,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- TC tracking recipe: the `DetectNodes` commands of all configs search the warm core
+  within 1 degree of the pressure minimum and take the wind within 2 degrees, as in
+  the tropical cyclone example of TempestExtremes (Ullrich et al. 2021); they had 0
+  and 5 degrees. Tracks made with the old values are not comparable with new ones.
 - `CFS_FX_Flux`, `CFS_Reforecast_FX_Flux` and `IFS_ENS_FX` return NaN instead of
   9999 for masked GRIB points.
 - `ISD` returns the largest cloud fraction across all reported layers and total
