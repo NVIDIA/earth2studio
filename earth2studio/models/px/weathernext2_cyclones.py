@@ -37,7 +37,6 @@ from earth2studio.models.nn.weathernext2_fast import (
     use_blocked_points_mesh,
     use_fast_mesh_transformer,
 )
-from earth2studio.models.px.aurora import _aurora_history
 from earth2studio.models.px.base import PrognosticModel
 from earth2studio.models.px.graphcast_operational import (
     _jax_initialize,
@@ -49,7 +48,6 @@ from earth2studio.models.px.graphcast_operational import (
 from earth2studio.models.px.utils import PrognosticMixin
 from earth2studio.utils.coords import (
     coord_array_like,
-    handshake_nonempty,
     handshake_size,
     handshake_time,
 )
@@ -997,15 +995,12 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         self, history: xr.DataArray | None, direct: _DirectState | None, keys: list[Any]
     ) -> dict[str, Any]:
         """State for the next step: the entries of the default path and ``direct``."""
-        tracked = self.track_cyclones  # nothing to copy otherwise
         return {
             "history": history,
             "direct": direct,
             "keys": keys,
-            "tracks": (
-                copy.deepcopy(self._cyclone_prediction_history) if tracked else []
-            ),
-            "track_table": copy.deepcopy(self._cyclone_tracks) if tracked else None,
+            "tracks": copy.deepcopy(self._cyclone_prediction_history),
+            "track_table": copy.deepcopy(self._cyclone_tracks),
         }
 
     def _fast_forward(
@@ -1258,14 +1253,8 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             First six-hour forecast and preceding history, per-time PRNG keys and
             cyclone tracking state. Iterator hooks are not applied.
         """
-        if not self.fast:
-            return _jax_initialize(self, x, 6, jax, data_utils)
-        # as the shared _jax_initialize, with the forward that stays on the device
-        handshake_nonempty(x)
-        self._reset_cyclone_tracks()
-        with jax.default_device(self.get_jax_device_from_tensor(self.device_buffer)):
-            keys = [self._next_rng(t) for t in range(x.sizes["time"])]
-        return self._fast_forward(x, keys)
+        forward = self._fast_forward if self.fast else None
+        return _jax_initialize(self, x, 6, jax, data_utils, forward=forward)
 
     def step(self, y: xr.DataArray, state: dict) -> tuple[xr.DataArray, dict]:
         """Advance the forecast from explicit history, PRNG keys, and tracks.
@@ -1287,17 +1276,9 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         result = self._fast_direct_step(y, state)
         if result is not None:
             return result
-        # as the shared _jax_step, with the forward that stays on the device
-        history = self._fast_history(state)
-        variables = history.coords["variable"].values
-        latest = y.reindex(variable=variables)
-        missing = variables[~np.isin(variables, y.coords["variable"].values)]
-        if len(missing):
-            latest.loc[{"variable": missing}] = history.sel(variable=missing).data
-        if self.track_cyclones:
-            self._cyclone_prediction_history = copy.deepcopy(state["tracks"])
-            self._cyclone_tracks = copy.deepcopy(state["track_table"])
-        return self._fast_forward(_aurora_history(history, latest), state["keys"])
+        # the general route: the shared step with the forward that stays on the device
+        state = {**state, "history": self._fast_history(state)}
+        return _jax_step(self, y, state, 6, jax, data_utils, forward=self._fast_forward)
 
     def create_iterator(self, x: xr.DataArray) -> Iterator[xr.DataArray]:
         """Yield six-hour forecasts, starting with initialization's prediction.
