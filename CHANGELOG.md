@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Eval recipe: `load_args_by_member` builds one ensemble from multiple
+  prognostic checkpoints for online scoring.
 - `DWDSynop` reads live SYNOP surface observations from DWD’s German and
   international BUFR feeds.
 - `DWDSynop` defaults to wide NNJA-style observation frames for `HealDAv2` and
@@ -68,6 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `reduce_statistics` hides its progress bar when there are no reductions to
+  run.
 - TC tracking recipe: the `DetectNodes` commands of all configs search the warm core
   within 1 degree of the pressure minimum and take the wind within 2 degrees, as in
   the tropical cyclone example of TempestExtremes (Ullrich et al. 2021); they had 0
