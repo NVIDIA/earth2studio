@@ -24,11 +24,11 @@ import pytest
 import xarray as xr
 
 from earth2studio.data import (
-    EarthMoverBrightBandIFS,
-    EarthMoverBrightBandIFS_FX,
-    EarthMoverCustomRepo,
-    EarthMoverCustomRepo_FX,
-    EarthMoverERA5,
+    EarthmoverBrightbandIFS,
+    EarthmoverBrightbandIFS_FX,
+    EarthmoverCustomRepo,
+    EarthmoverCustomRepo_FX,
+    EarthmoverERA5,
 )
 from earth2studio.data.base import DataSource, ForecastSource
 from earth2studio.utils.imports import OptionalDependencyFailure
@@ -165,7 +165,7 @@ def test_earthmover_custom_repo_fetch():
     if not org:
         pytest.skip("EARTHMOVER_ORGANIZATION is not set")
     variable = ["t2m", "msl", "z500"]
-    ds = EarthMoverCustomRepo(
+    ds = EarthmoverCustomRepo(
         f"{org}/era5-subscription",
         group=["single/spatial", "pressure/spatial"],
         cache=False,
@@ -181,7 +181,7 @@ def test_earthmover_custom_repo_fetch():
 def test_earthmover_era5_fetch():
     time = [TEST_TIME, TEST_TIME + timedelta(hours=6)]
     variable = ["t2m", "msl", "z500"]
-    ds = EarthMoverERA5(cache=False)
+    ds = EarthmoverERA5(cache=False)
     data = ds(time, variable)
 
     assert data.shape == (len(time), len(variable), 721, 1440)
@@ -193,7 +193,7 @@ def test_earthmover_era5_fetch():
 def test_earthmover_brightband_ifs_fetch():
     time = [IFS_LIVE_TIME, IFS_LIVE_TIME + timedelta(hours=6)]
     variable = ["t2m", "msl"]
-    ds = EarthMoverBrightBandIFS(cache=False)
+    ds = EarthmoverBrightbandIFS(cache=False)
     data = ds(time, variable)
 
     assert data.shape == (len(time), len(variable), 721, 1440)
@@ -206,7 +206,7 @@ def test_earthmover_brightband_ifs_fx_fetch():
     time = IFS_LIVE_TIME
     lead_time = [timedelta(hours=0), timedelta(hours=6)]
     variable = ["t2m", "msl"]
-    ds = EarthMoverBrightBandIFS_FX(cache=False)
+    ds = EarthmoverBrightbandIFS_FX(cache=False)
     data = ds(time, lead_time, variable)
 
     assert data.shape == (1, len(lead_time), len(variable), 1801, 3600)
@@ -452,12 +452,12 @@ def assert_forecast_data_array(
     assert np.isfinite(out.values).all()
 
 
-class TestEarthMoverSources:
+class TestEarthmoverSources:
     def test_constructor_signatures(self):
         for cls in (
-            EarthMoverERA5,
-            EarthMoverBrightBandIFS,
-            EarthMoverBrightBandIFS_FX,
+            EarthmoverERA5,
+            EarthmoverBrightbandIFS,
+            EarthmoverBrightbandIFS_FX,
         ):
             assert list(inspect.signature(cls.__init__).parameters) == [
                 "self",
@@ -469,36 +469,36 @@ class TestEarthMoverSources:
             ]
 
     def test_protocols(self):
-        assert isinstance(EarthMoverERA5("org/repo"), DataSource)
-        assert isinstance(EarthMoverBrightBandIFS("org/repo"), DataSource)
-        assert isinstance(EarthMoverBrightBandIFS_FX("org/repo"), ForecastSource)
+        assert isinstance(EarthmoverERA5("org/repo"), DataSource)
+        assert isinstance(EarthmoverBrightbandIFS("org/repo"), DataSource)
+        assert isinstance(EarthmoverBrightbandIFS_FX("org/repo"), ForecastSource)
 
     def test_era5_supported_variables_match_marketplace_listing(self):
-        assert EarthMoverERA5.VARIABLES == ERA5_VARIABLES
-        assert "z500" in EarthMoverERA5.VARIABLES
-        assert "pv500" in EarthMoverERA5.VARIABLES
-        assert "fdir" in EarthMoverERA5.VARIABLES
-        assert "sf" in EarthMoverERA5.VARIABLES
-        assert "stl1" in EarthMoverERA5.VARIABLES
+        assert EarthmoverERA5.VARIABLES == ERA5_VARIABLES
+        assert "z500" in EarthmoverERA5.VARIABLES
+        assert "pv500" in EarthmoverERA5.VARIABLES
+        assert "fdir" in EarthmoverERA5.VARIABLES
+        assert "sf" in EarthmoverERA5.VARIABLES
+        assert "stl1" in EarthmoverERA5.VARIABLES
 
     def test_analysis_supported_variables_match_marketplace_listing(self):
-        assert EarthMoverBrightBandIFS.VARIABLES == IFS_ANALYSIS_VARIABLES
-        assert "q500" in EarthMoverBrightBandIFS.VARIABLES
-        assert "fdir" not in EarthMoverBrightBandIFS.VARIABLES
+        assert EarthmoverBrightbandIFS.VARIABLES == IFS_ANALYSIS_VARIABLES
+        assert "q500" in EarthmoverBrightbandIFS.VARIABLES
+        assert "fdir" not in EarthmoverBrightbandIFS.VARIABLES
 
     def test_forecast_supported_variables_match_marketplace_listing(self):
         assert (
-            EarthMoverBrightBandIFS_FX.DATASET_VARIABLES
+            EarthmoverBrightbandIFS_FX.DATASET_VARIABLES
             == IFS_FORECAST_DATASET_VARIABLES
         )
-        assert EarthMoverBrightBandIFS_FX.VARIABLES == IFS_FORECAST_VARIABLES
-        assert "fdir" in EarthMoverBrightBandIFS_FX.VARIABLES
-        assert "q500" not in EarthMoverBrightBandIFS_FX.VARIABLES
+        assert EarthmoverBrightbandIFS_FX.VARIABLES == IFS_FORECAST_VARIABLES
+        assert "fdir" in EarthmoverBrightbandIFS_FX.VARIABLES
+        assert "q500" not in EarthmoverBrightbandIFS_FX.VARIABLES
 
     def test_earthmover_era5_call_mock(self, patch_earthmover):
         patch_earthmover(mock_earthmover_era5())
         variables = ["t2m", "msl", "sf", "stl1", "q500", "z500"]
-        ds = EarthMoverERA5("vandelay-industries/era5")
+        ds = EarthmoverERA5("vandelay-industries/era5")
 
         out = ds(datetime(2022, 1, 1), variables)
 
@@ -509,7 +509,7 @@ class TestEarthMoverSources:
     def test_earthmover_brightband_ifs_call_mock(self, patch_earthmover):
         patch_earthmover(mock_earthmover_brightband_ifs())
         variables = ["t2m", "msl", "q500"]
-        ds = EarthMoverBrightBandIFS("vandelay-industries/ifs")
+        ds = EarthmoverBrightbandIFS("vandelay-industries/ifs")
 
         out = ds(datetime(2022, 1, 1), variables)
 
@@ -519,7 +519,7 @@ class TestEarthMoverSources:
     def test_earthmover_brightband_ifs_fx_call_mock(self, patch_earthmover):
         patch_earthmover(mock_earthmover_brightband_ifs_fx())
         variables = ["t2m", "fdir", "msl"]
-        ds = EarthMoverBrightBandIFS_FX("vandelay-industries/ifs")
+        ds = EarthmoverBrightbandIFS_FX("vandelay-industries/ifs")
 
         out = ds(
             datetime(2022, 1, 1),
@@ -535,7 +535,7 @@ class TestEarthMoverSources:
 
     def test_era5_available(self, patch_earthmover):
         patch_earthmover(mock_earthmover_era5())
-        ds = EarthMoverERA5("vandelay-industries/era5")
+        ds = EarthmoverERA5("vandelay-industries/era5")
 
         assert ds.available(datetime(2022, 1, 1, 0))
         assert ds.available(np.datetime64("2022-01-01T06:00:00"))
@@ -545,7 +545,7 @@ class TestEarthMoverSources:
 
     def test_analysis_available(self, patch_earthmover):
         patch_earthmover(mock_earthmover_brightband_ifs())
-        ds = EarthMoverBrightBandIFS("vandelay-industries/ifs")
+        ds = EarthmoverBrightbandIFS("vandelay-industries/ifs")
 
         assert ds.available(datetime(2022, 1, 1, 0))
         assert ds.available(np.datetime64("2022-01-01T06:00:00"))
@@ -553,24 +553,48 @@ class TestEarthMoverSources:
 
     def test_forecast_available(self, patch_earthmover):
         patch_earthmover(mock_earthmover_brightband_ifs_fx())
-        ds = EarthMoverBrightBandIFS_FX("vandelay-industries/ifs")
+        ds = EarthmoverBrightbandIFS_FX("vandelay-industries/ifs")
 
         assert ds.available(datetime(2022, 1, 1, 0))
         assert ds.available(np.datetime64("2022-01-01T06:00:00"))
         assert not ds.available(datetime(1999, 1, 1, 0))
 
 
-class TestEarthMoverConfig:
+class TestEarthmoverDeprecatedNames:
+    @pytest.mark.parametrize(
+        "old,new",
+        [
+            ("EarthMoverERA5", EarthmoverERA5),
+            ("EarthMoverBrightBandIFS", EarthmoverBrightbandIFS),
+            ("EarthMoverBrightBandIFS_FX", EarthmoverBrightbandIFS_FX),
+        ],
+    )
+    def test_data_source_aliases(self, old, new):
+        import earth2studio.data
+        import earth2studio.data.earthmover
+
+        for module in (earth2studio.data, earth2studio.data.earthmover):
+            with pytest.warns(DeprecationWarning, match=f"{old} has been renamed"):
+                assert getattr(module, old) is new
+
+    def test_new_sources_have_no_old_name(self):
+        import earth2studio.data
+
+        with pytest.raises(AttributeError):
+            earth2studio.data.EarthMoverCustomRepo
+
+
+class TestEarthmoverConfig:
     def test_repo_from_organization_env(self, monkeypatch):
         monkeypatch.setenv("EARTHMOVER_ORGANIZATION", "my-org")
 
-        assert EarthMoverERA5()._repo_name == "my-org/era5-subscription"
+        assert EarthmoverERA5()._repo_name == "my-org/era5-subscription"
         assert (
-            EarthMoverBrightBandIFS()._repo_name
+            EarthmoverBrightbandIFS()._repo_name
             == "my-org/ecmwf-ifs-initial-conditions-open-subscription"
         )
         assert (
-            EarthMoverBrightBandIFS_FX()._repo_name
+            EarthmoverBrightbandIFS_FX()._repo_name
             == "my-org/ecmwf-ifs-15-day-forecast-open-subscription"
         )
 
@@ -578,15 +602,15 @@ class TestEarthMoverConfig:
         monkeypatch.setenv("EARTHMOVER_ORGANIZATION", "my-org")
 
         assert (
-            EarthMoverERA5("other-org/custom-repo")._repo_name
+            EarthmoverERA5("other-org/custom-repo")._repo_name
             == "other-org/custom-repo"
         )
         assert (
-            EarthMoverBrightBandIFS("other-org/custom-repo")._repo_name
+            EarthmoverBrightbandIFS("other-org/custom-repo")._repo_name
             == "other-org/custom-repo"
         )
         assert (
-            EarthMoverBrightBandIFS_FX("other-org/custom-repo")._repo_name
+            EarthmoverBrightbandIFS_FX("other-org/custom-repo")._repo_name
             == "other-org/custom-repo"
         )
 
@@ -594,13 +618,13 @@ class TestEarthMoverConfig:
         monkeypatch.delenv("EARTHMOVER_ORGANIZATION", raising=False)
 
         with pytest.raises(ValueError, match="EARTHMOVER_ORGANIZATION"):
-            EarthMoverERA5()
+            EarthmoverERA5()
 
         with pytest.raises(ValueError, match="EARTHMOVER_ORGANIZATION"):
-            EarthMoverBrightBandIFS()
+            EarthmoverBrightbandIFS()
 
         with pytest.raises(ValueError, match="EARTHMOVER_ORGANIZATION"):
-            EarthMoverBrightBandIFS_FX()
+            EarthmoverBrightbandIFS_FX()
 
     def test_env_api_key_used(self, patch_earthmover):
         seen = {}
@@ -610,7 +634,7 @@ class TestEarthMoverConfig:
                 seen["api_key"] = token
 
         patch_earthmover(mock_earthmover_era5(), client_cls=_APIKeyClient)
-        ds = EarthMoverERA5("vandelay-industries/era5")
+        ds = EarthmoverERA5("vandelay-industries/era5")
 
         ds._make_client()
 
@@ -620,14 +644,14 @@ class TestEarthMoverConfig:
         earthmover = patch_earthmover(mock_earthmover_era5())
         sentinel = earthmover.arraylake.AsyncClient()
         monkeypatch.delenv("EARTHMOVER_API_KEY", raising=False)
-        ds = EarthMoverERA5("vandelay-industries/era5", client=sentinel)
+        ds = EarthmoverERA5("vandelay-industries/era5", client=sentinel)
 
         assert ds._make_client() is sentinel
 
     def test_missing_api_key_requires_env(self, monkeypatch, patch_earthmover):
         patch_earthmover(mock_earthmover_era5())
         monkeypatch.delenv("EARTHMOVER_API_KEY", raising=False)
-        ds = EarthMoverERA5("vandelay-industries/era5")
+        ds = EarthmoverERA5("vandelay-industries/era5")
 
         with pytest.raises(ValueError, match="EARTHMOVER_API_KEY"):
             ds._make_client()
@@ -642,16 +666,16 @@ class TestEarthMoverConfig:
 
         patch_earthmover(mock_earthmover_era5(), client_cls=_DeniedClient)
         monkeypatch.setenv("EARTHMOVER_API_KEY", "test-key")
-        ds = EarthMoverERA5("vandelay-industries/era5")
+        ds = EarthmoverERA5("vandelay-industries/era5")
 
         with pytest.raises(PermissionError, match="subscription"):
             ds(datetime(2022, 1, 1), "t2m")
 
 
-class TestEarthMoverErrors:
+class TestEarthmoverErrors:
     def test_era5_exceptions(self, patch_earthmover):
         patch_earthmover(mock_earthmover_era5())
-        ds = EarthMoverERA5("vandelay-industries/era5")
+        ds = EarthmoverERA5("vandelay-industries/era5")
 
         with pytest.raises(ValueError, match="not a known Earth2Studio variable"):
             ds(datetime(2022, 1, 1), "definitely_not_a_var")
@@ -666,7 +690,7 @@ class TestEarthMoverErrors:
 
     def test_analysis_exceptions(self, patch_earthmover):
         patch_earthmover(mock_earthmover_brightband_ifs())
-        ds = EarthMoverBrightBandIFS("vandelay-industries/ifs")
+        ds = EarthmoverBrightbandIFS("vandelay-industries/ifs")
 
         with pytest.raises(ValueError, match="not a known Earth2Studio variable"):
             ds(datetime(2022, 1, 1), "definitely_not_a_var")
@@ -679,7 +703,7 @@ class TestEarthMoverErrors:
 
     def test_forecast_exceptions(self, patch_earthmover):
         patch_earthmover(mock_earthmover_brightband_ifs_fx())
-        ds = EarthMoverBrightBandIFS_FX("vandelay-industries/ifs")
+        ds = EarthmoverBrightbandIFS_FX("vandelay-industries/ifs")
 
         with pytest.raises(ValueError, match="not a known Earth2Studio variable"):
             ds(datetime(2022, 1, 1), timedelta(hours=0), "definitely_not_a_var")
@@ -723,9 +747,9 @@ def mock_earthmover_custom() -> dict[str | None, xr.Dataset]:
     return {"daily/surface": surface, "daily/levels": upper, None: surface}
 
 
-class TestEarthMoverCustomRepo:
+class TestEarthmoverCustomRepo:
     def test_constructor_signatures(self):
-        for cls in (EarthMoverCustomRepo, EarthMoverCustomRepo_FX):
+        for cls in (EarthmoverCustomRepo, EarthmoverCustomRepo_FX):
             assert list(inspect.signature(cls.__init__).parameters) == [
                 "self",
                 "repo",
@@ -739,13 +763,13 @@ class TestEarthMoverCustomRepo:
             ]
 
     def test_protocols(self):
-        assert isinstance(EarthMoverCustomRepo("org/repo"), DataSource)
-        assert isinstance(EarthMoverCustomRepo_FX("org/repo"), ForecastSource)
+        assert isinstance(EarthmoverCustomRepo("org/repo"), DataSource)
+        assert isinstance(EarthmoverCustomRepo_FX("org/repo"), ForecastSource)
 
     def test_presets_are_not_custom_repos(self):
-        assert not issubclass(EarthMoverERA5, EarthMoverCustomRepo)
-        assert not issubclass(EarthMoverBrightBandIFS, EarthMoverCustomRepo)
-        assert not issubclass(EarthMoverBrightBandIFS_FX, EarthMoverCustomRepo_FX)
+        assert not issubclass(EarthmoverERA5, EarthmoverCustomRepo)
+        assert not issubclass(EarthmoverBrightbandIFS, EarthmoverCustomRepo)
+        assert not issubclass(EarthmoverBrightbandIFS_FX, EarthmoverCustomRepo_FX)
 
     @pytest.mark.parametrize(
         "group,variables",
@@ -757,7 +781,7 @@ class TestEarthMoverCustomRepo:
     )
     def test_custom_call_mock(self, patch_earthmover, group, variables):
         patch_earthmover(mock_earthmover_custom())
-        ds = EarthMoverCustomRepo("my-org/private", group=group)
+        ds = EarthmoverCustomRepo("my-org/private", group=group)
 
         # Off-hour, pre-1940 timestamps: no dataset-specific time validation.
         out = ds(datetime(1930, 6, 1, 0, 30), variables)
@@ -774,14 +798,14 @@ class TestEarthMoverCustomRepo:
 
     def test_custom_group_is_explicit(self, patch_earthmover):
         patch_earthmover(mock_earthmover_custom())
-        ds = EarthMoverCustomRepo("my-org/private", group="daily/surface")
+        ds = EarthmoverCustomRepo("my-org/private", group="daily/surface")
 
         with pytest.raises(ValueError, match="Could not resolve"):
             ds(datetime(1930, 6, 1, 0, 30), "q500")
 
     def test_custom_available(self, patch_earthmover):
         patch_earthmover(mock_earthmover_custom())
-        ds = EarthMoverCustomRepo(
+        ds = EarthmoverCustomRepo(
             "my-org/private", group=["daily/surface", "daily/levels"]
         )
 
@@ -793,7 +817,7 @@ class TestEarthMoverCustomRepo:
     def test_custom_fx_call_mock(self, patch_earthmover):
         patch_earthmover({"forecast": mock_earthmover_brightband_ifs_fx()})
         variables = ["t2m", "msl"]
-        ds = EarthMoverCustomRepo_FX("my-org/private-fx", group="forecast")
+        ds = EarthmoverCustomRepo_FX("my-org/private-fx", group="forecast")
 
         out = ds(
             datetime(2022, 1, 1),
@@ -809,14 +833,14 @@ class TestEarthMoverCustomRepo:
 
     def test_custom_analysis_on_forecast_repo(self, patch_earthmover):
         patch_earthmover(mock_earthmover_brightband_ifs_fx())
-        ds = EarthMoverCustomRepo("my-org/private-fx")
+        ds = EarthmoverCustomRepo("my-org/private-fx")
 
-        with pytest.raises(ValueError, match="EarthMoverCustomRepo_FX"):
+        with pytest.raises(ValueError, match="EarthmoverCustomRepo_FX"):
             ds(datetime(2022, 1, 1), "t2m")
 
     def test_custom_forecast_on_analysis_repo(self, patch_earthmover):
         patch_earthmover(mock_earthmover_custom())
-        ds = EarthMoverCustomRepo_FX("my-org/private", group="daily/surface")
+        ds = EarthmoverCustomRepo_FX("my-org/private", group="daily/surface")
 
         with pytest.raises(ValueError, match="no lead-time/step dimension"):
             ds(datetime(1930, 6, 1, 0, 30), timedelta(hours=0), "t2m")
@@ -829,30 +853,30 @@ class TestEarthMoverCustomRepo:
         variables = ["t2m", "msl"]
 
         # A scalar step coordinate (common in cfgrib output) is not a lead axis.
-        out = EarthMoverCustomRepo("my-org/private")(
+        out = EarthmoverCustomRepo("my-org/private")(
             datetime(1930, 6, 1, 0, 30), variables
         )
         assert_analysis_data_array(out, variables)
         with pytest.raises(ValueError, match="no lead-time/step dimension"):
-            EarthMoverCustomRepo_FX("my-org/private")(
+            EarthmoverCustomRepo_FX("my-org/private")(
                 datetime(1930, 6, 1, 0, 30), timedelta(hours=0), "t2m"
             )
 
     def test_preset_rejects_extra_dimension(self, patch_earthmover):
         store = mock_earthmover_brightband_ifs().expand_dims(realization=[0, 1])
         patch_earthmover(store)
-        ds = EarthMoverBrightBandIFS("vandelay-industries/ifs")
+        ds = EarthmoverBrightbandIFS("vandelay-industries/ifs")
 
         with pytest.raises(ValueError, match=r"unsupported dimension.*realization"):
             ds(datetime(2022, 1, 1), "t2m")
 
     def test_custom_has_no_named_grid(self):
-        assert EarthMoverCustomRepo("org/repo")._grid is None
-        assert EarthMoverCustomRepo_FX("org/repo")._grid is None
+        assert EarthmoverCustomRepo("org/repo")._grid is None
+        assert EarthmoverCustomRepo_FX("org/repo")._grid is None
         for preset in (
-            EarthMoverERA5,
-            EarthMoverBrightBandIFS,
-            EarthMoverBrightBandIFS_FX,
+            EarthmoverERA5,
+            EarthmoverBrightbandIFS,
+            EarthmoverBrightbandIFS_FX,
         ):
             assert preset("org/repo")._grid == "latlon-0.25deg"
 
@@ -904,12 +928,12 @@ CELL_VALUE = 2.0
 GRID_SIZE = LAT.size * LON.size
 
 
-class TestEarthMoverCustomRepoFeatures:
+class TestEarthmoverCustomRepoFeatures:
     T0 = datetime(1930, 6, 1, 0, 30)
 
     def test_extra_dimension_requires_opt_in(self, patch_earthmover):
         patch_earthmover(mock_earthmover_cmip())
-        ds = EarthMoverCustomRepo("my-org/cmip", group="daily")
+        ds = EarthmoverCustomRepo("my-org/cmip", group="daily")
 
         with pytest.raises(
             ValueError, match=r"unsupported dimension.*realization.*keep_extra_dims"
@@ -919,7 +943,7 @@ class TestEarthMoverCustomRepoFeatures:
     def test_extra_dimension_is_kept_and_broadcast(self, patch_earthmover):
         store = mock_earthmover_cmip()
         patch_earthmover(store)
-        ds = EarthMoverCustomRepo("my-org/cmip", group="daily", keep_extra_dims=True)
+        ds = EarthmoverCustomRepo("my-org/cmip", group="daily", keep_extra_dims=True)
 
         out = ds(self.T0, ["t2m", "msl"])
 
@@ -939,7 +963,7 @@ class TestEarthMoverCustomRepoFeatures:
     def test_extra_dimension_forecast(self, patch_earthmover):
         store = mock_earthmover_brightband_ifs_fx().expand_dims(number=[0, 1, 2])
         patch_earthmover(store)
-        ds = EarthMoverCustomRepo_FX("my-org/fx", keep_extra_dims=True)
+        ds = EarthmoverCustomRepo_FX("my-org/fx", keep_extra_dims=True)
 
         out = ds(datetime(2022, 1, 1), [timedelta(hours=0), timedelta(hours=6)], "t2m")
 
@@ -958,7 +982,7 @@ class TestEarthMoverCustomRepoFeatures:
         one = base[["tas"]].expand_dims(number=[0])
         three = base[["psl"]].expand_dims(number=[0, 1, 2])
         patch_earthmover({"a": one, "b": three})
-        ds = EarthMoverCustomRepo(
+        ds = EarthmoverCustomRepo(
             "my-org/private", group=["a", "b"], keep_extra_dims=True
         )
 
@@ -966,12 +990,12 @@ class TestEarthMoverCustomRepoFeatures:
             ds(self.T0, ["t2m", "msl"])
         # Without keeping extra dimensions the single member is dropped.
         patch_earthmover(one)
-        out = EarthMoverCustomRepo("my-org/private")(self.T0, ["t2m"])
+        out = EarthmoverCustomRepo("my-org/private")(self.T0, ["t2m"])
         assert_analysis_data_array(out, ["t2m"])
 
     def test_preprocess_selects_member(self, patch_earthmover):
         patch_earthmover(mock_earthmover_cmip())
-        ds = EarthMoverCustomRepo(
+        ds = EarthmoverCustomRepo(
             "my-org/cmip",
             group="daily",
             preprocess=lambda ds: ds.sel(realization="r2i1p1f1"),
@@ -984,7 +1008,7 @@ class TestEarthMoverCustomRepoFeatures:
 
     def test_preprocess_must_return_dataset(self, patch_earthmover):
         patch_earthmover(mock_earthmover_cmip())
-        ds = EarthMoverCustomRepo(
+        ds = EarthmoverCustomRepo(
             "my-org/cmip", group="daily", preprocess=lambda ds: ds["tas"]
         )
 
@@ -1002,7 +1026,7 @@ class TestEarthMoverCustomRepoFeatures:
             assert ds["tas"].chunks is not None
             return _first_member(ds)
 
-        ds = EarthMoverCustomRepo("my-org/cmip", preprocess=preprocess)
+        ds = EarthmoverCustomRepo("my-org/cmip", preprocess=preprocess)
         out = ds(self.T0, ["t2m", "msl"])
         ds(self.T0, ["t2m"])
 
@@ -1017,7 +1041,7 @@ class TestEarthMoverCustomRepoFeatures:
         store["height"].attrs = {"standard_name": "height", "units": "m"}
         store["uas"].attrs = {"standard_name": "eastward_wind", "units": "m s-1"}
         patch_earthmover(store)
-        ds = EarthMoverCustomRepo("my-org/cmip")
+        ds = EarthmoverCustomRepo("my-org/cmip")
 
         # It is the 10 m wind only, although standard_name also fits u100m.
         out = ds(self.T0, ["u10m"])
@@ -1025,7 +1049,7 @@ class TestEarthMoverCustomRepoFeatures:
         with pytest.raises(ValueError, match="Could not resolve.*preprocess"):
             ds(self.T0, "u100m")
         # Naming the variable is the explicit override.
-        ds = EarthMoverCustomRepo(
+        ds = EarthmoverCustomRepo(
             "my-org/cmip", preprocess=lambda ds: ds.rename({"uas": "u100m"})
         )
         assert_analysis_data_array(ds(self.T0, ["u100m"]), ["u100m"])
@@ -1034,7 +1058,7 @@ class TestEarthMoverCustomRepoFeatures:
         store = mock_earthmover_cmip()["daily"]
         store["ua"].attrs["standard_name"] = "eastward_wind"
         patch_earthmover(store)
-        ds = EarthMoverCustomRepo("my-org/cmip", preprocess=_first_member)
+        ds = EarthmoverCustomRepo("my-org/cmip", preprocess=_first_member)
 
         out = ds(self.T0, ["u10m", "u100m"])
 
@@ -1052,7 +1076,7 @@ class TestEarthMoverCustomRepoFeatures:
                 u100m=ds["ua"].sel(height=100.0), my_pressure=ds["psl"] / 100.0
             )
 
-        ds = EarthMoverCustomRepo("my-org/cmip", group="daily", preprocess=preprocess)
+        ds = EarthmoverCustomRepo("my-org/cmip", group="daily", preprocess=preprocess)
         variables = ["u100m", "my_pressure", "t2m"]
 
         out = ds(self.T0, variables)
@@ -1069,7 +1093,7 @@ class TestEarthMoverCustomRepoFeatures:
         store["t2m"].attrs = {"units": "degC"}
         patch_earthmover(store)
 
-        out = EarthMoverCustomRepo("my-org/private")(self.T0, ["t2m"])
+        out = EarthmoverCustomRepo("my-org/private")(self.T0, ["t2m"])
 
         # ``t2m`` wins over ``tas`` (standard_name) and is converted to K.
         assert float(out.isel(variable=0, **CELL)) == pytest.approx(
@@ -1081,14 +1105,14 @@ class TestEarthMoverCustomRepoFeatures:
         store["q500"].attrs = {"units": "kg kg-1"}
         patch_earthmover(store)
 
-        out = EarthMoverCustomRepo("my-org/private")(self.T0, ["q500"])
+        out = EarthmoverCustomRepo("my-org/private")(self.T0, ["q500"])
 
         assert float(out.isel(variable=0, **CELL)) == CELL_VALUE + GRID_SIZE
 
     def test_named_variable_errors(self, patch_earthmover):
         store = mock_earthmover_cmip()
         patch_earthmover(store)
-        ds = EarthMoverCustomRepo(
+        ds = EarthmoverCustomRepo(
             "my-org/cmip", group="daily", preprocess=_first_member
         )
         with pytest.raises(
@@ -1099,7 +1123,7 @@ class TestEarthMoverCustomRepoFeatures:
             ds(self.T0, "nope")
 
         patch_earthmover({"a": store["daily"], "b": store["daily"]})
-        ds = EarthMoverCustomRepo(
+        ds = EarthmoverCustomRepo(
             "my-org/cmip", group=["a", "b"], preprocess=_first_member
         )
         with pytest.raises(ValueError, match="'tas' exists in 2 groups"):
@@ -1109,7 +1133,7 @@ class TestEarthMoverCustomRepoFeatures:
         store = mock_earthmover_brightband_ifs()
         store = store.assign(fdir=store["msl"])
         patch_earthmover(store)
-        ds = EarthMoverBrightBandIFS("vandelay-industries/ifs")
+        ds = EarthmoverBrightbandIFS("vandelay-industries/ifs")
 
         with pytest.raises(ValueError, match="not a known Earth2Studio variable"):
             ds(datetime(2022, 1, 1), "fdir")
@@ -1121,13 +1145,13 @@ class TestEarthMoverCustomRepoFeatures:
         pytest.importorskip("cftime")
         patch_earthmover(mock_earthmover_cmip(calendar))
 
-        ds = EarthMoverCustomRepo(
+        ds = EarthmoverCustomRepo(
             "my-org/cmip", group="daily", preprocess=_first_member
         )
         with pytest.raises(ValueError, match="not datetime64.*convert_calendar"):
             ds(datetime(2050, 7, 1, 12), "t2m")
 
-        ds = EarthMoverCustomRepo(
+        ds = EarthmoverCustomRepo(
             "my-org/cmip",
             group="daily",
             preprocess=lambda ds: _first_member(ds).convert_calendar(
@@ -1146,14 +1170,14 @@ class TestEarthMoverCustomRepoFeatures:
         )
         store["static"] = static
         patch_earthmover(store)
-        ds = EarthMoverCustomRepo("my-org/private", group=["daily/surface", "static"])
+        ds = EarthmoverCustomRepo("my-org/private", group=["daily/surface", "static"])
 
         assert ds.available(self.T0)
         assert_analysis_data_array(ds(self.T0, ["t2m"]), ["t2m"])
         with pytest.raises(ValueError, match="no recognizable time coordinate"):
             ds(self.T0, "land_mask")
 
-        ds = EarthMoverCustomRepo("my-org/private", group="static")
+        ds = EarthmoverCustomRepo("my-org/private", group="static")
         assert not ds.available(self.T0)
         with pytest.raises(ValueError, match="no recognizable time coordinate"):
             ds(self.T0, "land_mask")
@@ -1162,7 +1186,7 @@ class TestEarthMoverCustomRepoFeatures:
         store = mock_earthmover_custom()
         store["daily/levels"] = store["daily/levels"].isel(lat=slice(0, 5))
         patch_earthmover(store)
-        ds = EarthMoverCustomRepo(
+        ds = EarthmoverCustomRepo(
             "my-org/private", group=["daily/surface", "daily/levels"]
         )
 
@@ -1173,7 +1197,7 @@ class TestEarthMoverCustomRepoFeatures:
         store = mock_earthmover_custom()
         store["daily/levels"] = store["daily/levels"].isel(lat=slice(None, None, -1))
         patch_earthmover(store)
-        ds = EarthMoverCustomRepo(
+        ds = EarthmoverCustomRepo(
             "my-org/private", group=["daily/surface", "daily/levels"]
         )
 
@@ -1185,7 +1209,7 @@ class TestEarthMoverCustomRepoFeatures:
 
     def test_empty_group_list(self):
         with pytest.raises(ValueError, match="at least one group"):
-            EarthMoverCustomRepo("my-org/private", group=[])
+            EarthmoverCustomRepo("my-org/private", group=[])
 
     @pytest.mark.parametrize(
         "lon,expected,order",
@@ -1229,25 +1253,132 @@ class TestEarthMoverCustomRepoFeatures:
         store["tas"].attrs["units"] = "K"
         patch_earthmover(store)
 
-        out = EarthMoverCustomRepo("my-org/private")(self.T0, ["t2m"])
+        out = EarthmoverCustomRepo("my-org/private")(self.T0, ["t2m"])
 
         np.testing.assert_allclose(out.lon.values, expected, atol=1e-5)
         assert out.lon.dtype == np.dtype(dtype)
         # Each output column holds the stored column it is labelled as.
         np.testing.assert_array_equal(out.isel(time=0, variable=0, lat=0).values, order)
 
+    def test_integer_longitude_is_widened(self, patch_earthmover):
+        # int8 cannot hold the wrapped labels 340 and 350.
+        base = mock_earthmover_custom()["daily/surface"]
+        lon = np.array([-20, -10, 0, 10], dtype="int8")
+        data = np.zeros((CUSTOM_TIMES.size, LAT.size, lon.size), dtype="float32")
+        store = xr.Dataset(
+            {
+                "tas": (
+                    ("time", "lat", "lon"),
+                    data,
+                    {**base["tas"].attrs, "units": "K"},
+                )
+            },
+            coords={"time": base["time"], "lat": LAT, "lon": lon},
+        )
+        patch_earthmover(store)
+
+        out = EarthmoverCustomRepo("my-org/private")(self.T0, ["t2m"])
+
+        np.testing.assert_array_equal(out.lon.values, [340, 350, 0, 10])
+
+    def test_height_coordinate_with_axis_z(self, patch_earthmover):
+        # CF marks any vertical coordinate with axis="Z", not only pressure.
+        store = mock_earthmover_cmip()["daily"]
+        store["ua"].attrs["standard_name"] = "eastward_wind"
+        store["height"].attrs = {"axis": "Z", "positive": "up", "units": "m"}
+        patch_earthmover(store)
+        ds = EarthmoverCustomRepo("my-org/cmip", preprocess=_first_member)
+
+        out = ds(self.T0, ["u10m", "u100m"])
+
+        assert_analysis_data_array(out, ["u10m", "u100m"])
+        assert float(out.sel(variable="u100m").isel(CELL)) == CELL_VALUE + GRID_SIZE
+
+    @pytest.mark.parametrize("variable", ["cos_mwd", "sin_mwd"])
+    def test_named_wave_direction_is_returned_as_stored(
+        self, patch_earthmover, variable
+    ):
+        # A variable stored under this name already is the cosine or sine.
+        patch_earthmover(mock_earthmover_custom()["daily/surface"])
+        ds = EarthmoverCustomRepo(
+            "my-org/private", preprocess=lambda ds: ds.rename({"tas": variable})
+        )
+
+        out = ds(self.T0, [variable])
+
+        assert float(out.isel(variable=0, **CELL)) == CELL_VALUE
+
+    def test_short_name_attribute(self, patch_earthmover):
+        # dynamical.org layout: ``short_name``, and one standard_name per height.
+        base = mock_earthmover_custom()["daily/surface"]["tas"]
+        store = xr.Dataset(
+            {
+                "wind_u_10m": base,
+                "wind_u_100m": base + 1.0,
+                "temperature_2m": base + 2.0,
+                "temperature_80m": base + 3.0,
+            }
+        )
+        for name, short_name, standard_name, units in [
+            ("wind_u_10m", "10u", "eastward_wind", "m s-1"),
+            ("wind_u_100m", "100u", "eastward_wind", "m s-1"),
+            ("temperature_2m", "2t", "air_temperature", "K"),
+            ("temperature_80m", "t", "air_temperature", "K"),
+        ]:
+            store[name].attrs = {
+                "short_name": short_name,
+                "standard_name": standard_name,
+                "units": units,
+            }
+        patch_earthmover(store)
+        variables = ["u10m", "u100m", "t2m"]
+
+        out = EarthmoverCustomRepo("my-org/gfs")(self.T0, variables)
+
+        assert_analysis_data_array(out, variables)
+        values = [float(out.sel(variable=v).isel(CELL)) for v in variables]
+        assert values == [CELL_VALUE, CELL_VALUE + 1.0, CELL_VALUE + 2.0]
+
+    def test_extra_dimension_order_follows_first_variable_with_it(
+        self, patch_earthmover
+    ):
+        base = mock_earthmover_custom()["daily/surface"]
+        tas = base["tas"]
+        members = xr.concat(
+            [tas.assign_coords(number=0), tas.assign_coords(number=1) + 100.0],
+            dim="number",
+        )
+        store = {
+            "a": base[["psl"]],
+            "b": members.to_dataset(name="tas"),
+            # The same members, stored in the opposite order.
+            "c": members.isel(number=[1, 0]).to_dataset(name="other"),
+        }
+        store["b"]["tas"].attrs = tas.attrs
+        store["c"]["other"].attrs = {}
+        patch_earthmover(store)
+        ds = EarthmoverCustomRepo(
+            "my-org/private", group=["a", "b", "c"], keep_extra_dims=True
+        )
+
+        out = ds(self.T0, ["msl", "t2m", "other"])
+
+        assert list(out.number.values) == [0, 1]
+        member = out.sel(variable="other").isel(CELL)
+        assert float(member.sel(number=1)) - float(member.sel(number=0)) == 100.0
+
     def test_grid_checked_on_connect(self, patch_earthmover):
         base = mock_earthmover_custom()["daily/surface"]
         shuffled = base.isel(lat=[0, 2, 1, 3, 4, 5, 6, 7, 8])
         patch_earthmover(shuffled)
-        ds = EarthMoverCustomRepo("my-org/private")
+        ds = EarthmoverCustomRepo("my-org/private")
         with pytest.raises(ValueError, match="'lat' is not strictly monotonic"):
             ds(self.T0, "t2m")
 
         lat2d = np.broadcast_to(LAT[:, None], (LAT.size, LON.size))
         projected = base.rename({"lat": "y"}).assign_coords(lat=(("y", "lon"), lat2d))
         patch_earthmover(projected)
-        ds = EarthMoverCustomRepo("my-org/private")
+        ds = EarthmoverCustomRepo("my-org/private")
         with pytest.raises(ValueError, match="coordinate 'lat' is 2-D"):
             ds(self.T0, "t2m")
 
@@ -1256,7 +1387,7 @@ class TestEarthMoverCustomRepoFeatures:
         patch_earthmover(store)
 
         with pytest.raises(ValueError, match="'step' has dtype int64, not timedelta64"):
-            EarthMoverCustomRepo_FX("my-org/fx")(
+            EarthmoverCustomRepo_FX("my-org/fx")(
                 datetime(2022, 1, 1), timedelta(hours=6), "t2m"
             )
 
@@ -1264,16 +1395,16 @@ class TestEarthMoverCustomRepoFeatures:
         store = mock_earthmover_brightband_ifs_fx().isel(step=[1])
         patch_earthmover(store)
 
-        with pytest.raises(ValueError, match="EarthMoverCustomRepo_FX"):
-            EarthMoverCustomRepo("my-org/fx")(datetime(2022, 1, 1), "t2m")
-        with pytest.raises(ValueError, match="EarthMoverCustomRepo_FX"):
-            EarthMoverBrightBandIFS("my-org/fx")(datetime(2022, 1, 1), "t2m")
+        with pytest.raises(ValueError, match="EarthmoverCustomRepo_FX"):
+            EarthmoverCustomRepo("my-org/fx")(datetime(2022, 1, 1), "t2m")
+        with pytest.raises(ValueError, match="EarthmoverCustomRepo_FX"):
+            EarthmoverBrightbandIFS("my-org/fx")(datetime(2022, 1, 1), "t2m")
 
     def test_forecast_lead_time_errors(self, patch_earthmover):
         store = mock_earthmover_brightband_ifs_fx()
         store["surface_pressure"] = store["msl"].isel(step=0, drop=True)
         patch_earthmover(store)
-        ds = EarthMoverCustomRepo_FX("my-org/fx")
+        ds = EarthmoverCustomRepo_FX("my-org/fx")
 
         assert ds.available(datetime(2022, 1, 1))
         with pytest.raises(ValueError, match="lead times not available"):
@@ -1286,7 +1417,7 @@ class TestEarthMoverCustomRepoFeatures:
     def test_reserved_dimension_name(self, patch_earthmover):
         store = mock_earthmover_custom()["daily/surface"].expand_dims(variable=[0, 1])
         patch_earthmover(store)
-        ds = EarthMoverCustomRepo("my-org/private", keep_extra_dims=True)
+        ds = EarthmoverCustomRepo("my-org/private", keep_extra_dims=True)
 
         with pytest.raises(ValueError, match="dimension named 'variable'"):
             ds(self.T0, "t2m")
@@ -1294,7 +1425,7 @@ class TestEarthMoverCustomRepoFeatures:
     def test_valid_time_auxiliary_coordinate(self, patch_earthmover):
         store = mock_earthmover_brightband_ifs().rename({"valid_time": "time"})
         patch_earthmover(store)
-        ds = EarthMoverCustomRepo_FX("my-org/fx")
+        ds = EarthmoverCustomRepo_FX("my-org/fx")
 
         out = ds(datetime(2022, 1, 1), timedelta(hours=0), ["t2m", "msl"])
 
@@ -1303,7 +1434,7 @@ class TestEarthMoverCustomRepoFeatures:
     @pytest.mark.asyncio
     async def test_async_fetch(self, patch_earthmover):
         patch_earthmover(mock_earthmover_custom())
-        ds = EarthMoverCustomRepo("my-org/private", group="daily/surface")
+        ds = EarthmoverCustomRepo("my-org/private", group="daily/surface")
 
         out = await ds.fetch(self.T0, ["t2m", "msl"])
 
@@ -1318,7 +1449,7 @@ class TestEarthMoverCustomRepoFeatures:
         times = np.array([np.datetime64("2022-01-01T00:00")])
         leads = np.array([np.timedelta64(0, "h"), np.timedelta64(6, "h")])
 
-        out = fetch_data(EarthMoverCustomRepo_FX("my-org/fx"), times, variables, leads)
+        out = fetch_data(EarthmoverCustomRepo_FX("my-org/fx"), times, variables, leads)
 
         assert out.shape == (1, 2, 2, LAT.size, LON.size)
         expected = store["msl"].isel(time=0, step=1).roll(longitude=-2).values

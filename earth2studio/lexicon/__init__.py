@@ -28,10 +28,10 @@ from .cosmo import CosmoLexicon
 from .dwd_synop import DWDSynopLexicon
 from .dynamical import DynamicalLexicon
 from .earthmover import (
-    EarthMoverCustomLexicon,
-    EarthMoverERA5Lexicon,
-    EarthMoverIFSInitialConditionLexicon,
-    EarthMoverIFSLexicon,
+    EarthmoverCustomLexicon,
+    EarthmoverERA5Lexicon,
+    EarthmoverIFSInitialConditionLexicon,
+    EarthmoverIFSLexicon,
 )
 from .ecmwf import AIFSLexicon, IFSLexicon
 from .gdas import GDASObsConvLexicon
@@ -75,6 +75,9 @@ def __getattr__(name: str) -> type[object]:
     aliases = {
         "ARCOLexicon": ARCO_ERA5Lexicon,
         "CDSLexicon": CDS_ERA5Lexicon,
+        "EarthMoverERA5Lexicon": EarthmoverERA5Lexicon,
+        "EarthMoverIFSInitialConditionLexicon": EarthmoverIFSInitialConditionLexicon,
+        "EarthMoverIFSLexicon": EarthmoverIFSLexicon,
     }
     if name in aliases:
         renamed = aliases[name].__name__

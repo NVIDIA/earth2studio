@@ -14,6 +14,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import warnings
+
 from . import _gdal  # noqa: F401  (must come before the ECMWF-backed sources)
 from .ace2 import ACE2ERA5Data
 from .arco import ARCO, ARCO_ERA5
@@ -52,11 +54,11 @@ from .dynamical import (
     DynamicalMRMS,
 )
 from .earthmover import (
-    EarthMoverBrightBandIFS,
-    EarthMoverBrightBandIFS_FX,
-    EarthMoverCustomRepo,
-    EarthMoverCustomRepo_FX,
-    EarthMoverERA5,
+    EarthmoverBrightbandIFS,
+    EarthmoverBrightbandIFS_FX,
+    EarthmoverCustomRepo,
+    EarthmoverCustomRepo_FX,
+    EarthmoverERA5,
 )
 from .ecmwf import AIFS_ENS_FX, AIFS_FX, IFS, IFS_ENS, IFS_ENS_FX, IFS_FX
 from .gdas import NomadsGDASObsConv
@@ -113,3 +115,19 @@ from .xr import (
     DataSetFile,
     InferenceOutputSource,
 )
+
+
+def __getattr__(name: str) -> type[object]:
+    """Return deprecated data source aliases."""
+    from . import earthmover
+
+    if name in earthmover._DEPRECATED_ALIASES:
+        renamed = earthmover._DEPRECATED_ALIASES[name].__name__
+        warnings.warn(
+            f"{name} has been renamed to {renamed} and will be removed in a future "
+            "release.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return earthmover._DEPRECATED_ALIASES[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

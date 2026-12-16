@@ -19,12 +19,14 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import warnings
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import NoReturn, cast
 
 import numpy as np
+import pandas as pd
 import xarray as xr
 from loguru import logger
 
@@ -37,10 +39,10 @@ from earth2studio.data.utils import (
 from earth2studio.grids import with_grid_metadata
 from earth2studio.lexicon.base import LexiconType
 from earth2studio.lexicon.earthmover import (
-    EarthMoverCustomLexicon,
-    EarthMoverERA5Lexicon,
-    EarthMoverIFSInitialConditionLexicon,
-    EarthMoverIFSLexicon,
+    EarthmoverCustomLexicon,
+    EarthmoverERA5Lexicon,
+    EarthmoverIFSInitialConditionLexicon,
+    EarthmoverIFSLexicon,
     VariableSpec,
     make_modifier,
 )
@@ -78,6 +80,11 @@ _VERTICAL_NAMES = (
 _SOIL_NAMES = ("soil_level", "soilLayer", "soil_layer", "depthBelowLandLayer")
 _HEIGHT_NAMES = ("height", "heightaboveground", "height_above_ground", "altitude")
 _API_KEY_ENV_VAR = "EARTHMOVER_API_KEY"  # noqa: S105
+
+
+def _as_stored(x: xr.DataArray) -> xr.DataArray:
+    """Modifier that returns the stored values unchanged."""
+    return x
 
 
 @dataclass
@@ -342,12 +349,19 @@ class _DatasetResolver:
     def _vertical_coord(cls, da: xr.DataArray) -> str | None:
         """Return the pressure coordinate on ``da``, if any.
 
-        Detected via CF ``axis='Z'`` / ``standard_name='air_pressure'`` first,
-        falling back to common coordinate names.
+        Detected via CF ``standard_name='air_pressure'`` / ``axis='Z'`` first,
+        falling back to common coordinate names. CF puts ``axis='Z'`` on every
+        vertical coordinate, so height and soil coordinates are excluded.
         """
         for coord in da.coords:
             attrs = da[coord].attrs
-            if attrs.get("axis") == "Z" or attrs.get("standard_name") == "air_pressure":
+            if attrs.get("standard_name") == "air_pressure":
+                return str(coord)
+            if (
+                attrs.get("axis") == "Z"
+                and not cls._is_height(da, coord)
+                and coord != cls._soil_coord(da)
+            ):
                 return str(coord)
         for coord in da.coords:
             if str(coord).lower() in _VERTICAL_NAMES:
@@ -410,8 +424,8 @@ class _DatasetResolver:
     def _candidate_rule(self, da: xr.DataArray, spec: VariableSpec) -> str | None:
         """Return the matching rule name for ``da`` against ``spec``, else None.
 
-        Priority: ECMWF ``GRIB_paramId`` -> ``GRIB_shortName`` / cfVarName /
-        variable name -> CF ``standard_name``.
+        Priority: ECMWF ``GRIB_paramId`` -> ``GRIB_shortName`` / ``short_name``
+        / cfVarName / variable name -> CF ``standard_name``.
         """
         attrs = da.attrs
         param_id = attrs.get("GRIB_paramId")
@@ -423,6 +437,7 @@ class _DatasetResolver:
                 pass
         source_names = {
             str(attrs.get("GRIB_shortName", "")),
+            str(attrs.get("short_name", "")),
             str(attrs.get("GRIB_cfVarName", "")),
             str(da.name),
         }
@@ -548,8 +563,9 @@ class _DatasetResolver:
                 f"Earth2Studio variable '{variable}' is ambiguous in repo "
                 f"'{self._name}': it matched {sorted(distinct)} equally by "
                 f"'{best[0].rule}'. Add a distinguishing GRIB_paramId / "
-                "GRIB_shortName attribute or a height/level coordinate to the "
-                "dataset to resolve it unambiguously." + self._preprocess_hint(variable)
+                "GRIB_shortName / short_name attribute or a height/level "
+                "coordinate to the dataset to resolve it unambiguously."
+                + self._preprocess_hint(variable)
             )
         return best[0]
 
@@ -558,7 +574,9 @@ class _DatasetResolver:
 
         The name is an explicit choice (typically made in a preprocess
         function), so metadata rules are skipped. Lexicon variables still get
-        their level selected and their units converted.
+        their level selected and their units converted. ``cos_mwd`` and
+        ``sin_mwd`` are returned as stored: a variable of that name already
+        holds the cosine or sine, not the wave direction they derive from.
 
         Raises
         ------
@@ -601,12 +619,17 @@ class _DatasetResolver:
                 f"along {unselected}. Select one in a preprocess function, e.g. "
                 f"ds.assign({variable}=ds['{variable}'].sel({unselected[0]}=<value>))."
             )
+        modifier = (
+            _as_stored
+            if variable in ("cos_mwd", "sin_mwd")
+            else make_modifier(spec, da.attrs.get("units"))
+        )
         return _Resolved(
             spec=spec,
             dataset=ds,
             var_name=variable,
             level_selection=level_selection,
-            modifier=make_modifier(spec, da.attrs.get("units")),
+            modifier=modifier,
             rule="name",
         )
 
@@ -644,7 +667,8 @@ class _DatasetResolver:
             f"Could not resolve Earth2Studio variable '{variable}' in repo "
             f"'{self._name}'. Searched by "
             f"GRIB_paramId={spec.param_id or '(unknown)'}, "
-            f"GRIB_shortName/cfVarName/name={sorted({spec.short_name, *spec.aliases})}, "
+            f"GRIB_shortName/short_name/cfVarName/name="
+            f"{sorted({spec.short_name, *spec.aliases})}, "
             "and "
             f"standard_name='{spec.standard_name or '(none)'}'"
             + (
@@ -653,8 +677,9 @@ class _DatasetResolver:
                 else ""
             )
             + f". Available repo variables: {preview}. To make this dataset "
-            "resolvable, ensure variables carry GRIB_paramId / GRIB_shortName "
-            "or CF standard_name attributes." + self._preprocess_hint(variable)
+            "resolvable, ensure variables carry GRIB_paramId / GRIB_shortName / "
+            "short_name or CF standard_name attributes."
+            + self._preprocess_hint(variable)
         )
 
     # ------------------------------------------------------------------
@@ -675,7 +700,11 @@ class _DatasetResolver:
         wrapped = np.mod(lon, 360.0)
         # A stored "zero" carrying float noise (e.g. -1e-14) wraps to ~360.
         wrapped[np.isclose(wrapped, 360.0, rtol=0.0, atol=1e-6)] = 0.0
-        da = da.assign_coords(lon=wrapped.astype(lon.dtype))
+        labels = wrapped.astype(lon.dtype)
+        if not np.array_equal(labels, wrapped):
+            # e.g. int8 cannot hold 340: keep the wider dtype.
+            labels = wrapped
+        da = da.assign_coords(lon=labels)
         if lon.size > 1 and not (np.diff(wrapped) > 0).all():
             spacing = np.abs(np.diff(lon.astype("float64"))).max()
             if float(lon.max()) - float(lon.min()) + spacing >= 360.0 - 1e-6:
@@ -793,7 +822,7 @@ class _DatasetResolver:
                 raise ValueError(
                     f"Repo '{self._name}' variable '{resolved.var_name}' "
                     "has no lead-time/step dimension. Use an analysis source "
-                    "such as EarthMoverCustomRepo for repositories without a "
+                    "such as EarthmoverCustomRepo for repositories without a "
                     "lead-time dimension."
                 )
             leads = resolved.dataset[lead_coord].values.astype("timedelta64[ns]")
@@ -842,7 +871,7 @@ class _DatasetResolver:
                 f"Repo '{self._name}' variable '{resolved.var_name}' has "
                 f"lead-time dimension(s) {lead_dims}. This looks like a forecast "
                 "repository; use a forecast source such as "
-                "EarthMoverCustomRepo_FX."
+                "EarthmoverCustomRepo_FX."
             )
         if "variable" in extra_dims:
             raise ValueError(
@@ -870,19 +899,20 @@ class _DatasetResolver:
         """Stack per-variable arrays along ``variable``, requiring equal coords.
 
         Variables lacking an extra dimension that others have are broadcast
-        along it. Extra dimensions follow the order of the first variable
-        that has them.
+        along it. Each dimension follows the order of the first variable
+        that has it.
         """
-        first = arrays[0]
-        ordered = [first]
-        for arr in arrays[1:]:
+        refs: dict[Hashable, pd.Index] = {}
+        ordered = []
+        for arr in arrays:
             # Equal coordinates stored in a different order (e.g. one group
             # north-to-south, another south-to-north) are reordered, not
             # rejected. Anything else is left for the exact join to refuse.
             for dim in arr.dims:
-                if dim not in first.indexes or dim not in arr.indexes:
+                if dim not in arr.indexes:
                     continue
-                ref, idx = first.indexes[dim], arr.indexes[dim]
+                idx = arr.indexes[dim]
+                ref = refs.setdefault(dim, idx)
                 if (
                     not ref.equals(idx)
                     and ref.is_unique
@@ -929,7 +959,7 @@ class _DatasetResolver:
         return has_time_coord
 
 
-class _EarthMoverSource:
+class _EarthmoverSource:
     """Shared plumbing of the Earthmover Arraylake data sources.
 
     Composes an :py:class:`_ArraylakeStore`, which opens the repository, with
@@ -938,7 +968,7 @@ class _EarthMoverSource:
     (``strict``, ``keep_extra_dims``, ``grid``) to the constructor.
     """
 
-    LEXICON: LexiconType = EarthMoverIFSLexicon
+    LEXICON: LexiconType = EarthmoverIFSLexicon
     ORG_ENV_VAR = "EARTHMOVER_ORGANIZATION"
     SUBSCRIPTION_REPO_NAME: str
     MARKETPLACE_URL: str | None = None
@@ -1079,7 +1109,7 @@ class _EarthMoverSource:
             )
 
 
-class _EarthMoverAnalysis(_EarthMoverSource):
+class _EarthmoverAnalysis(_EarthmoverSource):
     """Analysis (``DataSource``) interface shared by Earthmover sources."""
 
     def __call__(
@@ -1136,7 +1166,7 @@ class _EarthMoverAnalysis(_EarthMoverSource):
         return with_grid_metadata(await asyncio.to_thread(out.load), self._grid)
 
 
-class _EarthMoverForecast(_EarthMoverSource):
+class _EarthmoverForecast(_EarthmoverSource):
     """Forecast (``ForecastSource``) interface shared by Earthmover sources."""
 
     def __call__(
@@ -1206,16 +1236,16 @@ class _EarthMoverForecast(_EarthMoverSource):
 
 
 @check_optional_dependencies()
-class EarthMoverCustomRepo(_EarthMoverAnalysis):
+class EarthmoverCustomRepo(_EarthmoverAnalysis):
     """Analysis data source for a custom or private Earthmover Arraylake
     repository.
 
     Use this class for repositories that are not one of the Marketplace presets
-    (:py:class:`EarthMoverERA5`, :py:class:`EarthMoverBrightBandIFS`). The
+    (:py:class:`EarthmoverERA5`, :py:class:`EarthmoverBrightbandIFS`). The
     group layout is given explicitly and only the requested times are checked
     against the repository's time coordinate; no dataset-specific validation
     is applied. For repositories with a lead-time dimension use
-    :py:class:`EarthMoverCustomRepo_FX`.
+    :py:class:`EarthmoverCustomRepo_FX`.
 
     Parameters
     ----------
@@ -1263,8 +1293,8 @@ class EarthMoverCustomRepo(_EarthMoverAnalysis):
        e.g. ``lambda ds: ds.assign(u10m=ds["uas"].sel(height=10.0))``. Ids that
        are not Earth2Studio variables are allowed this way and are returned
        without unit conversion.
-    2. ``GRIB_paramId``, then ``GRIB_shortName`` / ``GRIB_cfVarName`` /
-       variable name, then CF ``standard_name`` metadata. Pressure-level
+    2. ``GRIB_paramId``, then ``GRIB_shortName`` / ``short_name`` /
+       ``GRIB_cfVarName`` / variable name, then CF ``standard_name`` metadata. Pressure-level
        variables are selected from a pressure coordinate in hPa or Pa.
 
     A variable on several heights or levels is never guessed; an error asks
@@ -1292,7 +1322,7 @@ class EarthMoverCustomRepo(_EarthMoverAnalysis):
     region:global dataclass:analysis provider:earthmover
     """
 
-    LEXICON = EarthMoverCustomLexicon
+    LEXICON = EarthmoverCustomLexicon
 
     def __init__(
         self,
@@ -1319,15 +1349,15 @@ class EarthMoverCustomRepo(_EarthMoverAnalysis):
 
 
 @check_optional_dependencies()
-class EarthMoverCustomRepo_FX(_EarthMoverForecast):
+class EarthmoverCustomRepo_FX(_EarthmoverForecast):
     """Forecast data source for a custom or private Earthmover Arraylake
     repository.
 
     Use this class for forecast repositories that are not one of the
-    Marketplace presets (:py:class:`EarthMoverBrightBandIFS_FX`). The group
+    Marketplace presets (:py:class:`EarthmoverBrightbandIFS_FX`). The group
     layout is given explicitly and only the requested initialization and lead
     times are checked against the repository's coordinates. For repositories
-    without a lead-time dimension use :py:class:`EarthMoverCustomRepo`.
+    without a lead-time dimension use :py:class:`EarthmoverCustomRepo`.
 
     Parameters
     ----------
@@ -1347,7 +1377,7 @@ class EarthMoverCustomRepo_FX(_EarthMoverForecast):
     keep_extra_dims : bool, optional
         Keep dimensions other than time, lead time, level, latitude and
         longitude, such as ensemble members, in front of ``variable``, e.g.
-        ``[time, lead_time, realization, variable, lat, lon]``. Such output
+        ``[time, lead_time, number, variable, lat, lon]``. Such output
         does not follow the forecast source protocol shape, by default False.
     client : arraylake.AsyncClient, optional
         Pre-authenticated Arraylake async client. When omitted, this data source
@@ -1377,8 +1407,8 @@ class EarthMoverCustomRepo_FX(_EarthMoverForecast):
        e.g. ``lambda ds: ds.assign(u10m=ds["uas"].sel(height=10.0))``. Ids that
        are not Earth2Studio variables are allowed this way and are returned
        without unit conversion.
-    2. ``GRIB_paramId``, then ``GRIB_shortName`` / ``GRIB_cfVarName`` /
-       variable name, then CF ``standard_name`` metadata. Pressure-level
+    2. ``GRIB_paramId``, then ``GRIB_shortName`` / ``short_name`` /
+       ``GRIB_cfVarName`` / variable name, then CF ``standard_name`` metadata. Pressure-level
        variables are selected from a pressure coordinate in hPa or Pa.
 
     A variable on several heights or levels is never guessed; an error asks
@@ -1394,7 +1424,7 @@ class EarthMoverCustomRepo_FX(_EarthMoverForecast):
     Dimensions other than time, lead time, level, latitude and longitude are
     dropped when they have size one. Larger ones raise an error unless
     ``keep_extra_dims=True``; select a single entry in ``preprocess``, e.g.
-    ``lambda ds: ds.sel(realization="r1i1p1f1")``, to use the source with
+    ``lambda ds: ds.sel(number=0)``, to use the source with
     Earth2Studio models and workflows.
 
     Set the ``EARTHMOVER_API_KEY`` environment variable to an Earthmover /
@@ -1406,7 +1436,7 @@ class EarthMoverCustomRepo_FX(_EarthMoverForecast):
     region:global dataclass:simulation provider:earthmover
     """
 
-    LEXICON = EarthMoverCustomLexicon
+    LEXICON = EarthmoverCustomLexicon
 
     def __init__(
         self,
@@ -1433,7 +1463,7 @@ class EarthMoverCustomRepo_FX(_EarthMoverForecast):
 
 
 @check_optional_dependencies()
-class EarthMoverERA5(_EarthMoverAnalysis):
+class EarthmoverERA5(_EarthmoverAnalysis):
     """Earthmover ERA5 0.25 degree reanalysis data source.
 
     Parameters
@@ -1486,13 +1516,13 @@ class EarthMoverERA5(_EarthMoverAnalysis):
     region:global dataclass:reanalysis dataset:era5 product:wind product:precip product:temp product:atmos product:solar provider:earthmover
     """
 
-    LEXICON = EarthMoverERA5Lexicon
+    LEXICON = EarthmoverERA5Lexicon
     MARKETPLACE_URL = "https://app.earthmover.io/marketplace/6a19bcfe9aa6e97720a2fad2"
     ORG_ENV_VAR = "EARTHMOVER_ORGANIZATION"
     SUBSCRIPTION_REPO_NAME = "era5-subscription"
     DEFAULT_BRANCH = "main"
     TIME_START = datetime(year=1940, month=1, day=1)
-    VARIABLES = tuple(EarthMoverERA5Lexicon.VOCAB)
+    VARIABLES = tuple(EarthmoverERA5Lexicon.VOCAB)
 
     def __init__(
         self,
@@ -1529,7 +1559,7 @@ class EarthMoverERA5(_EarthMoverAnalysis):
 
 
 @check_optional_dependencies()
-class EarthMoverBrightBandIFS(_EarthMoverAnalysis):
+class EarthmoverBrightbandIFS(_EarthmoverAnalysis):
     """Brightband ECMWF IFS 0.25 degree initial-condition data source on
     Earthmover Arraylake.
 
@@ -1585,8 +1615,8 @@ class EarthMoverBrightBandIFS(_EarthMoverAnalysis):
     DEFAULT_BRANCH = "main"
     ORG_ENV_VAR = "EARTHMOVER_ORGANIZATION"
     SUBSCRIPTION_REPO_NAME = "ecmwf-ifs-initial-conditions-open-subscription"
-    LEXICON = EarthMoverIFSInitialConditionLexicon
-    VARIABLES = tuple(EarthMoverIFSInitialConditionLexicon.VOCAB)
+    LEXICON = EarthmoverIFSInitialConditionLexicon
+    VARIABLES = tuple(EarthmoverIFSInitialConditionLexicon.VOCAB)
 
     def __init__(
         self,
@@ -1609,7 +1639,7 @@ class EarthMoverBrightBandIFS(_EarthMoverAnalysis):
 
 
 @check_optional_dependencies()
-class EarthMoverBrightBandIFS_FX(_EarthMoverForecast):
+class EarthmoverBrightbandIFS_FX(_EarthmoverForecast):
     """Brightband ECMWF IFS 0.1 degree (10km) 15-day forecast data source on Earthmover
     Arraylake.
 
@@ -1665,7 +1695,7 @@ class EarthMoverBrightBandIFS_FX(_EarthMoverForecast):
     DEFAULT_BRANCH = "main"
     ORG_ENV_VAR = "EARTHMOVER_ORGANIZATION"
     SUBSCRIPTION_REPO_NAME = "ecmwf-ifs-15-day-forecast-open-subscription"
-    LEXICON = EarthMoverIFSLexicon
+    LEXICON = EarthmoverIFSLexicon
     DATASET_VARIABLES = (
         "100u",
         "100v",
@@ -1683,7 +1713,7 @@ class EarthMoverBrightBandIFS_FX(_EarthMoverForecast):
         "ssrd",
         "tp",
     )
-    VARIABLES = tuple(EarthMoverIFSLexicon.VOCAB)
+    VARIABLES = tuple(EarthmoverIFSLexicon.VOCAB)
 
     def __init__(
         self,
@@ -1703,3 +1733,24 @@ class EarthMoverBrightBandIFS_FX(_EarthMoverForecast):
             marketplace_url=self.MARKETPLACE_URL,
             grid="latlon-0.25deg",
         )
+
+
+_DEPRECATED_ALIASES = {
+    "EarthMoverERA5": EarthmoverERA5,
+    "EarthMoverBrightBandIFS": EarthmoverBrightbandIFS,
+    "EarthMoverBrightBandIFS_FX": EarthmoverBrightbandIFS_FX,
+}
+
+
+def __getattr__(name: str) -> type[object]:
+    """Return deprecated data source aliases."""
+    if name in _DEPRECATED_ALIASES:
+        renamed = _DEPRECATED_ALIASES[name].__name__
+        warnings.warn(
+            f"{name} has been renamed to {renamed} and will be removed in a future "
+            "release.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return _DEPRECATED_ALIASES[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

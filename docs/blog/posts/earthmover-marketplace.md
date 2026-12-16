@@ -31,9 +31,9 @@ for three listings:
 
 | Earth2Studio data source | Dataset |
 | --- | --- |
-| [`EarthMoverERA5`](../../modules/datasources_analysis.md) | [ERA5 0.25° reanalysis](https://app.earthmover.io/marketplace/6a19bcfe9aa6e97720a2fad2) |
-| [`EarthMoverBrightBandIFS`](../../modules/datasources_analysis.md) | [Brightband ECMWF IFS 0.25° initial conditions](https://app.earthmover.io/marketplace/697162921880507a6587c31b) |
-| [`EarthMoverBrightBandIFS_FX`](../../modules/datasources_forecast.md) | [Brightband ECMWF IFS 0.1° 15-day forecast](https://app.earthmover.io/marketplace/6971be98fc964a0d0fb66e04) |
+| [`EarthmoverERA5`](../../modules/datasources_analysis.md) | [ERA5 0.25° reanalysis](https://app.earthmover.io/marketplace/6a19bcfe9aa6e97720a2fad2) |
+| [`EarthmoverBrightbandIFS`](../../modules/datasources_analysis.md) | [Brightband ECMWF IFS 0.25° initial conditions](https://app.earthmover.io/marketplace/697162921880507a6587c31b) |
+| [`EarthmoverBrightbandIFS_FX`](../../modules/datasources_forecast.md) | [Brightband ECMWF IFS 0.1° 15-day forecast](https://app.earthmover.io/marketplace/6971be98fc964a0d0fb66e04) |
 
 This list covers Marketplace datasets with dedicated Earth2Studio classes. Other
 Marketplace listings are not automatically supported by these integrations.
@@ -82,15 +82,15 @@ explicitly.
 
 ### 3. Read ERA5 data
 
-With both environment variables configured, `EarthMoverERA5` can derive the repository
+With both environment variables configured, `EarthmoverERA5` can derive the repository
 and authenticate automatically:
 
 ```python
 from datetime import datetime
 
-from earth2studio.data import EarthMoverERA5
+from earth2studio.data import EarthmoverERA5
 
-source = EarthMoverERA5()
+source = EarthmoverERA5()
 data = source(
     time=datetime(2021, 6, 1),
     variable=["t2m", "u10m", "z500"],
@@ -108,7 +108,7 @@ cycle instead of a fixed historical timestamp:
 ```python
 from datetime import UTC, datetime, timedelta
 
-from earth2studio.data import EarthMoverBrightBandIFS
+from earth2studio.data import EarthmoverBrightbandIFS
 
 recent_cycle = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=1)
 recent_cycle = recent_cycle.replace(
@@ -118,7 +118,7 @@ recent_cycle = recent_cycle.replace(
     microsecond=0,
 )
 
-source = EarthMoverBrightBandIFS(
+source = EarthmoverBrightbandIFS(
     repo="my-org/ecmwf-ifs-initial-conditions-open-subscription"
 )
 data = source(
@@ -132,9 +132,9 @@ Forecast sources also accept lead times:
 ```python
 import numpy as np
 
-from earth2studio.data import EarthMoverBrightBandIFS_FX
+from earth2studio.data import EarthmoverBrightbandIFS_FX
 
-source = EarthMoverBrightBandIFS_FX()
+source = EarthmoverBrightbandIFS_FX()
 forecast = source(
     time=recent_cycle,
     lead_time=np.array([np.timedelta64(hour, "h") for hour in [0, 6, 12]]),
@@ -155,10 +155,10 @@ Applications that already manage Arraylake clients can inject an authenticated
 import os
 
 import arraylake
-from earth2studio.data import EarthMoverERA5
+from earth2studio.data import EarthmoverERA5
 
 client = arraylake.AsyncClient(token=os.environ["EARTHMOVER_API_KEY"])
-source = EarthMoverERA5(
+source = EarthmoverERA5(
     repo="my-org/era5-subscription",
     client=client,
 )
@@ -190,27 +190,45 @@ Earth2Studio workflows then use the backend's normal `add_array`, `write`, and
 
 ## Use custom Arraylake repositories
 
-Private or custom repositories are opened with `EarthMoverCustomRepo` (analysis data)
-or `EarthMoverCustomRepo_FX` (forecast data with a lead-time dimension). The Marketplace
+Private or custom repositories are opened with `EarthmoverCustomRepo` (analysis data)
+or `EarthmoverCustomRepo_FX` (forecast data with a lead-time dimension). The Marketplace
 classes above are presets for one listing each: they pin the group layout and apply
 dataset-specific checks, such as the ERA5 hourly time steps. The custom classes take
 the group layout explicitly and only check that the requested times exist in the
 repository:
 
 ```python
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
-from earth2studio.data import EarthMoverCustomRepo, EarthMoverCustomRepo_FX
+from earth2studio.data import EarthmoverCustomRepo, EarthmoverCustomRepo_FX
 
 # One group, several groups, or the repository root (group=None, the default).
-source = EarthMoverCustomRepo(
+source = EarthmoverCustomRepo(
     repo="my-org/my-analysis-repo",
     group=["surface", "levels"],
 )
 data = source(datetime(2024, 1, 1), ["t2m", "msl", "z500"])
+```
 
-forecast = EarthMoverCustomRepo_FX(repo="my-org/my-forecast-repo", group="forecast")
-data = forecast(datetime(2024, 1, 1), [timedelta(hours=6)], ["t2m"])
+A Marketplace subscription is an Arraylake repository like any other, so the custom
+classes open it too. This reads the Brightband IFS forecast listing, which keeps its
+variables in the repository root, without the `EarthmoverBrightbandIFS_FX` preset:
+
+```python
+forecast = EarthmoverCustomRepo_FX(
+    repo="my-org/ecmwf-ifs-15-day-forecast-open-subscription",
+    group=None,
+)
+# Yesterday's 00 UTC run.
+init_time = datetime.now(timezone.utc).replace(
+    hour=0, minute=0, second=0, microsecond=0, tzinfo=None
+) - timedelta(days=1)
+data = forecast(
+    init_time,
+    [timedelta(hours=0), timedelta(hours=6)],
+    ["t2m", "u10m", "msl"],
+)
+# data.dims: ("time", "lead_time", "variable", "lat", "lon")
 ```
 
 The repository must use a regular one-dimensional latitude/longitude grid and
@@ -220,7 +238,8 @@ such as `lead_time` or `step`. All requested variables must be on one grid.
 Variables are resolved across all listed groups, in this order:
 
 1. A repository variable named exactly like the requested id.
-2. GRIB parameter identifiers, short names, CF variable names, and CF standard names.
+2. GRIB parameter identifiers, short names (`GRIB_shortName` or `short_name`), CF
+   variable names, and CF standard names.
    A height in the id, such as the 10 m of `u10m`, is matched against a height
    coordinate on the variable.
 
@@ -241,7 +260,7 @@ def preprocess(ds):
     return ds.assign(u100m=ds["ua"].sel(height=100.0))
 
 
-cmip = EarthMoverCustomRepo(
+cmip = EarthmoverCustomRepo(
     repo="my-org/cmip6-ssp585",
     group="daily",
     preprocess=preprocess,

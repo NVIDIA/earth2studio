@@ -29,8 +29,8 @@ earth2studio.data.DynamicalICON_EU_FX
 earth2studio.data.DynamicalIFS_ENS_FX
 earth2studio.data.DynamicalAIFS_FX
 earth2studio.data.DynamicalAIFSENS_FX
-earth2studio.data.EarthMoverBrightBandIFS_FX
-earth2studio.data.EarthMoverCustomRepo_FX
+earth2studio.data.EarthmoverBrightbandIFS_FX
+earth2studio.data.EarthmoverCustomRepo_FX
 earth2studio.data.GFS_FX
 earth2studio.data.GEFS_FX
 earth2studio.data.GEFS_FX_721x1440

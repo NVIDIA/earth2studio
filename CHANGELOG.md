@@ -18,10 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DWDSynop` defaults to wide NNJA-style observation frames for `HealDAv2` and
   supports `layout="long"`.
 - `Pipeline` lead-time reductions per stream, such as weekly means with `LeadWindow`.
-- `EarthMoverCustomRepo` analysis data source for custom or private Earthmover
+- `EarthmoverCustomRepo` analysis data source for custom or private Earthmover
   Arraylake repositories, with an explicit `group` layout and a `preprocess` hook.
-- `EarthMoverCustomRepo_FX` forecast data source for custom or private Earthmover
+- `EarthmoverCustomRepo_FX` forecast data source for custom or private Earthmover
   Arraylake repositories, with an explicit `group` layout and a `preprocess` hook.
+- Earthmover data sources also match variables by a `short_name` attribute, as stored
+  by dynamical.org repositories, next to `GRIB_shortName`.
 - `earth2studio.run.stored_coords` returns the coordinates a `Pipeline` will store
   for each stream, so a scorer or verification store can be set up before the
   pipeline runs.
@@ -63,12 +65,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default, with improved forecast skill. Hugging Face pinned to a commit; healda moved
   to 0.2.0.
 - Eval recipe online fair CRPS uses a faster sort-based kernel from 8 members up.
+- Renamed the Earthmover data sources and lexicons to the provider's spelling:
+  `EarthmoverERA5`, `EarthmoverBrightbandIFS`, `EarthmoverBrightbandIFS_FX`,
+  `EarthmoverERA5Lexicon`, `EarthmoverIFSLexicon` and
+  `EarthmoverIFSInitialConditionLexicon`.
 
 ### Deprecated
 
 - `AsyncZarrBackend(parallel_coords=...)`: name the dimensions with `parallel_dims`
   (default `("ensemble", "time", "lead_time")`). Their labels now come from the
   `add_array` template; `parallel_coords` still works by its keys and warns.
+- The `EarthMover*` names (`EarthMoverERA5`, `EarthMoverBrightBandIFS`,
+  `EarthMoverBrightBandIFS_FX` and the `EarthMover*Lexicon` classes) still import, with
+  a `DeprecationWarning`; use the `Earthmover*` names.
 
 ### Removed
 

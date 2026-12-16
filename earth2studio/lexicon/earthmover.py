@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -333,7 +334,7 @@ _IFS_IC_PRESSURE_LEVELS = (
 )
 
 
-class _EarthMoverLexiconBase(metaclass=LexiconType):
+class _EarthmoverLexiconBase(metaclass=LexiconType):
     """Common Earthmover Arraylake lexicon helpers."""
 
     VOCAB: dict[str, str]
@@ -352,7 +353,7 @@ class _EarthMoverLexiconBase(metaclass=LexiconType):
         return cls.SPECS[val]
 
 
-class EarthMoverIFSInitialConditionLexicon(_EarthMoverLexiconBase):
+class EarthmoverIFSInitialConditionLexicon(_EarthmoverLexiconBase):
     """Earthmover Brightband IFS initial-condition Marketplace lexicon."""
 
     PRESSURE_LEVELS = _IFS_IC_PRESSURE_LEVELS
@@ -390,7 +391,7 @@ class EarthMoverIFSInitialConditionLexicon(_EarthMoverLexiconBase):
     SPECS: dict[str, VariableSpec] = _build_specs(VOCAB)
 
 
-class EarthMoverIFSLexicon(_EarthMoverLexiconBase):
+class EarthmoverIFSLexicon(_EarthmoverLexiconBase):
     """Earthmover Brightband IFS forecast Marketplace lexicon."""
 
     VOCAB: dict[str, str] = {
@@ -417,7 +418,7 @@ _ERA5_LEVELS = (50, 100, 150, 200, 250, 300, 400, 500, 600, 700, 850, 925, 1000)
 _ERA5_PRESSURE_VARIABLES = ("pv", "q", "r", "t", "u", "v", "w", "z")
 
 
-class EarthMoverERA5Lexicon(_EarthMoverLexiconBase):
+class EarthmoverERA5Lexicon(_EarthmoverLexiconBase):
     """Earthmover ERA5 Marketplace lexicon."""
 
     PRESSURE_LEVELS = _ERA5_LEVELS
@@ -474,7 +475,7 @@ class EarthMoverERA5Lexicon(_EarthMoverLexiconBase):
     SPECS: dict[str, VariableSpec] = _build_specs(VOCAB)
 
 
-class EarthMoverCustomLexicon(_EarthMoverLexiconBase):
+class EarthmoverCustomLexicon(_EarthmoverLexiconBase):
     """Earthmover lexicon for custom Arraylake repositories.
 
     Union of the Earthmover Marketplace lexicons. Where the same Earth2Studio
@@ -482,8 +483,27 @@ class EarthMoverCustomLexicon(_EarthMoverLexiconBase):
     """
 
     VOCAB: dict[str, str] = {
-        **EarthMoverIFSLexicon.VOCAB,
-        **EarthMoverIFSInitialConditionLexicon.VOCAB,
-        **EarthMoverERA5Lexicon.VOCAB,
+        **EarthmoverIFSLexicon.VOCAB,
+        **EarthmoverIFSInitialConditionLexicon.VOCAB,
+        **EarthmoverERA5Lexicon.VOCAB,
     }
     SPECS: dict[str, VariableSpec] = _build_specs(VOCAB)
+
+
+def __getattr__(name: str) -> type[object]:
+    """Return deprecated lexicon aliases."""
+    aliases = {
+        "EarthMoverERA5Lexicon": EarthmoverERA5Lexicon,
+        "EarthMoverIFSInitialConditionLexicon": EarthmoverIFSInitialConditionLexicon,
+        "EarthMoverIFSLexicon": EarthmoverIFSLexicon,
+    }
+    if name in aliases:
+        renamed = aliases[name].__name__
+        warnings.warn(
+            f"{name} has been renamed to {renamed} and will be removed in a future "
+            "release.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return aliases[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
