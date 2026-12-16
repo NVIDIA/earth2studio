@@ -283,6 +283,8 @@ def test_fcn3_conformance(dummy_model):
 def test_fcn3_legacy_disco_norm(legacy_disco_norm, th_version, tmp_path, monkeypatch):
     th = pytest.importorskip("torch_harmonics")
     from makani.models.networks.fourcastnet3 import AtmoSphericNeuralOperatorNet
+    from packaging.version import Version
+    from torch_harmonics.disco.convolution import _precompute_convolution_tensor_s2
 
     core = torch.nn.Module()
     core.params = {}
@@ -298,15 +300,36 @@ def test_fcn3_legacy_disco_norm(legacy_disco_norm, th_version, tmp_path, monkeyp
         num_layers=2,
         sfno_block_frequency=2,
     ).double()
-    # Norm of each filter basis function of each DISCO convolution: one since
-    # torch-harmonics 0.9.1, before that s_k / (s_k + eps), the gain to restore
-    norms = {}
+    # Expected gain s_k / (s_k + eps) of each DISCO convolution. It is the norm of
+    # the filters torch-harmonics <= 0.9.0 builds. Later versions build unit norm
+    # filters, there s_k comes from the unnormalized filters and the grids below
+    grids = {
+        "encoder": ("equiangular", "legendre-gauss"),
+        "decoder": ("equiangular", "equiangular"),
+        "blocks": ("legendre-gauss", "legendre-gauss"),
+    }
+    gains = {}
     for name, conv in core.named_modules():
         if isinstance(conv, th.DiscreteContinuousConvS2):
+            legacy = Version(th.__version__) < Version("0.9.1")
+            idx, vals = conv.psi_ker_idx, conv.psi_vals
+            if not legacy:
+                grid_in, grid_out = next(g for k, g in grids.items() if k in name)
+                idx, vals, _ = _precompute_convolution_tensor_s2(
+                    (conv.nlat_in, conv.nlon_in),
+                    (conv.nlat_out, conv.nlon_out),
+                    conv.filter_basis,
+                    grid_in=grid_in,
+                    grid_out=grid_out,
+                    theta_cutoff=conv.theta_cutoff,
+                    basis_norm_mode="none",
+                    merge_quadrature=True,
+                )
+                idx = idx[0]
             norm = torch.zeros(conv.kernel_size, dtype=torch.float64)
-            norm.index_add_(0, conv.psi_ker_idx, conv.psi_vals.double().abs())
-            norms[f"{name}.weight"] = norm / conv.nlat_out
-    assert len(norms) == 6
+            norm.index_add_(0, idx, vals.double().abs()).div_(conv.nlat_out)
+            gains[f"{name}.weight"] = norm if legacy else norm / (norm + 1e-9)
+    assert len(gains) == 6
     before = {name: p.detach().clone() for name, p in core.named_parameters()}
 
     class PhooPackage:
@@ -322,11 +345,10 @@ def test_fcn3_legacy_disco_norm(legacy_disco_norm, th_version, tmp_path, monkeyp
     # Only the DISCO weights of a legacy checkpoint on a newer library are rescaled
     rescale = legacy_disco_norm and th_version == "0.9.1"
     for name, param in core.named_parameters():
-        if rescale and name in norms:
+        if rescale and name in gains:
             loss = 1 - (param / before[name]).mean(dim=(0, 1))
-            assert ((loss > 1e-7) & (loss < 1e-3)).all()
-            if (norms[name] < 1 - 1e-7).all():  # filters of the old library
-                torch.testing.assert_close(loss, 1 - norms[name], rtol=0.03, atol=2e-7)
+            assert (loss > 1e-7).all()
+            torch.testing.assert_close(loss, 1 - gains[name], rtol=0.03, atol=2e-7)
         else:
             assert torch.equal(param, before[name])
 
