@@ -48,7 +48,14 @@ from earth2studio.utils.type import CoordinateSystem, CoordSystem
 try:
     import torch_harmonics
     from makani.models.model_package import load_model_package
+    from makani.models.networks.fourcastnet3 import (
+        DiscreteContinuousDecoder,
+        DiscreteContinuousEncoder,
+        NeuralOperatorBlock,
+    )
     from packaging.version import Version
+    from torch_harmonics.disco.convolution import _precompute_convolution_tensor_s2
+    from torch_harmonics.quadrature import precompute_latitudes
 
     if Version(torch_harmonics.__version__) >= Version("0.8.1"):
         from torch_harmonics.disco import cuda_kernels_is_available
@@ -62,6 +69,11 @@ except ImportError:
     OptionalDependencyFailure("fcn3")
     load_model_package = None
     _cuda_extension_available = False
+
+# torch-harmonics divides DISCO filter basis function k by its norm s_k. Up to 0.9.0
+# the divisor was s_k + eps, which the released FCN3 checkpoints were trained with
+_LEGACY_DISCO_EPS = 1e-9
+_LEGACY_DISCO_UNTIL = "0.9.1"
 
 
 VARIABLES = [
@@ -138,6 +150,58 @@ VARIABLES = [
     "q925",
     "q1000",
 ]
+
+
+@torch.no_grad()
+def _restore_legacy_disco_norm(model: torch.nn.Module) -> int:
+    """Rescale, in place, the DISCO weights of a makani FCN3 trained with
+    torch-harmonics <= 0.9.0 so that it runs unchanged on torch-harmonics >= 0.9.1.
+
+    The old filters are the new ones times ``s_k / (s_k + eps)`` per basis function.
+    Filters and weights enter the convolution as a product, so the same factor on
+    the weights reproduces the trained operator.
+
+    Parameters
+    ----------
+    model : torch.nn.Module
+        makani model package holding the FCN3 network and its ``params``
+
+    Returns
+    -------
+    int
+        Number of rescaled DISCO convolutions
+    """
+    model_grid = model.params.get("model_grid_type", "equiangular")
+    sht_grid = model.params.get("sht_grid_type", "legendre-gauss")
+    # Input and output grid of the DISCO convolution each makani module owns
+    grids = {
+        DiscreteContinuousEncoder: (model_grid, sht_grid),
+        DiscreteContinuousDecoder: (model_grid, model_grid),  # follows the upsampling
+        NeuralOperatorBlock: (sht_grid, sht_grid),
+    }
+    count = 0
+    for owner in model.modules():
+        for conv in owner.children():
+            if isinstance(conv, torch_harmonics.DiscreteContinuousConvS2):
+                grid_in, grid_out = grids[type(owner)]
+                # Unnormalized filters, the only place torch-harmonics exposes them
+                idx, vals, _ = _precompute_convolution_tensor_s2(
+                    (conv.nlat_in, conv.nlon_in),
+                    (conv.nlat_out, conv.nlon_out),
+                    conv.filter_basis,
+                    grid_in=grid_in,
+                    grid_out=grid_out,
+                    theta_cutoff=conv.theta_cutoff,
+                    basis_norm_mode="none",
+                )
+                # s_k: quadrature of |filter| over the input, mean over output lats
+                quad = precompute_latitudes(conv.nlat_in, grid=grid_in)[1].double()
+                vals = vals.double().abs() * quad[idx[2] // conv.nlon_in]
+                norm = torch.zeros(conv.kernel_size, dtype=vals.dtype)
+                norm.index_add_(0, idx[0], vals).div_(2 * conv.nlon_in * conv.nlat_out)
+                conv.weight.mul_((norm / (norm + _LEGACY_DISCO_EPS)).to(conv.weight))
+                count += 1
+    return count
 
 
 @check_optional_dependencies()
@@ -275,7 +339,10 @@ class FCN3(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     @classmethod
     @check_optional_dependencies()
     def load_model(
-        cls, package: Package, variables: list = VARIABLES
+        cls,
+        package: Package,
+        variables: list = VARIABLES,
+        legacy_disco_norm: bool = True,
     ) -> PrognosticModel:
         """Load prognostic from package
 
@@ -285,6 +352,12 @@ class FCN3(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             Package to load model from
         variables : list, optional
             Model variable override, by default VARIABLES for FCN3 72 channel
+        legacy_disco_norm : bool, optional
+            Whether the checkpoint was trained with torch-harmonics <= 0.9.0, as the
+            released FCN3 checkpoints were. Later versions normalize the DISCO
+            convolution filters slightly differently, with those the DISCO weights
+            are rescaled once on load to reproduce the trained model. Set to False
+            for checkpoints trained with torch-harmonics >= 0.9.1, by default True
 
         Returns
         -------
@@ -301,6 +374,15 @@ class FCN3(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 "pip install --no-build-isolation torch-harmonics"
             )
         model = load_model_package(package)
+        if legacy_disco_norm and Version(torch_harmonics.__version__) >= Version(
+            _LEGACY_DISCO_UNTIL
+        ):
+            count = _restore_legacy_disco_norm(model)
+            logger.info(
+                f"Rescaled {count} DISCO convolutions to the filter normalization "
+                f"of torch-harmonics < {_LEGACY_DISCO_UNTIL}, which FCN3 was trained "
+                f"with (installed: {torch_harmonics.__version__})."
+            )
         model.eval()
 
         # Load variables

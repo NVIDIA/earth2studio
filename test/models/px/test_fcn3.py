@@ -15,6 +15,7 @@
 # limitations under the License.
 
 import inspect
+import json
 from collections import OrderedDict
 from collections.abc import Iterable
 
@@ -29,6 +30,7 @@ from earth2studio.models.conformance import (
     check_prognostic_contract,
 )
 from earth2studio.models.px import FCN3
+from earth2studio.models.px import fcn3 as fcn3_module
 from earth2studio.utils import coord_array, coord_array_like
 from earth2studio.utils.cupy import from_torch
 
@@ -274,6 +276,59 @@ def test_fcn3_conformance(dummy_model):
     model = PhooFCN3ModelWrapper(dummy_model)
     p = FCN3(model)
     check_prognostic_contract(p)
+
+
+@pytest.mark.parametrize("th_version", ["0.9.0", "0.9.1"])
+@pytest.mark.parametrize("legacy_disco_norm", [True, False])
+def test_fcn3_legacy_disco_norm(legacy_disco_norm, th_version, tmp_path, monkeypatch):
+    th = pytest.importorskip("torch_harmonics")
+    from makani.models.networks.fourcastnet3 import AtmoSphericNeuralOperatorNet
+
+    core = torch.nn.Module()
+    core.params = {}
+    core.model = AtmoSphericNeuralOperatorNet(
+        inp_shape=(91, 180),
+        out_shape=(91, 180),
+        scale_factor=2,
+        channel_names=["u500", "v500", "t2m"],
+        aux_channel_names=["xzen"],
+        atmo_embed_dim=2,
+        surf_embed_dim=2,
+        aux_embed_dim=2,
+        num_layers=2,
+        sfno_block_frequency=2,
+    ).double()
+    # Norm of each filter basis function of each DISCO convolution: one since
+    # torch-harmonics 0.9.1, before that s_k / (s_k + eps), the gain to restore
+    norms = {}
+    for name, conv in core.named_modules():
+        if isinstance(conv, th.DiscreteContinuousConvS2):
+            norm = torch.zeros(conv.kernel_size, dtype=torch.float64)
+            norm.index_add_(0, conv.psi_ker_idx, conv.psi_vals.double().abs())
+            norms[f"{name}.weight"] = norm / conv.nlat_out
+    assert len(norms) == 6
+    before = {name: p.detach().clone() for name, p in core.named_parameters()}
+
+    class PhooPackage:
+        def get(self, path):
+            (tmp_path / path).write_text(json.dumps({"channel_names": ["t2m"]}))
+            return str(tmp_path / path)
+
+    monkeypatch.setattr(fcn3_module, "load_model_package", lambda package: core)
+    monkeypatch.setattr(th, "__version__", th_version)
+    p = FCN3.load_model(PhooPackage(), legacy_disco_norm=legacy_disco_norm)
+    assert p.model is core
+
+    # Only the DISCO weights of a legacy checkpoint on a newer library are rescaled
+    rescale = legacy_disco_norm and th_version == "0.9.1"
+    for name, param in core.named_parameters():
+        if rescale and name in norms:
+            loss = 1 - (param / before[name]).mean(dim=(0, 1))
+            assert ((loss > 1e-7) & (loss < 1e-3)).all()
+            if (norms[name] < 1 - 1e-7).all():  # filters of the old library
+                torch.testing.assert_close(loss, 1 - norms[name], rtol=0.03, atol=2e-7)
+        else:
+            assert torch.equal(param, before[name])
 
 
 @pytest.fixture(scope="function")
