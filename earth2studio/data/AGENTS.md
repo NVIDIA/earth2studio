@@ -10,8 +10,8 @@ Fetch analysis, forecasts, observations. Source paths below are local; others re
 - Guard optional imports; add dependencies to `data` extra; update `uv.lock`.
 - Recipe: `skills/earth2studio-create-datasource/SKILL.md`. Reference: `oisst.py`.
 - Spec: `docs/specs/E2S-05_FETCH_DATA_SPEC.md`.
-- API: autosummary in `docs/modules/datasources_analysis.md`, `datasources_forecast.md`,
-  or `datasources_dataframe.md`.
+- API autosummaries under `docs/modules/`: `datasources_analysis.md`,
+  `datasources_forecast.md`, or `datasources_dataframe.md`.
 - One source test file: `test/data/test_<name>.py`; mock network, test cache/errors/order.
 - Lexicon tests: `test/lexicon/test_<source>_lexicon.py`. Mark network cases `live`.
 - Optional test dependencies: `test/conftest.py`.

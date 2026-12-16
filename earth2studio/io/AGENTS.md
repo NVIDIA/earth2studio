@@ -4,6 +4,8 @@ Store gridded DataArrays and tabular results. Source paths below are local; othe
 
 - Interface: `base.py` — `IOBackend`, `FrameIOBackend`.
 - Arrays: `add_array`, `write`, `flush`, `close`. Frames: `add_table` replaces `add_array`.
+- Frame rows accumulate per key before flush; rewriting a flushed key replaces its rows.
+- Transactional flush exposes writes within the transaction; other readers need commit.
 - Reuse `utils.py` planners. Validate before writing; preserve inputs; close idempotently.
 - Copy patterns: `xarray.py`, `zarr.py`, `parquet.py`.
 - Add `<name>.py`; export in `__init__.py`. Guard optional imports; Icechunk uses `data` extra.

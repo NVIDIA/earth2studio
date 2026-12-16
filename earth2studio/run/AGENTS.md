@@ -5,6 +5,7 @@ Runners execute items; pipelines orchestrate campaigns. Source paths local; othe
 - Interfaces: `runner.py` (`Runner`), `pipeline.py` (`Scorer`), `reduce.py` (`LeadReduction`).
 - Bind models/sources at construction; fetch in `run_item`. Yield named field/frame streams.
 - Keep stream names/schema stable. Separate grids/cadences into separate streams.
+- Tabular `FrameSchema`: include `lead_time`; omit `time`/`ensemble` (pipeline adds them).
 - Reuse `output.py`, `work.py`, `_fields.py`. Coupled runners belong in `earth2studio/coupling`.
 - Preserve resume/seed behavior; mark progress after flush/scoring; close outputs on failure.
 - Export additions in `__init__.py` and `__all__`.

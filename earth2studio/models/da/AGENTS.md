@@ -3,7 +3,8 @@
 Combine background and observations. Source paths below are local; others repo-relative.
 
 - Interface: `base.py` — independent/stateful. References: `interp.py`, `sda_stormcast.py`.
-- Slots use DataArray signatures or `FrameSchema`; optional observations retain `None` slots.
+- Declare every slot's DataArray signature or `FrameSchema`, including optional observations.
+- Pass `None` only at execution, where the model documents optional observations.
 - Stateful initialization yields first analysis. Save history/RNG in state; preserve inputs.
 - Add `<name>.py`; export in `__init__.py`. Thin wrappers reuse existing loaders.
 - Guard optional imports; extras usually `da-<name>`. Update lockfile/install metadata.
