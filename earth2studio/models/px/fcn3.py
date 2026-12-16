@@ -48,14 +48,7 @@ from earth2studio.utils.type import CoordinateSystem, CoordSystem
 try:
     import torch_harmonics
     from makani.models.model_package import load_model_package
-    from makani.models.networks.fourcastnet3 import (
-        DiscreteContinuousDecoder,
-        DiscreteContinuousEncoder,
-        NeuralOperatorBlock,
-    )
     from packaging.version import Version
-    from torch_harmonics.disco.convolution import _precompute_convolution_tensor_s2
-    from torch_harmonics.quadrature import precompute_latitudes
 
     if Version(torch_harmonics.__version__) >= Version("0.8.1"):
         from torch_harmonics.disco import cuda_kernels_is_available
@@ -157,7 +150,8 @@ def _restore_legacy_disco_norm(model: torch.nn.Module) -> int:
     """Rescale, in place, the DISCO weights of a makani FCN3 trained with
     torch-harmonics <= 0.9.0 so that it runs unchanged on torch-harmonics >= 0.9.1.
 
-    The old filters are the new ones times ``s_k / (s_k + eps)`` per basis function.
+    For mean normalization, the old filters are the new ones times
+    ``max(s_k, eps) / (s_k + eps)`` per basis function.
     Filters and weights enter the convolution as a product, so the same factor on
     the weights reproduces the trained operator.
 
@@ -171,6 +165,14 @@ def _restore_legacy_disco_norm(model: torch.nn.Module) -> int:
     int
         Number of rescaled DISCO convolutions
     """
+    from makani.models.networks.fourcastnet3 import (
+        DiscreteContinuousDecoder,
+        DiscreteContinuousEncoder,
+        NeuralOperatorBlock,
+    )
+    from torch_harmonics.disco.convolution import _precompute_convolution_tensor_s2
+    from torch_harmonics.quadrature import precompute_latitudes
+
     model_grid = model.params.get("model_grid_type", "equiangular")
     sht_grid = model.params.get("sht_grid_type", "legendre-gauss")
     # Input and output grid of the DISCO convolution each makani module owns
@@ -199,7 +201,8 @@ def _restore_legacy_disco_norm(model: torch.nn.Module) -> int:
                 vals = vals.double().abs() * quad[idx[2] // conv.nlon_in]
                 norm = torch.zeros(conv.kernel_size, dtype=vals.dtype)
                 norm.index_add_(0, idx[0], vals).div_(2 * conv.nlon_in * conv.nlat_out)
-                conv.weight.mul_((norm / (norm + _LEGACY_DISCO_EPS)).to(conv.weight))
+                gain = norm.clamp_min(_LEGACY_DISCO_EPS) / (norm + _LEGACY_DISCO_EPS)
+                conv.weight.mul_(gain.to(conv.weight))
                 count += 1
     return count
 
@@ -356,8 +359,13 @@ class FCN3(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             Whether the checkpoint was trained with torch-harmonics <= 0.9.0, as the
             released FCN3 checkpoints were. Later versions normalize the DISCO
             convolution filters slightly differently, with those the DISCO weights
-            are rescaled once on load to reproduce the trained model. Set to False
-            for checkpoints trained with torch-harmonics >= 0.9.1, by default True
+            are rescaled once on load for mean normalization to reproduce the
+            trained model. Other normalization modes are left unchanged with a
+            warning; their legacy normalization is not restored. Set to False
+            for checkpoints trained with torch-harmonics >= 0.9.1, by default True.
+            To opt out for a custom checkpoint, use
+            ``FCN3.load_model(Package(path), legacy_disco_norm=False)`` instead of
+            ``FCN3.from_pretrained(path)``.
 
         Returns
         -------
@@ -377,12 +385,20 @@ class FCN3(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         if legacy_disco_norm and Version(torch_harmonics.__version__) >= Version(
             _LEGACY_DISCO_UNTIL
         ):
-            count = _restore_legacy_disco_norm(model)
-            logger.info(
-                f"Rescaled {count} DISCO convolutions to the filter normalization "
-                f"of torch-harmonics < {_LEGACY_DISCO_UNTIL}, which FCN3 was trained "
-                f"with (installed: {torch_harmonics.__version__})."
-            )
+            norm_mode = model.params.get("filter_basis_norm_mode", "mean")
+            if norm_mode == "mean":
+                count = _restore_legacy_disco_norm(model)
+                logger.info(
+                    f"Rescaled {count} DISCO convolutions to the filter normalization "
+                    f"of torch-harmonics < {_LEGACY_DISCO_UNTIL}, which FCN3 was trained "
+                    f"with (installed: {torch_harmonics.__version__})."
+                )
+            else:
+                logger.warning(
+                    f"Skipping legacy DISCO correction for filter_basis_norm_mode="
+                    f"{norm_mode!r}: only mean normalization is supported. Weights "
+                    "are unchanged; legacy normalization has not been restored."
+                )
         model.eval()
 
         # Load variables
