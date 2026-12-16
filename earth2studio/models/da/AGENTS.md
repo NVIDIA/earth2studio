@@ -1,18 +1,25 @@
 # Assimilation
 
-Combine background and observations. Source paths below are local; others repo-relative.
+Models combining background states and observations into analyses.
 
-- Interface: `base.py` — independent/stateful. References: `interp.py`, `sda_stormcast.py`.
-- Declare every slot's DataArray signature or `FrameSchema`, including optional observations.
-- Pass `None` only at execution, where the model documents optional observations.
-- Stateful initialization yields first analysis. Save history/RNG in state; preserve inputs.
-- Add `<name>.py`; export in `__init__.py`. Thin wrappers reuse existing loaders.
-- Guard optional imports; extras usually `da-<name>`. Update lockfile/install metadata.
-- Recipe: `skills/earth2studio-create-assimilation/SKILL.md`.
-- Spec: `docs/specs/E2S-07_DA_MODEL_CONTRACT_SPEC.md`.
-- API: autosummary in `docs/modules/models_da.md`.
-- One test file per model/wrapper: `test/models/da/test_da_<name>.py`.
-- Test observation effects, coordinates, state/RNG, devices. No separate conformance suite.
-- Keep weight tests there; mark `package`. Optional test dependencies: `test/conftest.py`.
-- Run: `uv run --extra <extra> pytest test/models/da/test_da_<name>.py`.
+- Interface: [base.py](base.py) — independent/stateful assimilation protocols.
+- References: [Interp](interp.py) (independent), [StormCast SDA](sda_stormcast.py) (stateful).
+- Skill file: [create assimilation][skill].
+- Spec files: [assimilation contract][spec].
+- Documentation: [assimilation guide](../../../docs/userguide/components/data_assimilation.md).
+- API docs: update autosummary in [models_da.md](../../../docs/modules/models_da.md).
+- Development: add `<name>.py`; export in [__init__.py](__init__.py); reuse wrapped loaders.
+  Guard imports; extras usually `da-<name>`. Update lockfile and [install options][install].
+- Requirements: declare every slot's DataArray signature or `FrameSchema`.
+  Optional observations accept `None` only at execution where documented.
+  Stateful initialization yields first analysis; preserve inputs and save history/RNG in state.
+- Tests: one `test_da_<name>.py` in [test/models/da](../../../test/models/da/) per model/wrapper.
+  Cover observations, coordinates, state/RNG, devices; no separate conformance suite.
+  Keep weight tests there; mark `package`; register [optional dependencies][test-deps].
+- Run: `uv run --extra <extra> pytest test/models/da/test_da_<name>.py` (repository root).
   Enable weight/slow cases with `--package`/`--slow`.
+
+[skill]: ../../../skills/earth2studio-create-assimilation/SKILL.md
+[spec]: ../../../docs/specs/E2S-07_DA_MODEL_CONTRACT_SPEC.md
+[install]: ../../../docs/userguide/about/install_options.yml
+[test-deps]: ../../../test/conftest.py
