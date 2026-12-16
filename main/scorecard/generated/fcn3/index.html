@@ -13,7 +13,7 @@
         <link rel="canonical" href="https://nvidia.github.io/earth2studio/main/scorecard/generated/fcn3/">
       
       
-        <link rel="prev" href="../">
+        <link rel="prev" href="../../methodology/">
       
       
         <link rel="next" href="../aurora/">
@@ -3040,6 +3040,8 @@
       
         
       
+        
+      
     
     
     
@@ -3099,12 +3101,42 @@
                 
   
   
+  
+  
+    <li class="md-nav__item">
+      <a href="../../methodology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scorecard methodology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
     
   
   
   
     
     
+      
+        
       
         
       
@@ -3141,10 +3173,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_2" checked>
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3" checked>
         
           
-          <label class="md-nav__link" for="__nav_6_2" id="__nav_6_2_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_6_3" id="__nav_6_3_label" tabindex="0">
             
   
   
@@ -3162,8 +3194,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_2_label" aria-expanded="true">
-          <label class="md-nav__title" for="__nav_6_2">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6_3">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -3622,6 +3654,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../wn2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    WeatherNext 2
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -3814,7 +3874,8 @@ ensemble spread is learned rather than imposed by initial-condition
 perturbations. It forecasts 72 atmospheric variables globally at 0.25°
 resolution with a 6-hour step.</p>
 <h2 id="skill">Skill<a class="headerlink" href="#skill" title="Permanent link">&para;</a></h2>
-<p>Pick a metric and variable; hover for exact values at each lead time. Use the Region selector for continental splits, the Month selector for seasonal (DJF/MAM/JJA/SON) and per-month skill against the all-month curve, the Init hour selector for skill by initialization time, the View selector for the skill of every initial condition, and the Baseline selector to overlay persistence and climatology reference forecasts.</p>
+<p>Pick a metric and variable; hover for exact values at each lead time.
+<a href="../../methodology/#reading-the-plot">Scorecard methodology</a> explains the other selectors.</p>
 <!-- The src is resolved in the browser against the FINAL page URL
      (.../scorecard/generated/<model>/), so it stays correct at any site
      depth — fork preview, versioned deploy, or local serve — and there is
@@ -3824,7 +3885,7 @@ resolution with a 6-hour step.</p>
         loading="lazy"></iframe>
 <script>
 document.getElementById("skill-plot").src = new URL(
-  "../../../_static/scorecard/plot.html?model=fcn3&label=FCN3&domain=Global&inits=&v=06f2be60",
+  "../../../_static/scorecard/plot.html?model=fcn3&label=FCN3&domain=Global&inits=&years=era5%3A2025&v=28f9f3b8",
   window.location.href);
 </script>
 
@@ -4325,12 +4386,10 @@ Initial conditions rotate through the 00Z/06Z/12Z/18Z hours.</p>
 </details>
 <p>All of the model's output variables that have ERA5 verification are scored.</p>
 <h2 id="data">Data<a class="headerlink" href="#data" title="Permanent link">&para;</a></h2>
-<p>The numbers behind the plot are published in the Earth2Studio assets dataset
-on Hugging Face: <a href="https://huggingface.co/datasets/nvidia/earth2studio-assets/tree/main/scorecard/fcn3"><code>scorecard/fcn3/</code></a> holds
-<code>eval_scores_fcn3.json</code> and its split files. They are exported by
-the <a href="https://github.com/NVIDIA/earth2studio/tree/main/recipes/eval">eval recipe scorecard</a>
-(<code>scorecard/export_scores.py --docs</code>) -- one value per metric, variable
-and lead time, in the variable's own units.</p>
+<p>The numbers behind the plot are in <a href="https://huggingface.co/datasets/nvidia/earth2studio-assets/tree/main/scorecard/fcn3"><code>scorecard/fcn3/</code></a> of the Earth2Studio
+assets dataset on Hugging Face.
+<a href="../../methodology/#data-and-reproducibility">Scorecard methodology</a> describes how the
+recipes produce them.</p>
 <h2 id="reproducibility">Reproducibility<a class="headerlink" href="#reproducibility" title="Permanent link">&para;</a></h2>
 <details class="info">
 <summary>Run and environment details</summary>
@@ -4425,7 +4484,7 @@ arXiv:2507.12144.</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../" class="md-footer__link md-footer__link--prev" aria-label="Previous: Scorecards">
+          <a href="../../methodology/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Scorecard methodology">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -4435,7 +4494,7 @@ arXiv:2507.12144.</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                Scorecards
+                Scorecard methodology
               </div>
             </div>
           </a>

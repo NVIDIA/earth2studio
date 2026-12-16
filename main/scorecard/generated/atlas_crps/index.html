@@ -3040,6 +3040,8 @@
       
         
       
+        
+      
     
     
     
@@ -3099,12 +3101,42 @@
                 
   
   
+  
+  
+    <li class="md-nav__item">
+      <a href="../../methodology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scorecard methodology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
     
   
   
   
     
     
+      
+        
       
         
       
@@ -3141,10 +3173,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_2" checked>
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3" checked>
         
           
-          <label class="md-nav__link" for="__nav_6_2" id="__nav_6_2_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_6_3" id="__nav_6_3_label" tabindex="0">
             
   
   
@@ -3162,8 +3194,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_2_label" aria-expanded="true">
-          <label class="md-nav__title" for="__nav_6_2">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6_3">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -3633,6 +3665,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../wn2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    WeatherNext 2
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -3837,9 +3897,14 @@ ensemble at 0.25°. It consumes the two most recent analysis frames (t-6 h
 and t0) and steps forward 6 hours at a time on the native ERA5 721 × 1440
 grid.</p>
 <h2 id="initialization">Initialization<a class="headerlink" href="#initialization" title="Permanent link">&para;</a></h2>
-<p>The Initialization selector in the plot switches between forecasts started from ARCO-ERA5 and from HealDA v2. On the HealDA v2 view the ERA5-initialized run stays as the dashed curve for reference, and both runs are verified against ERA5. HealDA is an AI data assimilation model: a neural network on a HEALPix mesh that turns a window of raw conventional and satellite observations from the NNJA archive directly into a global analysis. A forecast initialized from it runs from observations to prediction. Note : Some inputs like <code>tp06</code> are not provided by HealDA, so either they can be replaced by ERA5 or a precipitation diagnostic such as PrecipitationAFNOv2.</p>
+<ul>
+<li><strong>ERA5</strong> (default): started from and scored against ERA5.</li>
+<li><strong>HealDA v2</strong>: started from HealDA v2 analyses, scored against ERA5.</li>
+</ul>
+<p><a href="../../methodology/#initializations">Scorecard methodology</a> describes each.</p>
 <h2 id="skill">Skill<a class="headerlink" href="#skill" title="Permanent link">&para;</a></h2>
-<p>Pick a metric and variable; hover for exact values at each lead time. Use the Initialization selector for forecasts started from HealDA v2 analyses, with the ERA5-initialized run dashed for reference, the Region selector for continental splits, the Month selector for seasonal (DJF/MAM/JJA/SON) and per-month skill against the all-month curve, the Init hour selector for skill by initialization time, the View selector for the skill of every initial condition, and the Baseline selector to overlay persistence and climatology reference forecasts.</p>
+<p>Pick a metric and variable; hover for exact values at each lead time.
+<a href="../../methodology/#reading-the-plot">Scorecard methodology</a> explains the other selectors.</p>
 <!-- The src is resolved in the browser against the FINAL page URL
      (.../scorecard/generated/<model>/), so it stays correct at any site
      depth — fork preview, versioned deploy, or local serve — and there is
@@ -3849,7 +3914,7 @@ grid.</p>
         loading="lazy"></iframe>
 <script>
 document.getElementById("skill-plot").src = new URL(
-  "../../../_static/scorecard/plot.html?model=atlas_crps&label=Atlas%20CRPS&domain=Global&inits=healda&v=06f2be60",
+  "../../../_static/scorecard/plot.html?model=atlas_crps&label=Atlas%20CRPS&domain=Global&inits=healda&years=era5%3A2025%2Chealda%3A2025&v=28f9f3b8",
   window.location.href);
 </script>
 
@@ -3880,7 +3945,7 @@ Initial conditions rotate through the 00Z/06Z/12Z/18Z hours.</p>
 </tr>
 <tr>
 <td>Initializations</td>
-<td>ERA5 (ARCO), 48 initial conditions; HealDA v2 analyses, 48 initial conditions</td>
+<td>ERA5 (ARCO), 48 initial conditions (2025); HealDA v2 analyses, 48 initial conditions (2025)</td>
 </tr>
 <tr>
 <td>Verification (ground truth)</td>
@@ -4372,12 +4437,10 @@ Initial conditions rotate through the 00Z/06Z/12Z/18Z hours.</p>
 </details>
 <p>All of the model's output variables that have ERA5 verification are scored.</p>
 <h2 id="data">Data<a class="headerlink" href="#data" title="Permanent link">&para;</a></h2>
-<p>The numbers behind the plot are published in the Earth2Studio assets dataset
-on Hugging Face: <a href="https://huggingface.co/datasets/nvidia/earth2studio-assets/tree/main/scorecard/atlas_crps"><code>scorecard/atlas_crps/</code></a> holds
-<code>eval_scores_atlas_crps.json</code> and its split files, and <a href="https://huggingface.co/datasets/nvidia/earth2studio-assets/tree/main/scorecard/atlas_crps_healda"><code>scorecard/atlas_crps_healda/</code></a> the HealDA v2-initialized run. They are exported by
-the <a href="https://github.com/NVIDIA/earth2studio/tree/main/recipes/eval">eval recipe scorecard</a>
-(<code>scorecard/export_scores.py --docs</code>) -- one value per metric, variable
-and lead time, in the variable's own units.</p>
+<p>The numbers behind the plot are in <a href="https://huggingface.co/datasets/nvidia/earth2studio-assets/tree/main/scorecard/atlas_crps"><code>scorecard/atlas_crps/</code></a> and <a href="https://huggingface.co/datasets/nvidia/earth2studio-assets/tree/main/scorecard/atlas_crps_healda"><code>scorecard/atlas_crps_healda/</code></a> of the Earth2Studio
+assets dataset on Hugging Face.
+<a href="../../methodology/#data-and-reproducibility">Scorecard methodology</a> describes how the
+recipes produce them.</p>
 <h2 id="reproducibility">Reproducibility<a class="headerlink" href="#reproducibility" title="Permanent link">&para;</a></h2>
 <details class="info">
 <summary>Run and environment details</summary>

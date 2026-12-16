@@ -16,7 +16,7 @@
         <link rel="prev" href="../../blog/categories/documentation/">
       
       
-        <link rel="next" href="fcn3/">
+        <link rel="next" href="../methodology/">
       
       
         
@@ -3040,6 +3040,8 @@
       
         
       
+        
+      
     
     
     
@@ -3101,8 +3103,38 @@
   
   
   
+    <li class="md-nav__item">
+      <a href="../methodology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scorecard methodology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
     
     
+      
+        
       
         
       
@@ -3139,10 +3171,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_2" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3" >
         
           
-          <label class="md-nav__link" for="__nav_6_2" id="__nav_6_2_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_6_3" id="__nav_6_3_label" tabindex="0">
             
   
   
@@ -3160,8 +3192,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_2_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_6_2">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_3">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -3507,6 +3539,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="wn2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    WeatherNext 2
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -3641,17 +3701,11 @@
 <p>The scorecards are in beta. We are actively working on adding more models
 and improved evaluation.</p>
 </div>
-<p>Forecast skill of Earth2Studio models, one scorecard per model. These show
-each model's own skill, not a comparison between models. The global models share
-one campaign: 48 initial conditions (2025), 14-day horizon, ERA5
-verification via ARCO_ERA5. Regional models are scored on event campaigns, described
-on their own pages. Pages are generated from per-model score (JSON) exports,
-published in the
-<a href="https://huggingface.co/datasets/nvidia/earth2studio-assets/tree/main/scorecard">Earth2Studio assets dataset</a> on Hugging Face and produced by the
-<a href="https://github.com/NVIDIA/earth2studio/tree/main/recipes/eval/scorecard">scorecard recipe</a>,
-which documents how to generate a scorecard for any model; the
-<a href="https://github.com/NVIDIA/earth2studio/tree/main/recipes/eval">eval recipe</a>
-provides the backend support (inference, scoring and metrics).</p>
+<p>Forecast skill of Earth2Studio models, one scorecard per model. The scorecards
+do not compare models with each other. The global models share one campaign:
+48 initial conditions (2025), a 14-day horizon, and ERA5 truth.
+<a href="../methodology/">Scorecard methodology</a> describes the campaigns, the metrics, the
+initializations, and how to read the plots.</p>
 <h2 id="prognostic-models">Prognostic models<a class="headerlink" href="#prognostic-models" title="Permanent link">&para;</a></h2>
 <!-- The site's own landing-page button classes (nvidia-material.css), so
      these render identically to the Tutorial / Install / Examples buttons
@@ -3669,6 +3723,7 @@ provides the backend support (inference, scoring and metrics).</p>
   <a class="e2s-home-button" href="pangu/" title="Pangu-Weather is Huawei's 3D Earth-specific transformer for medium-range forecasting. deterministic · 69 variables · 14-day horizon.">Pangu</a>
   <a class="e2s-home-button" href="sfno/" title="SFNO is NVIDIA's Spherical Fourier Neural Operator weather model. deterministic · 73 variables · 14-day horizon.">SFNO</a>
   <a class="e2s-home-button" href="stormcast/" title="StormCast is NVIDIA's generative km-scale model for the central United States. 8-member ensemble · 5 variables · 12-hour horizon.">StormCast</a>
+  <a class="e2s-home-button" href="wn2/" title="WeatherNext 2 is Google DeepMind's operational probabilistic medium-range forecast model. 64-member ensemble · 86 variables · 14-day horizon.">WeatherNext 2</a>
 </div>
 
 
@@ -3725,13 +3780,13 @@ provides the backend support (inference, scoring and metrics).</p>
         
         
           
-          <a href="fcn3/" class="md-footer__link md-footer__link--next" aria-label="Next: FCN3">
+          <a href="../methodology/" class="md-footer__link md-footer__link--next" aria-label="Next: Scorecard methodology">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                FCN3
+                Scorecard methodology
               </div>
             </div>
             <div class="md-footer__button md-icon">

@@ -16,6 +16,8 @@
         <link rel="prev" href="../sfno/">
       
       
+        <link rel="next" href="../wn2/">
+      
       
         
       
@@ -3038,6 +3040,8 @@
       
         
       
+        
+      
     
     
     
@@ -3097,12 +3101,42 @@
                 
   
   
+  
+  
+    <li class="md-nav__item">
+      <a href="../../methodology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scorecard methodology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
     
   
   
   
     
     
+      
+        
       
         
       
@@ -3139,10 +3173,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_2" checked>
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3" checked>
         
           
-          <label class="md-nav__link" for="__nav_6_2" id="__nav_6_2_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_6_3" id="__nav_6_3_label" tabindex="0">
             
   
   
@@ -3160,8 +3194,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_2_label" aria-expanded="true">
-          <label class="md-nav__title" for="__nav_6_2">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6_3">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -3631,6 +3665,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../wn2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    WeatherNext 2
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -3834,7 +3896,8 @@ network makes a first guess and a diffusion network corrects it, so an
 ensemble comes from the sampler's noise rather than from perturbed initial
 conditions.</p>
 <h2 id="skill">Skill<a class="headerlink" href="#skill" title="Permanent link">&para;</a></h2>
-<p>Pick a metric and variable; hover for exact values at each lead time. Use the Month selector for seasonal (DJF/MAM/JJA/SON) and per-month skill against the all-month curve, the Init hour selector for skill by initialization time, the Event selector for skill during named weather events, the View selector for the skill of every initial condition, and the Baseline selector to overlay persistence and climatology reference forecasts.</p>
+<p>Pick a metric and variable; hover for exact values at each lead time.
+<a href="../../methodology/#reading-the-plot">Scorecard methodology</a> explains the other selectors.</p>
 <!-- The src is resolved in the browser against the FINAL page URL
      (.../scorecard/generated/<model>/), so it stays correct at any site
      depth — fork preview, versioned deploy, or local serve — and there is
@@ -3844,7 +3907,7 @@ conditions.</p>
         loading="lazy"></iframe>
 <script>
 document.getElementById("skill-plot").src = new URL(
-  "../../../_static/scorecard/plot.html?model=stormcast&label=StormCast&domain=CONUS&inits=&v=06f2be60",
+  "../../../_static/scorecard/plot.html?model=stormcast&label=StormCast&domain=CONUS&inits=&years=era5%3A2025&v=28f9f3b8",
   window.location.href);
 </script>
 
@@ -3943,12 +4006,10 @@ Initial conditions rotate through the 00Z/03Z/06Z/09Z/12Z/15Z/18Z/21Z hours.</p>
 </details>
 <p>All of the model's output variables that have ERA5 verification are scored.</p>
 <h2 id="data">Data<a class="headerlink" href="#data" title="Permanent link">&para;</a></h2>
-<p>The numbers behind the plot are published in the Earth2Studio assets dataset
-on Hugging Face: <a href="https://huggingface.co/datasets/nvidia/earth2studio-assets/tree/main/scorecard/stormcast"><code>scorecard/stormcast/</code></a> holds
-<code>eval_scores_stormcast.json</code> and its split files. They are exported by
-the <a href="https://github.com/NVIDIA/earth2studio/tree/main/recipes/eval">eval recipe scorecard</a>
-(<code>scorecard/export_scores.py --docs</code>) -- one value per metric, variable
-and lead time, in the variable's own units.</p>
+<p>The numbers behind the plot are in <a href="https://huggingface.co/datasets/nvidia/earth2studio-assets/tree/main/scorecard/stormcast"><code>scorecard/stormcast/</code></a> of the Earth2Studio
+assets dataset on Hugging Face.
+<a href="../../methodology/#data-and-reproducibility">Scorecard methodology</a> describes how the
+recipes produce them.</p>
 <h2 id="reproducibility">Reproducibility<a class="headerlink" href="#reproducibility" title="Permanent link">&para;</a></h2>
 <details class="info">
 <summary>Run and environment details</summary>
@@ -4067,6 +4128,22 @@ generative diffusion modeling. Science Advances, 12(5), eadv0423.</p>
             </div>
           </a>
         
+        
+          
+          <a href="../wn2/" class="md-footer__link md-footer__link--next" aria-label="Next: WeatherNext 2">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                WeatherNext 2
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
         
       </nav>
     

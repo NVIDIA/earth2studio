@@ -61,6 +61,7 @@ limitations under the License.
 <body><div class="wrap">
 <h1 class="title" id="title"></h1>
 <div class="bar">
+  <div class="ctl" id="yctl" hidden><label>Year</label><select id="y"></select></div>
   <div class="ctl" id="ictl" hidden><label>Initialization</label><select id="i"></select></div>
   <div class="ctl" id="vwctl" hidden><label>View</label><select id="vw">
     <option value="curve">Skill curve</option>
@@ -102,8 +103,17 @@ $("#title").textContent=LABEL;
 // event / heat map splits), so switching tabs back and forth never
 // refetches, and a fetch that resolves after a tab switch still lands in
 // the state it started from.
-const INITS={"healda": "HealDA v2"};
+const INITS={"healda": "HealDA v2", "ifs": "IFS"};
 const INIT_KEYS=["era5",...(Q.get("inits")||"").split(",").filter(k=>k in INITS)];
+// Standalone initializations are campaigns of their own, scored against
+// their own truth: no ERA5-initialized reference and no baselines beside them.
+const SOLO=["ifs"];
+const solo=()=>SOLO.includes(S.init);
+// Campaign year of each run (?years=era5:2025,ifs:2026), which the Year
+// selector shows for the run on display.
+const YEARS=Object.fromEntries((Q.get("years")||"").split(",")
+  .map(p=>p.split(":")).filter(p=>p.length===2&&INIT_KEYS.includes(p[0])));
+const yearOf=k=>YEARS[k]||YEARS.era5||"";
 const newState=init=>({init,D:null,days:[],MONTHLY:null,RCACHE:{},HEAT:null,HOURLY:null,EVENTS:null});
 const STATES={era5:newState("era5")};
 let S=STATES.era5;    // the initialization on display
@@ -121,7 +131,7 @@ const fmt=v=>{if(!isFin(v))return "–";const a=Math.abs(v);
   if(a!==0&&(a<1e-3||a>=1e5))return v.toExponential(2);
   return v.toFixed(a>=100?1:a>=10?2:3);};
 const mSel=$("#m"),vSel=$("#v"),lSel=$("#l"),rSel=$("#r"),moSel=$("#mo"),
-      hSel=$("#h"),eSel=$("#e"),bSel=$("#b"),vwSel=$("#vw"),iSel=$("#i");
+      hSel=$("#h"),eSel=$("#e"),bSel=$("#b"),vwSel=$("#vw"),iSel=$("#i"),ySel=$("#y");
 const BASELINES={"persistence": "Persistence", "climatology": "Climatology"};
 const BCACHE={}; // baseline name -> its main eval_scores_<name>.json
 // The heatmap view swaps in its own (narrower) metric/variable sets.
@@ -217,15 +227,24 @@ function activeSplit(st=S){
 // Subtitle note naming the initial-condition source of the drawn curve.
 function inote(withRef){
   if(S.init==="era5")return "";
-  return ` Forecasts initialized from ${INITS[S.init]} analyses`
-    +(D.initial_conditions?` (${D.initial_conditions.length} initial conditions)`:"")
+  const nic=(D.initial_conditions||[]).length;
+  const n=nic?` (${nic} initial condition${nic===1?"":"s"})`:"";
+  if(solo()){
+    // Name the truth only when the export records it.
+    const src=D.verification_source,truth=baseInitLabel(src);
+    return ` Forecasts initialized from ${INITS[S.init]} analyses${n}`
+      +(!src?".":truth==="ERA5"?", verified against ERA5.":`, verified against ${truth} analyses.`);
+  }
+  return ` Forecasts initialized from ${INITS[S.init]} analyses`+n
     +(withRef?"; the dashed curve is the same model initialized from ERA5.":".");
 }
-// With another initialization on display, the ERA5-initialised run is
-// drawn dashed beside it under the same metric, variable and split.  Its
-// documents are fetched into the ERA5 state the first time they are
-// needed; a file that is missing (false) just leaves the reference out.
-function refState(){return S.init==="era5"?null:STATES.era5;}
+// With another initialization of the same year on display, the
+// ERA5-initialised run is drawn dashed beside it under the same metric,
+// variable and split.  Its documents are fetched into the ERA5 state the
+// first time they are needed; a file that is missing (false) just leaves
+// the reference out.  A standalone initialization never gets one.
+function refState(){
+  return S.init==="era5"||solo()||yearOf(S.init)!==yearOf("era5")?null:STATES.era5;}
 function refY(){
   const st=refState();if(!st||!st.D)return null;
   const k=mSel.value,v=varName(),sp=activeSplit(st);
@@ -332,10 +351,16 @@ function drawHeat(){
   const cw=(W-L-R)/nc,ch=(H-T-B)/nr;
   rows.forEach((row,ri)=>row.forEach((q,ci)=>{if(!isFin(q))return;
     mk(svg,"rect",{x:L+ci*cw,y:T+ri*ch,width:cw+0.4,height:ch+0.4,fill:col(q)});}));
-  // y: one tick per month (4 ICs/month); x: lead-day ticks like the curve.
-  for(let ri=0;ri<nr;ri+=4)
+  // y: about a dozen date ticks (one per four ICs on year-round campaigns),
+  // each as coarse as keeps the ticks apart: year-month, then month-day,
+  // then month-day-hour for sub-daily ICs; x: lead-day ticks like the curve.
+  const ystep=nr>24?4:Math.ceil(nr/12),yrows=[];
+  for(let ri=0;ri<nr;ri+=ystep)yrows.push(ri);
+  const apart=n=>new Set(yrows.map(ri=>ics[ri].slice(0,n))).size===yrows.length;
+  const ylab=apart(7)?s=>s.slice(0,7):apart(10)?s=>s.slice(5,10):s=>s.slice(5,13)+"Z";
+  for(const ri of yrows)
     mk(svg,"text",{x:L-8,y:T+(ri+0.5)*ch+3,class:"tk","text-anchor":"end"})
-      .textContent=ics[ri].slice(0,7);
+      .textContent=ylab(ics[ri]);
   const ax=leadTicks();
   for(const t of ax.ticks.filter(t=>t.d>0)){
     const d=t.d,X=L+(W-L-R)*(d-days[0])/((days[days.length-1]-days[0])||1);
@@ -402,9 +427,10 @@ function drawCurve(){
   }).filter(s=>s.y);
   // Colour follows the initialization: the ERA5-initialised run is the
   // model's blue (--s1) on every view, another initialization's run takes
-  // the second series colour (--s2).  On such a view the ERA5 run joins it
-  // dashed in blue; the grey dashed references stay the whole-grid and
-  // baseline runs.
+  // the second series colour (--s2).  When refState() gives a reference
+  // (same year as the ERA5 run, not standalone) the ERA5 run joins it
+  // dashed in blue.  The grey dashed references stay the whole-grid and
+  // baseline runs, and a standalone view draws no baselines.
   const tag=S.init==="era5"?"":`, ${INITS[S.init]} IC`;
   const own=S.init==="era5"?LABEL:`${INITS[S.init]} IC`;
   const color=S.init==="era5"?"--s1":"--s2";
@@ -490,9 +516,13 @@ function syncControls(){
   hSel.disabled=heat||regionOn||monthOn||eventOn;
   eSel.disabled=heat||regionOn||monthOn||hourOn;
   bSel.disabled=heat;
+  // The baselines are ERA5-verified runs: a standalone initialization,
+  // scored against its own truth, has nothing to compare with them.
+  $("#bctl").hidden=!BASE_ON||solo();
 }
+let BASE_ON=false;  // the Baseline selector is set up (a global model)
 function activeBaselines(){
-  if(vwSel.value==="heat"||!bSel.value||bSel.value==="none")return [];
+  if(vwSel.value==="heat"||solo()||!bSel.value||bSel.value==="none")return [];
   const names=bSel.value==="both"?Object.keys(BASELINES):[bSel.value];
   return names.filter(b=>b!==MODEL&&BCACHE[b]);
 }
@@ -508,7 +538,7 @@ function onBaseline(){
         // has nothing to compare against. Hide the control, just as the
         // region selector stays hidden without regional splits.
         if(D&&!D.variables.some(v=>d.variables.includes(v))){
-          $("#bctl").hidden=true;bSel.value="none";delete BCACHE[b];
+          BASE_ON=false;$("#bctl").hidden=true;bSel.value="none";delete BCACHE[b];
           syncControls();draw();return;}
         BCACHE[b]=d;syncControls();draw();})
       .catch(()=>{delete BCACHE[b];syncControls();draw();});
@@ -596,11 +626,14 @@ function setupControls(){
   $("#moctl").hidden=!D.has_monthly;
   if(D.has_monthly){
     moSel.appendChild(new Option("All months","all"));
-    // Season blocks first, then the individual months.
-    ["DJF","MAM","JJA","SON"]
+    // Season blocks first, then the individual months: those holding
+    // initial conditions, so a campaign of a few months lists only them.
+    const have=new Set((D.initial_conditions||[]).map(t=>+t.slice(5,7)));
+    const seasons={DJF:[12,1,2],MAM:[3,4,5],JJA:[6,7,8],SON:[9,10,11]};
+    Object.keys(seasons).filter(s=>!have.size||seasons[s].some(m=>have.has(m)))
       .forEach(s=>moSel.appendChild(new Option(s+" (season)",s)));
     ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
-      .forEach(m=>moSel.appendChild(new Option(m,m)));
+      .forEach((m,i)=>{if(!have.size||have.has(i+1))moSel.appendChild(new Option(m,m));});
     moSel.value="all";keep(moSel,mo0);
   }
   $("#hctl").hidden=!D.has_hourly;
@@ -631,22 +664,25 @@ function afterLoad(){
   if(eSel.value&&eSel.value!=="none"){onEvent();return;}
   syncControls();draw();
 }
+// Fetch the current initialization's document.  A failure shows only while
+// that initialization is still on screen, and names the file it requested.
 function loadModel(){
-  const st=S;
-  return fetchJSON(`eval_scores_${DATA()}.json`).then(d=>{
+  const st=S,file=`eval_scores_${DATA()}.json`;
+  return fetchJSON(file).then(d=>{
     st.D=d;st.days=d.lead_hours.map(h=>h/24);
-    if(st===S){D=st.D;days=st.days;afterLoad();}});
+    if(st===S){D=st.D;days=st.days;afterLoad();}
+  }).catch(e=>{
+    if(st===S){$("#t").textContent=`failed to load ${file}`;$("#s").textContent=String(e);}
+    throw e;});
 }
 function onInit(init){
   if(init===S.init)return;
   S=STATES[init]||(STATES[init]=newState(init));
-  D=S.D;days=S.days;iSel.value=init;
+  D=S.D;days=S.days;fillInits();syncControls();
   if(D){afterLoad();return;}
   $("#c").innerHTML="";legend(null);
-  $("#t").textContent=`loading ${init==="era5"?"ERA5":INITS[init]} scores…`;$("#s").textContent="";
-  loadModel().catch(e=>{
-    $("#t").textContent=`failed to load eval_scores_${DATA()}.json`;
-    $("#s").textContent=String(e);});
+  $("#t").textContent=`loading ${initLabel(init)} scores…`;$("#s").textContent="";
+  loadModel().catch(e=>console.error(e));
 }
 // The base run's initial-condition source as the selector names it: any
 // ERA5 variant reads "ERA5", any other source (HRRR for StormCast) its name.
@@ -655,20 +691,35 @@ function baseInitLabel(src){
   return !s||/ERA5|^ARCO$/.test(s)?"ERA5":s.replace(/_/g," ");
 }
 // Every scorecard names its initialization; only models with alternative
-// initializations offer a choice.
+// initializations offer a choice.  The Initialization selector lists every
+// run, whatever its year, and the Year selector follows the run on display.
+// Picking a year shows the run last on display in it, or else its first run.
+let BASE_LABEL="ERA5";  // the base run's initial-condition source, once loaded
+function initLabel(k){return k==="era5"?BASE_LABEL:INITS[k];}
+const LAST_IN_YEAR={};  // year -> the initialization last on display in it
+function fillInits(){
+  iSel.innerHTML="";
+  INIT_KEYS.forEach(k=>iSel.appendChild(new Option(initLabel(k),k)));
+  iSel.value=S.init;ySel.value=yearOf(S.init);LAST_IN_YEAR[yearOf(S.init)]=S.init;
+}
+const YEAR_LIST=[...new Set(INIT_KEYS.map(yearOf))].sort();
+YEAR_LIST.forEach(y=>ySel.appendChild(new Option(y,y)));
+$("#yctl").hidden=YEAR_LIST.length<2;
 $("#ictl").hidden=false;
-INIT_KEYS.forEach(k=>iSel.appendChild(new Option(k==="era5"?"ERA5":INITS[k],k)));
-iSel.value=S.init;
-if(INIT_KEYS.length>1)iSel.addEventListener("change",()=>onInit(iSel.value));
+fillInits();
+iSel.addEventListener("change",()=>onInit(iSel.value));
+ySel.addEventListener("change",()=>{
+  const y=ySel.value,k=LAST_IN_YEAR[y]||INIT_KEYS.find(k=>yearOf(k)===y);
+  if(k)onInit(k);});
 // The export is plain minified JSON.
 loadModel()
   .then(()=>{
-    iSel.options[0].text=baseInitLabel(D.ic_source);
+    BASE_LABEL=baseInitLabel(STATES.era5.D.ic_source);fillInits();
     // The baselines are whole-grid ERA5 reference runs, so they only apply
     // to global models; a limited-area model has no comparable reference.
     const bnames=DOMAIN==="Global"?Object.keys(BASELINES).filter(b=>b!==MODEL):[];
     if(bnames.length){
-      $("#bctl").hidden=false;
+      BASE_ON=true;$("#bctl").hidden=solo();
       bSel.appendChild(new Option("None","none"));
       bnames.forEach(b=>bSel.appendChild(new Option(BASELINES[b],b)));
       if(bnames.length>1)bSel.appendChild(new Option("Both","both"));
@@ -677,6 +728,5 @@ loadModel()
       bSel.value=bnames.includes("climatology")?"climatology":bnames[0];
       onBaseline();
     }})
-  .catch(e=>{$("#t").textContent=`failed to load eval_scores_${DATA()}.json`;
-    $("#s").textContent=String(e);});
+  .catch(e=>console.error(e));
 </script></body></html>
