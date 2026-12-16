@@ -25,6 +25,10 @@ template.
 
 5. Address reviewer feedback and merge.
 
+Changelog updates are handled by an agent on a nightly basis; individual PRs do
+not need to edit `CHANGELOG.md`. Use a descriptive PR title and summary so the
+agent can capture the changes accurately.
+
 ## Issues
 
 We use [GitHub issues](https://github.com/NVIDIA/earth2studio/issues) to track bugs,

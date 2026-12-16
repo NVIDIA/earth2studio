@@ -2,6 +2,18 @@
 # SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES.
 # SPDX-FileCopyrightText: All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 
 # Run from the repository root; the CI action supplies TOX_ENV and baseline inputs.
 set -eo pipefail
@@ -29,4 +41,16 @@ if [[ "$TOX_ENV" == "test-data" && "${DATA_TEST_LIVE:-none}" == "changed" ]]; th
 fi
 
 mkdir -p ".cache/test-results/${TOX_ENV}"
-make pytest-ci 2>&1 | tee ".cache/test-results/${TOX_ENV}/output.log"
+export EARTH2STUDIO_TEST_REPORT_DIR="${PWD}/.cache/test-results/${TOX_ENV}/results"
+if [[ "${CI_COVERAGE:-false}" == "true" ]]; then
+    export EARTH2STUDIO_PACKAGE_REPORT_DIR="${PWD}/.cache/test-results/${TOX_ENV}/selection"
+    export EARTH2STUDIO_LIVE_DOWNLOAD_REPORT_DIR="$EARTH2STUDIO_PACKAGE_REPORT_DIR"
+    # Coverage needs the full unit suite, not testmon's changed-test subset.
+    # Package/live sampling happens during collection, before fixtures run.
+    uv run python test/_ci/check_gpu.py
+    uvx tox -c tox.ini run -e "$TOX_ENV" -- \
+        --cov --cov-append --cov-report= --slow --package --live="${DATA_TEST_LIVE:-none}" \
+        2>&1 | tee ".cache/test-results/${TOX_ENV}/output.log"
+else
+    make pytest-ci 2>&1 | tee ".cache/test-results/${TOX_ENV}/output.log"
+fi

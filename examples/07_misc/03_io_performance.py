@@ -338,24 +338,19 @@ print(f"\nIn memory zarr store inference time: {zarr_memory_clock}s")
 #
 # Because this IO backend relies on both async and multi-threading, it has a different
 # initialization pattern than others.
-# The main difference being that users specify `parallel_coords` in the constructor,
-# which denote the coords that slices will be written to during inference.
+# The main difference being that users name `parallel_dims` in the constructor,
+# the dimensions that slices will be written to during inference.
 # Typically this might be `time`, `lead_time` and `ensemble`.
 # Arrays are still created with `add_array` from the same template as the other
-# backends; a write may then hold any subset of the parallel coords, but must be
-# complete along every other dimension.
+# backends, which also supplies the labels; a write may then hold any subset of the
+# labels along a parallel dimension, but must be complete along every other one.
 
 # %%
 
-# The parallel coords must hold exactly the labels the output template declares,
-# so both are derived from the same place
-parallel_coords = {
-    "time": to_time_array(times),
-    "lead_time": rollout_lead_times(model, nsteps),
-}
+parallel_dims = ("time", "lead_time")
 io = AsyncZarrBackend(
     "outputs/17_io_async.zarr",
-    parallel_coords=parallel_coords,
+    parallel_dims=parallel_dims,
     zarr_codecs=zarr.codecs.BloscCodec(
         cname="zstd", clevel=3, shuffle=zarr.codecs.BloscShuffle.shuffle
     ),
@@ -389,7 +384,7 @@ print(
 
 io = AsyncZarrBackend(
     "outputs/17_io_nonblocking_async.zarr",
-    parallel_coords=parallel_coords,
+    parallel_dims=parallel_dims,
     blocking=False,
     zarr_codecs=zarr.codecs.BloscCodec(
         cname="zstd", clevel=3, shuffle=zarr.codecs.BloscShuffle.shuffle
@@ -460,7 +455,7 @@ repo = icechunk.Repository.open_or_create(
 session = repo.writable_session("main")
 io = AsyncZarrBackend(
     None,
-    parallel_coords=parallel_coords,
+    parallel_dims=parallel_dims,
     blocking=False,
     store=session.store,
     zarr_codecs=zarr.codecs.BloscCodec(
@@ -501,10 +496,7 @@ remote_nsteps = 4
 if "S3FS_KEY" in os.environ and "S3FS_SECRET" in os.environ:
     io = AsyncZarrBackend(
         None,
-        parallel_coords={
-            "time": to_time_array(times),
-            "lead_time": rollout_lead_times(model, remote_nsteps),
-        },
+        parallel_dims=("time", "lead_time"),
         store="s3://earth2studio/ci/example/17_io_async.zarr",
         store_kwargs={
             "access_key_id": os.environ["S3FS_KEY"],
