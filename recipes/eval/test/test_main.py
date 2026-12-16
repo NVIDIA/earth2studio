@@ -86,6 +86,25 @@ def test_resume_refuses_to_switch_scoring_mode(base_cfg) -> None:
         run(base_cfg)
 
 
+@pytest.mark.parametrize("mode", ["offline", "online"])
+def test_member_load_args_need_fixed_members(base_cfg, mode) -> None:
+    # One rank holding all four members spans both blocks of two values;
+    # offline runs refuse the option outright.
+    with open_dict(base_cfg):
+        base_cfg.scoring.mode = mode
+        base_cfg.ensemble_size = 4
+        base_cfg.scoring.online.members_per_rank = 4
+        base_cfg.model = {
+            "architecture": "test.test_models._FakeAuto",
+            "load_args_by_member": {"checkpoint_member": [1, 2]},
+        }
+    match = "divisor of 2" if mode == "online" else "scoring.mode=online"
+    with pytest.raises(ValueError, match=match):
+        run(base_cfg)
+    # run() resolves a copy: the caller's config keeps the option.
+    assert "load_args_by_member" in base_cfg.model
+
+
 def test_unknown_scoring_mode_is_rejected(base_cfg) -> None:
     # A typo must not downgrade the campaign to the offline path.
     with open_dict(base_cfg):

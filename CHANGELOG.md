@@ -47,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `WeatherMesh5CWithDA` (analysis plus forecast), and the `da-aida` extra to
   `da-weathermesh5c`, to avoid a naming conflict with another product.
 - Eval recipe online scoring writes statistics on a thread pool for faster writes.
+- Eval recipe window means over lead time move from the `window_mean` runner to
+  `output.lead_window`, applied through `Pipeline` with `LeadWindow` for any runner.
+  Stored variables carry the window in their labels (`t2m:mean:720h`), so sources
+  with native time statistics verify them.
 - HealDA v2 model refresh: `HealDAv2` now loads the new Muon-trained checkpoint by
   default, with improved forecast skill. Hugging Face pinned to a commit; healda moved
   to 0.2.0.
@@ -62,6 +66,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- TC tracking recipe: the `DetectNodes` commands of all configs search the warm core
+  within 1 degree of the pressure minimum and take the wind within 2 degrees, as in
+  the tropical cyclone example of TempestExtremes (Ullrich et al. 2021); they had 0
+  and 5 degrees. Tracks made with the old values are not comparable with new ones.
 - `CFS_FX_Flux`, `CFS_Reforecast_FX_Flux` and `IFS_ENS_FX` return NaN instead of
   9999 for masked GRIB points.
 - `ISD` returns the largest cloud fraction across all reported layers and total
