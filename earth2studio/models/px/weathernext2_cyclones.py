@@ -1429,7 +1429,9 @@ class WeatherNext2Cyclones(_WeatherNext2Base):
     This wrapper uses Google DeepMind's operational 0.25 degree
     ``WeatherNextCyclones_<2025`` checkpoint family. These are the models that
     ran during the 2025 Atlantic hurricane season. Four trained checkpoint
-    members are available; ``load_model`` selects member 1 by default.
+    members are available; ``load_model`` selects member 1 by default. For an
+    ensemble, spread the members evenly over all four checkpoints, each member
+    using one checkpoint for its whole forecast.
 
     The model requires two input states, valid at ``-6h`` and ``0h`` lead time,
     and predicts 6 hours forward per model call. Cyclone tracking can be enabled
@@ -1603,6 +1605,10 @@ class WeatherNext2(WeatherNext2Cyclones):
     fine-tuned on ECMWF HRES and designed to start from operational HRES initial
     conditions. Four trained checkpoint members are available; ``load_model``
     selects member 1 by default and ``checkpoint_member`` selects another.
+
+    To match the paper's ensemble, spread the members evenly over all four
+    checkpoints, each member using one checkpoint for its whole forecast: load
+    one model per checkpoint and give each the same number of members.
 
     It differs from :class:`WeatherNext2Cyclones` (an independent training run)
     in its weights and in also taking and predicting 100 m wind (``u100m``,

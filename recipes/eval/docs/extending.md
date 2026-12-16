@@ -78,6 +78,37 @@ such as StormScope's GOES and MRMS pair, run through
 [src/runners/stormscope.py](../src/runners/stormscope.py) is a builder
 that wires two models and one `Connector` into it.
 
+Some models ship several trained checkpoints (WeatherNext 2 has four, and
+its paper spreads the ensemble members evenly over them). To build one
+ensemble from all of them, list the checkpoints under `load_args_by_member`:
+
+```yaml
+architecture: earth2studio.models.px.WeatherNext2
+load_args_by_member:
+    checkpoint_member: [1, 2, 3, 4]
+```
+
+The members are shared out evenly in order. With 16 members, members 0-3
+use checkpoint 1, members 4-7 use checkpoint 2, and so on. A member uses
+the same checkpoint for its whole forecast. Each rank loads only one
+checkpoint, so memory use is the same as for a single checkpoint. This
+requires:
+
+* `scoring.mode: online`. Online scoring gives a rank the same members for
+  every initial time, so the rank needs one checkpoint. Offline runs split
+  the work by initial time, which can give a rank members of several
+  checkpoints, so they refuse the option.
+* An `ensemble_size` divisible by the number of checkpoints (16 members,
+  4 checkpoints: 4 members each).
+* A `scoring.online.members_per_rank` that divides the members per
+  checkpoint (here 1, 2 or 4, not 3 or 8), so no rank gets members of two
+  checkpoints.
+* The key on the prognostic model node itself, the one with `architecture`:
+  `model`, or `model.forecast` in a data assimilation campaign. A container
+  node such as `model` of a data assimilation or StormScope campaign is
+  refused, and so is `model.da`: the analysis is computed once per ensemble
+  group and shared, so per-member assimilation checkpoints are not supported.
+
 If your rollout needs a different iteration pattern (outputs reduced
 before storage, sources the model protocol cannot express), skip to the
 runner section below.

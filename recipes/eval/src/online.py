@@ -65,6 +65,7 @@ import json
 import os
 import re
 import shutil
+import zlib
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
@@ -179,6 +180,17 @@ class OnlineSettings:
         Required for ACC; ``None`` disables it.
     verification_cache_size : int
         Number of verification valid times held per rank.
+    verification_shard : str
+        How the ranks of an ensemble group split the verification read
+        (:func:`split_read_units`): ``"off"`` (every rank reads every
+        variable), ``"variable"`` (equal counts of variables) or ``"family"``
+        (whole variable families, ``u50`` .. ``u1000`` together, for sources
+        that store a variable's levels in one chunk).  The group all-gathers
+        the shares into the full field.
+    verification_prefetch : int
+        Read-ahead depth: how many future leads' verification shares are read
+        on background threads while the model steps; ``0`` reads on demand.
+        ``true``/``false`` mean 1/0.
     validate_coords : bool
         Whether to cross-check each step's lead time across the group.
     nccl_timeout_s : int
@@ -225,6 +237,8 @@ class OnlineSettings:
     moment_comm_dtype: torch.dtype
     climatology: Any
     verification_cache_size: int
+    verification_shard: str
+    verification_prefetch: int
     validate_coords: bool
     nccl_timeout_s: int
     crps: bool
@@ -373,6 +387,8 @@ def parse_online_settings(cfg: DictConfig) -> OnlineSettings:
         moment_comm_dtype=moment_dtype,
         climatology=block.get("climatology", None),
         verification_cache_size=int(block.get("verification_cache_size", 4)),
+        verification_shard=_shard_mode(block.get("verification_shard", "family")),
+        verification_prefetch=_prefetch_depth(block.get("verification_prefetch", 1)),
         validate_coords=bool(block.get("validate_coords", True)),
         nccl_timeout_s=int(block.get("nccl_timeout_s", 1800)),
         crps=bool(block.get("crps", True)),
@@ -392,6 +408,31 @@ def parse_online_settings(cfg: DictConfig) -> OnlineSettings:
 def _int_or(value: Any, default: int) -> int:
     """``int(value)``, mapping only ``None`` to ``default``."""
     return default if value is None else int(value)
+
+
+def _prefetch_depth(value: Any) -> int:
+    """Normalize ``scoring.online.verification_prefetch`` to a depth >= 0."""
+    if isinstance(value, bool) or value is None:
+        return int(bool(value))
+    depth = int(value)
+    if depth < 0:
+        raise ValueError(
+            f"scoring.online.verification_prefetch must be >= 0, got {value!r}."
+        )
+    return depth
+
+
+def _shard_mode(value: Any) -> str:
+    """Normalize ``scoring.online.verification_shard``."""
+    if isinstance(value, bool) or value is None:
+        return "family" if value else "off"
+    mode = str(value).lower()
+    if mode not in READ_SPLITS:
+        raise ValueError(
+            f"Invalid scoring.online.verification_shard '{value}'; expected one "
+            f"of {', '.join(READ_SPLITS)}."
+        )
+    return mode
 
 
 def _parse_dtype(value: Any, allowed: dict[str, torch.dtype], key: str) -> torch.dtype:
@@ -608,6 +649,12 @@ class GroupComm:
         work = dist.all_gather(buffers, tensor, group=self._pg, async_op=async_op)
         return buffers, (work if async_op else None)
 
+    def broadcast(self, tensor: torch.Tensor, group_rank: int) -> torch.Tensor:
+        """Broadcast ``tensor`` from the group's ``group_rank``-th rank, in place."""
+        if self._pg is not None:
+            dist.broadcast(tensor, src=self._group.ranks[group_rank], group=self._pg)
+        return tensor
+
     def all_and(self, mask: torch.Tensor) -> torch.Tensor:
         """Logical AND of a boolean ``mask`` over the group, on every rank."""
         if self._pg is None:
@@ -812,6 +859,92 @@ def _check_spatial_coords(
             )
 
 
+READ_SPLITS = ("off", "variable", "family")
+"""Ways to split a verification read over the ranks of an ensemble group."""
+
+_LEVEL_SUFFIX = re.compile(r"^([a-z_]+?)(\d+)$")
+
+
+def variable_family(name: str) -> str:
+    """The read unit of ``name``: its family for a levelled name, else itself.
+
+    ``u500`` and ``q50`` belong to ``u`` and ``q``; ``u10m``, ``t2m`` and
+    ``msl`` stand alone.
+    """
+    match = _LEVEL_SUFFIX.match(name)
+    return match.group(1) if match else name
+
+
+def split_read_units(
+    variables: Sequence[str],
+    n_ranks: int,
+    mode: str,
+    units: Sequence[Sequence[str]] | None = None,
+) -> list[list[int]]:
+    """Positions of ``variables`` each of ``n_ranks`` ranks reads.
+
+    ``variable`` gives contiguous slices of equal count.  ``family`` keeps the
+    variables of a family on one rank, so a source storing a variable's levels
+    in one chunk reads each chunk once, and balances the families greedily by
+    size (largest first, onto the least loaded rank).  ``units``, when
+    given, replaces the name-derived families: groups of variable names the
+    source reads together (see :class:`FieldCache`).  ``off`` gives every
+    position to rank 0.
+    """
+    positions = list(range(len(variables)))
+    if mode == "off" or n_ranks <= 1:
+        return [positions] + [[] for _ in range(n_ranks - 1)]
+    if mode == "variable":
+        return [list(p) for p in np.array_split(positions, n_ranks)]
+    families: dict[str, list[int]] = {}
+    unit_of = {
+        str(name): f"unit{u}" for u, group in enumerate(units or ()) for name in group
+    }
+    for k, name in enumerate(variables):
+        key = unit_of.get(str(name)) or variable_family(str(name))
+        families.setdefault(key, []).append(k)
+    shares: list[list[int]] = [[] for _ in range(n_ranks)]
+    for members in sorted(families.values(), key=len, reverse=True):
+        target = min(range(n_ranks), key=lambda r: (len(shares[r]), r))
+        shares[target].extend(members)
+    return [sorted(share) for share in shares]
+
+
+def _check_read_units(units: Any, variables: Sequence[str]) -> None:
+    """Require a source's ``read_units`` to partition ``variables``."""
+    names = [str(name) for group in units for name in group]
+    unknown = sorted(set(names) - set(variables))
+    twice = sorted({name for name in names if names.count(name) > 1})
+    missing = sorted(set(variables) - set(names))
+    if unknown or twice or missing:
+        raise ValueError(
+            "read_units must split the requested variables into disjoint "
+            f"groups covering each once; unknown {unknown}, repeated {twice}, "
+            f"missing {missing}."
+        )
+
+
+def _no_concurrent_calls(source: Any) -> str | None:
+    """Name a known source that breaks when called from several threads at once.
+
+    ``GFS`` (and subclasses) with ``cache=False`` delete their temporary
+    directory after each call, under another call still downloading into it;
+    the ECMWF open-data client blocks the shared event loop.  Returns None for
+    any other source.
+    """
+    from earth2studio.data import GFS
+
+    if isinstance(source, GFS) and not getattr(source, "_cache", True):
+        return f"{type(source).__name__} with cache=False"
+    try:
+        from earth2studio.data.ecmwf import _ECMWFOpenDataSource
+    except ImportError:  # optional dependency not installed: not this source
+        return None
+    if isinstance(source, _ECMWFOpenDataSource):
+        return f"{type(source).__name__} (ECMWF open data)"
+    return None
+
+
 class FieldCache:
     """Valid-time keyed LRU cache over a gridded data source.
 
@@ -847,6 +980,30 @@ class FieldCache:
         Name used in error messages, by default ``"Verification"``
     regrid : OutputRegridder, optional
         The campaign's ``output.regrid`` regridder, by default None
+    comm : GroupComm, optional
+        With a group of more than one rank, each rank reads a share of the
+        variables (see ``split``) and :meth:`get` all-gathers the field over
+        the group, so every rank must call :meth:`get` for the same valid
+        times in the same order; by default None, every rank reads every
+        variable
+    split : str, optional
+        :func:`split_read_units` mode for ``comm``, by default ``"family"``.
+        A source with a ``read_units(variables)`` method returning groups of
+        names it reads together (one chunk, one file) overrides the
+        name-derived families; the method is optional.
+    prefetch : int, optional
+        Read-ahead depth: at most this many valid times read or held by
+        :meth:`prefetch` on background threads, by default 0 (none).  A
+        depth of 1 calls the source from one thread at a time.  Deeper
+        read-ahead calls it from several threads at once, which slow remote
+        sources such as ARCO ERA5 support; ``GFS`` with ``cache=False`` and
+        the ECMWF open-data sources do not and are refused
+    Raises
+    ------
+    ValueError
+        If ``read_units`` does not partition ``variables``, the ranks of the
+        group derive different shares, or ``prefetch`` is above 1 for a source
+        that cannot be called from several threads.
     """
 
     def __init__(
@@ -861,6 +1018,9 @@ class FieldCache:
         valid_ranges: Mapping[str, Any] | None = None,
         label: str = "Verification",
         regrid: OutputRegridder | None = None,
+        comm: GroupComm | None = None,
+        prefetch: int = 0,
+        split: str = "family",
     ) -> None:
         self._source = source
         self._variables = [str(v) for v in variables]
@@ -874,11 +1034,102 @@ class FieldCache:
         self._valid_ranges = dict(valid_ranges or {})
         self._label = label
         self._cache: OrderedDict[int, torch.Tensor] = OrderedDict()
+        # The group agrees on every read's outcome, also when it does not split
+        # the read (off): a rank whose read failed must not leave its peers
+        # waiting in the next collective.
+        self._group = comm if comm is not None and comm.active else None
+        self._comm = self._group if split != "off" else None
+        n_shares = 1 if self._comm is None else self._comm.group.group_size
+        # A source may declare which variables it reads together, through an
+        # optional read_units(variables) -> list of name groups.
+        hint = getattr(source, "read_units", None)
+        units = hint(list(self._variables)) if callable(hint) else None
+        if units is not None:
+            _check_read_units(units, self._variables)
+        self._shares = split_read_units(self._variables, n_shares, split, units)
+        if self._comm is not None:
+            # Rows are matched to variables by these shares on every rank.
+            shares = [[int(i) for i in part] for part in self._shares]
+            digest = zlib.crc32(json.dumps(shares).encode())
+            if not self._comm.all_agree(digest, self._device):
+                raise ValueError(
+                    f"{label}: the ranks of the ensemble group split the read "
+                    "differently; the source's read_units must not depend on "
+                    "the rank."
+                )
+        rank = 0 if self._comm is None else self._comm.group.group_rank
+        self._share = [self._variables[i] for i in self._shares[rank]]
+        self._share_size = max(len(part) for part in self._shares)
+        # Field rows arrive grouped by rank; this restores variable order.
+        gathered = [i for part in self._shares for i in part]
+        self._order: torch.Tensor | None = None
+        if gathered != list(range(len(self._variables))):
+            self._order = torch.tensor(np.argsort(gathered), dtype=torch.long)
+        holders = [r for r, part in enumerate(self._shares) if part]
+        self._sole_holder = holders[0] if len(holders) == 1 else None
+        self._depth = max(0, int(prefetch))
+        unsafe = _no_concurrent_calls(source) if self._depth > 1 else None
+        if unsafe is not None:
+            raise ValueError(
+                f"{label}: scoring.online.verification_prefetch={self._depth} "
+                f"calls the source from several threads at once, which {unsafe} "
+                "does not support; set it to 1."
+            )
+        self._pool: ThreadPoolExecutor | None = (
+            ThreadPoolExecutor(self._depth, thread_name_prefix="verification-read")
+            if self._depth
+            else None
+        )
+        self._pending: dict[int, Future] = {}
 
     @property
     def variables(self) -> list[str]:
         """Variables in field order."""
         return list(self._variables)
+
+    @property
+    def prefetch_depth(self) -> int:
+        """How many valid times :meth:`prefetch` keeps in flight at most."""
+        return self._depth
+
+    def prefetch(self, valid_time: np.datetime64) -> None:
+        """Start reading this rank's share of ``valid_time`` in the background.
+
+        Local to the rank: the group all-gather runs in :meth:`get`, so the
+        ranks still issue their collectives in the same order.  A no-op
+        without read-ahead, when the time is cached or under way, or when
+        ``prefetch`` reads are already in flight; call it in lead order.
+        """
+        if self._pool is None:
+            return
+        key = int(np.datetime64(valid_time, "ns").astype("int64"))
+        if key in self._cache or key in self._pending:
+            return
+        if len(self._pending) >= self._depth:
+            return
+        self._pending[key] = self._pool.submit(
+            self._read_share_async, np.datetime64(valid_time, "ns")
+        )
+
+    def discard_pending(self, before: np.datetime64 | None = None) -> None:
+        """Drop read-ahead results, all or those for times before ``before``.
+
+        Reads not yet started are cancelled; a read under way finishes on its
+        thread and its result is released.
+        """
+        limit = None
+        if before is not None:
+            limit = int(np.datetime64(before, "ns").astype("int64"))
+        for key in list(self._pending):
+            if limit is None or key < limit:
+                self._pending.pop(key).cancel()
+
+    def close(self) -> None:
+        """Cancel queued reads, wait for reads under way and stop the threads."""
+        self.discard_pending()
+        if self._pool is not None:
+            self._pool.shutdown(wait=True, cancel_futures=True)
+            self._pool = None
 
     def get(self, valid_time: np.datetime64) -> torch.Tensor:
         """Return the field at ``valid_time`` as a ``[variable, <spatial...>]`` tensor."""
@@ -893,12 +1144,31 @@ class FieldCache:
             self._cache.popitem(last=False)
         return field
 
-    def _fetch(self, valid_time: np.datetime64) -> torch.Tensor:
+    def _read_share(self, valid_time: np.datetime64) -> torch.Tensor:
+        """Read this rank's share of the variables, padded to the share size.
+
+        Runs on the prefetch thread or inline.  Without a regridder the read
+        stays on the host (pinned for the copy to CUDA); a regridder runs on
+        this rank's device, as without sharding.
+        """
+        # Shares are gathered from host memory (pinned for the copy); without
+        # a group the field goes to the device directly, as before.
+        staged = self._regrid is None and self._comm is not None
+        if not self._share:
+            # The sizes _check_spatial_coords requires of a field; a rank that
+            # only receives a broadcast needs no padding.
+            shape = tuple(len(v) for v in self._spatial_coords.values())
+            rows = 0 if self._sole_holder is not None else self._share_size
+            return torch.zeros((rows, *shape), dtype=torch.float32)
+        if self._device.type == "cuda":
+            # CuPy kernels launch on the thread's current device, also when
+            # the field then goes to the host.
+            torch.cuda.set_device(self._device)
         da = fetch_data(
             self._source,
             np.array([valid_time], dtype="datetime64[ns]"),
-            np.array(self._variables),
-            device=self._device,
+            np.array(self._share),
+            device="cpu" if staged else self._device,
             target_grid=None if self._regrid is not None else self._grid,
         )
         if self._regrid is not None:
@@ -909,7 +1179,88 @@ class FieldCache:
         da = da.transpose("variable", *self._spatial_dims)
         _check_spatial_coords(da, self._spatial_coords, self._label)
         tensor, _ = da.e2s.to_torch()
-        tensor = tensor.to(device=self._device, dtype=torch.float32)
+        tensor = tensor.to(dtype=torch.float32)
+        if tensor.shape[0] < self._share_size:
+            pad = tensor.new_zeros(
+                (self._share_size - tensor.shape[0], *tensor.shape[1:])
+            )
+            tensor = torch.cat([tensor, pad])
+        # Collectives send storage order: rows must be (variable, *spatial).
+        tensor = tensor.contiguous()
+        if staged and self._device.type == "cuda":
+            tensor = tensor.pin_memory()
+        return tensor
+
+    def _read_share_async(self, valid_time: np.datetime64) -> torch.Tensor:
+        tensor = self._read_share(valid_time)
+        if tensor.is_cuda:
+            # Work queued on this thread's stream must finish before the
+            # scoring thread, on its own stream, uses the field.
+            torch.cuda.current_stream(tensor.device).synchronize()
+        return tensor
+
+    def _fetch(self, valid_time: np.datetime64) -> torch.Tensor:
+        key = int(valid_time.astype("int64"))
+        pending = self._pending.pop(key, None)
+        # Reads started for times the scorer has since passed are dropped.
+        self.discard_pending(before=valid_time)
+        if pending is None and self._pool is not None:
+            # A time never read ahead goes through the pool too, so the
+            # source never sees more than the read-ahead depth of calls, also
+            # behind a dropped read still under way.
+            pending = self._pool.submit(self._read_share_async, valid_time)
+        share: torch.Tensor | None = None
+        failure: Exception | None = None
+        try:
+            share = (
+                pending.result()
+                if pending is not None
+                else self._read_share(valid_time)
+            )
+            # Staging and the receive buffer can run out of memory: allocate
+            # them before the group agrees that every rank is ready.
+            if (
+                self._sole_holder is not None
+                and self._comm is not None
+                and self._comm.group.group_rank != self._sole_holder
+            ):
+                share = torch.empty(
+                    (len(self._variables), *share.shape[1:]),
+                    dtype=share.dtype,
+                    device=self._device,
+                )
+            else:
+                share = share.to(device=self._device, non_blocking=True)
+        except Exception as error:  # noqa: BLE001 - raised on every rank below
+            failure = error
+        if self._group is not None:
+            # A read can fail on one rank only: agree before the collectives
+            # that follow, here or in the scorer, and fail together.
+            ok = torch.tensor([failure is None], device=self._device)
+            if not bool(self._group.all_and(ok)[0]):
+                if failure is not None:
+                    raise failure
+                raise RuntimeError(
+                    f"{self._label} read at {valid_time} failed on another rank "
+                    "of the ensemble group; see that rank's log."
+                )
+        if failure is not None:
+            raise failure
+        if share is None:  # unreachable: narrowed for mypy
+            raise RuntimeError(f"{self._label} read at {valid_time} returned nothing")
+        if self._comm is None:
+            tensor = share
+        elif self._sole_holder is not None:
+            # One rank holds every variable: broadcast instead of gathering
+            # padding from the others.
+            tensor = self._comm.broadcast(share, self._sole_holder)
+        else:
+            buffers, _ = self._comm.all_gather(share)
+            tensor = torch.cat(
+                [b[: len(part)] for b, part in zip(buffers, self._shares)]
+            )
+            if self._order is not None:
+                tensor = tensor.index_select(0, self._order.to(tensor.device))
         if self._nan_policy == "zero_fill":
             tensor = torch.nan_to_num(tensor, nan=0.0)
         if self._valid_ranges:
@@ -2626,6 +2977,9 @@ class OnlineScorer:
         """Start accumulating a new initial condition."""
         self._item = item
         self._seen_leads = set()
+        # Reads ahead for the previous item's unscored leads are not needed.
+        self._verification.discard_pending()
+        self._prefetch_from(np.datetime64(item.time, "ns"), 0)
         for stat in self._statistics:
             stat.reset(
                 len(self._lead_times),
@@ -2727,6 +3081,12 @@ class OnlineScorer:
         for i, lead in enumerate(leads):
             self._step(tensor[i], lead, variables, var_index)
 
+    def close(self) -> None:
+        """Stop the background verification reads.  Idempotent."""
+        self._verification.close()
+        if self._climatology is not None:
+            self._climatology.close()
+
     def finish_item(self, item: WorkItem) -> None:
         """Complete deferred work and write the IC's slab (group root).
 
@@ -2750,6 +3110,12 @@ class OnlineScorer:
         self._item = None
 
     # -- internals -----------------------------------------------------------
+
+    def _prefetch_from(self, time: np.datetime64, first: int) -> None:
+        """Start reading the verification of leads ``first`` onwards, up to the depth."""
+        last = min(first + self._verification.prefetch_depth, len(self._lead_times))
+        for index in range(first, last):
+            self._verification.prefetch(time + self._lead_times[index])
 
     def _flush_context(self) -> StepContext:
         """A field-free :class:`StepContext` for end-of-IC flushes."""
@@ -2801,6 +3167,7 @@ class OnlineScorer:
         valid_time = np.datetime64(self._item.time, "ns") + lead
         index = torch.tensor(var_index, device=self._device, dtype=torch.long)
         y = self._verification.get(valid_time).index_select(0, index)
+        self._prefetch_from(np.datetime64(self._item.time, "ns"), lead_index + 1)
         clim = (
             self._climatology.get(valid_time).index_select(0, index)
             if self._climatology is not None
@@ -2942,6 +3309,11 @@ class MultiRefScorer:
         """Write every reference's slab."""
         for scorer in self._scorers.values():
             scorer.finish_item(item)
+
+    def close(self) -> None:
+        """Stop every reference's background verification reads."""
+        for scorer in self._scorers.values():
+            scorer.close()
 
 
 # ---------------------------------------------------------------------------
@@ -3609,6 +3981,9 @@ class OnlineRun:
                     nan_policy=nan_policy,
                     valid_ranges=valid_ranges,  # type: ignore[arg-type]
                     regrid=output_regridder(cfg),
+                    comm=comm,
+                    prefetch=settings.verification_prefetch,
+                    split=settings.verification_shard,
                 ),
                 climatology=climatology,
                 variables=scored,
@@ -3639,6 +4014,10 @@ class OnlineRun:
             stores=stores,
             manifest_tags=manifest_tags,
         )
+
+    def close(self) -> None:
+        """Stop background verification reads; call it whether or not the run failed."""
+        self.scorer.close()
 
     def finalize(self) -> None:
         """Close the statistics stores and, on rank 0, derive the scores stores."""

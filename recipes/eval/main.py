@@ -33,6 +33,7 @@ Multi-GPU::
 
 from __future__ import annotations
 
+import copy
 import os
 from collections.abc import Sequence
 
@@ -46,6 +47,11 @@ from src.logs import (
     finalize_distributed,
     init_distributed,
     rank0_first_checked,
+)
+from src.models import (
+    check_member_campaign,
+    has_member_load_args,
+    resolve_member_load_args,
 )
 from src.output import (
     build_backend,
@@ -131,6 +137,22 @@ def run(cfg: DictConfig, device: torch.device | str = "cpu") -> None:
     online = online_scoring(cfg)
     resume = bool(cfg.get("resume", False))
 
+    if has_member_load_args(cfg):
+        # Pick this rank's checkpoint before the model is loaded, on a copy:
+        # the caller's config keeps its load_args_by_member.
+        from src.online import group_for_rank, parse_online_settings, plan_groups
+
+        ensemble_size = check_member_campaign(cfg, online)
+        cfg = copy.deepcopy(cfg)
+        group = group_for_rank(
+            rank,
+            world_size,
+            *plan_groups(parse_online_settings(cfg), ensemble_size),
+        )
+        resolve_member_load_args(
+            cfg, group.member_ids, ensemble_size, lead=group.block == 0
+        )
+
     runner = build_runner(cfg)
     # Loading a model can move the process's current CUDA device: initialising
     # JAX (GraphCast) selects the first visible GPU.  CuPy launches kernels on
@@ -201,17 +223,21 @@ def run(cfg: DictConfig, device: torch.device | str = "cpu") -> None:
         f"Running {len(items)} work items on {world_size} rank(s); streams "
         f"{sorted(variables)} -> {store_path(cfg) if output else 'no raw store'}"
     )
-    Pipeline(
-        runner,
-        output=output,
-        scorer=scorer,
-        output_variables=output_variables,
-        reduction=reduction,
-        regridder=regridders,
-        progress=progress,
-        device=device,
-        sync=sync,
-    ).run(items)
+    try:
+        Pipeline(
+            runner,
+            output=output,
+            scorer=scorer,
+            output_variables=output_variables,
+            reduction=reduction,
+            regridder=regridders,
+            progress=progress,
+            device=device,
+            sync=sync,
+        ).run(items)
+    finally:
+        if online_run is not None:
+            online_run.close()
     if online_run is not None:
         online_run.finalize()
 

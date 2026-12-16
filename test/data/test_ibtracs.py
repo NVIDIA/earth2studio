@@ -360,3 +360,7 @@ class TestIBTrACSMock:
         assert len(tcwnd_obs) > 0
         # All observations should be reasonable wind speeds in m/s
         assert all(tcwnd_obs > 0) and all(tcwnd_obs < 100)
+
+        # A storm in two region files is returned once
+        df_two = ds._compile_dataframe([task, task], time_list, variable_list, schema)
+        pd.testing.assert_frame_equal(df_two, df)

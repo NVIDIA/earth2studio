@@ -578,6 +578,7 @@ nav:
     - Documentation: blog/categories/documentation.md
 - Scorecards:
   - scorecard/generated/index.md
+  - Scorecard methodology: scorecard/methodology.md
   - Prognostic models:
     - FCN3: scorecard/generated/fcn3.md
     - Aurora: scorecard/generated/aurora.md
@@ -591,6 +592,7 @@ nav:
     - Pangu: scorecard/generated/pangu.md
     - SFNO: scorecard/generated/sfno.md
     - StormCast: scorecard/generated/stormcast.md
+    - WeatherNext 2: scorecard/generated/wn2.md
 - Earth2Academy: https://nvidia.github.io/earth2academy/
 - Changelog: https://github.com/NVIDIA/earth2studio/blob/main/CHANGELOG.md
 not_in_nav: |
