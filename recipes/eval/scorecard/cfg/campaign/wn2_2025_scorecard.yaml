@@ -35,14 +35,11 @@ defaults:
     - override /model: null   # self-contained: the model is defined right here
 
 model:
-    architecture: scorecard.utils.models.WeatherNext2Members
-    # Four checkpoints x 16 members: rank g of a 64-rank group loads
-    # checkpoint g // 16 + 1 (scorecard/utils/models.py).
-    load_args:
-        ensemble_size: ${ensemble_size}
-        members_per_rank: ${scoring.online.members_per_rank}
-        members_per_checkpoint: 16
-        scoring_mode: ${scoring.mode}
+    architecture: earth2studio.models.px.WeatherNext2
+    # Four checkpoints x 16 members: members 0-15 use checkpoint 1, 16-31
+    # checkpoint 2, and so on (load_args_by_member, docs/extending.md).
+    load_args_by_member:
+        checkpoint_member: [1, 2, 3, 4]
 
 project: wn2
 run_id: 2025_scorecard

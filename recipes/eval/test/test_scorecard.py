@@ -26,6 +26,7 @@ configs from the scorecard's config directory without loading a model.
 from __future__ import annotations
 
 import asyncio
+import copy
 import inspect
 import os
 import subprocess
@@ -50,7 +51,6 @@ from scorecard.run_scorecard import (
     source_labels,
 )
 from scorecard.utils.baselines import ClimatologyForecast, PersistenceBaseline
-from scorecard.utils.models import WeatherNext2Members, checkpoint_for_rank
 from scorecard.utils.sources import (
     ARCO_ERA5T,
     STORMCAST_LAT_LIM,
@@ -58,10 +58,12 @@ from scorecard.utils.sources import (
     stormcast_conditioning,
     stormcast_grid,
 )
+from src.campaign import online_scoring
+from src.models import check_member_campaign, resolve_member_load_args
+from src.online import group_for_rank, parse_online_settings, plan_groups
 
 from earth2studio.data import ARCO_ERA5, RegriddedSource
 from earth2studio.grids import LatLonGrid, resolve_grid
-from earth2studio.models.px import WeatherNext2
 from earth2studio.run import PrognosticRunner, work_items
 from test.conftest import SMALL_LAT, SMALL_LON, VARIABLES, compose_cfg
 
@@ -274,63 +276,31 @@ class TestARCOERA5T:
         assert temporary.cache == temporary.cache
 
 
-class TestWeatherNext2Members:
-    def test_each_checkpoint_supplies_one_block_of_members(self) -> None:
-        # 64 members, one per rank: two blocks of 64 ranks.
-        got = [checkpoint_for_rank(r, 64, 1, 16) for r in range(128)]
-        assert got[:64] == [1] * 16 + [2] * 16 + [3] * 16 + [4] * 16
-        assert got[64:] == got[:64]
-        # Four members per rank: 16 ranks per block, four ranks per checkpoint.
-        assert [checkpoint_for_rank(r, 64, 4, 16) for r in range(16)] == [
-            c for c in (1, 2, 3, 4) for _ in range(4)
-        ]
-
-    @pytest.mark.parametrize(
-        "ensemble_size, members_per_rank, members_per_checkpoint, match",
-        [
-            (64, 3, 16, "must divide ensemble_size"),
-            (48, 1, 16, "4 checkpoints"),
-            (64, 32, 16, "span two checkpoints"),
-        ],
-    )
-    def test_rejects_layouts_that_mix_checkpoints(
-        self, ensemble_size, members_per_rank, members_per_checkpoint, match
-    ) -> None:
-        with pytest.raises(ValueError, match=match):
-            checkpoint_for_rank(
-                0, ensemble_size, members_per_rank, members_per_checkpoint
-            )
-
-    def test_loads_the_checkpoint_of_its_rank(self, monkeypatch) -> None:
-        calls = []
-
-        def load_model(package, jit_compile=True, checkpoint_member=1):
-            calls.append((package, jit_compile, checkpoint_member))
-            return "model"
-
-        monkeypatch.setattr(WeatherNext2, "load_model", load_model)
-        monkeypatch.setenv("RANK", "37")
-        assert WeatherNext2Members.load_model("pkg", jit_compile=False) == "model"
-        assert calls == [("pkg", False, 3)]
-
-    @pytest.mark.parametrize("rank, fetched", [("0", [1, 2, 3, 4]), ("16", [])])
-    def test_rank_zero_fetches_every_checkpoint(
-        self, monkeypatch, rank, fetched
-    ) -> None:
-        # Rank 0 loads first and fills the package cache with all four
-        # checkpoints, so no two ranks download the same files at once.
-        resolved = []
-        package = SimpleNamespace(resolve=lambda path: resolved.append(path) or path)
-        monkeypatch.setattr(WeatherNext2, "load_model", lambda *a, **k: "model")
-        monkeypatch.setenv("RANK", rank)
-        WeatherNext2Members.load_model(package)
-        assert resolved == [WeatherNext2._params_path(c) for c in fetched]
-
-    def test_needs_online_scoring(self, monkeypatch) -> None:
-        # Only online scoring gives each rank the members of one checkpoint.
-        monkeypatch.setattr(WeatherNext2, "load_model", lambda *a, **k: "model")
-        with pytest.raises(ValueError, match="online scoring"):
-            WeatherNext2Members.load_model("pkg", scoring_mode="offline")
+@pytest.mark.parametrize(
+    "campaign",
+    ["wn2_2025_scorecard", "wn2_healda_2025_scorecard", "wn2_ifs_2026_scorecard"],
+)
+def test_wn2_members_split_evenly_over_the_four_checkpoints(campaign) -> None:
+    # Rank g of each 64-rank group loads checkpoint g // 16 + 1, as in the
+    # published scores. One rank per checkpoint loads ahead of the others, so
+    # each checkpoint downloads once.
+    cfg = compose_campaign(campaign, [])
+    ensemble_size = check_member_campaign(cfg, online_scoring(cfg))
+    group_size, per_rank = plan_groups(parse_online_settings(cfg), ensemble_size)
+    world_size = 2 * group_size
+    checkpoints, first = [], []
+    for rank in range(world_size):
+        group = group_for_rank(rank, world_size, group_size, per_rank)
+        rank_cfg = copy.deepcopy(cfg)
+        resolve_member_load_args(
+            rank_cfg, group.member_ids, ensemble_size, lead=group.block == 0
+        )
+        node = rank_cfg.model.get("forecast") or rank_cfg.model
+        checkpoints.append(node.load_args.checkpoint_member)
+        if node.load_first:
+            first.append(rank)
+    assert checkpoints == 2 * [c for c in (1, 2, 3, 4) for _ in range(16)]
+    assert first == [0, 16, 32, 48]
 
 
 class TestStormCastSources:
@@ -629,6 +599,9 @@ class TestCampaignConfigs:
         healda = compose_campaign(f"{model}_healda_2025_scorecard")
         assert healda.model.da.architecture == "earth2studio.models.da.HealDAv2"
         assert healda.model.forecast.architecture == era5.model.architecture
+        assert OmegaConf.select(
+            healda, "model.forecast.load_args_by_member"
+        ) == OmegaConf.select(era5, "model.load_args_by_member")
         for key in (
             "start_times",
             "nsteps",

@@ -27,7 +27,6 @@ scorecard/
   run_scorecard.py        predownload -> infer (scores online) -> score/prune
   export_scores.py        scores.zarr -> exports/eval_scores_<model>*.json
   utils/baselines.py      persistence and climatology baselines (prognostic models)
-  utils/models.py         model adapters: WeatherNext 2 checkpoint ensemble (see below)
   utils/sources.py        source adapters: StormCast grid, ERA5T (see below)
   models/<model>/outputs/ run data: stats.zarr + scores.zarr (not tracked)
   data/                   shared ERA5 stores (not tracked)
@@ -192,13 +191,12 @@ python export_scores.py aurora1p5ens_ifs \
 ## Checkpoint ensembles
 
 WeatherNext 2 ships four independently trained operational checkpoints.
-Its scorecard runs 16 members from each, 64 in all, as one ensemble.
-`utils/models.WeatherNext2Members` gives every rank the checkpoint of the
-members it carries. Each campaign runs one member per rank, so an
-ensemble group spans 64 ranks, eight 8-GPU nodes, and rank `g` of a group
-loads checkpoint `g // 16 + 1`. Online scoring lays the ranks out this
-way, so the adapter refuses any other `scoring.mode`. The three
-campaigns mirror the Aurora 1.5 Ensemble ones:
+Its scorecard runs 16 members from each, 64 in all, as one ensemble,
+with the recipe's `load_args_by_member` option described in
+[Extending the recipe](../docs/extending.md#bring-your-own-model).
+Each campaign runs one member per rank, so an ensemble group spans 64
+ranks, eight 8-GPU nodes, and rank `g` of a group loads checkpoint
+`g // 16 + 1`. The three campaigns mirror the Aurora 1.5 Ensemble ones:
 
 * `wn2_2025_scorecard` starts from ARCO ERA5 and scores against it.
 * `wn2_healda_2025_scorecard` starts from HealDA v2 analyses, with the
