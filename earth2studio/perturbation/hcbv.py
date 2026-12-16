@@ -89,6 +89,7 @@ class HemisphericCentredBredVector:
         self.seeding_perturbation_method = seeding_perturbation_method
         self.set_clip_indices()
         self._residual: list[torch.Tensor] = []
+        self._residual_time: np.ndarray | None = None
         self._seed: int | None = None
         self._rng_states: dict[str, torch.Tensor] = {}
 
@@ -96,6 +97,7 @@ class HemisphericCentredBredVector:
         """Seed the noise stream, clearing carried paired members on reset.
 
         With reset=False, an existing stream and its paired member are retained.
+        The paired member is only used by calls for the same time.
         The caller owns seeding the dynamical model, which may be shared with a
         forecast runner. Seeded noise draws leave global Torch RNG unchanged.
         """
@@ -293,6 +295,11 @@ class HemisphericCentredBredVector:
         # This is some pretty annoying logic to deal with storing the centered
         # perturbation for odd batch sizes... could be worse probably can be better
         # TLDR: if odd batch, store the last generated perturbation for next call
+        # The stored member is a full state, so it is only valid for its own time
+        time = x.coords["time"].values
+        if self._residual and not np.array_equal(self._residual_time, time):
+            self._residual = []
+        self._residual_time = time
         generator_size = 2 * int((batch_size + 1 - len(self._residual)) // 2)
         # Special case where we can skip the generation
         if generator_size == 0:
@@ -300,7 +307,7 @@ class HemisphericCentredBredVector:
         else:
             # Create generator if it doesn't exist
             generator = self.create_generator(
-                x.coords["time"].values, generator_size=generator_size, device=device
+                time, generator_size=generator_size, device=device
             )
             # Generate noise, and concat in batch dimension
             noise = self._residual + [next(generator) for _ in range(generator_size)]

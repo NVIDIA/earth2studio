@@ -20,6 +20,7 @@ from collections import OrderedDict
 import numpy as np
 import pytest
 import torch
+import xarray as xr
 
 from earth2studio.data import Constant, Random
 from earth2studio.models.batch import batch_func
@@ -291,3 +292,40 @@ def test_hem_centered_bred_batching(steps, device):
     # Note that the last two batches are not gaurenteed to be the same here
     # since the batch size 3 run requires two different generators
     assert torch.allclose(torch.cat([xout1a, xout1b])[:4], xout2[:4])
+
+
+def test_hem_centered_bred_carried_member_time():
+    # A paired member stored by an odd batch must not be used for another time
+    dc = OrderedDict(lat=np.linspace(90, -90, 16), lon=np.arange(16))
+    start = np.datetime64("2024-01-01", "ns")
+
+    class DaySource:
+        """Uniform analysis equal to 100 times the days since start"""
+
+        def __call__(self, time, variable):
+            time = np.atleast_1d(np.asarray(time, dtype="datetime64[ns]"))
+            days = np.floor((time - start) / np.timedelta64(1, "D"))
+            data = np.ones((len(time), len(variable), 16, 16), dtype=np.float32)
+            data *= 100 * days[:, None, None, None].astype(np.float32)
+            coords = OrderedDict(time=time, variable=np.asarray(variable), **dc)
+            return xr.DataArray(data, dims=tuple(coords), coords=coords)
+
+    prtb = HemisphericCentredBredVector(
+        model=Persistence(["u10m"], dc),
+        data=DaySource(),
+        seeding_perturbation_method=Gaussian(),
+        noise_amplitude=0.1,
+        integration_steps=2,
+    )
+
+    for day, batch in [(10, 3), (20, 2), (20, 1), (20, 1)]:
+        coords = OrderedDict(
+            ensemble=np.arange(batch),
+            time=np.array([start + np.timedelta64(day, "D")]),
+            lead_time=np.array([np.timedelta64(0, "h")]),
+            variable=np.array(["u10m"]),
+            **dc,
+        )
+        x = from_torch(torch.zeros(batch, 1, 1, 1, 16, 16), coords)
+        members = prtb(x).mean(["lat", "lon"]).values.ravel()
+        np.testing.assert_allclose(members, 100 * day, atol=2)
