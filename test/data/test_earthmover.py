@@ -1367,6 +1367,221 @@ class TestEarthmoverCustomRepoFeatures:
         member = out.sel(variable="other").isel(CELL)
         assert float(member.sel(number=1)) - float(member.sel(number=0)) == 100.0
 
+    def test_short_name_does_not_override_other_metadata(self, patch_earthmover):
+        # A ``short_name`` that contradicts the variable's own standard_name
+        # or GRIB_paramId is a label, not an identifier.
+        base = mock_earthmover_custom()["daily/surface"]["tas"]
+        store = xr.Dataset({"ps": base, "wspd": base + 1.0, "td": base + 2.0})
+        store["ps"].attrs = {"standard_name": "surface_air_pressure", "units": "Pa"}
+        store["wspd"].attrs = {"short_name": "sp", "standard_name": "wind_speed"}
+        store["td"].attrs = {"short_name": "2t", "GRIB_paramId": 168, "units": "K"}
+        patch_earthmover(store)
+        ds = EarthmoverCustomRepo("my-org/private")
+
+        out = ds(self.T0, ["sp", "d2m"])
+
+        assert float(out.sel(variable="sp").isel(CELL)) == CELL_VALUE
+        assert float(out.sel(variable="d2m").isel(CELL)) == CELL_VALUE + 2.0
+        with pytest.raises(ValueError, match="Could not resolve"):
+            ds(self.T0, "t2m")
+
+    @pytest.mark.parametrize(
+        "name,attrs",
+        [
+            ("lev", {"axis": "Z", "standard_name": "height", "units": "m"}),
+            ("level", {"units": "m"}),
+            ("hybrid", {"axis": "Z", "units": "1"}),
+            ("depth", {"axis": "Z", "positive": "down", "units": "m"}),
+        ],
+    )
+    def test_non_pressure_vertical_coordinate(self, patch_earthmover, name, attrs):
+        # Values that would match a pressure level if read as hPa.
+        store = mock_earthmover_cmip()["daily"].rename({"height": name})
+        store = store.assign_coords({name: [100.0, 500.0]})
+        store[name].attrs = attrs
+        store["ua"].attrs["standard_name"] = "eastward_wind"
+        patch_earthmover(store)
+        ds = EarthmoverCustomRepo("my-org/cmip", preprocess=_first_member)
+
+        with pytest.raises(ValueError):
+            ds(self.T0, "u500")
+
+    def test_pressure_coordinate_names(self, patch_earthmover):
+        store = mock_earthmover_custom()["daily/levels"].rename(
+            {"plev": "isobaricInhPa"}
+        )
+        store["isobaricInhPa"].attrs = {}
+        patch_earthmover(store)
+
+        out = EarthmoverCustomRepo("my-org/private")(self.T0, ["q850", "q500"])
+
+        assert_analysis_data_array(out, ["q850", "q500"])
+        assert float(out.sel(variable="q500").isel(CELL)) == CELL_VALUE + GRID_SIZE
+
+    @pytest.mark.parametrize("scalar", [False, True])
+    def test_single_pressure_level(self, patch_earthmover, scalar):
+        store = mock_earthmover_custom()["daily/levels"].rename({"hus": "ta"})
+        store["ta"].attrs = {"standard_name": "air_temperature", "units": "K"}
+        store = store.sel(plev=850.0) if scalar else store.sel(plev=[850.0])
+        patch_earthmover(store)
+        ds = EarthmoverCustomRepo("my-org/private")
+
+        # The 850 hPa temperature is not the 2 m temperature.
+        with pytest.raises(ValueError, match="Could not resolve"):
+            ds(self.T0, "t2m")
+        out = ds(self.T0, ["t850"])
+        assert float(out.isel(variable=0, **CELL)) == CELL_VALUE
+        with pytest.raises(ValueError, match="Could not resolve"):
+            ds(self.T0, "t500")
+
+    def test_named_variable_of_another_parameter(self, patch_earthmover):
+        # ERA5 names its 100 m wind ``u100``, the id of the wind at 100 hPa.
+        levels = mock_earthmover_custom()["daily/levels"].rename({"hus": "u"})
+        levels = levels.assign_coords(plev=[850.0, 100.0])
+        levels["u"].attrs = {"GRIB_paramId": 131, "units": "m s**-1"}
+        single = mock_earthmover_custom()["daily/surface"][["tas"]]
+        single = (single + 1000.0).rename({"tas": "u100"})
+        single["u100"].attrs = {
+            "GRIB_paramId": 228246,
+            "GRIB_shortName": "100u",
+            "units": "m s**-1",
+        }
+        patch_earthmover({"single": single, "pressure": levels})
+        ds = EarthmoverCustomRepo("my-org/era5", group=["single", "pressure"])
+
+        out = ds(self.T0, ["u100", "u100m"])
+
+        assert float(out.sel(variable="u100").isel(CELL)) == CELL_VALUE + GRID_SIZE
+        assert float(out.sel(variable="u100m").isel(CELL)) == CELL_VALUE + 1000.0
+
+    def test_variable_in_several_groups_is_ambiguous(self, patch_earthmover):
+        base = mock_earthmover_custom()["daily/surface"]
+        patch_earthmover({"a": base, "b": base + 1.0})
+        ds = EarthmoverCustomRepo("my-org/private", group=["a", "b"])
+
+        with pytest.raises(ValueError, match="list only the group"):
+            ds(self.T0, "t2m")
+
+    def test_soil_level_needs_a_soil_coordinate(self, patch_earthmover):
+        store = mock_earthmover_custom()["daily/surface"][["tas"]].rename(tas="ts")
+        store["ts"].attrs = {"standard_name": "surface_temperature", "units": "K"}
+        patch_earthmover(store)
+        ds = EarthmoverCustomRepo("my-org/private")
+
+        assert_analysis_data_array(ds(self.T0, ["skt"]), ["skt"])
+        with pytest.raises(ValueError, match="Could not resolve"):
+            ds(self.T0, "stl1")
+
+    @pytest.mark.parametrize(
+        "variable,units,stored,expected",
+        [
+            ("t2m", "degrees_Celsius", 20.0, 293.15),
+            ("t2m", "deg_C", 20.0, 293.15),
+            ("msl", "hPa", 1013.0, 101300.0),
+            ("sp", "mbar", 1013.0, 101300.0),
+        ],
+    )
+    def test_unit_spellings(self, patch_earthmover, variable, units, stored, expected):
+        base = mock_earthmover_custom()["daily/surface"][["tas"]] * 0.0 + stored
+        store = base.rename(tas=variable)
+        store[variable].attrs = {"units": units}
+        patch_earthmover(store)
+
+        out = EarthmoverCustomRepo("my-org/private")(self.T0, [variable])
+
+        assert float(out.isel(variable=0, **CELL)) == pytest.approx(expected)
+
+    def test_scalar_member_is_not_broadcast_over_other_members(self, patch_earthmover):
+        base = mock_earthmover_custom()["daily/surface"]
+        one = base[["tas"]].assign_coords(number=0)
+        three = base[["psl"]].expand_dims(number=[0, 1, 2])
+        patch_earthmover({"a": one, "b": three})
+        ds = EarthmoverCustomRepo(
+            "my-org/private", group=["a", "b"], keep_extra_dims=True
+        )
+
+        with pytest.raises(ValueError, match="do not share the same coordinates"):
+            ds(self.T0, ["t2m", "msl"])
+
+    @pytest.mark.parametrize(
+        "variables",
+        [["t2m", "u10m", "msl"], ["msl", "u10m", "t2m"], ["u10m", "msl", "t2m"]],
+    )
+    def test_groups_with_different_scalar_coordinates(
+        self, patch_earthmover, variables
+    ):
+        # cfgrib style: every group has its own scalar level coordinate.
+        base = mock_earthmover_custom()["daily/surface"]
+        t2m = base[["tas"]].assign_coords(heightAboveGround=2.0)
+        u10 = base[["tas"]].rename(tas="u10").assign_coords(heightAboveGround=10.0)
+        u10["u10"].attrs = {"GRIB_shortName": "10u", "units": "m s**-1"}
+        msl = base[["psl"]].assign_coords(surface=0.0)
+        patch_earthmover({"a": t2m, "b": u10, "c": msl})
+        ds = EarthmoverCustomRepo("my-org/private", group=["a", "b", "c"])
+
+        out = ds(self.T0, variables)
+
+        assert_analysis_data_array(out, variables)
+        assert not {"heightAboveGround", "surface"} & set(out.coords)
+        # Units of one variable do not describe the stacked array.
+        assert "units" not in out.attrs
+
+    def test_scalar_forecast_step_is_not_analysis(self, patch_earthmover):
+        store = mock_earthmover_custom()["daily/surface"].assign_coords(
+            step=np.timedelta64(6, "h")
+        )
+        patch_earthmover(store)
+
+        with pytest.raises(ValueError, match="forecast"):
+            EarthmoverCustomRepo("my-org/private")(self.T0, "t2m")
+
+    def test_duplicate_longitude_after_wrapping(self, patch_earthmover):
+        base = mock_earthmover_custom()["daily/surface"]
+        lon = np.array([-180.0, -90.0, 0.0, 90.0, 180.0])
+        data = np.zeros((CUSTOM_TIMES.size, LAT.size, lon.size), dtype="float32")
+        store = xr.Dataset(
+            {
+                "tas": (
+                    ("time", "lat", "lon"),
+                    data,
+                    {**base["tas"].attrs, "units": "K"},
+                )
+            },
+            coords={"time": base["time"], "lat": LAT, "lon": lon},
+        )
+        patch_earthmover(store)
+
+        with pytest.raises(ValueError, match="more than once"):
+            EarthmoverCustomRepo("my-org/private")(self.T0, "t2m")
+
+    def test_time_beyond_nanosecond_range(self, patch_earthmover):
+        base = mock_earthmover_custom()["daily/surface"]
+        times = np.array(["2290-01-01T12", "2290-01-02T12"], dtype="datetime64[s]")
+        store = base.assign_coords(time=times)
+        patch_earthmover(store)
+        ds = EarthmoverCustomRepo("my-org/cmip")
+
+        assert ds.available(datetime(2290, 1, 1, 12))
+        out = ds(datetime(2290, 1, 2, 12), ["t2m"])
+        assert out.shape == (1, 1, LAT.size, LON.size)
+        assert out.time.values[0] == np.datetime64("2290-01-02T12")
+        # The second stored time, converted from degC.
+        assert float(out.isel(variable=0, **CELL)) == pytest.approx(
+            CELL_VALUE + GRID_SIZE + 273.15
+        )
+
+    def test_missing_group_is_named(self, patch_earthmover):
+        earthmover = patch_earthmover(mock_earthmover_custom())
+
+        def _open_zarr(_store, group=None, **kwargs):
+            raise KeyError(f"group not found at path {group!r}")
+
+        earthmover.xr.open_zarr = _open_zarr
+        ds = EarthmoverCustomRepo("my-org/private", group="daily/typo")
+
+        with pytest.raises(ValueError, match="Group 'daily/typo' was not found"):
+            ds(self.T0, "t2m")
+
     def test_grid_checked_on_connect(self, patch_earthmover):
         base = mock_earthmover_custom()["daily/surface"]
         shuffled = base.isel(lat=[0, 2, 1, 3, 4, 5, 6, 7, 8])

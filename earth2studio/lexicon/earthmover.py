@@ -19,6 +19,7 @@ from __future__ import annotations
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -127,10 +128,10 @@ _STANDARD_NAMES: dict[str, str] = {
     "slhf": "surface_upward_latent_heat_flux",
     "sp": "surface_air_pressure",
     "sst": "sea_surface_temperature",
-    "stl1": "surface_temperature",
-    "stl2": "surface_temperature",
-    "stl3": "surface_temperature",
-    "stl4": "surface_temperature",
+    "stl1": "soil_temperature",
+    "stl2": "soil_temperature",
+    "stl3": "soil_temperature",
+    "stl4": "soil_temperature",
     "ssrd": "surface_downwelling_shortwave_flux_in_air",
     "strd": "surface_downwelling_longwave_flux_in_air",
     "t": "air_temperature",
@@ -269,8 +270,23 @@ def normalize_units(units: str | None) -> str:
     u = units.strip().lower()
     u = u.replace("**", "").replace("^", "")
     u = u.replace(" ", "")
-    if u in {"degree_celsius", "degreec", "degc", "celsius", "degreescelsius"}:
+    if u in {
+        "degree_celsius",
+        "degrees_celsius",
+        "degreescelsius",
+        "degreec",
+        "degreesc",
+        "degree_c",
+        "degrees_c",
+        "deg_c",
+        "degc",
+        "celsius",
+        "°c",
+        "c",
+    }:
         return "degc"
+    if u in {"hpa", "hectopascal", "hectopascals", "mbar", "millibar", "millibars"}:
+        return "hpa"
     if u in {"k", "kelvin"}:
         return "k"
     if u in {"1", "(0-1)", "0-1", "fraction", "dimensionless"}:
@@ -303,6 +319,11 @@ def make_modifier(spec: VariableSpec, src_units: str | None) -> Callable:
         return lambda x: x * GRAVITY
     if spec.short_name in {"gh", "z"} and src == "m2s-2" and dst == "m":
         return lambda x: x / GRAVITY
+
+    if src == "hpa" and dst == "pa":
+        return lambda x: x * 100.0
+    if src == "pa" and dst == "hpa":
+        return lambda x: x / 100.0
 
     if src == "percent" and dst == "1":
         return lambda x: x / 100.0
@@ -490,20 +511,27 @@ class EarthmoverCustomLexicon(_EarthmoverLexiconBase):
     SPECS: dict[str, VariableSpec] = _build_specs(VOCAB)
 
 
+_DEPRECATED_ALIASES = {
+    "EarthMoverERA5Lexicon": EarthmoverERA5Lexicon,
+    "EarthMoverIFSInitialConditionLexicon": EarthmoverIFSInitialConditionLexicon,
+    "EarthMoverIFSLexicon": EarthmoverIFSLexicon,
+}
+
+if TYPE_CHECKING:
+    EarthMoverERA5Lexicon = EarthmoverERA5Lexicon
+    EarthMoverIFSInitialConditionLexicon = EarthmoverIFSInitialConditionLexicon
+    EarthMoverIFSLexicon = EarthmoverIFSLexicon
+
+
 def __getattr__(name: str) -> type[object]:
     """Return deprecated lexicon aliases."""
-    aliases = {
-        "EarthMoverERA5Lexicon": EarthmoverERA5Lexicon,
-        "EarthMoverIFSInitialConditionLexicon": EarthmoverIFSInitialConditionLexicon,
-        "EarthMoverIFSLexicon": EarthmoverIFSLexicon,
-    }
-    if name in aliases:
-        renamed = aliases[name].__name__
+    if name in _DEPRECATED_ALIASES:
+        renamed = _DEPRECATED_ALIASES[name].__name__
         warnings.warn(
             f"{name} has been renamed to {renamed} and will be removed in a future "
             "release.",
             DeprecationWarning,
             stacklevel=2,
         )
-        return aliases[name]
+        return _DEPRECATED_ALIASES[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

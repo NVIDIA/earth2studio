@@ -27,6 +27,7 @@ from .cmip6 import CMIP6Lexicon
 from .cosmo import CosmoLexicon
 from .dwd_synop import DWDSynopLexicon
 from .dynamical import DynamicalLexicon
+from .earthmover import _DEPRECATED_ALIASES as _EARTHMOVER_ALIASES
 from .earthmover import (
     EarthmoverCustomLexicon,
     EarthmoverERA5Lexicon,
@@ -75,9 +76,7 @@ def __getattr__(name: str) -> type[object]:
     aliases = {
         "ARCOLexicon": ARCO_ERA5Lexicon,
         "CDSLexicon": CDS_ERA5Lexicon,
-        "EarthMoverERA5Lexicon": EarthmoverERA5Lexicon,
-        "EarthMoverIFSInitialConditionLexicon": EarthmoverIFSInitialConditionLexicon,
-        "EarthMoverIFSLexicon": EarthmoverIFSLexicon,
+        **_EARTHMOVER_ALIASES,
     }
     if name in aliases:
         renamed = aliases[name].__name__

@@ -15,6 +15,7 @@
 # limitations under the License.
 
 import warnings
+from typing import TYPE_CHECKING
 
 from . import _gdal  # noqa: F401  (must come before the ECMWF-backed sources)
 from .ace2 import ACE2ERA5Data
@@ -115,6 +116,13 @@ from .xr import (
     DataSetFile,
     InferenceOutputSource,
 )
+
+if TYPE_CHECKING:
+    from .earthmover import (
+        EarthMoverBrightBandIFS,
+        EarthMoverBrightBandIFS_FX,
+        EarthMoverERA5,
+    )
 
 
 def __getattr__(name: str) -> type[object]:

@@ -23,7 +23,7 @@ import warnings
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import NoReturn, cast
+from typing import TYPE_CHECKING, NoReturn, cast
 
 import numpy as np
 import pandas as pd
@@ -69,15 +69,29 @@ _LAT_NAMES = ("latitude", "lat")
 _LON_NAMES = ("longitude", "lon")
 _TIME_NAMES = ("time", "valid_time", "init_time", "forecast_reference_time")
 _LEAD_NAMES = ("lead_time", "step", "prediction_timedelta", "forecast_period")
+# Compared against lower-cased coordinate names.
 _VERTICAL_NAMES = (
     "pressure_level",
-    "isobaricInhPa",
+    "isobaricinhpa",
     "isobaric",
+    "pressure",
     "level",
     "plev",
     "lev",
 )
-_SOIL_NAMES = ("soil_level", "soilLayer", "soil_layer", "depthBelowLandLayer")
+_SOIL_NAMES = ("soil_level", "soillayer", "soil_layer", "depthbelowlandlayer")
+_PRESSURE_UNITS = (
+    "pa",
+    "pascal",
+    "pascals",
+    "hpa",
+    "hectopascal",
+    "hectopascals",
+    "mbar",
+    "millibar",
+    "millibars",
+    "mb",
+)
 _HEIGHT_NAMES = ("height", "heightaboveground", "height_above_ground", "altitude")
 _API_KEY_ENV_VAR = "EARTHMOVER_API_KEY"  # noqa: S105
 
@@ -206,7 +220,13 @@ class _ArraylakeStore:
                 "(https://www.earthmover.io/marketplace), then ensure you are "
                 f"authenticated by setting {_API_KEY_ENV_VAR}."
             ) from err
-        if any(k in msg for k in ("404", "not found", "does not exist")):
+        missing = any(k in msg for k in ("404", "not found", "does not exist"))
+        if missing and group:
+            raise ValueError(
+                f"Group {group!r} was not found in Arraylake repo '{self.repo}'. "
+                "Check the group argument against the repository layout."
+            ) from err
+        if missing:
             raise ValueError(
                 f"Arraylake repo '{loc}' was not found. Check the 'org/repo' name "
                 "and (for Marketplace data) that your subscription is active."
@@ -349,32 +369,52 @@ class _DatasetResolver:
     def _vertical_coord(cls, da: xr.DataArray) -> str | None:
         """Return the pressure coordinate on ``da``, if any.
 
-        Detected via CF ``standard_name='air_pressure'`` / ``axis='Z'`` first,
-        falling back to common coordinate names. CF puts ``axis='Z'`` on every
-        vertical coordinate, so height and soil coordinates are excluded.
+        A coordinate that says it is pressure (``standard_name='air_pressure'``
+        or pressure units) is preferred over one that is only assumed to be,
+        see :py:meth:`_is_pressure`.
         """
+        assumed = None
         for coord in da.coords:
-            attrs = da[coord].attrs
-            if attrs.get("standard_name") == "air_pressure":
+            explicit = cls._is_pressure(da, coord)
+            if explicit:
                 return str(coord)
-            if (
-                attrs.get("axis") == "Z"
-                and not cls._is_height(da, coord)
-                and coord != cls._soil_coord(da)
-            ):
-                return str(coord)
-        for coord in da.coords:
-            if str(coord).lower() in _VERTICAL_NAMES:
-                return str(coord)
-        return None
+            if explicit is None and assumed is None:
+                assumed = str(coord)
+        return assumed
+
+    @classmethod
+    def _is_pressure(cls, da: xr.DataArray, coord: Hashable) -> bool | None:
+        """Whether ``coord`` is a pressure-level coordinate of ``da``.
+
+        True if its metadata says so, False if not, and None if it is only
+        assumed to be one: a coordinate without units or ``standard_name``
+        that carries CF ``axis='Z'`` or a common pressure-level name. CF puts
+        ``axis='Z'`` on every vertical coordinate, and names such as ``lev``
+        are also used for heights, model levels and depths, so units and
+        ``standard_name`` decide when they are given.
+        """
+        if da[coord].ndim > 1:
+            return False
+        attrs = da[coord].attrs
+        name = str(coord).lower()
+        standard_name = attrs.get("standard_name")
+        if standard_name == "air_pressure":
+            return True
+        if standard_name or cls._is_height(da, coord) or name in _SOIL_NAMES:
+            return False
+        units = str(attrs.get("units", "")).strip().lower()
+        if units:
+            return units in _PRESSURE_UNITS
+        if attrs.get("axis") == "Z" or name in _VERTICAL_NAMES:
+            return None
+        return False
 
     @classmethod
     def _soil_coord(cls, da: xr.DataArray) -> str | None:
         """Return the soil-level coordinate on ``da``, if any."""
         for coord in da.coords:
-            name = str(coord)
-            if name in _SOIL_NAMES or name.lower() in _SOIL_NAMES:
-                return name
+            if str(coord).lower() in _SOIL_NAMES:
+                return str(coord)
         return None
 
     @staticmethod
@@ -425,19 +465,16 @@ class _DatasetResolver:
         """Return the matching rule name for ``da`` against ``spec``, else None.
 
         Priority: ECMWF ``GRIB_paramId`` -> ``GRIB_shortName`` / ``short_name``
-        / cfVarName / variable name -> CF ``standard_name``.
+        / cfVarName / variable name -> CF ``standard_name``. ``short_name`` is
+        not a GRIB key and may be a free label, so it only counts when the
+        variable's ``GRIB_paramId`` and ``standard_name`` do not say otherwise.
         """
         attrs = da.attrs
-        param_id = attrs.get("GRIB_paramId")
-        if param_id is not None and spec.param_id is not None:
-            try:
-                if int(param_id) == spec.param_id:
-                    return "paramId"
-            except (TypeError, ValueError):
-                pass
+        other_param = self._is_other_parameter(da, spec)
+        if other_param is False:
+            return "paramId"
         source_names = {
             str(attrs.get("GRIB_shortName", "")),
-            str(attrs.get("short_name", "")),
             str(attrs.get("GRIB_cfVarName", "")),
             str(da.name),
         }
@@ -445,9 +482,29 @@ class _DatasetResolver:
         if source_names & target_names:
             return "shortName"
         sn = attrs.get("standard_name", "")
+        if (
+            str(attrs.get("short_name", "")) in target_names
+            and not other_param
+            and (not sn or not spec.standard_name or sn == spec.standard_name)
+        ):
+            return "shortName"
         if spec.standard_name and sn == spec.standard_name:
             return "standardName"
         return None
+
+    @staticmethod
+    def _is_other_parameter(da: xr.DataArray, spec: VariableSpec) -> bool | None:
+        """Whether ``GRIB_paramId`` of ``da`` differs from that of ``spec``.
+
+        None if either is unknown.
+        """
+        param_id = da.attrs.get("GRIB_paramId")
+        if param_id is None or spec.param_id is None:
+            return None
+        try:
+            return int(param_id) != spec.param_id
+        except (TypeError, ValueError):
+            return None
 
     def resolve(self, variable: str) -> _Resolved:
         """Resolve an Earth2Studio variable id to a dataset variable.
@@ -469,7 +526,13 @@ class _DatasetResolver:
             satisfies its metadata descriptor.
         """
         if not self._strict and variable in self._index:
-            return self._resolve_named(variable)
+            known = self._specs.get(variable)
+            # A repository may use an Earth2Studio id for another field: ERA5
+            # names its 100 m wind ``u100``, the id of the wind at 100 hPa.
+            if known is None or not any(
+                self._is_other_parameter(da, known) for _, da in self._index[variable]
+            ):
+                return self._resolve_named(variable)
         try:
             spec = self._specs[variable]
         except KeyError:
@@ -496,8 +559,14 @@ class _DatasetResolver:
             scoord = self._soil_coord(da)
             if want_pressure_level and vcoord is None:
                 continue
-            if not want_pressure_level and vcoord is not None and ds[vcoord].size > 1:
-                # A multi-level field cannot satisfy a surface request.
+            if (
+                not want_pressure_level
+                and vcoord is not None
+                and (ds[vcoord].size > 1 or rule == "standardName")
+            ):
+                # A multi-level field cannot satisfy a surface request, and
+                # standard_name alone cannot tell a single pressure level
+                # (e.g. the 850 hPa temperature) from the surface field.
                 continue
 
             level_selection: dict[str, float] = {}
@@ -507,14 +576,19 @@ class _DatasetResolver:
                 sel = self._level_value(ds[vcoord], spec.level)
                 if sel is None:
                     continue
-                level_selection[vcoord] = sel
+                if vcoord in da.dims:
+                    level_selection[vcoord] = sel
             elif want_soil_level and scoord is not None:
                 if spec.level is None:
                     continue
                 sel = self._level_value(ds[scoord], spec.level)
                 if sel is None:
                     continue
-                level_selection[scoord] = sel
+                if scoord in da.dims:
+                    level_selection[scoord] = sel
+            elif want_soil_level and rule == "standardName":
+                # standard_name is shared by all soil levels.
+                continue
 
             height = self._implied_height(variable)
             hcoord = self._height_coord(da)
@@ -555,6 +629,12 @@ class _DatasetResolver:
         best_tier = ranked[0][0]
         best = [r for tier, r in ranked if tier == best_tier]
         distinct = {r.var_name for r in best}
+        if len(distinct) == 1 and len(best) > 1:
+            raise ValueError(
+                f"Variable '{best[0].var_name}', which provides Earth2Studio "
+                f"variable '{variable}', exists in {len(best)} groups of repo "
+                f"'{self._name}'; list only the group that should provide it."
+            )
         if len(distinct) > 1:
             # Several dataset variables match equally well (typically by
             # standard_name only, which cannot disambiguate e.g. wind height).
@@ -639,7 +719,7 @@ class _DatasetResolver:
 
         Handles pressure coordinates stored in hPa or Pa.
         """
-        values = np.asarray(coord.values, dtype="float64")
+        values = np.atleast_1d(np.asarray(coord.values, dtype="float64"))
         unit = str(coord.attrs.get("units", "")).strip().lower()
         target = level_hpa * 100.0 if unit in {"pa", "pascal", "pascals"} else level_hpa
         match = np.isclose(values, target, rtol=1e-3, atol=1e-6)
@@ -704,10 +784,19 @@ class _DatasetResolver:
         if not np.array_equal(labels, wrapped):
             # e.g. int8 cannot hold 340: keep the wider dtype.
             labels = wrapped
+        if np.unique(labels).size != labels.size:
+            raise ValueError(
+                "The longitude axis holds a meridian more than once after "
+                "mapping it to [0, 360), e.g. both -180 and 180. Drop the "
+                "repeated point before use, e.g. "
+                "ds.isel(<longitude dimension>=slice(None, -1))."
+            )
         da = da.assign_coords(lon=labels)
         if lon.size > 1 and not (np.diff(wrapped) > 0).all():
             spacing = np.abs(np.diff(lon.astype("float64"))).max()
-            if float(lon.max()) - float(lon.min()) + spacing >= 360.0 - 1e-6:
+            # Tolerance for float32 axes, whose span rounds to just below 360.
+            tolerance = max(1e-6, 1e-3 * spacing)
+            if float(lon.max()) - float(lon.min()) + spacing >= 360.0 - tolerance:
                 da = da.sortby("lon")
         return da
 
@@ -842,7 +931,24 @@ class _DatasetResolver:
 
         da = self._select_variable(resolved, time_sel, extra_sel=extra_sel)
         if lead_coord is not None and lead_coord != "lead_time":
+            da = da.drop_vars("lead_time", errors="ignore")
             da = da.rename({lead_coord: "lead_time"})
+        if lead_sel is None:
+            for coord in da.coords:
+                lead = da[coord]
+                if (
+                    str(coord).lower() in _LEAD_NAMES
+                    and lead.ndim == 0
+                    and np.issubdtype(lead.dtype, np.timedelta64)
+                    and lead.values != np.timedelta64(0, "ns")
+                ):
+                    raise ValueError(
+                        f"Repo '{self._name}' variable '{resolved.var_name}' "
+                        f"holds a single non-zero lead time ('{coord}'), so it "
+                        "is forecast data. Use a forecast source such as "
+                        "EarthmoverCustomRepo_FX, with the lead time as a "
+                        f"dimension (e.g. ds.expand_dims('{coord}'))."
+                    )
 
         # Size-one level and zero-lead dimensions carry no information. Other
         # size-one dimensions (e.g. a single ensemble member) are only dropped
@@ -902,6 +1008,32 @@ class _DatasetResolver:
         along it. Each dimension follows the order of the first variable
         that has it.
         """
+        if not arrays:
+            raise ValueError("At least one variable must be requested.")
+        # Coordinates that are not a dimension describe one variable or one
+        # group (cfgrib's scalar ``heightAboveGround``, an ``expver`` per
+        # time) and would otherwise have to agree between all variables. A
+        # scalar one that is a dimension elsewhere, e.g. a single ensemble
+        # member, is kept as that dimension so that it is compared, not
+        # broadcast over the other members.
+        all_dims = {dim for arr in arrays for dim in arr.dims}
+        prepared = []
+        for arr in arrays:
+            scalars = [c for c in arr.coords if c in all_dims and arr[c].ndim == 0]
+            prepared.append(arr.expand_dims(scalars) if scalars else arr)
+        shared = set.intersection(
+            *(
+                {c for c in arr.coords if c not in arr.dims and arr[c].ndim > 0}
+                for arr in prepared
+            )
+        )
+        arrays = [
+            arr.drop_vars(
+                [c for c in arr.coords if c not in arr.dims and c not in shared]
+            )
+            for arr in prepared
+        ]
+
         refs: dict[Hashable, pd.Index] = {}
         ordered = []
         for arr in arrays:
@@ -924,7 +1056,8 @@ class _DatasetResolver:
         try:
             if len({arr.dims for arr in ordered}) > 1:
                 ordered = list(xr.broadcast(*xr.align(*ordered, join="exact")))
-            out = xr.concat(ordered, dim="variable", join="exact")
+            # Attributes such as units describe one variable only.
+            out = xr.concat(ordered, dim="variable", join="exact", combine_attrs="drop")
         except ValueError as err:
             raise ValueError(
                 f"Variables {variables} in repo '{self._name}' do not share "
@@ -954,7 +1087,7 @@ class _DatasetResolver:
             if time_coord is None:
                 continue
             has_time_coord = True
-            if not (ds[time_coord].values.astype("datetime64[ns]") == t64).any():
+            if not (ds[time_coord].values == t64).any():
                 return False
         return has_time_coord
 
@@ -1157,7 +1290,8 @@ class _EarthmoverAnalysis(_EarthmoverSource):
         resolver = await self._connect()
         await self._validate_times(time_list)
 
-        time_sel = np.array(time_list, dtype="datetime64[ns]")
+        # Microseconds, like ``datetime``: nanoseconds only span 1678 to 2262.
+        time_sel = np.array(time_list, dtype="datetime64[us]")
         arrays = [resolver.prepare_variable(v, time_sel) for v in variable_list]
 
         out = resolver.concat_variables(arrays, variable_list).transpose(
@@ -1222,7 +1356,8 @@ class _EarthmoverForecast(_EarthmoverSource):
         resolver = await self._connect()
         await self._validate_times(time_list)
 
-        time_sel = np.array(time_list, dtype="datetime64[ns]")
+        # Microseconds, like ``datetime``: nanoseconds only span 1678 to 2262.
+        time_sel = np.array(time_list, dtype="datetime64[us]")
         lead_sel = np.array(lead_list, dtype="timedelta64[ns]")
         arrays = [
             resolver.prepare_variable(v, time_sel, lead_sel=lead_sel)
@@ -1294,8 +1429,11 @@ class EarthmoverCustomRepo(_EarthmoverAnalysis):
        are not Earth2Studio variables are allowed this way and are returned
        without unit conversion.
     2. ``GRIB_paramId``, then ``GRIB_shortName`` / ``short_name`` /
-       ``GRIB_cfVarName`` / variable name, then CF ``standard_name`` metadata. Pressure-level
-       variables are selected from a pressure coordinate in hPa or Pa.
+       ``GRIB_cfVarName`` / variable name, then CF ``standard_name`` metadata.
+       Pressure-level variables are selected from a pressure coordinate in hPa
+       or Pa, recognised by ``standard_name='air_pressure'`` or its units. A
+       variable named like an id but carrying another ``GRIB_paramId``, such
+       as ERA5's 100 m wind ``u100``, is not used for that id.
 
     A variable on several heights or levels is never guessed; an error asks
     for an explicit choice.
@@ -1408,8 +1546,11 @@ class EarthmoverCustomRepo_FX(_EarthmoverForecast):
        are not Earth2Studio variables are allowed this way and are returned
        without unit conversion.
     2. ``GRIB_paramId``, then ``GRIB_shortName`` / ``short_name`` /
-       ``GRIB_cfVarName`` / variable name, then CF ``standard_name`` metadata. Pressure-level
-       variables are selected from a pressure coordinate in hPa or Pa.
+       ``GRIB_cfVarName`` / variable name, then CF ``standard_name`` metadata.
+       Pressure-level variables are selected from a pressure coordinate in hPa
+       or Pa, recognised by ``standard_name='air_pressure'`` or its units. A
+       variable named like an id but carrying another ``GRIB_paramId``, such
+       as ERA5's 100 m wind ``u100``, is not used for that id.
 
     A variable on several heights or levels is never guessed; an error asks
     for an explicit choice.
@@ -1734,6 +1875,11 @@ class EarthmoverBrightbandIFS_FX(_EarthmoverForecast):
             grid="latlon-0.25deg",
         )
 
+
+if TYPE_CHECKING:
+    EarthMoverERA5 = EarthmoverERA5
+    EarthMoverBrightBandIFS = EarthmoverBrightbandIFS
+    EarthMoverBrightBandIFS_FX = EarthmoverBrightbandIFS_FX
 
 _DEPRECATED_ALIASES = {
     "EarthMoverERA5": EarthmoverERA5,

@@ -22,8 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Arraylake repositories, with an explicit `group` layout and a `preprocess` hook.
 - `EarthmoverCustomRepo_FX` forecast data source for custom or private Earthmover
   Arraylake repositories, with an explicit `group` layout and a `preprocess` hook.
+- `EarthmoverCustomLexicon`, the union of the Earthmover Marketplace lexicons, used by
+  the custom repository data sources.
 - Earthmover data sources also match variables by a `short_name` attribute, as stored
-  by dynamical.org repositories, next to `GRIB_shortName`.
+  by dynamical.org repositories, when it agrees with the variable's `GRIB_paramId` and
+  `standard_name`.
+- Earthmover data sources convert pressure stored in hPa or mbar and more spellings of
+  degrees Celsius.
 - `earth2studio.run.stored_coords` returns the coordinates a `Pipeline` will store
   for each stream, so a scorer or verification store can be set up before the
   pipeline runs.
@@ -65,6 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default, with improved forecast skill. Hugging Face pinned to a commit; healda moved
   to 0.2.0.
 - Eval recipe online fair CRPS uses a faster sort-based kernel from 8 members up.
+- Earthmover data sources no longer copy the attributes of the first requested
+  variable, such as its `units`, to the returned array.
 - Renamed the Earthmover data sources and lexicons to the provider's spelling:
   `EarthmoverERA5`, `EarthmoverBrightbandIFS`, `EarthmoverBrightbandIFS_FX`,
   `EarthmoverERA5Lexicon`, `EarthmoverIFSLexicon` and
