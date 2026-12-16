@@ -64,6 +64,8 @@ from src.online import group_for_rank, parse_online_settings, plan_groups
 
 from earth2studio.data import ARCO_ERA5, RegriddedSource
 from earth2studio.grids import LatLonGrid, resolve_grid
+from earth2studio.models.px import WeatherNext2
+from earth2studio.models.px.aurora1p5 import INPUT_VARIABLES as AURORA_INPUTS
 from earth2studio.run import PrognosticRunner, work_items
 from test.conftest import SMALL_LAT, SMALL_LON, VARIABLES, compose_cfg
 
@@ -301,6 +303,27 @@ def test_wn2_members_split_evenly_over_the_four_checkpoints(campaign) -> None:
             first.append(rank)
     assert checkpoints == 2 * [c for c in (1, 2, 3, 4) for _ in range(16)]
     assert first == [0, 16, 32, 48]
+
+
+@pytest.mark.parametrize(
+    "campaign, inputs, era5t",
+    [
+        ("aurora1p5ens_ifs_2026_scorecard", AURORA_INPUTS, "sic"),
+        ("wn2_ifs_2026_scorecard", WeatherNext2.INPUT_VARIABLES, "sst"),
+    ],
+)
+@pytest.mark.parametrize("overrides", [[], ["output.variables=[t2m]"]])
+def test_ifs_campaigns_route_every_model_input(
+    campaign, inputs, era5t, overrides
+) -> None:
+    # The initial conditions need every model input, whatever the run scores,
+    # so scoring only t2m must keep every input routed to a source.
+    cfg = compose_campaign(campaign, overrides)
+    routes = OmegaConf.to_container(cfg.ic_source.variables, resolve=True)
+    assert routes["era5t"] == [era5t]
+    assert sorted(routes["ifs"]) == sorted(set(inputs) - {era5t})
+    if overrides:
+        assert list(cfg.scoring.variables) == ["t2m"]
 
 
 class TestStormCastSources:

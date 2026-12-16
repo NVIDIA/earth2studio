@@ -95,8 +95,18 @@ ic_source:
             cache: false
             verbose: false
     # Source name -> variables it serves (earth2studio.data.CompositeSource).
+    # Every Aurora input but sic. Scoring reuses this list; a run that
+    # scores fewer variables still reads the full initial conditions.
     variables:
-        ifs: ${output.variables}
+        ifs: [
+            z1000, z925, z850, z700, z600, z500, z400, z300, z250, z200, z150, z100, z50,
+            q1000, q925, q850, q700, q600, q500, q400, q300, q250, q200, q150, q100, q50,
+            t1000, t925, t850, t700, t600, t500, t400, t300, t250, t200, t150, t100, t50,
+            u1000, u925, u850, u700, u600, u500, u400, u300, u250, u200, u150, u100, u50,
+            v1000, v925, v850, v700, v600, v500, v400, v300, v250, v200, v150, v100, v50,
+            msl, u10m, v10m, t2m, d2m, tcwv, tcc, u100m, v100m,
+            sp, lcc, mcc, hcc, skt, stl1, swvl1, sd,
+        ]
         era5t:
             - sic
 output:
@@ -114,89 +124,8 @@ output:
     chunks:
         time: 1
         lead_time: 1
-    variables:
-    - z1000
-    - z925
-    - z850
-    - z700
-    - z600
-    - z500
-    - z400
-    - z300
-    - z250
-    - z200
-    - z150
-    - z100
-    - z50
-    - q1000
-    - q925
-    - q850
-    - q700
-    - q600
-    - q500
-    - q400
-    - q300
-    - q250
-    - q200
-    - q150
-    - q100
-    - q50
-    - t1000
-    - t925
-    - t850
-    - t700
-    - t600
-    - t500
-    - t400
-    - t300
-    - t250
-    - t200
-    - t150
-    - t100
-    - t50
-    - u1000
-    - u925
-    - u850
-    - u700
-    - u600
-    - u500
-    - u400
-    - u300
-    - u250
-    - u200
-    - u150
-    - u100
-    - u50
-    - v1000
-    - v925
-    - v850
-    - v700
-    - v600
-    - v500
-    - v400
-    - v300
-    - v250
-    - v200
-    - v150
-    - v100
-    - v50
-    - msl
-    - u10m
-    - v10m
-    - t2m
-    - d2m
-    - tcwv
-    - tcc
-    - u100m
-    - v100m
-    - sp
-    - lcc
-    - mcc
-    - hcc
-    - skt
-    - stl1
-    - swvl1
-    - sd
+    # Aurora's inputs but sic (ic_source.variables.ifs).
+    variables: ${ic_source.variables.ifs}
 scoring:
     mode: online
     variables: ${output.variables}
