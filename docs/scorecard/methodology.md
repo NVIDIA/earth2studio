@@ -23,16 +23,18 @@ The recipe scores every grid point, weights it by the cosine of latitude, and
 averages over the initial conditions. Regional models on a projected grid
 weight every grid point the same. Each variable keeps its own units.
 
-| Metric | What it measures |
-| --- | --- |
-| RMSE, MAE | deterministic error |
-| LSD | log spectral distance, the error in the power spectrum, whole globe only |
-| Ensemble-mean MSE | error of the ensemble mean |
-| CRPS | error of the full ensemble distribution |
-| Ensemble variance | spread of the ensemble |
-| Spread-skill ratio | spread over ensemble-mean RMSE, 1.0 for a calibrated ensemble |
+| Metric | What it measures | Units |
+| --- | --- | --- |
+| RMSE, MAE | error of a single forecast, one member for an ensemble | variable's |
+| Log spectral distance | error in the power spectrum, whole globe only | dB |
+| RMSE (ensemble mean) | error of the ensemble mean | variable's |
+| CRPS | error of the full ensemble distribution | variable's |
+| Spread | square root of the mean ensemble variance | variable's |
+| Spread / Skill | Spread over RMSE (ensemble mean), 1.0 for a calibrated ensemble | none |
 
-For RMSE, MAE, LSD, ensemble-mean MSE, and CRPS, lower is better.
+Both RMSE curves and Spread take the square root after averaging over the
+initial conditions, so they carry the variable's units. For RMSE, MAE, log
+spectral distance, RMSE (ensemble mean), and CRPS, lower is better.
 Deterministic models report the deterministic metrics only.
 
 ## Initializations
