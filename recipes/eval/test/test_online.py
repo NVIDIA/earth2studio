@@ -1292,6 +1292,22 @@ class TestReadSplit:
         ahead.get(times[-1] + np.timedelta64(12, "h"))
         assert not ahead._pending
 
+    def test_deep_read_ahead_refuses_sources_without_concurrent_calls(self) -> None:
+        from earth2studio.data import GFS, IFS
+
+        gfs = object.__new__(GFS)  # no network: only the type and cache flag matter
+        gfs._cache = False
+        ifs = object.__new__(IFS)
+        cpu = torch.device("cpu")
+        for source in (gfs, ifs):
+            with pytest.raises(ValueError, match="verification_prefetch=2"):
+                FieldCache(source, VARIABLES, GRID, SPATIAL, cpu, prefetch=2)
+            # Depth 1 calls the source from one thread at a time: allowed.
+            FieldCache(source, VARIABLES, GRID, SPATIAL, cpu, prefetch=1)
+        gfs._cache = True  # keeps its directory between calls: allowed
+        FieldCache(gfs, VARIABLES, GRID, SPATIAL, cpu, prefetch=2)
+        FieldCache(FixedSource(), VARIABLES, GRID, SPATIAL, cpu, prefetch=4)
+
     @pytest.mark.parametrize(
         ("value", "depth"), [(True, 1), (False, 0), (None, 0), (0, 0), (3, 3)]
     )

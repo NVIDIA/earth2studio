@@ -924,6 +924,27 @@ def _check_read_units(units: Any, variables: Sequence[str]) -> None:
         )
 
 
+def _no_concurrent_calls(source: Any) -> str | None:
+    """Name a known source that breaks when called from several threads at once.
+
+    ``GFS`` (and subclasses) with ``cache=False`` delete their temporary
+    directory after each call, under another call still downloading into it;
+    the ECMWF open-data client blocks the shared event loop.  Returns None for
+    any other source.
+    """
+    from earth2studio.data import GFS
+
+    if isinstance(source, GFS) and not getattr(source, "_cache", True):
+        return f"{type(source).__name__} with cache=False"
+    try:
+        from earth2studio.data.ecmwf import _ECMWFOpenDataSource
+    except ImportError:  # optional dependency not installed: not this source
+        return None
+    if isinstance(source, _ECMWFOpenDataSource):
+        return f"{type(source).__name__} (ECMWF open data)"
+    return None
+
+
 class FieldCache:
     """Valid-time keyed LRU cache over a gridded data source.
 
@@ -974,16 +995,15 @@ class FieldCache:
         Read-ahead depth: at most this many valid times read or held by
         :meth:`prefetch` on background threads, by default 0 (none).  A
         depth of 1 calls the source from one thread at a time.  Deeper
-        read-ahead calls it from several threads at once, so use it only with
-        sources that support that: sources that delete a per-instance
-        temporary directory after each call when ``cache=False`` (``GFS``,
-        for one) and the ECMWF open-data client (it blocks the shared event
-        loop) do not
+        read-ahead calls it from several threads at once, which slow remote
+        sources such as ARCO ERA5 support; ``GFS`` with ``cache=False`` and
+        the ECMWF open-data sources do not and are refused
     Raises
     ------
     ValueError
-        If ``read_units`` does not partition ``variables``, or the ranks of
-        the group derive different shares.
+        If ``read_units`` does not partition ``variables``, the ranks of the
+        group derive different shares, or ``prefetch`` is above 1 for a source
+        that cannot be called from several threads.
     """
 
     def __init__(
@@ -1048,6 +1068,13 @@ class FieldCache:
         holders = [r for r, part in enumerate(self._shares) if part]
         self._sole_holder = holders[0] if len(holders) == 1 else None
         self._depth = max(0, int(prefetch))
+        unsafe = _no_concurrent_calls(source) if self._depth > 1 else None
+        if unsafe is not None:
+            raise ValueError(
+                f"{label}: scoring.online.verification_prefetch={self._depth} "
+                f"calls the source from several threads at once, which {unsafe} "
+                "does not support; set it to 1."
+            )
         self._pool: ThreadPoolExecutor | None = (
             ThreadPoolExecutor(self._depth, thread_name_prefix="verification-read")
             if self._depth
