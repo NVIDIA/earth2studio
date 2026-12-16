@@ -26,7 +26,7 @@ import xarray as xr
 from loguru import logger
 
 from earth2studio.data.base import DataSource
-from earth2studio.grids.base import E2S_GRID_ID
+from earth2studio.grids.base import E2S_CRS, E2S_GRID_ID
 from earth2studio.lexicon.wb2 import WB2Lexicon
 from earth2studio.models.auto import AutoModelMixin, Package
 from earth2studio.models.batch import batch_func
@@ -1072,8 +1072,11 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             or y.lead_time.values[0] != direct.lead + _STEP
             or not np.array_equal(y.time.values, direct.time)
             or not np.array_equal(y.coords["variable"].values, self.OUTPUT_VARIABLES)
-            # the grid of the previous step: same identity, same coordinates
-            or y.attrs.get(E2S_GRID_ID) != direct.template.attrs.get(E2S_GRID_ID)
+            # the grid of the previous step: same metadata, same coordinates
+            or any(
+                y.attrs.get(key) != direct.template.attrs.get(key)
+                for key in (E2S_GRID_ID, E2S_CRS, "crs")
+            )
             or not all(
                 np.array_equal(
                     y.coords[name].values, direct.template.coords[name].values

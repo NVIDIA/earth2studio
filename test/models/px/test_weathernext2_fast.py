@@ -48,7 +48,7 @@ from weathernext.weathernext2 import fgn
 
 import earth2studio.models.px.graphcast_operational as glue
 import earth2studio.models.px.weathernext2_cyclones as module
-from earth2studio.grids.base import E2S_GRID_ID
+from earth2studio.grids.base import E2S_CRS, E2S_GRID_ID
 from earth2studio.models.conformance import check_prognostic_contract
 from earth2studio.models.nn import weathernext2_fast as nn_fast
 from earth2studio.utils import from_torch
@@ -503,6 +503,20 @@ def test_fast_direct_step_matches_general_route(small_config):
         relabelled = forecasts[-1].copy()
         relabelled.attrs[E2S_GRID_ID] = "another grid"
         assert model._fast_direct_step(relabelled, state) is None
+        # conflicting CRS metadata must be rejected by the public step
+        for key in (E2S_CRS, "crs"):
+            conflicting = forecasts[-1].copy()
+            conflicting.attrs.pop(E2S_CRS, None)
+            conflicting.attrs[key] = "EPSG:4807"
+            assert model._fast_direct_step(conflicting, state) is None
+            with pytest.raises(ValueError, match=E2S_CRS):
+                model.step(conflicting, state)
+        # an omitted default CRS is still accepted by shared validation
+        implicit_crs = forecasts[-1].copy()
+        implicit_crs.attrs.pop(E2S_CRS, None)
+        expected, _ = model.step(forecasts[-1], state)
+        actual, _ = model.step(implicit_crs, state)
+        np.testing.assert_array_equal(actual.values, expected.values)
         # a caller-edited forecast (one variable removed) takes the general route
         y = forecasts[-1]
         edited = y.sel(variable=[v for v in y.coords["variable"].values if v != "tp06"])
