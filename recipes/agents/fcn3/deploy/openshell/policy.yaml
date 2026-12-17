@@ -1,0 +1,130 @@
+# Sample for OpenShell 0.1.12 and the adjacent Dockerfile's uv-managed Python.
+# Public weather data and the pinned FCN3 package only; see README.md.
+version: 1
+
+filesystem_policy:
+  include_workdir: true
+  read_only: [/opt, /usr/local/cuda, /sandbox/earth2studio]
+  read_write: [/tmp, /home/agent]
+
+network_policies:
+  arco_era5:
+    binaries:
+      - path: /opt/python/cpython-3.13.13-*/bin/python3.13
+    endpoints:
+      - host: storage.googleapis.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        # obstore can percent-encode slashes within an object key.
+        allow_encoded_slash: true
+        rules:
+          - allow:
+              method: GET
+              path: /gcp-public-data-arco-era5/**
+          - allow:
+              method: HEAD
+              path: /gcp-public-data-arco-era5/**
+
+  gfs_aws:
+    binaries:
+      - path: /opt/python/cpython-3.13.13-*/bin/python3.13
+    endpoints:
+      # Earth2Studio's anonymous obstore factory defaults to us-east-1.
+      # The default S3 client uses path-style bucket addressing.
+      - host: s3.us-east-1.amazonaws.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow:
+              method: GET
+              path: /noaa-gfs-bdp-pds/gfs.*/**
+          - allow:
+              method: HEAD
+              path: /noaa-gfs-bdp-pds/gfs.*/**
+
+  gfs_ncep:
+    binaries:
+      - path: /opt/python/cpython-3.13.13-*/bin/python3.13
+    endpoints:
+      - host: nomads.ncep.noaa.gov
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow:
+              method: GET
+              path: /pub/data/nccf/com/gfs/prod/gfs.*/**
+          - allow:
+              method: HEAD
+              path: /pub/data/nccf/com/gfs/prod/gfs.*/**
+
+  fcn3_huggingface:
+    binaries:
+      - path: /opt/python/cpython-3.13.13-*/bin/python3.13
+    endpoints:
+      - host: huggingface.co
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow:
+              method: GET
+              path: /api/models/nvidia/fourcastnet3/revision/76ef0c60237e458b33196ba027134e27f3fc4538
+          - allow:
+              method: GET
+              path: /api/models/nvidia/fourcastnet3/tree/76ef0c60237e458b33196ba027134e27f3fc4538
+          - allow:
+              method: GET
+              path: /api/models/nvidia/fourcastnet3/tree/76ef0c60237e458b33196ba027134e27f3fc4538/**
+          # HfFileSystem.info uses POST for a read-only metadata lookup.
+          - allow:
+              method: POST
+              path: /api/models/nvidia/fourcastnet3/paths-info/76ef0c60237e458b33196ba027134e27f3fc4538
+          - allow:
+              method: GET
+              path: /nvidia/fourcastnet3/resolve/76ef0c60237e458b33196ba027134e27f3fc4538/**
+          - allow:
+              method: HEAD
+              path: /nvidia/fourcastnet3/resolve/76ef0c60237e458b33196ba027134e27f3fc4538/**
+          # Small files redirect here, rather than to the large-object CDN.
+          - allow:
+              method: GET
+              path: /api/resolve-cache/models/nvidia/fourcastnet3/76ef0c60237e458b33196ba027134e27f3fc4538/**
+          - allow:
+              method: HEAD
+              path: /api/resolve-cache/models/nvidia/fourcastnet3/76ef0c60237e458b33196ba027134e27f3fc4538/**
+
+  fcn3_huggingface_cdn:
+    binaries:
+      - path: /opt/python/cpython-3.13.13-*/bin/python3.13
+    endpoints:
+      # Resolve redirects observed for the pinned package, December 2026.
+      # Signed query strings are passed through; no credentials are embedded.
+      - host: us.aws.cdn.hf.co
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          # training_checkpoints/best_ckpt_mp0.tar
+          - allow:
+              method: GET
+              path: /xet-bridge-us/690e462150d3e346d75d8f13/8fe30fa24446f6f3c3067efe0c9e45f3219d467aea384951aa929b3cfe873802
+          - allow:
+              method: HEAD
+              path: /xet-bridge-us/690e462150d3e346d75d8f13/8fe30fa24446f6f3c3067efe0c9e45f3219d467aea384951aa929b3cfe873802
+          # land_mask.nc
+          - allow:
+              method: GET
+              path: /xet-bridge-us/690e462150d3e346d75d8f13/ca2d92d4a128b0ce9c60fb1c8582b690f5fb98c7e5e17447a09d1aa9ed76b0c7
+          - allow:
+              method: HEAD
+              path: /xet-bridge-us/690e462150d3e346d75d8f13/ca2d92d4a128b0ce9c60fb1c8582b690f5fb98c7e5e17447a09d1aa9ed76b0c7
+          # orography.nc
+          - allow:
+              method: GET
+              path: /xet-bridge-us/690e462150d3e346d75d8f13/9b6fb687d315c2b608c9daa7e82e9b2d073f55c6cff7c261839600fb4c8783a6
+          - allow:
+              method: HEAD
+              path: /xet-bridge-us/690e462150d3e346d75d8f13/9b6fb687d315c2b608c9daa7e82e9b2d073f55c6cff7c261839600fb4c8783a6

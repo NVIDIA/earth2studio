@@ -7,6 +7,15 @@ examples, built to be adapted for real projects.
 
 <div class="grid cards" markdown>
 
+- :material-robot-outline: **Model Agents**
+
+    ---
+
+    Model-specific instructions and Python tools for coding assistants, starting
+    with FourCastNet 3 forecasts and a sample OpenShell download policy.
+
+    [:octicons-arrow-right-24: View recipe](https://github.com/NVIDIA/earth2studio/tree/main/recipes/agents)
+
 - :material-chart-bell-curve-cumulative: **Huge Ensembles (HENS)**
 
     ---
