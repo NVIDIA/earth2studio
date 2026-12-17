@@ -15,6 +15,7 @@
 # limitations under the License.
 
 import inspect
+import json
 from collections import OrderedDict
 from collections.abc import Iterable
 
@@ -29,6 +30,7 @@ from earth2studio.models.conformance import (
     check_prognostic_contract,
 )
 from earth2studio.models.px import FCN3
+from earth2studio.models.px import fcn3 as fcn3_module
 from earth2studio.utils import coord_array, coord_array_like
 from earth2studio.utils.cupy import from_torch
 
@@ -274,6 +276,93 @@ def test_fcn3_conformance(dummy_model):
     model = PhooFCN3ModelWrapper(dummy_model)
     p = FCN3(model)
     check_prognostic_contract(p)
+
+
+def test_fcn3_disco_norm_consistency(tmp_path, monkeypatch):
+    th = pytest.importorskip("torch_harmonics")
+    from makani.models.networks.fourcastnet3 import AtmoSphericNeuralOperatorNet
+    from packaging.version import Version
+
+    if Version(th.__version__) < Version("0.8.1"):
+        pytest.skip("Correction internals require torch-harmonics >= 0.8.1")
+    from torch_harmonics.disco.convolution import _precompute_convolution_tensor_s2
+
+    core = torch.nn.Module()
+    core.params = {}
+    core.model = AtmoSphericNeuralOperatorNet(
+        inp_shape=(91, 180),
+        out_shape=(91, 180),
+        scale_factor=2,
+        channel_names=["u500", "v500", "t2m"],
+        aux_channel_names=["xzen"],
+        atmo_embed_dim=2,
+        surf_embed_dim=2,
+        aux_embed_dim=2,
+        num_layers=2,
+        sfno_block_frequency=2,
+    ).double()
+    # Expected gain max(s_k, eps) / (s_k + eps) of each DISCO convolution.
+    # Here s_k > eps, so old-library filter norms give the gain directly.
+    # On newer libraries use unnormalized filters with library-merged quadrature.
+    grids = {
+        "encoder": ("equiangular", "legendre-gauss"),
+        "decoder": ("equiangular", "equiangular"),
+        "blocks": ("legendre-gauss", "legendre-gauss"),
+    }
+    gains = {}
+    for name, conv in core.named_modules():
+        if isinstance(conv, th.DiscreteContinuousConvS2):
+            legacy = Version(th.__version__) < Version("0.9.1")
+            idx, vals = conv.psi_ker_idx, conv.psi_vals
+            if not legacy:
+                grid_in, grid_out = next(g for k, g in grids.items() if k in name)
+                idx, vals, _ = _precompute_convolution_tensor_s2(
+                    (conv.nlat_in, conv.nlon_in),
+                    (conv.nlat_out, conv.nlon_out),
+                    conv.filter_basis,
+                    grid_in=grid_in,
+                    grid_out=grid_out,
+                    theta_cutoff=conv.theta_cutoff,
+                    basis_norm_mode="none",
+                    merge_quadrature=True,
+                )
+                idx = idx[0]
+            norm = torch.zeros(conv.kernel_size, dtype=torch.float64)
+            norm.index_add_(0, idx, vals.double().abs()).div_(conv.nlat_out)
+            gains[f"{name}.weight"] = (
+                norm if legacy else norm.clamp_min(1e-9) / (norm + 1e-9)
+            )
+    assert len(gains) == 6
+    before = {name: p.detach().clone() for name, p in core.named_parameters()}
+
+    (tmp_path / "config.json").write_text(json.dumps({"channel_names": ["t2m"]}))
+    package = fcn3_module.Package(str(tmp_path))
+    monkeypatch.setattr(fcn3_module, "load_model_package", lambda package: core)
+    for th_version, enabled, norm_mode in (
+        (th.__version__, False, "mean"),
+        ("0.8.0", True, "mean"),
+        ("0.9.0", True, "mean"),
+        ("0.9.1", False, "mean"),
+        ("0.9.1", True, "individual"),
+        ("0.9.1", True, "none"),
+    ):
+        monkeypatch.setattr(th, "__version__", th_version)
+        core.params["filter_basis_norm_mode"] = norm_mode
+        p = FCN3.load_model(package, legacy_disco_norm=enabled)
+        assert p.model is core
+        for name, param in core.named_parameters():
+            assert torch.equal(param, before[name])
+
+    core.params.clear()
+    p = FCN3.load_model(package)
+    assert p.model is core
+    for name, param in core.named_parameters():
+        if name in gains:
+            loss = 1 - (param / before[name]).mean(dim=(0, 1))
+            assert (loss > 1e-7).all()
+            torch.testing.assert_close(loss, 1 - gains[name], rtol=0.03, atol=2e-7)
+        else:
+            assert torch.equal(param, before[name])
 
 
 @pytest.fixture(scope="function")

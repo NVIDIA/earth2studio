@@ -421,7 +421,10 @@ class IBTrACS:
         if not frames:
             return pd.DataFrame(columns=schema.names)
 
-        result = pd.concat(frames, ignore_index=True)
+        # Storms that cross basins are in more than one region file
+        result = pd.concat(frames, ignore_index=True).drop_duplicates(
+            subset=["track_id", "time", "variable"], ignore_index=True
+        )
 
         # Select observations in the window of any requested time
         mask = pd.Series(False, index=result.index)

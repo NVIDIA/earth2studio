@@ -259,9 +259,30 @@ def _same_jax_input(a: xr.DataArray, b: xr.DataArray) -> bool:
     )
 
 
+def _jax_forward_of(
+    model: Any, hours: int, backend_jax: Any, backend_data_utils: Any
+) -> Callable[[xr.DataArray, list[Any]], tuple[xr.DataArray, dict[str, Any]]]:
+    """The shared forward of a model, called as ``forward(x, keys)``."""
+    return functools.partial(
+        _jax_forward,
+        model,
+        hours=hours,
+        backend_jax=backend_jax,
+        backend_data_utils=backend_data_utils,
+    )
+
+
 def _jax_initialize(
-    model: Any, x: xr.DataArray, hours: int, backend_jax: Any, backend_data_utils: Any
+    model: Any,
+    x: xr.DataArray,
+    hours: int,
+    backend_jax: Any,
+    backend_data_utils: Any,
+    forward: Callable[..., tuple[xr.DataArray, dict[str, Any]]] | None = None,
 ) -> tuple[xr.DataArray, dict[str, Any]]:
+    """First forecast and state. ``forward(x, keys)`` replaces the shared forward."""
+    if forward is None:
+        forward = _jax_forward_of(model, hours, backend_jax, backend_data_utils)
     handshake_nonempty(x)
     if hasattr(model, "_reset_cyclone_tracks"):
         model._reset_cyclone_tracks()
@@ -269,7 +290,7 @@ def _jax_initialize(
         model.get_jax_device_from_tensor(model.device_buffer)
     ):
         keys = [model._next_rng(t) for t in range(x.sizes["time"])]
-    return _jax_forward(model, x, keys, hours, backend_jax, backend_data_utils)
+    return forward(x, keys)
 
 
 def _jax_step(
@@ -279,24 +300,20 @@ def _jax_step(
     hours: int,
     backend_jax: Any,
     backend_data_utils: Any,
+    forward: Callable[..., tuple[xr.DataArray, dict[str, Any]]] | None = None,
 ) -> tuple[xr.DataArray, dict[str, Any]]:
+    """Next forecast and state. ``forward(x, keys)`` replaces the shared forward."""
+    if forward is None:
+        forward = _jax_forward_of(model, hours, backend_jax, backend_data_utils)
     history = state["history"]
     variables = history.coords["variable"].values
     latest = y.reindex(variable=variables)
     missing = variables[~np.isin(variables, y.coords["variable"].values)]
     if len(missing):
         latest.loc[{"variable": missing}] = history.sel(variable=missing).data
-    if hasattr(model, "_reset_cyclone_tracks"):
-        model._cyclone_prediction_history = deepcopy(state["tracks"])
-        model._cyclone_tracks = deepcopy(state["track_table"])
-    return _jax_forward(
-        model,
-        _aurora_history(history, latest),
-        state["keys"],
-        hours,
-        backend_jax,
-        backend_data_utils,
-    )
+    if hasattr(model, "_record_cyclone_fields"):
+        model._cyclone_fields = state["cyclone_fields"]
+    return forward(_aurora_history(history, latest), state["keys"])
 
 
 def _jax_forward(
@@ -326,11 +343,11 @@ def _jax_forward(
                 targets_template=targets * np.nan,
                 forcings=forcings,
             )
-            if hasattr(model, "_update_cyclone_tracks"):
-                model._update_cyclone_tracks(
+            if hasattr(model, "_record_cyclone_fields"):
+                model._record_cyclone_fields(
                     prediction,
                     model.output_coords(packed.isel(time=slice(t, t + 1))),
-                    accumulate_predictions=len(keys) == 1,
+                    forecast_index=t,
                 )
             results.append(model.iterator_result_to_tensor(prediction))
             next_keys.append(np.asarray(next_key).copy())
@@ -345,8 +362,8 @@ def _jax_forward(
     return y, {
         "history": x.isel(lead_time=slice(-1, None)).copy(deep=True),
         "keys": next_keys,
-        "tracks": deepcopy(getattr(model, "_cyclone_prediction_history", None)),
-        "track_table": deepcopy(getattr(model, "_cyclone_tracks", None)),
+        # a tuple that is never changed in place, so shared and not copied
+        "cyclone_fields": getattr(model, "_cyclone_fields", None),
     }
 
 
