@@ -63,8 +63,6 @@ except ImportError:
     load_model_package = None
     _cuda_extension_available = False
 
-# torch-harmonics divides DISCO filter basis function k by its norm s_k. Up to 0.9.0
-# the divisor was s_k + eps, which the released FCN3 checkpoints were trained with
 _LEGACY_DISCO_EPS = 1e-9
 _LEGACY_DISCO_UNTIL = "0.9.1"
 
@@ -147,23 +145,9 @@ VARIABLES = [
 
 @torch.no_grad()
 def _restore_legacy_disco_norm(model: torch.nn.Module) -> int:
-    """Rescale, in place, the DISCO weights of a makani FCN3 trained with
-    torch-harmonics <= 0.9.0 so that it runs unchanged on torch-harmonics >= 0.9.1.
+    """Restore pre-0.9.1 mean normalization in place; return the convolution count.
 
-    For mean normalization, the old filters are the new ones times
-    ``max(s_k, eps) / (s_k + eps)`` per basis function.
-    Filters and weights enter the convolution as a product, so the same factor on
-    the weights reproduces the trained operator.
-
-    Parameters
-    ----------
-    model : torch.nn.Module
-        makani model package holding the FCN3 network and its ``params``
-
-    Returns
-    -------
-    int
-        Number of rescaled DISCO convolutions
+    Scale weights by ``max(s_k, eps) / (s_k + eps)`` to recover legacy filters.
     """
     from makani.models.networks.fourcastnet3 import (
         DiscreteContinuousDecoder,
@@ -175,10 +159,9 @@ def _restore_legacy_disco_norm(model: torch.nn.Module) -> int:
 
     model_grid = model.params.get("model_grid_type", "equiangular")
     sht_grid = model.params.get("sht_grid_type", "legendre-gauss")
-    # Input and output grid of the DISCO convolution each makani module owns
     grids = {
         DiscreteContinuousEncoder: (model_grid, sht_grid),
-        DiscreteContinuousDecoder: (model_grid, model_grid),  # follows the upsampling
+        DiscreteContinuousDecoder: (model_grid, model_grid),
         NeuralOperatorBlock: (sht_grid, sht_grid),
     }
     count = 0
@@ -186,7 +169,6 @@ def _restore_legacy_disco_norm(model: torch.nn.Module) -> int:
         for conv in owner.children():
             if isinstance(conv, torch_harmonics.DiscreteContinuousConvS2):
                 grid_in, grid_out = grids[type(owner)]
-                # Unnormalized filters, the only place torch-harmonics exposes them
                 idx, vals, _ = _precompute_convolution_tensor_s2(
                     (conv.nlat_in, conv.nlon_in),
                     (conv.nlat_out, conv.nlon_out),
@@ -196,7 +178,6 @@ def _restore_legacy_disco_norm(model: torch.nn.Module) -> int:
                     theta_cutoff=conv.theta_cutoff,
                     basis_norm_mode="none",
                 )
-                # s_k: quadrature of |filter| over the input, mean over output lats
                 quad = precompute_latitudes(conv.nlat_in, grid=grid_in)[1].double()
                 vals = vals.double().abs() * quad[idx[2] // conv.nlon_in]
                 norm = torch.zeros(conv.kernel_size, dtype=vals.dtype)
@@ -356,16 +337,10 @@ class FCN3(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         variables : list, optional
             Model variable override, by default VARIABLES for FCN3 72 channel
         legacy_disco_norm : bool, optional
-            Whether the checkpoint was trained with torch-harmonics <= 0.9.0, as the
-            released FCN3 checkpoints were. Later versions normalize the DISCO
-            convolution filters slightly differently, with those the DISCO weights
-            are rescaled once on load for mean normalization to reproduce the
-            trained model. Other normalization modes are left unchanged with a
-            warning; their legacy normalization is not restored. Set to False
-            for checkpoints trained with torch-harmonics >= 0.9.1, by default True.
-            To opt out for a custom checkpoint, use
-            ``FCN3.load_model(Package(path), legacy_disco_norm=False)`` instead of
-            ``FCN3.from_pretrained(path)``.
+            Restore released checkpoints' mean normalization on torch-harmonics
+            >= 0.9.1, by default True. Other modes are skipped with a warning.
+            For checkpoints trained with >= 0.9.1, use
+            ``FCN3.load_model(Package(path), legacy_disco_norm=False)``.
 
         Returns
         -------

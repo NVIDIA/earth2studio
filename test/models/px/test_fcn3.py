@@ -391,11 +391,10 @@ def test_fcn3_legacy_disco_norm_old_library(tmp_path, monkeypatch):
             assert torch.equal(param, before[name])
 
 
-@pytest.mark.parametrize("norm_mode", ["individual", "none"])
-def test_fcn3_legacy_disco_norm_other_modes(norm_mode, tmp_path, monkeypatch):
+def test_fcn3_legacy_disco_norm_other_modes(tmp_path, monkeypatch):
     th = pytest.importorskip("torch_harmonics")
     core = torch.nn.Linear(2, 2)
-    core.params = {"filter_basis_norm_mode": norm_mode}
+    core.params = {}
     before = {name: p.detach().clone() for name, p in core.named_parameters()}
     (tmp_path / "config.json").write_text(json.dumps({"channel_names": ["t2m"]}))
     monkeypatch.setattr(fcn3_module, "load_model_package", lambda package: core)
@@ -409,14 +408,18 @@ def test_fcn3_legacy_disco_norm_other_modes(norm_mode, tmp_path, monkeypatch):
     monkeypatch.setattr(
         fcn3_module, "_restore_legacy_disco_norm", unexpected_correction
     )
-    p = FCN3.load_model(fcn3_module.Package(str(tmp_path)))
-    assert p.model is core
-    for name, param in core.named_parameters():
-        assert torch.equal(param, before[name])
-    assert any(
-        repr(norm_mode) in message and "has not been restored" in message
-        for message in messages
-    )
+    package = fcn3_module.Package(str(tmp_path))
+    for norm_mode in ("individual", "none"):
+        core.params["filter_basis_norm_mode"] = norm_mode
+        messages.clear()
+        p = FCN3.load_model(package)
+        assert p.model is core
+        for name, param in core.named_parameters():
+            assert torch.equal(param, before[name])
+        assert any(
+            repr(norm_mode) in message and "has not been restored" in message
+            for message in messages
+        )
 
 
 def test_fcn3_legacy_disco_norm_small_norms(monkeypatch):
