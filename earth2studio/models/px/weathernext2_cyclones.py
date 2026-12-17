@@ -209,6 +209,11 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     INPUT_VARIABLES: list[str] = INPUT_VARIABLES
     OUTPUT_VARIABLES: list[str] = OUTPUT_VARIABLES
     TARGET_VARIABLES: tuple[str, ...] = WN2_TARGET_VARIABLES
+    # Cyclone fields of every predicted step. Steps are added by building a new
+    # tuple, so iterator states share one without copying it.
+    _cyclone_fields: tuple[xr.Dataset, ...]
+    # The fields the tracker last ran on, and the tracks it found in them
+    _cyclone_tracks_cache: "tuple[tuple[xr.Dataset, ...], pd.DataFrame] | None"
     ATTENTION_BLOCK: int = 512
     fast: bool = False
     reduced_precision: bool = False
@@ -249,9 +254,8 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         self.geopotential_at_surface = geopotential_at_surface
         self.prng_key = None
         self.track_cyclones = track_cyclones
-        self._cyclone_tracks = pd.DataFrame()
-        self._cyclone_prediction_history: list[xr.Dataset] = []
-        self._cyclone_tracker = None
+        self._cyclone_tracker: Callable[..., "pd.DataFrame"] | None = None
+        self._reset_cyclone_tracks()
         if self.track_cyclones:
             tracker_config = direct_tracker_6h_v1_config.get_config()
             self._cyclone_tracker = tracker_config.tracker_constructor(
@@ -285,16 +289,66 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
 
     @property
     def cyclone_tracks(self) -> "pd.DataFrame":
-        """Tropical cyclone tracks accumulated during the latest model run."""
+        """Tropical cyclone tracks of the latest model run.
+
+        The tracker runs when the tracks are read, on all steps predicted so
+        far, and its result is kept until the next step. Reading the tracks
+        once after a rollout runs the tracker once per forecast. For multiple
+        forecasts, track IDs are prefixed with their input time position.
+        """
         if not self.track_cyclones:
             logger.warning("Cyclone tracking is currently not active on this model.")
             return pd.DataFrame()
-        return self._cyclone_tracks.copy()
+        fields = self._cyclone_fields
+        if self._cyclone_tracks_cache is None or (
+            self._cyclone_tracks_cache[0] is not fields
+        ):
+            self._cyclone_tracks_cache = (fields, self._track_cyclones(fields))
+        return self._cyclone_tracks_cache[1].copy()
 
     def _reset_cyclone_tracks(self) -> None:
-        """Reset accumulated cyclone track diagnostics."""
-        self._cyclone_tracks = pd.DataFrame()
-        self._cyclone_prediction_history = []
+        """Forget the cyclone fields and tracks of the previous model run."""
+        self._cyclone_fields = ()
+        self._cyclone_tracks_cache = None
+
+    def _track_cyclones(self, fields: tuple[xr.Dataset, ...]) -> "pd.DataFrame":
+        """Track the cyclones of every forecast in the given steps.
+
+        Parameters
+        ----------
+        fields : tuple[xr.Dataset, ...]
+            Cyclone fields of predicted steps, as ``_record_cyclone_fields``
+            stores them
+
+        Returns
+        -------
+        pd.DataFrame
+            Tracks of each forecast, one forecast per input time position, with the
+            Earth2Studio column aliases
+        """
+        if not fields or self._cyclone_tracker is None:
+            return pd.DataFrame()
+        forecasts: dict[int, list[xr.Dataset]] = {}
+        for step in fields:
+            forecasts.setdefault(int(step["forecast_index"].item()), []).append(step)
+        tracks = []
+        for index, steps in forecasts.items():
+            table = _add_e2s_cyclone_columns(
+                self._cyclone_tracker(
+                    xr.concat(steps, dim="time")
+                    .sortby("time")
+                    .drop_vars("forecast_index"),
+                    initial_storms_df=self._empty_initial_storms(),
+                )
+            )
+            if len(forecasts) > 1 and not table.empty:
+                table["track_id"] = f"{index}:" + table["track_id"].astype(str)
+            tracks.append(table)
+        found = [table for table in tracks if not table.empty]
+        if not found:
+            # No cyclone in any forecast: an empty table that keeps its columns
+            return tracks[0]
+        return pd.concat(found, ignore_index=True)
 
     @staticmethod
     def _empty_initial_storms() -> "pd.DataFrame":
@@ -309,13 +363,24 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             ]
         )
 
-    def _update_cyclone_tracks(
-        self,
-        predictions: xr.Dataset,
-        coords: CoordinateSystem,
-        accumulate_predictions: bool,
+    def _record_cyclone_fields(
+        self, predictions: xr.Dataset, coords: CoordinateSystem, forecast_index: int
     ) -> None:
-        """Update cyclone tracks from native WeatherNext prediction fields."""
+        """Store the cyclone fields of a predicted step for ``cyclone_tracks``.
+
+        The tracker does not run here: tracks span steps, so it needs all steps
+        of a forecast, and running it after each step would make the cost of a
+        rollout grow with the square of its length.
+
+        Parameters
+        ----------
+        predictions : xr.Dataset
+            Native WeatherNext prediction of one step
+        coords : CoordinateSystem
+            Output coordinates of the step, with its initial and lead time
+        forecast_index : int
+            Position along the input time axis, distinguishing repeated timestamps
+        """
         if not self.track_cyclones:
             return
         if self._cyclone_tracker is None:
@@ -346,7 +411,9 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 return
             cyclone_predictions = cyclone_predictions.isel(batch=0, drop=True)
         cyclone_predictions = cyclone_predictions.assign_coords(
-            time=np.asarray(coords["lead_time"]), init_time=init_times[0]
+            time=np.asarray(coords["lead_time"]),
+            init_time=init_times[0],
+            forecast_index=forecast_index,
         )
         for name in cyclone_predictions.data_vars:
             array = cyclone_predictions[name]
@@ -358,28 +425,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 name=name,
             )
 
-        if accumulate_predictions:
-            self._cyclone_prediction_history.append(cyclone_predictions)
-            tracker_input = xr.concat(self._cyclone_prediction_history, dim="time")
-            tracker_input = tracker_input.sortby("time")
-            self._cyclone_tracks = _add_e2s_cyclone_columns(
-                self._cyclone_tracker(
-                    tracker_input, initial_storms_df=self._empty_initial_storms()
-                )
-            )
-            return
-
-        tracks = _add_e2s_cyclone_columns(
-            self._cyclone_tracker(
-                cyclone_predictions, initial_storms_df=self._empty_initial_storms()
-            )
-        )
-        if self._cyclone_tracks.empty:
-            self._cyclone_tracks = tracks
-        elif not tracks.empty:
-            self._cyclone_tracks = pd.concat(
-                [self._cyclone_tracks, tracks], ignore_index=True
-            )
+        self._cyclone_fields += (cyclone_predictions,)
 
     def default_sources(self) -> DataSource:
         """Recommend ARCO ERA5 initial conditions.
@@ -868,14 +914,12 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         tensor, _ = x.e2s.to_torch()
         return tensor.detach().to(device=self.device_buffer.device, dtype=torch.float32)
 
-    def _fast_track(
-        self, cyclones: list["jax.Array"], packed: xr.DataArray, accumulate: bool
-    ) -> None:
-        """Pass the cyclone fields of each forecast of a call to the tracker."""
+    def _fast_track(self, cyclones: list["jax.Array"], packed: xr.DataArray) -> None:
+        """Record each forecast's cyclone fields for deferred tracking."""
         layout = self._fast_layout
         for t, cyclone in enumerate(cyclones):
             fields = np.asarray(cyclone)
-            self._update_cyclone_tracks(
+            self._record_cyclone_fields(
                 xr.Dataset(
                     {
                         name: (("batch", "time", "lat", "lon"), fields[:, i, None])
@@ -884,7 +928,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                     coords={"lat": layout.lat, "lon": layout.lon},
                 ),
                 self.output_coords(packed.isel(time=slice(t, t + 1))),
-                accumulate_predictions=accumulate,
+                forecast_index=t,
             )
 
     def _fast_carry(
@@ -895,8 +939,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             "history": history,
             "direct": direct,
             "keys": keys,
-            "tracks": copy.deepcopy(self._cyclone_prediction_history),
-            "track_table": copy.deepcopy(self._cyclone_tracks),
+            "cyclone_fields": self._cyclone_fields,
         }
 
     def _fast_forward(
@@ -912,7 +955,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             list(tensor.unbind(dim=1)), list(packed.time.values + lead), keys
         )
         if self.track_cyclones:
-            self._fast_track(cyclones, packed, accumulate=len(keys) == 1)
+            self._fast_track(cyclones, packed)
         y = restore(
             from_torch(torch.stack(outputs, dim=1)[:, :, None], signature, name=x.name)
         )
@@ -1127,7 +1170,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         return out_data, target_lead_times
 
     def __call__(self, x: xr.DataArray) -> xr.DataArray:
-        """Predict six hours ahead and update cyclone tracks, without hooks.
+        """Predict six hours ahead and store its cyclone fields, without hooks.
 
         Parameters
         ----------
@@ -1167,7 +1210,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         y : xr.DataArray
             Previous forecast, including any caller-applied edits.
         state : dict
-            History, PRNG keys and cyclone tracks from ``initialize`` or ``step``.
+            History, PRNG keys and cyclone fields from ``initialize`` or ``step``.
 
         Returns
         -------

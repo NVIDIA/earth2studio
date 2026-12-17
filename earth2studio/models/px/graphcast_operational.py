@@ -311,9 +311,8 @@ def _jax_step(
     missing = variables[~np.isin(variables, y.coords["variable"].values)]
     if len(missing):
         latest.loc[{"variable": missing}] = history.sel(variable=missing).data
-    if hasattr(model, "_reset_cyclone_tracks"):
-        model._cyclone_prediction_history = deepcopy(state["tracks"])
-        model._cyclone_tracks = deepcopy(state["track_table"])
+    if hasattr(model, "_record_cyclone_fields"):
+        model._cyclone_fields = state["cyclone_fields"]
     return forward(_aurora_history(history, latest), state["keys"])
 
 
@@ -344,11 +343,11 @@ def _jax_forward(
                 targets_template=targets * np.nan,
                 forcings=forcings,
             )
-            if hasattr(model, "_update_cyclone_tracks"):
-                model._update_cyclone_tracks(
+            if hasattr(model, "_record_cyclone_fields"):
+                model._record_cyclone_fields(
                     prediction,
                     model.output_coords(packed.isel(time=slice(t, t + 1))),
-                    accumulate_predictions=len(keys) == 1,
+                    forecast_index=t,
                 )
             results.append(model.iterator_result_to_tensor(prediction))
             next_keys.append(np.asarray(next_key).copy())
@@ -363,8 +362,8 @@ def _jax_forward(
     return y, {
         "history": x.isel(lead_time=slice(-1, None)).copy(deep=True),
         "keys": next_keys,
-        "tracks": deepcopy(getattr(model, "_cyclone_prediction_history", None)),
-        "track_table": deepcopy(getattr(model, "_cyclone_tracks", None)),
+        # a tuple that is never changed in place, so shared and not copied
+        "cyclone_fields": getattr(model, "_cyclone_fields", None),
     }
 
 
