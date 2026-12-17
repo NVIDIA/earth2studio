@@ -59,7 +59,11 @@ In this example you will learn:
 # [`earth2studio.data.ARCO_ERA5`][earth2studio.data.ARCO_ERA5] can be used instead by
 # regridding it to the model grid with a
 # [`earth2studio.data.RegriddedSource`][earth2studio.data.RegriddedSource] and passing it
-# as the ``forcing`` argument.
+# as the ``forcing`` argument. To emulate operational latency, for example a 06 UTC
+# run conditioned on the 00 UTC GFS cycle because the 06 UTC cycle is not yet
+# published, wrap the conditioning source in
+# [`earth2studio.data.InitOffsetSource`][earth2studio.data.InitOffsetSource]
+# with ``offset=np.timedelta64(-6, "h")``.
 #
 # %%
 import os

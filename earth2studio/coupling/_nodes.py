@@ -97,6 +97,10 @@ class _Node:
     ``out_leads + k * cadence`` and is due at its last lead time, with chunk 0
     from ``initialize``. Diagnostic nodes are called once per valid time at which
     their inputs arrive and leave the timing fields empty.
+
+    Lead times here are on the item's clock: a node initialized ``offset``
+    nanoseconds after the item time (negative: before) reports its own lead times
+    plus ``offset``.
     """
 
     name: str
@@ -112,6 +116,7 @@ class _Node:
     spacing: int = 0
     ic_slots: tuple[int, ...] = ()  # output slots publishing an initial condition
     state_slots: tuple[int, ...] = ()  # input slots a state connector may overwrite
+    offset: int = 0  # initialization time minus the item time, in nanoseconds
 
     def exports(self, slot: int) -> tuple[str, ...]:
         """Variables output slot ``slot`` publishes."""
@@ -131,7 +136,11 @@ class _Node:
 
     def chunk(self, k: int) -> np.ndarray:
         """Lead times of output chunk ``k``."""
-        return self.out_leads + k * self.cadence
+        return self.out_leads + k * self.cadence + self.offset
+
+    def initial_leads(self, slot: _Slot) -> np.ndarray:
+        """Lead times of input slot ``slot`` that ``initialize`` receives."""
+        return slot.leads + self.offset
 
     def due(self, k: int) -> int:
         """Lead time at which chunk ``k`` is complete."""
@@ -157,15 +166,17 @@ class _Node:
         if slot.frame:
             return np.array([self.due(index)], dtype=np.int64)
         if slot.static:
-            return np.zeros(1, dtype=np.int64)
-        return slot.leads if index == 0 else slot.leads[-1] + self.chunk(index - 1)
+            return np.full(1, self.offset, dtype=np.int64)
+        if index == 0:
+            return self.initial_leads(slot)
+        return slot.leads[-1] + self.chunk(index - 1)
 
     def state_leads(self, slot: _Slot, k: int) -> np.ndarray:
         """Lead times of state slot ``slot`` passed to the call producing chunk ``k``.
 
         ``initialize`` takes the input slot's window; ``step`` the previous chunk.
         """
-        return slot.leads if k == 0 else self.chunk(k - 1)
+        return self.initial_leads(slot) if k == 0 else self.chunk(k - 1)
 
 
 def _outputs(name: str, model: Any, inputs: tuple[_Slot, ...]) -> tuple:
