@@ -3736,7 +3736,7 @@
 <p><span class="mkdocs-badge-list"><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="region:global" data-badge-group="region" style="--badge-color:#0d47a1;--badge-text-color:#fff"><span class="mkdocs-badge__icon"><i class="fa-solid fa-globe"></i></span><span class="mkdocs-badge__label">Global</span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="class:medium-range" data-badge-group="class" style="--badge-color:#0dcaf0;--badge-text-color:#000" title="Medium Range"><span class="mkdocs-badge__label">MRF</span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="product:wind" data-badge-group="product" style="--badge-color:#4dabf7;--badge-text-color:#fff" title="Surface Winds"><span class="mkdocs-badge__icon"><i class="fa-solid fa-wind"></i></span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="product:precip" data-badge-group="product" style="--badge-color:#339af0;--badge-text-color:#fff" title="Surface Precipitation"><span class="mkdocs-badge__icon"><i class="fa-solid fa-cloud-rain"></i></span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="product:temp" data-badge-group="product" style="--badge-color:#fd7e14;--badge-text-color:#fff" title="Surface Temperature"><span class="mkdocs-badge__icon"><i class="fa-solid fa-temperature-half"></i></span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="product:atmos" data-badge-group="product" style="--badge-color:#74c0fc;--badge-text-color:#fff" title="Atmosphere"><span class="mkdocs-badge__icon"><i class="fa-solid fa-cloud"></i></span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="product:ocean" data-badge-group="product" style="--badge-color:#1098ad;--badge-text-color:#fff" title="Ocean"><span class="mkdocs-badge__icon"><i class="fa-solid fa-water"></i></span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="year:2026" data-badge-group="year" style="--badge-color:#1A1A1A;--badge-text-color:#fff"><span class="mkdocs-badge__label">2026</span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="gpu:80gb" data-badge-group="gpu" style="--badge-color:#5aac44;--badge-text-color:#fff" title="80 GB VRAM (A100 80GB, H100, GH200, H200, B40, B100, B200)"><span class="mkdocs-badge__label">80 GB</span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="provider:google" data-badge-group="provider" style="--badge-color:#1a73e8;--badge-text-color:#fff"><span class="mkdocs-badge__label">Google</span></span><span class="mkdocs-badge mkdocs-badge--square" data-badge-id="backend:jax" data-badge-group="backend" style="--badge-color:#f57c00;--badge-text-color:#fff"><span class="mkdocs-badge__icon"><i class="fa-solid fa-code-branch"></i></span><span class="mkdocs-badge__label">JAX</span></span></span></p>
 <p><strong>Import path:</strong> <code>earth2studio.models.px.WeatherNext2</code></p>
 <p><a href="" id="earth2studio.models.px.WeatherNext2"></a></p>
-<p><a class="e2s-source-link" href="https://github.com/NVIDIA/earth2studio/blob/main/earth2studio/models/px/weathernext2_cyclones.py#L852-L921" title="earth2studio/models/px/weathernext2_cyclones.py:852">View source on GitHub</a> <a class="e2s-source-link e2s-install-link" href="../../../../../userguide/about/install/?method=uv&amp;source=github&amp;category=prognostic&amp;item=weathernext#install-command" title="category=prognostic item=weathernext">View install commands</a></p>
+<p><a class="e2s-source-link" href="https://github.com/NVIDIA/earth2studio/blob/main/earth2studio/models/px/weathernext2_cyclones.py#L1461-L1544" title="earth2studio/models/px/weathernext2_cyclones.py:1461">View source on GitHub</a> <a class="e2s-source-link e2s-install-link" href="../../../../../userguide/about/install/?method=uv&amp;source=github&amp;category=prognostic&amp;item=weathernext#install-command" title="category=prognostic item=weathernext">View install commands</a></p>
 <h2 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">&para;</a></h2>
 
 
@@ -3831,6 +3831,27 @@ model's checkpoints.</p>
 by default False.</p>
           </div>
         </li>
+        <li class="doc-section-item field-body">
+            <b><code>fast</code></b>
+              (<code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#bool">bool</a> | <span title="px.weathernext2_cyclones.FastSettings">FastSettings</span></code>, default:
+                  <code>False</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>Enable GPU-resident inference or supply tuning settings, by default False.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>reduced_precision</code></b>
+              (<code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#bool">bool</a></code>, default:
+                  <code>False</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>Use bfloat16 activations with <code>fast</code>, by default False (float32).
+Normalization remains float32; forecasts may differ slightly.</p>
+          </div>
+        </li>
     </ul>
 
 
@@ -3840,6 +3861,14 @@ by default False.</p>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="gp">... </span>    <span class="n">WeatherNext2</span><span class="o">.</span><span class="n">load_default_package</span><span class="p">(),</span> <span class="n">checkpoint_member</span><span class="o">=</span><span class="mi">2</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="gp">... </span><span class="p">)</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="gp">&gt;&gt;&gt; </span><span class="n">x</span> <span class="o">=</span> <span class="n">model</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+</code></pre></div>
+<p>Run the GPU-resident path, and trade some of its speed for memory:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="gp">&gt;&gt;&gt; </span><span class="kn">from</span><span class="w"> </span><span class="nn">earth2studio.models.px.weathernext2_cyclones</span><span class="w"> </span><span class="kn">import</span> <span class="n">FastSettings</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="gp">&gt;&gt;&gt; </span><span class="n">package</span> <span class="o">=</span> <span class="n">WeatherNext2</span><span class="o">.</span><span class="n">load_default_package</span><span class="p">()</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="gp">&gt;&gt;&gt; </span><span class="n">model</span> <span class="o">=</span> <span class="n">WeatherNext2</span><span class="o">.</span><span class="n">load_model</span><span class="p">(</span><span class="n">package</span><span class="p">,</span> <span class="n">fast</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="gp">&gt;&gt;&gt; </span><span class="n">model</span> <span class="o">=</span> <span class="n">WeatherNext2</span><span class="o">.</span><span class="n">load_model</span><span class="p">(</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="gp">... </span>    <span class="n">package</span><span class="p">,</span> <span class="n">fast</span><span class="o">=</span><span class="n">FastSettings</span><span class="p">(</span><span class="n">encoder_block</span><span class="o">=</span><span class="mi">4096</span><span class="p">)</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="gp">... </span><span class="p">)</span>
 </code></pre></div>
 
 
@@ -4020,7 +4049,9 @@ steps; both hooks feed recurrence directly.</p>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">jit_compile</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#bool">bool</a></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">track_cyclones</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#bool">bool</a></span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">checkpoint_member</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#int">int</a></span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="earth2studio.models.px.base.PrognosticModel">PrognosticModel</span></span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">fast</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#bool">bool</a></span> <span class="o">|</span> <span class="n"><span title="px.weathernext2_cyclones.FastSettings">FastSettings</span></span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">reduced_precision</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#bool">bool</a></span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="earth2studio.models.px.base.PrognosticModel">PrognosticModel</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4067,6 +4098,27 @@ by default False.</p>
           –
           <div class="doc-md-description">
             <p>Operational checkpoint member from 1 through 4, by default 1.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>fast</code></b>
+              (<code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#bool">bool</a> | <span title="px.weathernext2_cyclones.FastSettings">FastSettings</span></code>, default:
+                  <code>False</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>Enable GPU-resident inference or supply tuning settings, by default False.</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>reduced_precision</code></b>
+              (<code><a class="autorefs autorefs-external" href="https://docs.python.org/3/builtins/functions.html#bool">bool</a></code>, default:
+                  <code>False</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>Use bfloat16 activations with <code>fast</code>, by default False (float32).
+Normalization remains float32; forecasts may differ slightly.</p>
           </div>
         </li>
     </ul>
