@@ -578,21 +578,23 @@ def test_blocked_points_mesh_gnn_matches_upstream(small_config, monkeypatch):
 # ---- kernel and precision in the model -------------------------------------------
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "precision,settings,tolerance",
+    "reduced_precision,settings,tolerance",
     [
         # the kernel with the arithmetic of XLA only reorders the sums
-        ("float32", {"attention_kernel": "interpret", "kernel_products": "tf32"}, 2e-5),
+        (False, {"attention_kernel": "interpret", "kernel_products": "tf32"}, 2e-5),
         # the kernel as shipped: float16 products
-        ("float32", {"attention_kernel": "interpret"}, 5e-3),
-        ("bfloat16", {"attention_kernel": "interpret"}, 5e-2),
-        ("bfloat16", {}, 5e-2),
+        (False, {"attention_kernel": "interpret"}, 5e-3),
+        (True, {"attention_kernel": "interpret"}, 5e-2),
+        (True, {}, 5e-2),
     ],
 )
 def test_kernel_and_bfloat16_are_close_to_float32(
-    precision, settings, tolerance, small_config
+    reduced_precision, settings, tolerance, small_config
 ):
     reference = _model(SMALL)
-    model = _model(dataclasses.replace(SMALL, **settings), precision=precision)
+    model = _model(
+        dataclasses.replace(SMALL, **settings), reduced_precision=reduced_precision
+    )
     expected, _ = _roll(reference, _input(reference), 2)
     forecasts, _ = _roll(model, _input(model), 2)
     _assert_same_forecasts(expected, forecasts, tolerance)
@@ -600,18 +602,18 @@ def test_kernel_and_bfloat16_are_close_to_float32(
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("precision", ["float32", "bfloat16"])
-def test_compiled_kernel_on_gpu(precision, small_config):
+@pytest.mark.parametrize("reduced_precision", [False, True])
+def test_compiled_kernel_on_gpu(reduced_precision, small_config):
     """The kernel as shipped (float16 products), compiled, against block-sparse."""
     _require_device(module, "cuda:0")
     runs = []
     for kernel in (False, True):
         settings = dataclasses.replace(SMALL, attention_kernel=kernel)
-        model = _model(settings, precision=precision).to("cuda:0")
+        model = _model(settings, reduced_precision=reduced_precision).to("cuda:0")
         forecasts, _ = _roll(model, _input(model), 2)
         runs.append([y.e2s.to_torch()[0].cpu().numpy() for y in forecasts])
     for a, b in zip(*runs, strict=True):
-        _assert_close(b, a, 5e-3 if precision == "float32" else 5e-2)
+        _assert_close(b, a, 5e-2 if reduced_precision else 5e-3)
     assert not np.array_equal(runs[0][1], runs[1][1])
 
 
@@ -668,8 +670,8 @@ def test_attention_follows_device_and_settings(small_config):
     assert model._fast_attention(on_gpu=True) is None  # upstream's attention
 
 
-def test_precision_is_checked():
+def test_reduced_precision_is_checked():
     with pytest.raises(ValueError, match="requires fast=True"):
-        _bare(precision="bfloat16")
-    with pytest.raises(ValueError, match="precision must be"):
-        _bare(fast=True, precision="float16")
+        _bare(reduced_precision=True)
+    with pytest.raises(ValueError, match="reduced_precision must be a bool"):
+        _bare(fast=True, reduced_precision="bfloat16")
