@@ -4022,7 +4022,7 @@
     ],
     "chips": [
       "Data Assimilation",
-      "Windborne",
+      "WindBorne",
       "PyTorch",
       "Atmosphere"
     ],
@@ -4040,7 +4040,7 @@
         "Atmosphere"
       ],
       "provider": [
-        "Windborne"
+        "WindBorne"
       ],
       "region": [
         "Global"
@@ -4067,7 +4067,7 @@
     "chips": [
       "Data Assimilation",
       "Medium Range",
-      "Windborne",
+      "WindBorne",
       "PyTorch",
       "Atmosphere"
     ],
@@ -4085,7 +4085,7 @@
         "Atmosphere"
       ],
       "provider": [
-        "Windborne"
+        "WindBorne"
       ],
       "region": [
         "Global"
@@ -7777,7 +7777,7 @@
     "chips": [
       "Prognostic",
       "Medium Range",
-      "Windborne",
+      "WindBorne",
       "PyTorch",
       "Surface Winds",
       "Surface Temperature"
@@ -7798,7 +7798,7 @@
         "Atmosphere"
       ],
       "provider": [
-        "Windborne"
+        "WindBorne"
       ],
       "region": [
         "Global"

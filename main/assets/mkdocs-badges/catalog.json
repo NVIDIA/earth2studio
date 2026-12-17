@@ -5460,13 +5460,16 @@
       "tooltip": ""
     },
     "provider:windborne": {
-      "color": "#6c757d",
+      "color": "#343a40",
       "group": "provider",
       "hidden": false,
-      "hide_in": [],
+      "hide_in": [
+        "autosummary",
+        "filter"
+      ],
       "icon": "",
-      "label": "Windborne",
-      "name": "Windborne",
+      "label": "WindBorne",
+      "name": "WindBorne",
       "text_color": "#fff",
       "tooltip": ""
     },
