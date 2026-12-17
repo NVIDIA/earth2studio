@@ -1,0 +1,81 @@
+---
+layout: overview
+title: earth2studio.models.base
+---
+Model interfaces shared by prognostic and diagnostic models.
+
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`DomainAdaptable`](#earth2studio-models-base-DomainAdaptable) | Model whose spatial domain can be selected. |
+
+### API
+
+<Anchor id="earth2studio-models-base-DomainAdaptable">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.base.DomainAdaptable()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Protocol</Badge>
+
+Model whose spatial domain can be selected.
+
+Implemented in addition to ``PrognosticModel`` or ``DiagnosticModel``; generic
+callers detect it with ``isinstance``. A loaded model starts on its default
+domain, usually its full native footprint, and ``with_region`` is the only way
+to change it.
+
+The returned model is a view: a new instance with its own coordinate signatures
+that shares the loaded weights and statics. Views run safely in sequence, and
+concurrently only where the wrapper documents it.
+
+<Anchor id="earth2studio-models-base-DomainAdaptable-with_region">
+
+<CodeBlock links={{"earth2studio.grids.Region":"../grids/region.mdx#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.base.DomainAdaptable.with_region(
+    region: earth2studio.grids.Region
+) -> typing.Self
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return a view of this model covering a geographic region.
+
+The model selects the grid of every input, forcing and output slot itself,
+using its grids' own selection logic, so multi-grid models choose each
+slot's grid consistently. Neither this model nor any other view changes.
+Calling it on a view reaches the full supported footprint.
+
+**Parameters:**
+
+<ParamField path="region" type="Region">
+[`Region`](../grids/region.mdx#earth2studio-grids-region-Region) — Geographic area the view's outputs must cover. For ``rectangle``
+regions, the center and orientation must also be honored.
+</ParamField>
+
+**Returns:** `Self`
+
+View whose coordinate signatures describe the selected grids.
+
+**Raises:**
+
+- `ValueError`: If the region kind is unsupported or cannot be covered.
+
+</Indent>
+</Indent>

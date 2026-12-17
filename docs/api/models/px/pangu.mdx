@@ -1,0 +1,517 @@
+---
+layout: overview
+title: earth2studio.models.px.pangu
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`Pangu24`](#earth2studio-models-px-pangu-Pangu24) | Pangu Weather 24 hour model. This model consists of single auto-regressive |
+| [`Pangu3`](#earth2studio-models-px-pangu-Pangu3) | Pangu Weather 3 hour model. This model consists of three underlying |
+| [`Pangu6`](#earth2studio-models-px-pangu-Pangu6) | Pangu Weather 6 hour model. This model consists of two underlying auto-regressive |
+| [`PanguBase`](#earth2studio-models-px-pangu-PanguBase) | Pangu base class |
+
+### API
+
+<Anchor id="earth2studio-models-px-pangu-Pangu24">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.pangu.Pangu24(
+    ort_24hr: str
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [PanguBase](#earth2studio-models-px-pangu-PanguBase)
+
+Pangu Weather 24 hour model. This model consists of single auto-regressive
+model with a time-step size of 24 hours. Pangu Weather operates on 0.25 degree
+lat-lon grid (south-pole including) equirectangular grid with 69
+atmospheric/surface variables.
+
+**Badges:** `region:global` `class:medium-range` `product:wind` `product:temp` `product:atmos` `year:2023` `gpu:40gb` `backend:onnx`
+
+**Parameters:**
+
+<ParamField path="ort_24hr" type="str">
+Path to Pangu 24 hour onnx file
+</ParamField>
+
+<Note>
+
+This model uses the ONNX checkpoints from the original publication.
+For additional information see the following resources:
+
+- https://doi.org/10.1038/s41586-023-06185-3
+- https://github.com/198808xc/Pangu-Weather
+- https://huggingface.co/NickGeneva/earth_ai
+To avoid ONNX init session overhead of this model we recommend setting the default
+Pytorch device to the correct target prior to model construction.
+
+</Note>
+
+<Warning>
+
+We encourage users to familiarize themselves with the license restrictions of this
+model's checkpoints.
+
+</Warning>
+
+<Anchor id="earth2studio-models-px-pangu-Pangu24-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.pangu.Pangu24.load_model(
+    package: earth2studio.models.auto.Package
+) -> earth2studio.models.px.base.PrognosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load prognostic from package
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-models-px-pangu-Pangu3">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.pangu.Pangu3(
+    ort_24hr: str,
+    ort_6hr: str,
+    ort_3hr: str,
+    eager_sessions: bool = False
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [PanguBase](#earth2studio-models-px-pangu-PanguBase)
+
+Pangu Weather 3 hour model. This model consists of three underlying
+auto-regressive models with a time-step size of 24, 6 and 3 hours. These three
+models are interweaved during prediction. Pangu Weather operates on 0.25 degree
+lat-lon grid (south-pole including) equirectangular grid with 69 atmospheric/surface
+variables.
+
+**Badges:** `region:global` `class:medium-range` `product:wind` `product:temp` `product:atmos` `year:2023` `gpu:40gb` `backend:onnx`
+
+**Parameters:**
+
+<ParamField path="ort_24hr" type="str">
+Path to Pangu 24 hour onnx file
+</ParamField>
+
+<ParamField path="ort_6hr" type="str">
+Path to Pangu 6 hour onnx file
+</ParamField>
+
+<ParamField path="ort_3hr" type="str">
+Path to Pangu 3 hour onnx file
+</ParamField>
+
+<ParamField path="eager_sessions" type="bool" default="False">
+Build the 24 and 6 hour sessions at construction instead of on first
+use in a rollout. Either way each session is built once and cached;
+eager keeps the build cost out of the first rollout steps, by default
+False
+</ParamField>
+
+<Note>
+
+This model uses the ONNX checkpoints from the original publication.
+For additional information see the following resources:
+
+- https://doi.org/10.1038/s41586-023-06185-3
+- https://github.com/198808xc/Pangu-Weather
+- https://huggingface.co/NickGeneva/earth_ai
+To avoid ONNX init session overhead of this model we recommend setting the default
+Pytorch device to the correct target prior to model construction.
+
+</Note>
+
+<Warning>
+
+We encourage users to familiarize themselves with the license restrictions of this
+model's checkpoints.
+
+</Warning>
+
+<Anchor id="earth2studio-models-px-pangu-Pangu3-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.pangu.Pangu3.load_model(
+    package: earth2studio.models.auto.Package,
+    eager_sessions: bool = False
+) -> earth2studio.models.px.base.PrognosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load prognostic from package
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-models-px-pangu-Pangu6">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.pangu.Pangu6(
+    ort_24hr: str,
+    ort_6hr: str,
+    eager_sessions: bool = False
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [PanguBase](#earth2studio-models-px-pangu-PanguBase)
+
+Pangu Weather 6 hour model. This model consists of two underlying auto-regressive
+models with a time-step size of 24 hours and 6 hours. These two models are
+interweaved during prediction. Pangu Weather operates on 0.25 degree lat-lon grid
+(south-pole including) equirectangular grid with 69 atmospheric/surface variables.
+
+**Badges:** `region:global` `class:medium-range` `product:wind` `product:temp` `product:atmos` `year:2023` `gpu:40gb` `backend:onnx`
+
+**Parameters:**
+
+<ParamField path="ort_24hr" type="str">
+Path to Pangu 24 hour onnx file
+</ParamField>
+
+<ParamField path="ort_6hr" type="str">
+Path to Pangu 6 hour onnx file
+</ParamField>
+
+<ParamField path="eager_sessions" type="bool" default="False">
+Build the 24 hour session at construction instead of on first use in a
+rollout. Either way the session is built once and cached; eager keeps
+the build cost out of the first rollout step, by default False
+</ParamField>
+
+<Note>
+
+This model uses the ONNX checkpoints from the original publication.
+For additional information see the following resources:
+
+- https://doi.org/10.1038/s41586-023-06185-3
+- https://github.com/198808xc/Pangu-Weather
+- https://huggingface.co/NickGeneva/earth_ai
+To avoid ONNX init session overhead of this model we recommend setting the default
+Pytorch device to the correct target prior to model construction.
+
+</Note>
+
+<Warning>
+
+We encourage users to familiarize themselves with the license restrictions of this
+model's checkpoints.
+
+</Warning>
+
+<Anchor id="earth2studio-models-px-pangu-Pangu6-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.pangu.Pangu6.load_model(
+    package: earth2studio.models.auto.Package,
+    eager_sessions: bool = False
+) -> earth2studio.models.px.base.PrognosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load prognostic from package
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-models-px-pangu-PanguBase">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.pangu.PanguBase()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin), [PrognosticMixin](./utils.mdx#earth2studio-models-px-utils-PrognosticMixin)
+
+Pangu base class
+
+<Anchor id="earth2studio-models-px-pangu-PanguBase-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.pangu.PanguBase.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Predict one step using this variant's shortest-step model, without hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+First forecast at this variant's three-, six-, or 24-hour step.
+Use ``initialize`` and ``step`` to retain cascade anchors.
+
+</Indent>
+<Anchor id="earth2studio-models-px-pangu-PanguBase-create_iterator">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.pangu.PanguBase.create_iterator(
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, None, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield interleaved forecasts starting with the first prediction.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-pangu-PanguBase-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.pangu.PanguBase.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend ARCO ERA5 initial conditions.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+Raw ARCO ERA5 source for the input slot.
+
+</Indent>
+<Anchor id="earth2studio-models-px-pangu-PanguBase-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.pangu.PanguBase.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, dict[str, typing.Any]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Predict the first step and retain the cascade's earlier anchor fields.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict[str, Any]]`
+
+First forecast and cascade step index and earlier anchor fields used
+by the six-hour and daily models, as applicable. No hooks run.
+
+</Indent>
+<Anchor id="earth2studio-models-px-pangu-PanguBase-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.pangu.PanguBase.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature for Pangu.
+
+</Indent>
+<Anchor id="earth2studio-models-px-pangu-PanguBase-load_default_package">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.pangu.PanguBase.load_default_package() -> earth2studio.models.auto.Package
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load prognostic package
+
+</Indent>
+<Anchor id="earth2studio-models-px-pangu-PanguBase-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.pangu.PanguBase.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the prognostic model.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray output signature advanced by this
+variant's time step.
+
+</Indent>
+<Anchor id="earth2studio-models-px-pangu-PanguBase-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.pangu.PanguBase.step(
+    y: xarray.DataArray,
+    state: dict[str, typing.Any]
+) -> tuple[xarray.DataArray, dict[str, typing.Any]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance the cascade without modifying the supplied continuation state.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="state" type="dict[str, Any]">
+Cascade index and anchor fields returned by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict[str, Any]]`
+
+Next forecast at this variant's cadence and updated cascade state.
+Iterator hooks are not applied.
+
+</Indent>
+<Anchor id="earth2studio-models-px-pangu-PanguBase-to">
+
+<CodeBlock links={{"earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.pangu.PanguBase.to(
+    device: str | torch.device | int
+) -> earth2studio.models.px.base.PrognosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Move model (and default ORT session) to device
+
+</Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Statistical Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/06_seasonal/01_seasonal_statistics">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

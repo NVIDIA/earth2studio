@@ -1,0 +1,246 @@
+---
+layout: overview
+title: earth2studio.io.xarray
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`XarrayBackend`](#earth2studio-io-xarray-XarrayBackend) | An in-memory IO backend holding an `xarray.Dataset`. |
+
+### API
+
+<Anchor id="earth2studio-io-xarray-XarrayBackend">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.io.xarray.XarrayBackend(
+    xr_kwargs: typing.Any = {}
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+An in-memory IO backend holding an `xarray.Dataset`.
+
+Stored arrays are NumPy-backed regardless of the payload written. The dataset
+is available as `root`.
+
+**Parameters:**
+
+<ParamField path="xr_kwargs" type="Any" default="&#123;&#125;">
+Optional keyword arguments passed to the `xarray.Dataset`
+constructor, such as global ``attrs``.
+</ParamField>
+
+<ParamField path="root" type="= xr.Dataset(**xr_kwargs)">
+</ParamField>
+<Anchor id="earth2studio-io-xarray-XarrayBackend-__contains__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.xarray.XarrayBackend.__contains__(
+    item: str
+) -> bool
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Checks if item is an array or coordinate of the dataset.
+
+**Parameters:**
+
+<ParamField path="item" type="str">
+
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-io-xarray-XarrayBackend-__getitem__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.xarray.XarrayBackend.__getitem__(
+    item: str
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Gets an array or coordinate of the dataset.
+
+**Parameters:**
+
+<ParamField path="item" type="str">
+
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-io-xarray-XarrayBackend-__iter__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.xarray.XarrayBackend.__iter__() -> collections.abc.Iterator[collections.abc.Hashable]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return an iterator over stored array names.
+
+</Indent>
+<Anchor id="earth2studio-io-xarray-XarrayBackend-__len__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.xarray.XarrayBackend.__len__() -> int
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Gets the number of stored arrays.
+
+</Indent>
+<Anchor id="earth2studio-io-xarray-XarrayBackend-add_array">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.xarray.XarrayBackend.add_array(
+    template: xarray.DataArray
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Create the arrays a template describes.
+
+**Parameters:**
+
+<ParamField path="template" type="xr.DataArray">
+Concrete coordinate signature; field values are never read.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-io-xarray-XarrayBackend-close">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.xarray.XarrayBackend.close() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Reject later writes. The dataset remains readable.
+
+</Indent>
+<Anchor id="earth2studio-io-xarray-XarrayBackend-flush">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.xarray.XarrayBackend.flush() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Writes are synchronous; nothing to flush.
+
+</Indent>
+<Anchor id="earth2studio-io-xarray-XarrayBackend-read">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.xarray.XarrayBackend.read(
+    selection: xarray.DataArray | collections.abc.Mapping[collections.abc.Hashable, numpy.typing.ArrayLike],
+    device: torch.device | str = 'cpu',
+    dtype: numpy.typing.DTypeLike | None = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Read a field by coordinate label, the inverse of `write`.
+
+**Parameters:**
+
+<ParamField path="selection" type="xr.DataArray | Mapping[Hashable, ArrayLike]">
+Template or field, or an ordered mapping from every dimension to its
+labels. ``variable`` labels select arrays; without a ``variable``
+dimension, a DataArray's name does. Labels may be any subset, in any
+order; field values are never read.
+</ParamField>
+
+<ParamField path="device" type="torch.device | str" default="'cpu'">
+Destination: NumPy-backed on CPU, CuPy-backed on CUDA, by default "cpu"
+</ParamField>
+
+<ParamField path="dtype" type="DTypeLike" default="None">
+Output dtype, by default the stored dtype
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Field with the selection's dimensions and label order, stored
+coordinates and the attributes shared by the selected arrays.
+
+</Indent>
+<Anchor id="earth2studio-io-xarray-XarrayBackend-write">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.xarray.XarrayBackend.write(
+    x: xarray.DataArray
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Write a field at the positions its coordinate labels identify.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+NumPy-, CuPy- or Torch-backed field. It is never modified.
+</ParamField>
+
+</Indent>
+</Indent>

@@ -1,0 +1,323 @@
+---
+layout: overview
+title: earth2studio.data.composite
+---
+Data and forecast sources that route variables to component sources.
+
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`CompositeForecastSource`](#earth2studio-data-composite-CompositeForecastSource) | Forecast source assembled from components that provide disjoint variables. |
+| [`CompositeSource`](#earth2studio-data-composite-CompositeSource) | Data source assembled from analysis sources that provide disjoint variables. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-data-composite-CompositeForecastSource">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"./base.mdx#earth2studio-data-base-DataSource","earth2studio.data.base.ForecastSource":"./base.mdx#earth2studio-data-base-ForecastSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.data.composite.CompositeForecastSource(
+    sources: collections.abc.Mapping[str, earth2studio.data.base.DataSource | earth2studio.data.base.ForecastSource],
+    variables: collections.abc.Mapping[str, collections.abc.Sequence[str]]
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [_Composite](#earth2studio-data-composite-_Composite)
+
+Forecast source assembled from components that provide disjoint variables.
+
+Routes and joins variables as `CompositeSource` does. Forecast components
+receive each request unchanged. Analysis components are fetched at the valid
+times ``time + lead_time``, and their fields are labelled by the requested times
+and lead times, so observations can join forecasts. Ensemble members are
+selected as in `CompositeSource`.
+
+**Parameters:**
+
+<ParamField path="sources" type="Mapping[str, DataSource | ForecastSource]">
+`Mapping[str,` [`DataSource`](./base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](./base.mdx#earth2studio-data-base-ForecastSource) `]` — Named analysis or forecast component sources, on one ``device``.
+</ParamField>
+
+<ParamField path="variables" type="Mapping[str, Sequence[str]]">
+Base variable names provided by each named component, without statistic
+qualifiers. A variable may be provided by only one component.
+</ParamField>
+
+**Raises:**
+
+- `ValueError`: If ``variables`` names an unknown component, assigns a variable twice or
+contains a qualified label, or components return fields on different
+devices.
+
+**Examples:**
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+>>> source = CompositeForecastSource(
+...     {"radar": RegriddedSource(MRMS(), radar_regridder),
+...      "conditioning": RegriddedSource(GFS_FX(), gfs_regridder)},
+...     {"radar": ["refc"], "conditioning": ["u10m", "v10m"]},
+... )
+>>> field = source(time, lead_time, ["refc", "u10m", "v10m"])
+```
+
+</CodeBlock>
+
+<Anchor id="earth2studio-data-composite-CompositeForecastSource-__call__">
+
+<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.LeadTimeArray":"../utils/type.mdx#earth2studio-utils-type-LeadTimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray","earth2studio.utils.type.MemberArray":"../utils/type.mdx#earth2studio-utils-type-MemberArray"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.composite.CompositeForecastSource.__call__(
+    time: earth2studio.utils.type.TimeArray,
+    lead_time: earth2studio.utils.type.LeadTimeArray,
+    variable: earth2studio.utils.type.VariableArray,
+    member: int | str | list[typing.Any] | earth2studio.utils.type.MemberArray | None = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Fetch each component's variables and join them in request order.
+
+**Parameters:**
+
+<ParamField path="time" type="TimeArray">
+[`TimeArray`](../utils/type.mdx#earth2studio-utils-type-TimeArray) — Initialization timestamps (UTC).
+</ParamField>
+
+<ParamField path="lead_time" type="LeadTimeArray">
+[`LeadTimeArray`](../utils/type.mdx#earth2studio-utils-type-LeadTimeArray) — Lead times to return for each initialization.
+</ParamField>
+
+<ParamField path="variable" type="VariableArray">
+[`VariableArray`](../utils/type.mdx#earth2studio-utils-type-VariableArray) — Variables to return, optionally qualified with a temporal statistic.
+</ParamField>
+
+<ParamField path="member" type="int | str | list | MemberArray" default="None">
+`int | str | list |` [`MemberArray`](../utils/type.mdx#earth2studio-utils-type-MemberArray) — Ensemble members to return on a leading ``ensemble`` dimension, in the
+labels of the ensemble components, by default None
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Requested variables, in request order.
+
+</Indent>
+<Anchor id="earth2studio-data-composite-CompositeForecastSource-fetch">
+
+<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.LeadTimeArray":"../utils/type.mdx#earth2studio-utils-type-LeadTimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray","earth2studio.utils.type.MemberArray":"../utils/type.mdx#earth2studio-utils-type-MemberArray"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.composite.CompositeForecastSource.fetch(
+    time: earth2studio.utils.type.TimeArray,
+    lead_time: earth2studio.utils.type.LeadTimeArray,
+    variable: earth2studio.utils.type.VariableArray,
+    member: int | str | list[typing.Any] | earth2studio.utils.type.MemberArray | None = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>async</Badge>
+
+Asynchronously fetch every component concurrently.
+
+Components without an async ``fetch`` run in a worker thread.
+
+**Parameters:**
+
+<ParamField path="time" type="TimeArray">
+[`TimeArray`](../utils/type.mdx#earth2studio-utils-type-TimeArray) — Initialization timestamps (UTC).
+</ParamField>
+
+<ParamField path="lead_time" type="LeadTimeArray">
+[`LeadTimeArray`](../utils/type.mdx#earth2studio-utils-type-LeadTimeArray) — Lead times to return for each initialization.
+</ParamField>
+
+<ParamField path="variable" type="VariableArray">
+[`VariableArray`](../utils/type.mdx#earth2studio-utils-type-VariableArray) — Variables to return, optionally qualified with a temporal statistic.
+</ParamField>
+
+<ParamField path="member" type="int | str | list | MemberArray" default="None">
+`int | str | list |` [`MemberArray`](../utils/type.mdx#earth2studio-utils-type-MemberArray) — Ensemble members to return on a leading ``ensemble`` dimension, in the
+labels of the ensemble components, by default None
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Requested variables, in request order.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-data-composite-CompositeSource">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"./base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.data.composite.CompositeSource(
+    sources: collections.abc.Mapping[str, earth2studio.data.base.DataSource],
+    variables: collections.abc.Mapping[str, collections.abc.Sequence[str]]
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [_Composite](#earth2studio-data-composite-_Composite)
+
+Data source assembled from analysis sources that provide disjoint variables.
+
+Each requested variable is fetched from the one component that provides it, and
+the parts are joined along ``variable`` in request order. The composite does not
+interpret temporal statistics: labels qualified with one, such as ``"t2m:mean:24h"``,
+route by their base name and are forwarded unchanged to the component providing
+it, which must support them natively as declared in its lexicon. Components must return
+fields on the same coordinates apart from ``variable``; wrap components on other
+grids in `RegriddedSource` with a shared target grid.
+Use `CompositeForecastSource` to include forecast sources.
+
+The composite selects ensemble members when any component does: requested
+``member`` labels go to those components, which must share member labels,
+and other components' fields are repeated for every member.
+
+**Parameters:**
+
+<ParamField path="sources" type="Mapping[str, DataSource]">
+`Mapping[str,` [`DataSource`](./base.mdx#earth2studio-data-base-DataSource) `]` — Named analysis component sources, on one ``device``.
+</ParamField>
+
+<ParamField path="variables" type="Mapping[str, Sequence[str]]">
+Base variable names provided by each named component, without statistic
+qualifiers. A variable may be provided by only one component.
+</ParamField>
+
+**Raises:**
+
+- `ValueError`: If ``variables`` names an unknown component, assigns a variable twice or
+contains a qualified label, or components return fields on different
+devices.
+- `TypeError`: If a component is a forecast source.
+
+**Examples:**
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+>>> source = CompositeSource(
+...     {"radar": RegriddedSource(MRMS(), radar_regridder),
+...      "lightning": RegriddedSource(GOESGLMGrid(), glm_regridder)},
+...     {"radar": ["refc"], "lightning": ["flashcount"]},
+... )
+>>> field = source(time, ["refc", "flashcount"])
+```
+
+</CodeBlock>
+
+<Anchor id="earth2studio-data-composite-CompositeSource-__call__">
+
+<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray","earth2studio.utils.type.MemberArray":"../utils/type.mdx#earth2studio-utils-type-MemberArray"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.composite.CompositeSource.__call__(
+    time: earth2studio.utils.type.TimeArray,
+    variable: earth2studio.utils.type.VariableArray,
+    member: int | str | list[typing.Any] | earth2studio.utils.type.MemberArray | None = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Fetch each component's variables and join them in request order.
+
+**Parameters:**
+
+<ParamField path="time" type="TimeArray">
+[`TimeArray`](../utils/type.mdx#earth2studio-utils-type-TimeArray) — Timestamps to return data for (UTC).
+</ParamField>
+
+<ParamField path="variable" type="VariableArray">
+[`VariableArray`](../utils/type.mdx#earth2studio-utils-type-VariableArray) — Variables to return, optionally qualified with a temporal statistic.
+</ParamField>
+
+<ParamField path="member" type="int | str | list | MemberArray" default="None">
+`int | str | list |` [`MemberArray`](../utils/type.mdx#earth2studio-utils-type-MemberArray) — Ensemble members to return on a leading ``ensemble`` dimension, in the
+labels of the ensemble components, by default None
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Requested variables, in request order.
+
+</Indent>
+<Anchor id="earth2studio-data-composite-CompositeSource-fetch">
+
+<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray","earth2studio.utils.type.MemberArray":"../utils/type.mdx#earth2studio-utils-type-MemberArray"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.composite.CompositeSource.fetch(
+    time: earth2studio.utils.type.TimeArray,
+    variable: earth2studio.utils.type.VariableArray,
+    member: int | str | list[typing.Any] | earth2studio.utils.type.MemberArray | None = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>async</Badge>
+
+Asynchronously fetch every component concurrently.
+
+Components without an async ``fetch`` run in a worker thread.
+
+**Parameters:**
+
+<ParamField path="time" type="TimeArray">
+[`TimeArray`](../utils/type.mdx#earth2studio-utils-type-TimeArray) — Timestamps to return data for (UTC).
+</ParamField>
+
+<ParamField path="variable" type="VariableArray">
+[`VariableArray`](../utils/type.mdx#earth2studio-utils-type-VariableArray) — Variables to return, optionally qualified with a temporal statistic.
+</ParamField>
+
+<ParamField path="member" type="int | str | list | MemberArray" default="None">
+`int | str | list |` [`MemberArray`](../utils/type.mdx#earth2studio-utils-type-MemberArray) — Ensemble members to return on a leading ``ensemble`` dimension, in the
+labels of the ensemble components, by default None
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Requested variables, in request order.
+
+</Indent>
+</Indent>

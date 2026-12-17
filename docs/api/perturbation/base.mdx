@@ -1,0 +1,70 @@
+---
+layout: overview
+title: earth2studio.perturbation.base
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`Perturbation`](#earth2studio-perturbation-base-Perturbation) | Perturbation interface |
+
+### API
+
+<Anchor id="earth2studio-perturbation-base-Perturbation">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.perturbation.base.Perturbation()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Protocol</Badge>
+
+Perturbation interface
+
+A perturbation is a callable that takes a single DataArray holding the state to
+perturb and returns a DataArray of the same shape, dimensions and coordinates. The
+input is not modified in place: methods return a new array or the unmodified input.
+
+Random perturbations may also implement ``set_rng(seed, reset=True)``, as
+stochastic models do, drawing from an isolated stream once seeded. Runners call
+it with each member's seed.
+
+<Anchor id="earth2studio-perturbation-base-Perturbation-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.perturbation.base.Perturbation.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Apply perturbation method to input DataArray
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+xarray DataArray intended to apply perturbation on, with NumPy, CuPy or
+Torch array data. Coordinates and dimensions describe the array
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Perturbed DataArray with the same dimensions, coordinates and attributes
+as the input
+
+</Indent>
+</Indent>

@@ -1,0 +1,146 @@
+---
+title: "FuXi Scorecard"
+description: "FuXi is Fudan University's cascaded Swin-transformer forecast system."
+layout: overview
+---
+
+FuXi is a medium-range forecasting system from Fudan University. It
+cascades three Swin-transformer models, each fine-tuned for a different lead
+window: 0 to 5 days, 5 to 10 days, and 10 to 15 days. The rollout hands over
+between models as the forecast advances. The version scored here
+consumes the two most recent ERA5 analysis frames, 6 hours apart, and forecasts
+70 variables at 0.25° resolution with a 6-hour step. Its 13 relative-humidity
+levels have no ERA5 counterpart in the verification store and are not scored.
+
+<CardGroup cols={3}>
+  <Card title="Forecast Type" icon="fa-solid fa-layer-group">
+    Deterministic forecast
+  </Card>
+  <Card title="Evaluation Campaign" icon="fa-solid fa-calendar-days">
+    48 initial conditions from 2025
+  </Card>
+  <Card title="Forecast Horizon" icon="fa-solid fa-clock">
+    14 days
+  </Card>
+</CardGroup>
+
+## Representative Skill Curve
+
+![FuXi RMSE for z500](./assets/fuxi.svg)
+
+<Note>
+
+This static fallback shows RMSE for `z500`. Use the
+[interactive FuXi scorecard](https://nvidia.github.io/earth2studio/main/scorecard/generated/fuxi/) to select other metrics,
+variables, regions, initialization times, events, and baselines.
+
+</Note>
+
+## Evaluation
+
+| Field | Value |
+| --- | --- |
+| Type | Deterministic forecast |
+| Initial Conditions | 48 (2025) |
+| Initial Condition Source | ERA5 (ARCO and NCAR) |
+| Verification | ERA5 (ARCO) |
+| Lead Times | 6 hours to 14 days |
+| Variables Scored | 57 |
+| Metrics | RMSE, MAE, Log spectral distance |
+
+## Data and Reproducibility
+
+The [published FuXi score data](https://huggingface.co/datasets/nvidia/earth2studio-assets/tree/main/scorecard/fuxi) includes the primary JSON export
+and available regional, seasonal, hourly, event, and initial-condition splits.
+The [scorecard recipe](https://github.com/NVIDIA/earth2studio/tree/main/recipes/eval/scorecard)
+documents how to reproduce the evaluation.
+
+<Accordion title="Run and Environment Details">
+
+| Field | Value |
+| --- | --- |
+| Date scored | 2026-09-14 |
+| Scores written | 2026-09-14 |
+| GPUs | 8 x NVIDIA H100 80GB HBM3 (single node) |
+| PyTorch | 2.12.0a0+0291f960b6.nv26.04.48445190 |
+| CUDA | 13.2 |
+| Python | 3.12.3 |
+| Repo commit | [`6a641cf5184b`](https://github.com/NVIDIA/earth2studio/tree/6a641cf5184b065060cb9704e93ccadf502dbbfa) |
+| Provenance source | run |
+| Exported | 2026-09-14 |
+| Locked dependencies | [`uv.lock` @ `6a641cf5184b`](https://github.com/NVIDIA/earth2studio/blob/6a641cf5184b065060cb9704e93ccadf502dbbfa/uv.lock) |
+
+</Accordion>
+
+## Scored Variables
+
+<Accordion title="57 Output Variables">
+
+| Name | Description | Unit | Group |
+|---|---|---|---|
+| `msl` | Mean sea level pressure | Pa | Surface |
+| `t2m` | Temperature at 2m | K | Surface |
+| `tp06` | Total precipitation accumulated over past 6 hours | m | Surface |
+| `u10m` | U-component (eastward, zonal) of wind at 10 m | m s⁻¹ | Surface |
+| `v10m` | V-component (northward, meridional) of wind at 10 m | m s⁻¹ | Surface |
+| `z50` | Geopotential at 50 hPa | m² s⁻² | Geopotential |
+| `z100` | Geopotential at 100 hPa | m² s⁻² | Geopotential |
+| `z150` | Geopotential at 150 hPa | m² s⁻² | Geopotential |
+| `z200` | Geopotential at 200 hPa | m² s⁻² | Geopotential |
+| `z250` | Geopotential at 250 hPa | m² s⁻² | Geopotential |
+| `z300` | Geopotential at 300 hPa | m² s⁻² | Geopotential |
+| `z400` | Geopotential at 400 hPa | m² s⁻² | Geopotential |
+| `z500` | Geopotential at 500 hPa | m² s⁻² | Geopotential |
+| `z600` | Geopotential at 600 hPa | m² s⁻² | Geopotential |
+| `z700` | Geopotential at 700 hPa | m² s⁻² | Geopotential |
+| `z850` | Geopotential at 850 hPa | m² s⁻² | Geopotential |
+| `z925` | Geopotential at 925 hPa | m² s⁻² | Geopotential |
+| `z1000` | Geopotential at 1000 hPa | m² s⁻² | Geopotential |
+| `t50` | Temperature at 50 hPa | K | Temperature |
+| `t100` | Temperature at 100 hPa | K | Temperature |
+| `t150` | Temperature at 150 hPa | K | Temperature |
+| `t200` | Temperature at 200 hPa | K | Temperature |
+| `t250` | Temperature at 250 hPa | K | Temperature |
+| `t300` | Temperature at 300 hPa | K | Temperature |
+| `t400` | Temperature at 400 hPa | K | Temperature |
+| `t500` | Temperature at 500 hPa | K | Temperature |
+| `t600` | Temperature at 600 hPa | K | Temperature |
+| `t700` | Temperature at 700 hPa | K | Temperature |
+| `t850` | Temperature at 850 hPa | K | Temperature |
+| `t925` | Temperature at 925 hPa | K | Temperature |
+| `t1000` | Temperature at 1000 hPa | K | Temperature |
+| `u50` | U-component of wind at 50 hPa | m s⁻¹ | U wind |
+| `u100` | U-component of wind at 100 hPa | m s⁻¹ | U wind |
+| `u150` | U-component of wind at 150 hPa | m s⁻¹ | U wind |
+| `u200` | U-component of wind at 200 hPa | m s⁻¹ | U wind |
+| `u250` | U-component of wind at 250 hPa | m s⁻¹ | U wind |
+| `u300` | U-component of wind at 300 hPa | m s⁻¹ | U wind |
+| `u400` | U-component of wind at 400 hPa | m s⁻¹ | U wind |
+| `u500` | U-component of wind at 500 hPa | m s⁻¹ | U wind |
+| `u600` | U-component of wind at 600 hPa | m s⁻¹ | U wind |
+| `u700` | U-component of wind at 700 hPa | m s⁻¹ | U wind |
+| `u850` | U-component of wind at 850 hPa | m s⁻¹ | U wind |
+| `u925` | U-component of wind at 925 hPa | m s⁻¹ | U wind |
+| `u1000` | U-component of wind at 1000 hPa | m s⁻¹ | U wind |
+| `v50` | V-component of wind at 50 hPa | m s⁻¹ | V wind |
+| `v100` | V-component of wind at 100 hPa | m s⁻¹ | V wind |
+| `v150` | V-component of wind at 150 hPa | m s⁻¹ | V wind |
+| `v200` | V-component of wind at 200 hPa | m s⁻¹ | V wind |
+| `v250` | V-component of wind at 250 hPa | m s⁻¹ | V wind |
+| `v300` | V-component of wind at 300 hPa | m s⁻¹ | V wind |
+| `v400` | V-component of wind at 400 hPa | m s⁻¹ | V wind |
+| `v500` | V-component of wind at 500 hPa | m s⁻¹ | V wind |
+| `v600` | V-component of wind at 600 hPa | m s⁻¹ | V wind |
+| `v700` | V-component of wind at 700 hPa | m s⁻¹ | V wind |
+| `v850` | V-component of wind at 850 hPa | m s⁻¹ | V wind |
+| `v925` | V-component of wind at 925 hPa | m s⁻¹ | V wind |
+| `v1000` | V-component of wind at 1000 hPa | m s⁻¹ | V wind |
+
+</Accordion>
+
+## Reference
+
+Chen, L., et al. (2023). FuXi: A cascade machine learning forecasting
+system for 15-day global weather forecast. npj Climate and Atmospheric
+Science, 6, 190.
+[doi:10.1038/s41612-023-00512-1](https://doi.org/10.1038/s41612-023-00512-1).

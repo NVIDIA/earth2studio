@@ -1,0 +1,234 @@
+---
+title: Pipelines and Runners
+description: Run Earth2Studio workflows over dates, forecast leads, and ensemble members.
+---
+
+Execution tools in `earth2studio.run` run workflows that compose models, data
+sources, and other components over many dates and ensemble members. Three layers
+define execution:
+
+- A **`WorkItem`** identifies one forecast to produce: an initialization time, a
+  final lead time, and optional ensemble members.
+- A **`Runner`** defines what runs for each work item. It holds models and data
+  sources and specifies how inputs are fetched, how models advance, and which
+  output streams are produced.
+- A **`Pipeline`** executes the runner over many work items. It distributes items
+  across ranks, selects and reduces variables, regrids outputs, writes streams
+  to storage, resumes interrupted runs, and can score outputs.
+
+Choose or write a runner to change what a forecast produces. Configure a pipeline
+to change how and where forecasts run. You can also call models directly. Refer to
+[Prognostic Models](/earth2studio/components/prognostic). Pipeline execution is
+best suited to complex workflows and inference campaigns at scale.
+
+## Interface
+
+### Work Items
+
+A `WorkItem` describes one forecast through a reference `time`, a
+`final_lead_time`, and optional ensemble `member_ids`. Build items with
+`work_items`:
+
+```python
+import numpy as np
+
+from earth2studio.run import work_items
+
+times = [np.datetime64("2024-01-01T00"), np.datetime64("2024-01-02T00")]
+items = work_items(times, final_lead_time=np.timedelta64(240, "h"))
+ensemble = work_items(
+    times, final_lead_time=np.timedelta64(240, "h"), members=8, member_batch=4
+)
+```
+
+`member_batch` sets how many members each item runs together. Each item produces
+lead times from zero through its final lead time, which must be a multiple of
+the model step.
+
+### Runners
+
+A `Runner` defines the execution loop for a `WorkItem` and declares its inputs
+and outputs. Runners group outputs into distinct **streams**. Each stream is a
+named sequence of outputs with one set of variables, one grid, and one lead-time
+pattern.
+
+| Member | Purpose |
+| --- | --- |
+| `supports_member_batching` | Indicates whether one item can carry several members. |
+| `to(device)` | Places models on a device and fetches inputs onto it. |
+| `output_coords(final_lead_time)` | Declares each stream's output signature without running. |
+| `data_requests(item)` | Describes every fetch an item makes, or `None` when not known in advance. |
+| `run_item(item)` | Yields one mapping for each step, from stream name to output field. |
+
+Build a runner once with its models and sources, then reuse it for every item.
+Data is fetched from live or predownloaded sources inside `run_item`.
+
+Earth2Studio provides these runners:
+
+- `PrognosticRunner` rolls out one prognostic model and yields the `forecast`
+  stream. Each diagnostic in `diagnostics` adds a named stream. An optional
+  `perturbation` creates initial-condition ensembles.
+- `DiagnosticRunner` applies diagnostics directly to source data. Step `k` reads
+  the source at the item time plus `k * step`.
+- `CoupledRunner` in `earth2studio.coupling` runs several models together. Refer
+  to [Coupled Models](#coupled-models).
+
+Sources default to each model's `default_sources()`. The protocol is defined in
+`earth2studio.run.runner.Runner`; inheritance is not required.
+
+### Pipeline
+
+A `Pipeline` provides the orchestration layer around a `Runner`. It manages
+distributed work items, tracks progress, and writes each output stream to its
+store.
+
+| Argument | Purpose |
+| --- | --- |
+| `runner` | Runner that executes each item. |
+| `output` | IO backend for each stream; omitted streams are not written. |
+| `output_variables` | Variables kept for each stream. |
+| `reduction` | Lead-time reduction for each stream, such as `LeadWindow("7d")` for weekly means. |
+| `regridder` | Regridder for each stream, applied after variable selection and reduction. |
+| `scorer` | Online scoring hook called with each output before writing. |
+| `progress` | `ProgressStore` that records finished items so reruns can resume. |
+| `device` | Runner device; `"auto"` selects `cuda:{LOCAL_RANK}` or CPU. |
+
+At least one of `output` and `scorer` is required.
+
+Construct a `Pipeline` explicitly from a runner and per-stream settings, or use
+`Pipeline.from_model(model, source, ...)` for one prognostic model.
+
+Refer to
+[E2S-11: Execution Contracts](https://github.com/NVIDIA/earth2studio/blob/main/docs/specs/E2S-11_EXECUTION_CONTRACT_SPEC.md)
+for the complete work item, runner, pipeline, seeding, and progress requirements.
+
+## Usage
+
+### Run a Forecast
+
+Given a loaded prognostic model, `from_model` runs it from a data source and
+writes the `forecast` stream:
+
+```python
+from earth2studio.data import GFS
+from earth2studio.io import ZarrBackend
+from earth2studio.run import Pipeline
+
+Pipeline.from_model(
+    model,
+    GFS(),
+    output={"forecast": ZarrBackend("forecast.zarr")},
+    output_variables={"forecast": ["t2m", "u10m", "v10m"]},
+).run(items)
+```
+
+The store is planned from all items before any runs, so its `time` axis spans
+every initialization. The initial condition is written at lead time zero when
+the model outputs include its inputs. Pass ensemble items to write a store with
+an `ensemble` dimension.
+
+### Add Diagnostics or Use a Runner Directly
+
+Each diagnostic yields its own stream, written to its own backend:
+
+```python
+from earth2studio.models.dx import PrecipitationAFNO
+from earth2studio.perturbation import Gaussian
+from earth2studio.run import PrognosticRunner
+
+precip = PrecipitationAFNO.load_model(PrecipitationAFNO.load_default_package())
+runner = PrognosticRunner(
+    model,
+    GFS(),
+    diagnostics={"precip": precip},
+    perturbation=Gaussian(noise_amplitude=0.05),
+)
+Pipeline(
+    runner,
+    output={"forecast": forecast_io, "precip": precip_io},
+).run(ensemble)
+```
+
+Each member's perturbation is seeded from the runner `seed`, item time, and
+member ID, so results are reproducible regardless of batching. Stochastic models
+are seeded once for each item. Use `member_batch=1` to reproduce each member
+independently.
+
+You can also use runners without a pipeline:
+
+```python
+for step in runner.run_item(items[0]):
+    print(step["forecast"].lead_time.values)
+```
+
+### Resume and Distribute
+
+A `ProgressStore` marks an item done after its outputs are flushed. Running the
+same items again skips finished items:
+
+```python
+from earth2studio.run import ProgressStore
+
+progress = ProgressStore("out/.progress", tags={"model": "SFNO"})
+Pipeline.from_model(model, GFS(), output=output, progress=progress).run(items)
+```
+
+The store refuses to resume a run whose stream layout, seed, member grouping, or
+tags differ. It cannot identify models, so record the model and checkpoint in
+`tags`. An interrupted item reruns in full.
+
+For multi-GPU runs, launch the script with `torchrun` and initialize a process
+group before calling `run`. Each rank runs a contiguous slice of the remaining
+items, and rank 0 creates the stores. Build backends on every rank after rank 0
+creates storage:
+
+```python
+from earth2studio.run.work import rank0_first
+
+output = rank0_first(lambda: {"forecast": ZarrBackend("out/forecast.zarr")})
+```
+
+Distributed stores must use chunks of 1 along `time` and `ensemble`, which is the
+`ZarrBackend` default. `Pipeline` checks this before running.
+
+## Coupled Models
+
+`CoupledRunner` runs several models as named components. `Connector`
+declarations describe which component feeds another component's inputs,
+including variable mapping, time selection, and optional regridding. Each
+component runs at its own cadence and writes its own stream. Inputs that a
+connector does not provide are fetched from sources.
+
+The same `Pipeline` drives `CoupledRunner`. For example, DLESyM's atmosphere and
+ocean each advance in 96-hour cycles, publishing outputs every 6 and 48 hours.
+The final lead time must be a multiple of the 96-hour cycle:
+
+```python
+from earth2studio.coupling import Connector, CoupledRunner
+
+runner = CoupledRunner(
+    {"atmos": atmos, "ocean": ocean},
+    [
+        Connector("ocean", "atmos", time="hold"),
+        Connector("atmos", "ocean"),
+    ],
+)
+final_lead_time = np.timedelta64(192, "h")
+print(runner.describe(final_lead_time))
+coupled_items = work_items(times, final_lead_time=final_lead_time)
+Pipeline(runner, output={"atmos": atmos_io, "ocean": ocean_io}).run(coupled_items)
+```
+
+Refer to
+[E2S-12: Coupling](https://github.com/NVIDIA/earth2studio/blob/main/docs/specs/E2S-12_COUPLING_SPEC.md)
+for connector and scheduling requirements.
+
+## Write Your Own Runner
+
+Any object with the runner members above works with `Pipeline`. Wrap a built-in
+runner to change its behavior, such as stopping a rollout early, or write one
+for a workflow that the built-in runners do not cover. Keep stream names stable
+across items and runs because they identify output stores and resume state.
+Declare every stream in `output_coords`, and give outputs with different grids
+or cadences separate streams. Return `None` from `data_requests` when fetches
+depend on results.

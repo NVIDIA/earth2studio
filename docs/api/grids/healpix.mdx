@@ -1,0 +1,123 @@
+---
+layout: overview
+title: earth2studio.grids.healpix
+---
+HEALPix grids.
+
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`HEALPixGrid`](#earth2studio-grids-healpix-HEALPixGrid) | Define a flat or face-oriented HEALPix grid. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-grids-healpix-HEALPixGrid">
+
+<CodeBlock links={{"earth2studio.grids.healpix.HEALPixOrdering":"#earth2studio-grids-healpix-HEALPixOrdering","earth2studio.grids.healpix.HEALPixLayout":"#earth2studio-grids-healpix-HEALPixLayout","earth2studio.grids.healpix.HEALPixOrigin":"#earth2studio-grids-healpix-HEALPixOrigin"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.grids.HEALPixGrid(
+    level: int,
+    ordering: earth2studio.grids.healpix.HEALPixOrdering = 'nested',
+    layout: earth2studio.grids.healpix.HEALPixLayout = 'flat',
+    xy_origin: earth2studio.grids.healpix.HEALPixOrigin = 'south',
+    xy_clockwise: bool = False
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Dataclass</Badge>
+
+Define a flat or face-oriented HEALPix grid.
+
+<ParamField path="attrs" type="dict[str, Any]">
+Return serializable grid attributes.
+</ParamField>
+
+<Anchor id="earth2studio-grids-healpix-HEALPixGrid-cell_bounds">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.HEALPixGrid.cell_bounds(
+    indexes: collections.abc.Mapping[str, numpy.typing.NDArray[typing.Any]]
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return no cell bounds.
+
+</Indent>
+<Anchor id="earth2studio-grids-healpix-HEALPixGrid-coords">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.HEALPixGrid.coords(
+    indexes: collections.abc.Mapping[str, numpy.typing.NDArray[typing.Any]] | None = None,
+    only_index: bool = False
+) -> xarray.Coordinates
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return HEALPix indexes and geographic coordinates.
+
+</Indent>
+<Anchor id="earth2studio-grids-healpix-HEALPixGrid-fingerprint">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.HEALPixGrid.fingerprint() -> str
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return stable geometry identity.
+
+</Indent>
+<Anchor id="earth2studio-grids-healpix-HEALPixGrid-subset_indexers">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.HEALPixGrid.subset_indexers(
+    coordinates: xarray.Coordinates,
+    bounds: tuple[float, float, float, float] | None = None,
+    bounds_crs: typing.Any | None = None,
+    faces: int | collections.abc.Sequence[int] | numpy.typing.NDArray[typing.Any] | None = None
+) -> dict[str, typing.Any]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Translate bounds and faces into indexers.
+
+</Indent>
+</Indent>

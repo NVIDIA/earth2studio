@@ -1,0 +1,240 @@
+---
+layout: overview
+title: earth2studio.coupling.runner
+---
+CoupledRunner: run coupled components over one work item.
+
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`CoupledRunner`](#earth2studio-coupling-runner-CoupledRunner) | Run models coupled through connectors, one work item at a time. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-coupling-runner-CoupledRunner">
+
+<CodeBlock links={{"earth2studio.coupling.connector.Connector":"./connector.mdx#earth2studio-coupling-connector-Connector","earth2studio.coupling.runner.SlotSource":"#earth2studio-coupling-runner-SlotSource","earth2studio.perturbation.Perturbation":"../perturbation/base.mdx#earth2studio-perturbation-base-Perturbation"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.coupling.CoupledRunner(
+    components: collections.abc.Mapping[str, typing.Any],
+    connectors: collections.abc.Sequence[earth2studio.coupling.connector.Connector] = (),
+    sources: collections.abc.Mapping[str, earth2studio.coupling.runner.SlotSource | tuple[earth2studio.coupling.runner.SlotSource | None, ...]] | None = None,
+    seed: int = 0,
+    devices: collections.abc.Mapping[str, torch.device | str] | None = None,
+    source_member: collections.abc.Callable[[int], collections.abc.Hashable] | None = None,
+    perturbation: collections.abc.Mapping[str, earth2studio.perturbation.Perturbation] | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Run models coupled through connectors, one work item at a time.
+
+Each component is a prognostic, stateful assimilation or diagnostic model,
+used as is. A stateful component advances at its own cadence, derived from
+its signatures; a diagnostic runs at each valid time its connected inputs
+arrive. Before a component runs, each of its connected slots is filled from
+what the producer has published, selected or reduced in time, regridded and
+mapped onto the slot; every other slot is fetched from its source. Ordering
+follows from the data each slot needs, so feedback loops need one
+``time="hold"`` edge.
+
+Each output slot yields its own stream: named after the component when it
+has one output slot, else ``name.0``, ``name.1`` and so on. A stateful
+component publishes each output slot's initial condition, when that slot
+declares the same-position input slot's variables on its grid, and every
+output chunk;
+a diagnostic publishes every call.
+
+A work item's final lead time must be a lead time at which some stateful
+component's output is due. Components' ``front_hook`` and ``rear_hook`` are
+not run (a warning is logged when one is set); use ``perturbation=`` or a
+connector instead. Each producer keeps the history a short dry run of the
+schedule reads, plus its longest step, so a reduction window much longer
+than its consumer's step (about 30 h for a 6 h consumer) can fail partway
+through a run.
+
+Items with several members run as one batch on a leading ``ensemble``
+dimension, observation frames shared by every member, seeded once from the
+first member, so stochastic members depend on their batch; ``member_batch=1``
+seeds each member alone. A perturbation, by contrast, draws each member alone
+under its own seed.
+
+**Parameters:**
+
+<ParamField path="components" type="Mapping[str, Any]">
+Models keyed by component name; names key streams and connectors.
+Declaration order breaks ties between components ready at once.
+</ParamField>
+
+<ParamField path="connectors" type="Sequence[Connector]" default="()">
+`Sequence[` [`Connector`](./connector.mdx#earth2studio-coupling-connector-Connector) `]` — Edges between components, by default none. State connectors
+(``state=True``) into one slot must overwrite different variables.
+</ParamField>
+
+<ParamField path="sources" type="Mapping[str, SlotSource | tuple[SlotSource | None, ...]]" default="None">
+`Mapping[str,` [`SlotSource`](#earth2studio-coupling-runner-SlotSource) `| tuple[` [`SlotSource`](#earth2studio-coupling-runner-SlotSource) `| None, ...]]` — Sources per component in input-then-forcing slot order, like
+``default_sources()``; a single source covers the first input slot. Slots
+left out use the model's recommendation, by default None. If neither
+source is available, a DataFrame slot receives None; gridded inputs
+still need a source. Connected slots use their source only for frames
+valid at or before the item time that the producer does not hold.
+</ParamField>
+
+<ParamField path="seed" type="int" default="0">
+Base seed for per-member seeding of stochastic components, by default 0.
+Each component offsets it by a hash of its name, so components draw
+independent noise
+</ParamField>
+
+<ParamField path="devices" type="Mapping[str, torch.device | str]" default="None">
+Devices of components that `to` leaves in place, such as CPU-only
+impact models, by default none. Every other component runs where its
+parameters or buffers are, or on the runner's device without any. Fetches
+and connected fields are staged onto the receiving component's device.
+</ParamField>
+
+<ParamField path="source_member" type="Callable[[int], Hashable]" default="None">
+Maps a work item's member ID to the member that ensemble sources (those
+taking a ``member`` keyword) supply for it, in the source's own labels,
+by default None. Every fetched slot whose source is an ensemble source
+reads that member, initial conditions and forcing alike; other slots are
+shared by every member.
+</ParamField>
+
+<ParamField path="perturbation" type="Mapping[str, Perturbation]" default="None">
+`Mapping[str,` [`Perturbation`](../perturbation/base.mdx#earth2studio-perturbation-base-Perturbation) `]` — Initial-condition perturbation per stateful component, applied to its
+first input slot as `PrognosticRunner` applies
+it, from the component's offset seed, by default none.
+</ParamField>
+
+**Raises:**
+
+- `CouplingError`: If a declaration is invalid or the components cannot be scheduled.
+
+<Anchor id="earth2studio-coupling-runner-CoupledRunner-data_requests">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"../run/work.mdx#earth2studio-run-work-WorkItem","earth2studio.run.runner.DataRequest":"../run/runner.mdx#earth2studio-run-runner-DataRequest"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.coupling.CoupledRunner.data_requests(
+    item: earth2studio.run.work.WorkItem
+) -> tuple[earth2studio.run.runner.DataRequest, ...]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Describe every ``fetch_data`` call ``item`` makes, in run order.
+
+</Indent>
+<Anchor id="earth2studio-coupling-runner-CoupledRunner-describe">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.coupling.CoupledRunner.describe(
+    final_lead_time: numpy.timedelta64
+) -> str
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the components, connectors and schedule through ``final_lead_time``.
+
+</Indent>
+<Anchor id="earth2studio-coupling-runner-CoupledRunner-device_of">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.coupling.CoupledRunner.device_of(
+    name: str
+) -> torch.device
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the device component ``name`` runs and receives fields on.
+
+A component with parameters or buffers runs where they are; one without,
+such as a derived diagnostic, follows the runner's device.
+
+</Indent>
+<Anchor id="earth2studio-coupling-runner-CoupledRunner-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.coupling.CoupledRunner.output_coords(
+    final_lead_time: numpy.timedelta64
+) -> collections.abc.Mapping[str, earth2studio.utils.type.CoordinateSystem]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return each component's stream signature through ``final_lead_time``.
+
+</Indent>
+<Anchor id="earth2studio-coupling-runner-CoupledRunner-run_item">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"../run/work.mdx#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.coupling.CoupledRunner.run_item(
+    item: earth2studio.run.work.WorkItem
+) -> collections.abc.Iterator[collections.abc.Mapping[str, xarray.DataArray]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield each component's outputs as it publishes them.
+
+</Indent>
+<Anchor id="earth2studio-coupling-runner-CoupledRunner-to">
+
+<CodeBlock links={{"earth2studio.coupling.runner.CoupledRunner":"#earth2studio-coupling-runner-CoupledRunner"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.coupling.CoupledRunner.to(
+    device: torch.device | str
+) -> earth2studio.coupling.runner.CoupledRunner
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Move every component without a ``devices`` entry to ``device``.
+
+Regridders move to the device of the component they feed.
+
+</Indent>
+</Indent>

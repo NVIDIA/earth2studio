@@ -1,0 +1,317 @@
+---
+layout: overview
+title: earth2studio.models.px.aurora
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`Aurora`](#earth2studio-models-px-aurora-Aurora) | Aurora 0.25 degree global forecast model. This model consists of single |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-models-px-aurora-Aurora">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.aurora.Aurora(
+    core_model: torch.nn.Module,
+    z: torch.Tensor,
+    slt: torch.Tensor,
+    lsm: torch.Tensor
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin), [PrognosticMixin](./utils.mdx#earth2studio-models-px-utils-PrognosticMixin)
+
+Aurora 0.25 degree global forecast model. This model consists of single
+auto-regressive model with a time-step size of 6 hours. This model operates on
+0.25 degree lat-lon grid (720, 1440) equirectangular grid with 4 surface-level
+variables, 5 atmospheric variables with 13 pressure levels and 3 static variables.
+
+**Badges:** `region:global` `class:medium-range` `product:wind` `product:temp` `product:atmos` `year:2024` `gpu:48gb` `provider:microsoft` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="core_model" type="torch.nn.Module">
+Core Aurora model
+</ParamField>
+
+<ParamField path="z" type="torch.Tensor">
+Geopotential
+</ParamField>
+
+<ParamField path="slt" type="torch.Tensor">
+Soil type
+</ParamField>
+
+<ParamField path="lsm" type="torch.Tensor">
+Land sea mask
+</ParamField>
+
+<Note>
+
+This model uses the checkpoints from the original publication.
+For additional information see the following resources:
+
+- https://arxiv.org/abs/2405.13063
+- https://github.com/microsoft/aurora
+- https://huggingface.co/microsoft/aurora
+
+</Note>
+
+<Warning>
+
+We encourage users to familiarize themselves with the license restrictions of this
+model's checkpoints.
+
+</Warning>
+
+<Anchor id="earth2studio-models-px-aurora-Aurora-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.aurora.Aurora.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Predict six hours ahead, without iterator hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+First forecast matching ``output_coords(x)``.
+
+</Indent>
+<Anchor id="earth2studio-models-px-aurora-Aurora-create_iterator">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.aurora.Aurora.create_iterator(
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, None, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield six-hour forecasts starting with the first prediction.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-aurora-Aurora-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.aurora.Aurora.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend ARCO ERA5 initial conditions.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+Raw ARCO ERA5 source for the input slot.
+
+</Indent>
+<Anchor id="earth2studio-models-px-aurora-Aurora-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.aurora.Aurora.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, tuple[xarray.DataArray, int]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first forecast and retain its missing history and rollout index.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Two-frame initial history matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[xr.DataArray, int]]`
+
+First six-hour forecast and continuation state containing the preceding
+history frame and rollout index. Iterator hooks are not applied.
+
+</Indent>
+<Anchor id="earth2studio-models-px-aurora-Aurora-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.aurora.Aurora.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature for the two-frame history
+on Aurora's native grid.
+
+</Indent>
+<Anchor id="earth2studio-models-px-aurora-Aurora-load_default_package">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.aurora.Aurora.load_default_package() -> earth2studio.models.auto.Package
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load prognostic package
+
+</Indent>
+<Anchor id="earth2studio-models-px-aurora-Aurora-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.aurora.Aurora.load_model(
+    package: earth2studio.models.auto.Package
+) -> earth2studio.models.px.base.PrognosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load prognostic from package
+
+</Indent>
+<Anchor id="earth2studio-models-px-aurora-Aurora-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.aurora.Aurora.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the prognostic model.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray output signature for the next six-hour
+forecast.
+
+</Indent>
+<Anchor id="earth2studio-models-px-aurora-Aurora-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.aurora.Aurora.step(
+    y: xarray.DataArray,
+    state: tuple[xarray.DataArray, int]
+) -> tuple[xarray.DataArray, tuple[xarray.DataArray, int]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance from a previous forecast and explicit history and rollout index.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="state" type="tuple[xr.DataArray, int]">
+History frame and rollout index returned by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[xr.DataArray, int]]`
+
+Next six-hour forecast and updated state, without iterator hooks.
+
+</Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Creating a Local Data Source" icon="fa-solid fa-flask" href="/earth2studio/examples/07_misc/04_local_datasource">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

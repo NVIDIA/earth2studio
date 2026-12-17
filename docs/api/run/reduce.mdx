@@ -1,0 +1,405 @@
+---
+layout: overview
+title: earth2studio.run.reduce
+---
+Lead-time reductions applied by `Pipeline`.
+
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`LeadReduction`](#earth2studio-run-reduce-LeadReduction) | Reduce one stream over lead time, item by item. |
+| [`LeadWindow`](#earth2studio-run-reduce-LeadWindow) | Reduce a stream over fixed windows of lead time, one output per window. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-run-reduce-LeadReduction">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.run.LeadReduction()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Protocol</Badge>
+
+Reduce one stream over lead time, item by item.
+
+A reduction turns the outputs a runner yields for one stream into fewer
+outputs on another lead axis, such as weekly means of a daily rollout,
+without changing the runner. ``Pipeline`` applies it after selecting the
+stream's ``output_variables`` and before its regridder, scorer and store,
+so it sees the selected variables on the runner's grid.
+
+The lifecycle matches `Scorer`. ``Pipeline``
+deep-copies each reduction per stream, so a reduction may keep the current
+item's partial results on itself, and drives it as follows:
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+stored = reduction.output_coords(signature)        # once, plans the store
+for item in items:
+    reduction.begin_item(signature, item.final_lead_time)
+    for x in outputs_of_the_stream(item):
+        for reduced in reduction.update(x):
+            regrid_score_and_write(reduced)
+    reduction.finish_item()                         # raises if incomplete
+```
+
+</CodeBlock>
+
+`LeadWindow` is the built-in implementation.
+
+<Anchor id="earth2studio-run-reduce-LeadReduction-begin_item">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.LeadReduction.begin_item(
+    signature: earth2studio.utils.type.CoordinateSystem,
+    final_lead_time: numpy.timedelta64
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Discard any partial results and start one work item.
+
+Called at the start of every item, and once per distinct final lead
+time before any item runs, so an item that cannot be reduced fails
+early.
+
+**Parameters:**
+
+<ParamField path="signature" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — The signature passed to `output_coords`.
+</ParamField>
+
+<ParamField path="final_lead_time" type="np.timedelta64">
+The item's final lead time.
+</ParamField>
+
+**Raises:**
+
+- `ValueError`: If an item with this final lead time cannot be reduced.
+
+</Indent>
+<Anchor id="earth2studio-run-reduce-LeadReduction-finish_item">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.LeadReduction.finish_item() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+End the item.
+
+**Raises:**
+
+- `RuntimeError`: If the item ended before every reduced output it owes completed.
+
+</Indent>
+<Anchor id="earth2studio-run-reduce-LeadReduction-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.LeadReduction.output_coords(
+    signature: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Plan the stored signature of a reduced stream.
+
+Called once before any item runs, with the stream's signature for the
+longest item; the result plans the store, the progress manifest and
+what the scorer sees.
+
+**Parameters:**
+
+<ParamField path="signature" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — The stream's planning signature, filtered to its
+``output_variables``.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+The signature of the reduced outputs.
+
+**Raises:**
+
+- `ValueError`: If the stream cannot be reduced.
+
+</Indent>
+<Anchor id="earth2studio-run-reduce-LeadReduction-update">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.LeadReduction.update(
+    x: xarray.DataArray
+) -> list[xarray.DataArray]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Take the stream's next output; return the reduced outputs it completes.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+One output of the stream, holding one or more lead times, in the
+order the runner yields them.
+</ParamField>
+
+**Returns:** `list[xr.DataArray]`
+
+Reduced outputs completed by ``x``, matching the signature from
+`output_coords`; often empty.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-run-reduce-LeadWindow">
+
+<CodeBlock links={{"earth2studio.utils.time_statistics.Duration":"../utils/time_statistics.mdx#earth2studio-utils-time_statistics-Duration"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.run.LeadWindow(
+    window: earth2studio.utils.time_statistics.Duration,
+    method: typing.Literal['mean', 'sum', 'min', 'max'] = 'mean',
+    ends: collections.abc.Sequence[earth2studio.utils.time_statistics.Duration] | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [LeadReduction](#earth2studio-run-reduce-LeadReduction)
+
+Reduce a stream over fixed windows of lead time, one output per window.
+
+The window ending at lead ``e`` covers ``(e - window, e]``, right-closed as
+in time statistics labels, and its output is labelled ``e`` on
+``lead_time``. A lead-0 initial condition therefore never enters a window
+starting at 0. Each output enters every window containing its lead, so
+windows given by ``ends`` may overlap; leads outside every window are
+dropped.
+
+Each variable is renamed with the qualified label of the reduction, from
+`compose_time_statistic`:
+``t2m`` becomes ``t2m:mean:168h`` for seven-day means, so stored fields say
+what they hold and verification can be fetched under the same labels. A
+stream whose labels do not compose with ``method``, such as a mean of
+six-hourly sums, cannot be reduced.
+
+Statistics accumulate in place, one field per open window, in at least
+float32, so a half-precision model does not lose precision; results are
+cast back to the stream's dtype. A missing sample, such as a variable an
+output does not hold, makes that variable's window NaN.
+
+**Parameters:**
+
+<ParamField path="window" type="str | np.timedelta64">
+Window length, such as ``"7d"``, ``"30days"`` or ``"168h"``; a whole
+number of the stream's output cadence. Calendar months are not
+supported; use a number of days.
+</ParamField>
+
+<ParamField path="method" type="('mean', 'sum', 'min', 'max')" default="'mean'">
+Statistic over each window, by default ``"mean"``
+</ParamField>
+
+<ParamField path="ends" type="Sequence[str | np.timedelta64] | None" default="None">
+Lead times at which windows end, each at least ``window``. By default
+``window, 2 * window, ...`` up to the final lead time, which must then
+be a whole number of windows, by default None
+</ParamField>
+
+**Examples:**
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+Store weekly means of the ``forecast`` stream:
+```
+
+</CodeBlock>
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+>>> Pipeline(
+...     runner,
+...     output={"forecast": store},
+...     reduction={"forecast": LeadWindow("7d")},
+... )
+```
+
+</CodeBlock>
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+Days 19-25 and 26-32, as subseasonal benchmarks score them:
+```
+
+</CodeBlock>
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+>>> LeadWindow("7d", ends=["25d", "32d"])
+```
+
+</CodeBlock>
+
+<Anchor id="earth2studio-run-reduce-LeadWindow-begin_item">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.LeadWindow.begin_item(
+    signature: earth2studio.utils.type.CoordinateSystem,
+    final_lead_time: numpy.timedelta64
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Start one item: the windows ending by its final lead time.
+
+**Parameters:**
+
+<ParamField path="signature" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — The stream's planning signature, as passed to `output_coords`.
+</ParamField>
+
+<ParamField path="final_lead_time" type="np.timedelta64">
+The item's final lead time.
+</ParamField>
+
+**Raises:**
+
+- `ValueError`: If the item's final lead time is not a whole number of windows
+(without ``ends``), or the stream misses a lead a window needs.
+
+</Indent>
+<Anchor id="earth2studio-run-reduce-LeadWindow-finish_item">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.LeadWindow.finish_item() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Check every window of the item closed, then end it.
+
+**Raises:**
+
+- `RuntimeError`: If the runner never published the lead closing some window.
+
+</Indent>
+<Anchor id="earth2studio-run-reduce-LeadWindow-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.LeadWindow.output_coords(
+    signature: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Plan the reduced signature: window ends on ``lead_time``, relabelled.
+
+**Parameters:**
+
+<ParamField path="signature" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — The stream's planning signature for the longest item.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Signature with ``lead_time`` holding every window end and the
+reduction's qualified variable labels.
+
+**Raises:**
+
+- `ValueError`: If the window is not a whole number of the stream's steps, the
+stream does not publish every lead a window needs, an explicit end
+lies beyond the longest item, or a label does not compose.
+
+</Indent>
+<Anchor id="earth2studio-run-reduce-LeadWindow-update">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.LeadWindow.update(
+    x: xarray.DataArray
+) -> list[xarray.DataArray]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Add one output to its windows; return the windows it completes.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+One output of the stream, holding one or more lead times.
+</ParamField>
+
+**Returns:** `list[xr.DataArray]`
+
+The reduced output of each window closed by ``x``, in lead order.
+
+</Indent>
+</Indent>

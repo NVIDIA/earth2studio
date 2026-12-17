@@ -1,0 +1,34 @@
+---
+title: Catalog
+description: Browse Earth2Studio models and data sources by workflow.
+---
+
+import { Catalog } from "@/components/Catalog";
+
+Search and filter the models and data sources available through Earth2Studio.
+Catalog links open the corresponding generated API reference.
+
+<Catalog />
+
+## Browse by API Family
+
+<CardGroup cols={2}>
+  <Card title="Prognostic Models" icon="fa-solid fa-earth-americas" href="/earth2studio/api/models_px">
+    Browse medium-range, nowcasting, climate, and coupled forecast models.
+  </Card>
+  <Card title="Diagnostic Models" icon="fa-solid fa-magnifying-glass-chart" href="/earth2studio/api/models_dx">
+    Browse downscaling, correction, tracking, and derived-variable models.
+  </Card>
+  <Card title="Data Assimilation" icon="fa-solid fa-arrows-to-circle" href="/earth2studio/api/models_da">
+    Browse observation-informed analysis and score-based assimilation models.
+  </Card>
+  <Card title="Analysis and Reanalysis" icon="fa-solid fa-chart-line" href="/earth2studio/api/datasources_analysis">
+    Browse initial conditions, historical fields, and analysis-ready sources.
+  </Card>
+  <Card title="Operational Forecasts" icon="fa-solid fa-cloud-sun" href="/earth2studio/api/datasources_forecast">
+    Browse forecast products from operational prediction systems.
+  </Card>
+  <Card title="Observations" icon="fa-solid fa-satellite" href="/earth2studio/api/datasources_dataframe">
+    Browse station, satellite, radar, and other observation sources.
+  </Card>
+</CardGroup>

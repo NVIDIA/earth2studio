@@ -1,0 +1,495 @@
+---
+layout: overview
+title: earth2studio.models.dx.derived
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`DerivedHDW`](#earth2studio-models-dx-derived-DerivedHDW) | Calculates the Hot-Dry-Windy Index (HDW), a fire weather index, from wind, |
+| [`DerivedPressureLevels`](#earth2studio-models-dx-derived-DerivedPressureLevels) | Interpolates fields from model or pressure levels onto pressure levels. |
+| [`DerivedRH`](#earth2studio-models-dx-derived-DerivedRH) | Calculates the relative humidity (RH) from specific humidity and temperature |
+| [`DerivedRHDewpoint`](#earth2studio-models-dx-derived-DerivedRHDewpoint) | Calculates the surface relative humidity (RH) from dewpoint temperature and air |
+| [`DerivedSurfacePressure`](#earth2studio-models-dx-derived-DerivedSurfacePressure) | Interpolates the surface pressure (in Pa) from geopotential on pressure levels |
+| [`DerivedTCWV`](#earth2studio-models-dx-derived-DerivedTCWV) | Calculates the Total Column Water Vapor (TCWV) from specific humidity at |
+| [`DerivedVPD`](#earth2studio-models-dx-derived-DerivedVPD) | Calculates the Vapor Pressure Deficit (VPD) in hPa from relative humidity |
+| [`DerivedWS`](#earth2studio-models-dx-derived-DerivedWS) | Calculates the Wind Speed (WS) magnitude from eastward and northward wind |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-models-dx-derived-DerivedHDW">
+
+<CodeBlock links={{"earth2studio.grids.GridDefinition":"../../grids/base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.dx.derived.DerivedHDW(
+    levels: list[int | str] = [1000, 975, 950],
+    grid: str | earth2studio.grids.GridDefinition = 'latlon-0.25deg'
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [_DerivedDiagnostic](#earth2studio-models-dx-derived-_DerivedDiagnostic)
+
+Calculates the Hot-Dry-Windy Index (HDW), a fire weather index, from wind,
+temperature and relative humidity on near-surface levels. The calculation is
+based on the formula:
+
+HDW = max(ws) * max(vpd)
+
+where both maxima are taken over the given levels, ws = sqrt(u^2 + v^2) is the
+wind speed in m/s and vpd is the vapor pressure deficit in hPa, computed in the
+same way as `DerivedVPD` with negative values set to zero.
+
+**Badges:** `region:global` `product:wind` `product:atmos` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="levels" type="list[int | str]" default="[1000, 975, 950]">
+Pressure levels to take the maxima over. The resulting expected input fields
+are u, v, temperature and relative humidity for each level. E.g. for level 1000
+the input fields should be [u1000, v1000, t1000, r1000], by default
+[1000, 975, 950]
+</ParamField>
+
+<ParamField path="grid" type="str | GridDefinition" default="'latlon-0.25deg'">
+`str |` [`GridDefinition`](../../grids/base.mdx#earth2studio-grids-base-GridDefinition) — Spatial grid configured before coordinate planning, by default "latlon-0.25deg"
+</ParamField>
+
+<Note>
+
+This diagnostic approximates the original index in two ways. First, the original
+index takes both maxima over the surface and the 500 m layer above it, while this
+diagnostic uses a fixed set of levels. The default pressure levels cover roughly
+the lowest 500 m over low terrain. Over high terrain some of them lie below the
+ground, so choose levels that fit the region. Second, the original index computes
+VPD after adiabatically adjusting the air at each level to surface pressure, while
+this diagnostic computes VPD from each level's native temperature and relative
+humidity without that adjustment. For additional information on the HDW, please
+refer to:
+
+- Srock et al. "The Hot-Dry-Windy Index: A New Fire Weather Index" Atmosphere 9(7)
+  279 (2018)
+- https://doi.org/10.3390/atmos9070279
+
+</Note>
+
+</Indent>
+
+<Anchor id="earth2studio-models-dx-derived-DerivedPressureLevels">
+
+<CodeBlock links={{"earth2studio.grids.GridDefinition":"../../grids/base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.dx.derived.DerivedPressureLevels(
+    variables: list[str],
+    levels: list[float],
+    input_levels: list[float] | None = None,
+    model_levels: list[int] | None = None,
+    a: collections.abc.Sequence[float] | None = None,
+    b: collections.abc.Sequence[float] | None = None,
+    pressure: str | None = None,
+    level_suffix: str = 'k',
+    grid: str | earth2studio.grids.GridDefinition = 'latlon-0.25deg',
+    fill_value: float | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [_DerivedDiagnostic](#earth2studio-models-dx-derived-_DerivedDiagnostic)
+
+Interpolates fields from model or pressure levels onto pressure levels.
+
+Interpolation is linear in the logarithm of pressure, column by column. Levels
+are read from the lexicon's variable names: ``&#123;variable&#125;&#123;p&#125;`` on pressure
+level ``p`` hPa, or ``&#123;variable&#125;&#123;k&#125;&#123;level_suffix&#125;`` on model level ``k``, such
+as ``t12k`` (ERA5, ACE) or ``t12hl`` (HRRR). Outputs are
+``&#123;variable&#125;&#123;p&#125;`` on each target level. Inputs come in one of three forms:
+
+- ``input_levels``: pressure levels, such as ``t850``.
+- ``model_levels`` with ``a`` and ``b``: hybrid sigma-pressure model levels,
+  ``p = a + b * sp``, plus surface pressure ``sp`` in Pa as the last input.
+- ``model_levels`` with ``pressure``: model levels of any kind whose pressure
+  the model publishes as a field on each level, such as HRRR's ``p&#123;k&#125;hl`` in
+  Pa.
+
+Used between coupled models, it maps one model's levels onto another's.
+
+**Badges:** `region:global` `product:atmos` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="variables" type="list[str]">
+Variables to interpolate, such as ``["t", "u", "v"]``.
+</ParamField>
+
+<ParamField path="levels" type="list[float]">
+Target pressure levels in hPa.
+</ParamField>
+
+<ParamField path="input_levels" type="list[float] | None" default="None">
+Pressure levels of the inputs in hPa, by default None
+</ParamField>
+
+<ParamField path="model_levels" type="list[int] | None" default="None">
+Model level numbers of the inputs, as named in the lexicon (e.g. 1-137 for
+ERA5), from the top of the model down, by default None
+</ParamField>
+
+<ParamField path="a" type="Sequence[float] | None" default="None">
+Hybrid pressure coefficients in Pa: one per model level, or one per
+interface (``len(model_levels) + 1``, as ECMWF publishes them), in which
+case each level takes the mean pressure of its interfaces, by default None
+</ParamField>
+
+<ParamField path="b" type="Sequence[float] | None" default="None">
+Hybrid surface-pressure coefficients, shaped like ``a``, by default None
+</ParamField>
+
+<ParamField path="pressure" type="str | None" default="None">
+Variable holding each model level's pressure in Pa, by default None
+</ParamField>
+
+<ParamField path="level_suffix" type="str" default="'k'">
+Suffix marking model levels in variable names, by default "k"; HRRR's
+hybrid levels use "hl"
+</ParamField>
+
+<ParamField path="grid" type="str | GridDefinition" default="'latlon-0.25deg'">
+`str |` [`GridDefinition`](../../grids/base.mdx#earth2studio-grids-base-GridDefinition) — Spatial grid configured before coordinate planning, by default
+"latlon-0.25deg"
+</ParamField>
+
+<ParamField path="fill_value" type="float | None" default="None">
+Value for target levels outside a column, such as below the surface, by
+default None, which takes the nearest level's value.
+</ParamField>
+
+<ParamField path="in_variables">
+</ParamField>
+
+<ParamField path="input_levels" type="list[float] | None = [(float(p)) for p in input_levels]">
+</ParamField>
+
+<ParamField path="levels" type="= [(float(level)) for level in levels]">
+</ParamField>
+
+<ParamField path="nlevel" type="= len(names)">
+</ParamField>
+
+<ParamField path="out_variables">
+</ParamField>
+
+<ParamField path="variables" type="= list(variables)">
+</ParamField>
+</Indent>
+
+<Anchor id="earth2studio-models-dx-derived-DerivedRH">
+
+<CodeBlock links={{"earth2studio.grids.GridDefinition":"../../grids/base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.dx.derived.DerivedRH(
+    levels: list[int | str] = [100],
+    grid: str | earth2studio.grids.GridDefinition = 'latlon-0.25deg'
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [_DerivedDiagnostic](#earth2studio-models-dx-derived-_DerivedDiagnostic)
+
+Calculates the relative humidity (RH) from specific humidity and temperature
+for specified pressure levels. Based on the calculations ECMWF uses in the IFS
+numerical simulator which accounts for estimating the water vapor and ice present
+in the atmosphere.
+
+**Badges:** `region:global` `product:atmos` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="levels" type="list[int | str]" default="[100]">
+hPa Pressure levels to compute RH. The resulting expected input fields
+are specific humidity and temperature pairs for each pressure level. E.g. for
+level 100 hPa the input fields should be [t100, q100], by default [100]
+</ParamField>
+
+<ParamField path="grid" type="str | GridDefinition" default="'latlon-0.25deg'">
+`str |` [`GridDefinition`](../../grids/base.mdx#earth2studio-grids-base-GridDefinition) — Spatial grid configured before coordinate planning, by default "latlon-0.25deg"
+</ParamField>
+
+<Note>
+
+See reference, equation 7.98 onwards:
+
+- https://www.ecmwf.int/en/elibrary/81370-ifs-documentation-cy48r1-part-iv-physical-processes
+
+</Note>
+
+</Indent>
+
+<Anchor id="earth2studio-models-dx-derived-DerivedRHDewpoint">
+
+<CodeBlock links={{"earth2studio.grids.GridDefinition":"../../grids/base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.dx.derived.DerivedRHDewpoint(
+    grid: str | earth2studio.grids.GridDefinition = 'latlon-0.25deg'
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [_DerivedDiagnostic](#earth2studio-models-dx-derived-_DerivedDiagnostic)
+
+Calculates the surface relative humidity (RH) from dewpoint temperature and air
+temperature. This calculation is based on the August-Roche-Magnus approximation.
+
+**Badges:** `region:global` `product:atmos` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="grid" type="str | GridDefinition" default="'latlon-0.25deg'">
+`str |` [`GridDefinition`](../../grids/base.mdx#earth2studio-grids-base-GridDefinition) — Spatial grid configured before coordinate planning, by default "latlon-0.25deg"
+</ParamField>
+
+<Note>
+
+For more details see the following references:
+
+- https://doi.org/10.5194/gmd-9-523-2016 (Eq. B3)
+- https://doi.org/10.5194/tc-2023-8 (Eq. 1 and 5)
+- https://doi.org/10.1175/1520-0450%281996%29035%3C0601%3AIMFAOS%3E2.0.CO%3B2 (Eq. 21)
+- https://en.wikipedia.org/wiki/Clausius%E2%80%93Clapeyron_relation#August%E2%80%93Roche%E2%80%93Magnus_formula
+
+</Note>
+
+</Indent>
+
+<Anchor id="earth2studio-models-dx-derived-DerivedSurfacePressure">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.dx.derived.DerivedSurfacePressure(
+    p_levels: list[int] | numpy.ndarray | torch.Tensor,
+    surface_geopotential: torch.Tensor,
+    surface_geopotential_coords: earth2studio.utils.type.CoordSystem,
+    temperature_correction: bool = True,
+    corr_adjustment: tuple[float, float] = (3.4257e-05, 1.5224)
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [_DerivedDiagnostic](#earth2studio-models-dx-derived-_DerivedDiagnostic)
+
+Interpolates the surface pressure (in Pa) from geopotential on pressure levels
+(given in hPa), surface geopotential and optionally temperature. The calculation
+is based on linear interpolation of the logarithm of pressure, as well as an optional
+second-order correction based on temperature and an empirical adjustment.
+
+**Badges:** `region:global` `product:atmos` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="p_levels" type="list[int]">
+Pressure levels (hPa) that are used as input for the surface pressure
+interpolation. At least 2 levels are needed. They must be ordered from
+highest to lowest pressure.
+</ParamField>
+
+<ParamField path="temperature_correction" type="bool" default="True">
+Whether to apply the second-order correction to surface pressure accounting
+for temperature.
+</ParamField>
+
+<ParamField path="corr_adjustment" type="tuple[float, float]" default="(3.4257e-5, 1.5224)">
+An empirical adjustment to the temperature correction. The correction is modified
+as correction = corr_adjustment[0] + correction * corr_adjustment[1]. The default
+value was derived empirically optimizing the prediction of surface pressure in
+ERA5 data. The adjustment can be effectively disabled by passing
+`corr_adjustment=(0.0, 1.0)`.
+</ParamField>
+
+<Note>
+
+A more detailed description of the method is available at
+https://nvidia.github.io/earth2studio/userguide/notes/surface_pressure.md.
+
+</Note>
+
+</Indent>
+
+<Anchor id="earth2studio-models-dx-derived-DerivedTCWV">
+
+<CodeBlock links={{"earth2studio.grids.GridDefinition":"../../grids/base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.dx.derived.DerivedTCWV(
+    levels: list[int] = [1000, 850, 700, 500, 300, ...,
+    grid: str | earth2studio.grids.GridDefinition = 'latlon-0.25deg'
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [_DerivedDiagnostic](#earth2studio-models-dx-derived-_DerivedDiagnostic)
+
+Calculates the Total Column Water Vapor (TCWV) from specific humidity at
+pressure levels and surface pressure. The calculation is based on the vertical
+integration of specific humidity using the trapezoidal rule:
+
+TCWV = (1/g) * ∫(p_top to p_surface) q dp
+
+Discretized as:
+TCWV ≈ (1/g) * Σ [(q_i + q_&#123;i+1&#125;)/2 * (p_i - p_&#123;i+1&#125;)]
+
+**Badges:** `region:global` `product:atmos` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="levels" type="list[int]" default="[1000, 850, 700, 500, 300, 200, 100]">
+Pressure levels (hPa) to use for the integration. They will be sorted
+internally from highest to lowest pressure. Default is
+[1000, 850, 700, 500, 300, 200, 100].
+</ParamField>
+
+<ParamField path="grid" type="str | GridDefinition" default="'latlon-0.25deg'">
+`str |` [`GridDefinition`](../../grids/base.mdx#earth2studio-grids-base-GridDefinition) — Spatial grid configured before coordinate planning, by default "latlon-0.25deg"
+</ParamField>
+
+<Note>
+
+The integration includes the layer between the surface pressure and the lowest
+pressure level, assuming the surface specific humidity equals the lowest level
+specific humidity.
+
+</Note>
+
+</Indent>
+
+<Anchor id="earth2studio-models-dx-derived-DerivedVPD">
+
+<CodeBlock links={{"earth2studio.grids.GridDefinition":"../../grids/base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.dx.derived.DerivedVPD(
+    levels: list[int | str] = [100],
+    grid: str | earth2studio.grids.GridDefinition = 'latlon-0.25deg'
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [_DerivedDiagnostic](#earth2studio-models-dx-derived-_DerivedDiagnostic)
+
+Calculates the Vapor Pressure Deficit (VPD) in hPa from relative humidity
+and temperature fields. The calculation is based on the formula:
+
+VPD = es * ((100 - rh) / 100)
+
+The variable es is the saturation vapor pressure calculated using the formula:
+
+es = 6.11 * exp((L / Rv) * ((1 / 273) - (1 / T)))
+
+where L is the latent heat of vaporization (2.26e6 J/kg), Rv is the gas constant for
+water vapor (461 J/kg/K).
+
+**Badges:** `region:global` `product:veg` `product:atmos` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="levels" type="list[int | str]" default="[100]">
+Pressure / height levels to compute VPD for. The resulting expected input fields
+are temperature and relative humidity pairs for each level. E.g. for level 100
+the input fields should be [t100, r100], by default [100]
+</ParamField>
+
+<ParamField path="grid" type="str | GridDefinition" default="'latlon-0.25deg'">
+`str |` [`GridDefinition`](../../grids/base.mdx#earth2studio-grids-base-GridDefinition) — Spatial grid configured before coordinate planning, by default "latlon-0.25deg"
+</ParamField>
+
+<Note>
+
+For additional information on the VPD calculation in millibars, please refer to:
+
+- Dennis Hartman "Global Physical Climatology" (p 350)
+- https://www.sciencedirect.com/book/9780123285317/global-physical-climatology
+
+</Note>
+
+</Indent>
+
+<Anchor id="earth2studio-models-dx-derived-DerivedWS">
+
+<CodeBlock links={{"earth2studio.grids.GridDefinition":"../../grids/base.mdx#earth2studio-grids-base-GridDefinition"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.dx.derived.DerivedWS(
+    levels: list[int | str] = [100],
+    grid: str | earth2studio.grids.GridDefinition = 'latlon-0.25deg'
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [_DerivedDiagnostic](#earth2studio-models-dx-derived-_DerivedDiagnostic)
+
+Calculates the Wind Speed (WS) magnitude from eastward and northward wind
+components for specified levels. The calculation is based on the formula:
+ws = sqrt(u^2 + v^2)
+
+**Badges:** `region:global` `product:wind` `product:atmos` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="levels" type="list[int | str]" default="[100]">
+Pressure / height levels to compute WS for. The resulting expected input fields
+are u and v wind components pairs for each level. E.g. for level 100 the input
+fields should be [u100, v100], by default [100]
+</ParamField>
+
+<ParamField path="grid" type="str | GridDefinition" default="'latlon-0.25deg'">
+`str |` [`GridDefinition`](../../grids/base.mdx#earth2studio-grids-base-GridDefinition) — Spatial grid configured before coordinate planning, by default "latlon-0.25deg"
+</ParamField>
+
+<ParamField path="in_variables" type="= []">
+</ParamField>
+
+<ParamField path="out_variables" type="= [f'ws&#123;level&#125;' for level in levels]">
+</ParamField>
+</Indent>

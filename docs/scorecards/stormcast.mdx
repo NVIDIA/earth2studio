@@ -1,0 +1,107 @@
+---
+title: "StormCast Scorecard"
+description: "StormCast is NVIDIA's generative km-scale model for the central United States."
+layout: overview
+---
+
+StormCast is NVIDIA's generative convection-allowing model. It forecasts 99
+HRRR variables on a 3 km window of the HRRR grid over the central United
+States with a 1-hour step, conditioned on coarse global fields. A regression
+network makes a first guess and a diffusion network corrects it, so an
+ensemble comes from the sampler's noise rather than from perturbed initial
+conditions.
+
+<CardGroup cols={3}>
+  <Card title="Forecast Type" icon="fa-solid fa-layer-group">
+    8-member ensemble
+  </Card>
+  <Card title="Evaluation Campaign" icon="fa-solid fa-calendar-days">
+    20 initial conditions from 2025
+  </Card>
+  <Card title="Forecast Horizon" icon="fa-solid fa-clock">
+    12 hours
+  </Card>
+</CardGroup>
+
+## Representative Skill Curve
+
+![StormCast RMSE for t2m](./assets/stormcast.svg)
+
+<Note>
+
+This static fallback shows RMSE for `t2m`. Use the
+[interactive StormCast scorecard](https://nvidia.github.io/earth2studio/main/scorecard/generated/stormcast/) to select other metrics,
+variables, regions, initialization times, events, and baselines.
+
+</Note>
+
+## Evaluation
+
+| Field | Value |
+| --- | --- |
+| Type | 8-member ensemble |
+| Initial Conditions | 20 (2025) |
+| Initial Condition Source | HRRR |
+| Verification | HRRR |
+| Lead Times | 1 hours to 12 hours |
+| Variables Scored | 5 |
+| Metrics | RMSE, MAE, RMSE (ensemble mean), CRPS, Spread, Spread / Skill |
+
+## Data and Reproducibility
+
+The [published StormCast score data](https://huggingface.co/datasets/nvidia/earth2studio-assets/tree/main/scorecard/stormcast) includes the primary JSON export
+and available regional, seasonal, hourly, event, and initial-condition splits.
+The [scorecard recipe](https://github.com/NVIDIA/earth2studio/tree/main/recipes/eval/scorecard)
+documents how to reproduce the evaluation.
+
+<Accordion title="Run and Environment Details">
+
+| Field | Value |
+| --- | --- |
+| Date scored | 2026-09-14 |
+| Scores written | 2026-09-14 |
+| GPUs | 8 x NVIDIA H100 80GB HBM3 (single node) |
+| PyTorch | 2.12.0a0+0291f960b6.nv26.04.48445190 |
+| CUDA | 13.2 |
+| Python | 3.12.3 |
+| Repo commit | [`6a641cf5184b`](https://github.com/NVIDIA/earth2studio/tree/6a641cf5184b065060cb9704e93ccadf502dbbfa) |
+| Provenance source | run |
+| Exported | 2026-09-14 |
+| Locked dependencies | [`uv.lock` @ `6a641cf5184b`](https://github.com/NVIDIA/earth2studio/blob/6a641cf5184b065060cb9704e93ccadf502dbbfa/uv.lock) |
+
+</Accordion>
+
+## Scored Variables
+
+<Accordion title="5 Output Variables">
+
+| Name | Description | Unit | Group |
+|---|---|---|---|
+| `mslp` | Mean sea level pressure | Pa | Surface |
+| `refc` | Maximum/Composite radar reflectivity | dBZ | Surface |
+| `t2m` | Temperature at 2m | K | Surface |
+| `u10m` | U-component (eastward, zonal) of wind at 10 m | m s⁻¹ | Surface |
+| `v10m` | V-component (northward, meridional) of wind at 10 m | m s⁻¹ | Surface |
+
+</Accordion>
+
+## Event-based scoring
+
+Unlike the global scorecards, this page comes from an event campaign. Each
+event is a space-time window over the evaluation data showcasing a physical
+event. Initial conditions run every 3 hours from 12 hours before the window to
+its end. The headline curves pool every event's initial conditions, and the
+Event selector shows one episode at a time. Truth is the HRRR analysis, and
+scores are uniformly weighted on the model grid. The campaign definition is
+[stormcast_2025_events.yaml][events-yaml] and the event scoring lives in the
+[evaluation recipe][eval-recipe].
+
+[events-yaml]: https://github.com/NVIDIA/earth2studio/blob/main/recipes/eval/scorecard/cfg/campaign/stormcast_2025_events.yaml
+[eval-recipe]: https://github.com/NVIDIA/earth2studio/tree/main/recipes/eval
+
+## Reference
+
+Pathak, J., Cohen, Y., Garg, P., Harrington, P., Brenowitz, N., Durran,
+D., Mardani, M., Vahdat, A., Xu, S., Kashinath, K., and Pritchard, M.
+(2026). Kilometer-scale convection-allowing model emulation using
+generative diffusion modeling. Science Advances, 12(5), eadv0423.

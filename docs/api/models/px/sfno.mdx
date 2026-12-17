@@ -1,0 +1,315 @@
+---
+layout: overview
+title: earth2studio.models.px.sfno
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`SFNO`](#earth2studio-models-px-sfno-SFNO) | Spherical Fourier Operator Network global prognostic model. |
+
+### API
+
+<Anchor id="earth2studio-models-px-sfno-SFNO">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.sfno.SFNO(
+    core_model: torch.nn.Module,
+    variables: numpy.array = np.array(VARIABLES)
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin), [PrognosticMixin](./utils.mdx#earth2studio-models-px-utils-PrognosticMixin)
+
+Spherical Fourier Operator Network global prognostic model.
+Consists of a single model with a time-step size of 6 hours.
+FourCastNet operates on 0.25 degree lat-lon grid (south-pole including)
+equirectangular grid with 73 variables.
+
+**Badges:** `region:global` `class:medium-range` `product:wind` `product:temp` `product:atmos` `year:2023` `gpu:40gb` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="core_model" type="torch.nn.Module">
+Core PyTorch model with loaded weights
+</ParamField>
+
+<ParamField path="variables" type="np.array" default="np.array(VARIABLES)">
+Variables associated with model, by default 73 variable model.
+</ParamField>
+
+<Note>
+
+This model and checkpoint are trained using Modulus-Makani. For more information
+see the following references:
+
+- https://arxiv.org/abs/2306.03838
+- https://github.com/NVIDIA/modulus-makani
+- https://catalog.ngc.nvidia.com/orgs/nvidia/teams/modulus/models/sfno_73ch_small
+
+</Note>
+
+<Anchor id="earth2studio-models-px-sfno-SFNO-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.sfno.SFNO.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Predict six hours ahead on the model device, without iterator hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+First forecast matching ``output_coords(x)``.
+
+</Indent>
+<Anchor id="earth2studio-models-px-sfno-SFNO-create_iterator">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.sfno.SFNO.create_iterator(
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, None, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield predictions at six-hour intervals, starting with the first forecast.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-sfno-SFNO-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.sfno.SFNO.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend ARCO ERA5 initial conditions.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+Raw ARCO ERA5 source for the input slot.
+
+</Indent>
+<Anchor id="earth2studio-models-px-sfno-SFNO-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.sfno.SFNO.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first forecast without iterator hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, None]`
+
+First six-hour forecast and ``None``; no private state is required.
+
+</Indent>
+<Anchor id="earth2studio-models-px-sfno-SFNO-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.sfno.SFNO.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature on the checkpoint grid.
+
+</Indent>
+<Anchor id="earth2studio-models-px-sfno-SFNO-load_default_package">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.sfno.SFNO.load_default_package() -> earth2studio.models.auto.Package
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load prognostic package
+
+</Indent>
+<Anchor id="earth2studio-models-px-sfno-SFNO-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.sfno.SFNO.load_model(
+    package: earth2studio.models.auto.Package,
+    variables: list = VARIABLES,
+    device: str = 'cpu'
+) -> earth2studio.models.px.base.PrognosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load prognostic from package
+
+**Parameters:**
+
+<ParamField path="package" type="Package">
+[`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — Package to load model from
+</ParamField>
+
+<ParamField path="variables" type="list" default="VARIABLES">
+Model variable override, by default VARIABLES for SFNO 73 channel
+</ParamField>
+
+**Returns:** [`PrognosticModel`](./base.mdx#earth2studio-models-px-base-PrognosticModel)
+
+Prognostic model
+
+</Indent>
+<Anchor id="earth2studio-models-px-sfno-SFNO-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.sfno.SFNO.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the prognostic model.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray output signature six hours after the
+final input lead time.
+
+</Indent>
+<Anchor id="earth2studio-models-px-sfno-SFNO-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.sfno.SFNO.step(
+    y: xarray.DataArray,
+    state: None
+) -> tuple[xarray.DataArray, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance the previous forecast without modifying it or using hooks.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="state" type="None">
+Empty continuation state returned by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, None]`
+
+Next six-hour forecast and ``None``.
+
+</Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Ensemble Forecasting with Downscaling" icon="fa-solid fa-flask" href="/earth2studio/examples/03_downscaling/03_ensemble_downscaling">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Huge Ensembles (HENS) Checkpoints" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/03_huge_ensembles">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Temporal Interpolation" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/04_temporal_interpolation">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

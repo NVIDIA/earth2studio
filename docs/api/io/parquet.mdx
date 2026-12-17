@@ -1,0 +1,159 @@
+---
+layout: overview
+title: earth2studio.io.parquet
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`ParquetBackend`](#earth2studio-io-parquet-ParquetBackend) | Store DataFrame streams as Parquet files, one per time and member. |
+
+### API
+
+<Anchor id="earth2studio-io-parquet-ParquetBackend">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.io.parquet.ParquetBackend(
+    root: str | os.PathLike
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Store DataFrame streams as Parquet files, one per time and member.
+
+Rows are buffered until `flush`, then written to
+``&#123;root&#125;/&#123;time&#125;.parquet``, or ``&#123;root&#125;/&#123;time&#125;_ens&#123;member&#125;.parquet`` for
+frames with an ``ensemble`` column, with times formatted as
+``YYYYmmddTHHMMSS``. Each file is written whole and replaced atomically, so
+rewriting a key, as a rerun of an interrupted work item does, replaces it.
+Every file is stored with the schema's dtypes, string and object columns
+as Arrow strings, so files agree even where a column is all null. Ranks
+writing different keys never share a file. Read the store back with
+``pd.read_parquet(root)``; for another layout, such as files per lead time,
+rewrite it with ``pyarrow.dataset.write_dataset``.
+
+**Parameters:**
+
+<ParamField path="root" type="str | os.PathLike">
+Directory holding the files, created if missing.
+</ParamField>
+
+**Examples:**
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+>>> output = {"tracks": ParquetBackend("out/tracks")}
+>>> Pipeline(runner, output=output).run(items)
+>>> tracks = pd.read_parquet("out/tracks")
+```
+
+</CodeBlock>
+
+<ParamField path="write_blocks" type="= &#123;'time': 1, 'ensemble': 1&#125;">
+Ranks may write any split of times and members, as each pair has its own file.
+</ParamField>
+<Anchor id="earth2studio-io-parquet-ParquetBackend-add_table">
+
+<CodeBlock links={{"earth2studio.utils.type.FrameSchema":"../utils/type.mdx#earth2studio-utils-type-FrameSchema"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.parquet.ParquetBackend.add_table(
+    schema: earth2studio.utils.type.FrameSchema
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Create the store directory and record the schema's columns and dtypes.
+
+Adding the same schema again does nothing.
+
+**Parameters:**
+
+<ParamField path="schema" type="FrameSchema">
+[`FrameSchema`](../utils/type.mdx#earth2studio-utils-type-FrameSchema) — Columns to store, including ``time`` and, for ensembles,
+``ensemble``.
+</ParamField>
+
+**Raises:**
+
+- `ValueError`: If ``schema`` has no ``time`` column, or differs from a schema
+already added or from the files already in ``root``.
+
+</Indent>
+<Anchor id="earth2studio-io-parquet-ParquetBackend-close">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.parquet.ParquetBackend.close() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Flush buffered rows; later writes raise. Idempotent.
+
+</Indent>
+<Anchor id="earth2studio-io-parquet-ParquetBackend-flush">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.parquet.ParquetBackend.flush() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Write every buffered key to its file, replacing earlier contents.
+
+</Indent>
+<Anchor id="earth2studio-io-parquet-ParquetBackend-write">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.parquet.ParquetBackend.write(
+    x: pandas.DataFrame | cudf.DataFrame
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Buffer the rows of ``x`` until the next `flush`.
+
+**Parameters:**
+
+<ParamField path="x" type="pd.DataFrame | cudf.DataFrame">
+pandas or cuDF frame holding every schema column, cast to its stored
+dtype on `flush`; other columns are dropped. cuDF rows are
+copied to host memory. Empty frames write nothing.
+</ParamField>
+
+**Raises:**
+
+- `RuntimeError`: If the backend is closed.
+- `ValueError`: If ``x`` lacks a schema column.
+
+</Indent>
+</Indent>

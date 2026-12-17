@@ -1,0 +1,193 @@
+---
+layout: overview
+title: earth2studio.models.conformance
+---
+Conformance checks for the Earth2Studio model contract.
+
+The rule identifiers reported here (``P1``-``P24``, ``D1``-``D11``) match the rule
+table in ``docs/specs/E2S-06_MODEL_CONTRACT_SPEC.md``.
+
+Prognostic probes use forecasts-only iteration and explicit continuation state.
+Execution and coordinate planning take separate positional input slots.
+Probes never call recommended sources. Model-specific numerical
+correctness, semantic source ordering, and absence of internal fetching still
+require wrapper tests and review.
+
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`ContractException`](#earth2studio-models-conformance-ContractException) | Raised when a model violates the Earth2Studio model contract. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+| [`check_diagnostic_contract`](#earth2studio-models-conformance-check_diagnostic_contract) | Check a diagnostic model against the Earth2Studio model contract. |
+| [`check_prognostic_contract`](#earth2studio-models-conformance-check_prognostic_contract) | Check a prognostic model against the Earth2Studio model contract. |
+| [`iter_contract_rules`](#earth2studio-models-conformance-iter_contract_rules) | Yield the rule identifiers and summaries documented by the contract spec. |
+
+### API
+
+<Anchor id="earth2studio-models-conformance-ContractException">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.conformance.ContractException(
+    model: typing.Any,
+    violations: list[str]
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Exception</Badge>
+
+**Bases:** `Exception`
+
+Raised when a model violates the Earth2Studio model contract.
+
+**Parameters:**
+
+<ParamField path="model" type="Any">
+The model that was checked
+</ParamField>
+
+<ParamField path="violations" type="list[str]">
+One message per failed rule, each prefixed with its rule identifier
+</ParamField>
+
+</Indent>
+
+<Anchor id="earth2studio-models-conformance-check_diagnostic_contract">
+
+<CodeBlock links={{"earth2studio.models.dx.base.DiagnosticModel":"./dx/base.mdx#earth2studio-models-dx-base-DiagnosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.conformance.check_diagnostic_contract(
+    model: earth2studio.models.dx.base.DiagnosticModel,
+    forward: bool = True,
+    device: typing.Any = 'cpu',
+    time: numpy.datetime64 = _PROBE_TIME
+) -> list[str]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Check a diagnostic model against the Earth2Studio model contract.
+
+**Parameters:**
+
+<ParamField path="model" type="DiagnosticModel">
+[`DiagnosticModel`](./dx/base.mdx#earth2studio-models-dx-base-DiagnosticModel) — Model to check
+</ParamField>
+
+<ParamField path="forward" type="bool" default="True">
+Whether to run the rules that require a forward pass (``D5``, ``D6``,
+``D9``, ``D10``), by default True
+</ParamField>
+
+<ParamField path="device" type="Any" default="'cpu'">
+Device to run the forward pass on, by default ``"cpu"``
+</ParamField>
+
+<ParamField path="time" type="np.datetime64" default="_PROBE_TIME">
+Timestamp to probe the model at, by default 2024-01-01T00:00. Models valid
+only over a restricted period need a time inside it.
+</ParamField>
+
+**Returns:** `list[str]`
+
+Rules that could not be evaluated, each with the reason it was skipped
+
+**Raises:**
+
+- `ContractException`: If the model violates any evaluated rule
+
+</Indent>
+
+<Anchor id="earth2studio-models-conformance-check_prognostic_contract">
+
+<CodeBlock links={{"earth2studio.models.px.base.PrognosticModel":"./px/base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.conformance.check_prognostic_contract(
+    model: earth2studio.models.px.base.PrognosticModel,
+    rollout: bool = True,
+    nsteps: int = 2,
+    device: typing.Any = 'cpu',
+    time: numpy.datetime64 = _PROBE_TIME
+) -> list[str]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Check a prognostic model against the Earth2Studio model contract.
+
+Every rule is evaluated before the check fails, so a single call reports all
+violations rather than only the first.
+
+**Parameters:**
+
+<ParamField path="model" type="PrognosticModel">
+[`PrognosticModel`](./px/base.mdx#earth2studio-models-px-base-PrognosticModel) — Model to check
+</ParamField>
+
+<ParamField path="rollout" type="bool" default="True">
+Whether to run execution, replay, forcing and hook checks, by default True.
+False retains declaration, signature, source and seeding checks.
+</ParamField>
+
+<ParamField path="nsteps" type="int" default="2">
+Forecast yields to check, by default 2. At least two are probed to check
+continuation and ownership; initial conditions are never counted.
+</ParamField>
+
+<ParamField path="device" type="Any" default="'cpu'">
+Device to run the rollout on, by default ``"cpu"``
+</ParamField>
+
+<ParamField path="time" type="np.datetime64" default="_PROBE_TIME">
+Timestamp to probe the model at, by default 2024-01-01T00:00. Models valid
+only over a restricted period need a time inside it.
+</ParamField>
+
+**Returns:** `list[str]`
+
+Rules that could not be evaluated, each with the reason it was skipped
+
+**Raises:**
+
+- `ContractException`: If the model violates any evaluated rule
+- `ValueError`: If nsteps is not a positive integer.
+
+</Indent>
+
+<Anchor id="earth2studio-models-conformance-iter_contract_rules">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.conformance.iter_contract_rules() -> collections.abc.Iterator[tuple[str, str]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield the rule identifiers and summaries documented by the contract spec.
+
+</Indent>

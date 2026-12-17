@@ -1,0 +1,790 @@
+---
+layout: overview
+title: earth2studio.models.da.weathermesh5c_da
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`WeatherMesh5CDA`](#earth2studio-models-da-weathermesh5c_da-WeatherMesh5CDA) | WindBorne's AI data assimilation model. |
+| [`WeatherMesh5CWithDA`](#earth2studio-models-da-weathermesh5c_da-WeatherMesh5CWithDA) | Global WeatherMesh-5c forecasts initialized by WeatherMesh5CDA. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CDA">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.da.weathermesh5c_da.WeatherMesh5CDA(
+    core_model: torch.nn.Module,
+    assimilation_steps: int = 3,
+    max_observations: int | None = None,
+    variables: tuple[str, ...] | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin)
+
+WindBorne's AI data assimilation model.
+
+WeatherMesh5CDA updates an ECMWF IFS ensemble background and NOAA OISST sea surface
+temperature every three hours using satellite radiances and winds, GPS radio
+occultation, radiosondes, and surface reports. WindBorne soundings are optional.
+The input time is the analysis valid time: the background precedes it by nine
+hours (six for two updates). The result is one analysis at lead zero, with
+instantaneous surface and pressure-level fields on a global 0.25°
+latitude-longitude grid (720 × 1440).
+
+**Badges:** `region:global` `class:data-assimilation` `product:atmos` `provider:windborne` `backend:pytorch` `gpu:40gb`
+
+**Parameters:**
+
+<ParamField path="core_model" type="torch.nn.Module">
+WeatherMesh-5c network with WeatherMesh5CDA.
+</ParamField>
+
+<ParamField path="assimilation_steps" type="int" default="3">
+Two or three three-hour updates, by default 3
+</ParamField>
+
+<ParamField path="max_observations" type="int | None" default="None">
+Per-source, per-update report cap, by default None
+</ParamField>
+
+<ParamField path="variables" type="tuple[str, ...] | None" default="None">
+Instantaneous analysis fields, by default all supported instantaneous fields
+</ParamField>
+
+<Note>
+
+For forecasts and learned ensemble branching, use
+[`WeatherMesh5CWithDA`](./weathermesh5c_da.mdx#earth2studio-models-da-weathermesh5c_da-WeatherMesh5CWithDA) with
+[`CoupledRunner`](../../coupling/runner.mdx#earth2studio-coupling-runner-CoupledRunner) and set `source_member`
+to choose the IFS background for each member. See the [WindBorne AI DA article](
+https://windbornesystems.com/blog/windborne-ai-da), the
+[model card](https://huggingface.co/windborne/weathermesh-5c), and the
+[runtime](https://github.com/windborne/weathermesh-5c).
+
+</Note>
+
+<ParamField path="device" type="device">
+Device holding the numerical runtime.
+</ParamField>
+
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CDA-__call__">
+
+<CodeBlock links={{"earth2studio.models.da.weathermesh5c_da.ObservationInput":"#earth2studio-models-da-weathermesh5c_da-ObservationInput"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.weathermesh5c_da.WeatherMesh5CDA.__call__(
+    background: xarray.DataArray,
+    sst: xarray.DataArray,
+    mhs: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    amsua: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    atms: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    iasi: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    gpsro: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    radiosonde: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    windborne: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    satwnd: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    surface: earth2studio.models.da.weathermesh5c_da.ObservationInput = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute an analysis from background fields and observation frames.
+
+**Parameters:**
+
+<ParamField path="background" type="xr.DataArray">
+Background fields at the declared negative lead time.
+</ParamField>
+
+<ParamField path="sst" type="xr.DataArray">
+Background fields at the declared negative lead time.
+</ParamField>
+
+<ParamField path="mhs" type="pd.DataFrame | cudf.DataFrame | None" default="None">
+Wide raw observations as declared by ``input_coords()``, by default
+None. Satellite frames carry the source channel axis in their attrs;
+IASI uses raw radiances in the model's selected channel order.
+</ParamField>
+
+<ParamField path="amsua" type="pd.DataFrame | cudf.DataFrame | None" default="None">
+Wide raw observations as declared by ``input_coords()``, by default
+None. Satellite frames carry the source channel axis in their attrs;
+IASI uses raw radiances in the model's selected channel order.
+</ParamField>
+
+<ParamField path="atms" type="pd.DataFrame | cudf.DataFrame | None" default="None">
+Wide raw observations as declared by ``input_coords()``, by default
+None. Satellite frames carry the source channel axis in their attrs;
+IASI uses raw radiances in the model's selected channel order.
+</ParamField>
+
+<ParamField path="iasi" type="pd.DataFrame | cudf.DataFrame | None" default="None">
+Wide raw observations as declared by ``input_coords()``, by default
+None. Satellite frames carry the source channel axis in their attrs;
+IASI uses raw radiances in the model's selected channel order.
+</ParamField>
+
+<ParamField path="gpsro" type="pd.DataFrame | cudf.DataFrame | None" default="None">
+Wide raw observations as declared by ``input_coords()``, by default
+None. Satellite frames carry the source channel axis in their attrs;
+IASI uses raw radiances in the model's selected channel order.
+</ParamField>
+
+<ParamField path="radiosonde" type="pd.DataFrame | cudf.DataFrame | None" default="None">
+Wide raw observations as declared by ``input_coords()``, by default
+None. Satellite frames carry the source channel axis in their attrs;
+IASI uses raw radiances in the model's selected channel order.
+</ParamField>
+
+<ParamField path="windborne" type="pd.DataFrame | cudf.DataFrame | None" default="None">
+Wide raw observations as declared by ``input_coords()``, by default
+None. Satellite frames carry the source channel axis in their attrs;
+IASI uses raw radiances in the model's selected channel order.
+</ParamField>
+
+<ParamField path="satwnd" type="pd.DataFrame | cudf.DataFrame | None" default="None">
+Wide raw observations as declared by ``input_coords()``, by default
+None. Satellite frames carry the source channel axis in their attrs;
+IASI uses raw radiances in the model's selected channel order.
+</ParamField>
+
+<ParamField path="surface" type="pd.DataFrame | cudf.DataFrame | None" default="None">
+Wide raw observations as declared by ``input_coords()``, by default
+None. Satellite frames carry the source channel axis in their attrs;
+IASI uses raw radiances in the model's selected channel order.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Instantaneous analysis fields at analysis time.
+
+</Indent>
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CDA-default_sources">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.weathermesh5c_da.WeatherMesh5CDA.default_sources() -> tuple[typing.Any, ...]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend standard Earth2 inputs in declared slot order.
+
+**Returns:** `tuple`
+
+IFS (Google Cloud mirror), prior-day OISST, standard satellite and
+conventional sources.
+The WindBorne slot is empty unless the caller supplies a source.
+
+</Indent>
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CDA-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.FrameSchema":"../../utils/type.mdx#earth2studio-utils-type-FrameSchema"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.weathermesh5c_da.WeatherMesh5CDA.input_coords() -> tuple[xarray.DataArray | earth2studio.utils.type.FrameSchema, ...]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Declare IFS, SST and nine optional raw-observation slots.
+
+**Returns:** `tuple[` [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) `|` [`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `, ...]`
+
+Background fields at -9h (or -6h), followed by per-sensor frames.
+
+</Indent>
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CDA-load_default_package">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.weathermesh5c_da.WeatherMesh5CDA.load_default_package() -> earth2studio.models.auto.Package
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load the default WeatherMesh-5c DA package.
+
+</Indent>
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CDA-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.da.weathermesh5c_da.WeatherMesh5CDA":"#earth2studio-models-da-weathermesh5c_da-WeatherMesh5CDA"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.weathermesh5c_da.WeatherMesh5CDA.load_model(
+    package: earth2studio.models.auto.Package,
+    variables: tuple[str, ...] | None = None,
+    assimilation_steps: int = 3,
+    max_observations: int | None = None
+) -> earth2studio.models.da.weathermesh5c_da.WeatherMesh5CDA
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load WeatherMesh5CDA on CPU in evaluation mode.
+
+**Parameters:**
+
+<ParamField path="package" type="Package">
+[`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — Checkpoint and assets resolved through the standard package cache.
+</ParamField>
+
+<ParamField path="variables" type="tuple[str, ...] | None" default="None">
+Output fields, by default all supported fields for this model
+</ParamField>
+
+<ParamField path="assimilation_steps" type="int" default="3">
+Number of three-hour WeatherMesh5CDA updates, by default 3
+</ParamField>
+
+<ParamField path="max_observations" type="int | None" default="None">
+Maximum reports per source per update, by default None
+</ParamField>
+
+**Returns:** [`WeatherMesh5CDA`](#earth2studio-models-da-weathermesh5c_da-WeatherMesh5CDA)
+
+Loaded analysis model in evaluation mode.
+
+</Indent>
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CDA-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.FrameSchema":"../../utils/type.mdx#earth2studio-utils-type-FrameSchema"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.weathermesh5c_da.WeatherMesh5CDA.output_coords(
+    background: xarray.DataArray,
+    sst: xarray.DataArray,
+    mhs: earth2studio.utils.type.FrameSchema | None = None,
+    amsua: earth2studio.utils.type.FrameSchema | None = None,
+    atms: earth2studio.utils.type.FrameSchema | None = None,
+    iasi: earth2studio.utils.type.FrameSchema | None = None,
+    gpsro: earth2studio.utils.type.FrameSchema | None = None,
+    radiosonde: earth2studio.utils.type.FrameSchema | None = None,
+    windborne: earth2studio.utils.type.FrameSchema | None = None,
+    satwnd: earth2studio.utils.type.FrameSchema | None = None,
+    surface: earth2studio.utils.type.FrameSchema | None = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Plan instantaneous physical fields at analysis time.
+
+**Parameters:**
+
+<ParamField path="background" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — IFS and SST background signatures.
+</ParamField>
+
+<ParamField path="sst" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — IFS and SST background signatures.
+</ParamField>
+
+<ParamField path="mhs" type="FrameSchema | None" default="None">
+[`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `| None` — Optional raw observation schemas, by default None
+</ParamField>
+
+<ParamField path="amsua" type="FrameSchema | None" default="None">
+[`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `| None` — Optional raw observation schemas, by default None
+</ParamField>
+
+<ParamField path="atms" type="FrameSchema | None" default="None">
+[`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `| None` — Optional raw observation schemas, by default None
+</ParamField>
+
+<ParamField path="iasi" type="FrameSchema | None" default="None">
+[`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `| None` — Optional raw observation schemas, by default None
+</ParamField>
+
+<ParamField path="gpsro" type="FrameSchema | None" default="None">
+[`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `| None` — Optional raw observation schemas, by default None
+</ParamField>
+
+<ParamField path="radiosonde" type="FrameSchema | None" default="None">
+[`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `| None` — Optional raw observation schemas, by default None
+</ParamField>
+
+<ParamField path="windborne" type="FrameSchema | None" default="None">
+[`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `| None` — Optional raw observation schemas, by default None
+</ParamField>
+
+<ParamField path="satwnd" type="FrameSchema | None" default="None">
+[`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `| None` — Optional raw observation schemas, by default None
+</ParamField>
+
+<ParamField path="surface" type="FrameSchema | None" default="None">
+[`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `| None` — Optional raw observation schemas, by default None
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Instantaneous analysis at lead zero for the declared input offsets.
+
+</Indent>
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CDA-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.weathermesh5c_da.WeatherMesh5CDA.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed new analyses without changing an existing continuation.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Model-local sampling seed.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset the initialization stream, by default True
+</ParamField>
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CWithDA">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.da.weathermesh5c_da.WeatherMesh5CWithDA(
+    core_model: torch.nn.Module,
+    assimilation_steps: int = 3,
+    max_observations: int | None = None,
+    fork_hour: int | None = 72,
+    variables: tuple[str, ...] | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin), [PrognosticMixin](../px/utils.mdx#earth2studio-models-px-utils-PrognosticMixin)
+
+Global WeatherMesh-5c forecasts initialized by WeatherMesh5CDA.
+
+WeatherMesh5CDA uses an ECMWF IFS ensemble background, NOAA OISST, and satellite and
+conventional observations to initialize the forecast. The input time is the
+analysis valid time, nine hours after the background by default. Forecasts
+begin at +3h and provide surface and pressure-level fields every three hours
+on a global 0.25° latitude-longitude grid (720 × 1440). At +72h by default, a
+learned perturbation lets members that share a background diverge.
+
+**Badges:** `region:global` `class:medium-range` `product:atmos` `provider:windborne` `backend:pytorch` `gpu:40gb`
+
+**Parameters:**
+
+<ParamField path="core_model" type="torch.nn.Module">
+WeatherMesh-5c network with WeatherMesh5CDA.
+</ParamField>
+
+<ParamField path="assimilation_steps" type="int" default="3">
+Initial WeatherMesh5CDA updates, by default 3
+</ParamField>
+
+<ParamField path="max_observations" type="int | None" default="None">
+Maximum reports per source per update, by default None
+</ParamField>
+
+<ParamField path="fork_hour" type="int | None" default="72">
+Learned branch time; None disables it, by default 72
+</ParamField>
+
+<ParamField path="variables" type="tuple[str, ...] | None" default="None">
+Forecast fields, by default all fields
+</ParamField>
+
+<Note>
+
+Use [`CoupledRunner`](../../coupling/runner.mdx#earth2studio-coupling-runner-CoupledRunner) with `source_member`
+to assign several output members to the same IFS background. Batch those
+members together: use `member_batch` at least as large as the number of fork
+branches per IFS member to reuse observation preparation. With
+`member_batch=1`, preparation repeats for every member. Each branch still
+repeats WeatherMesh5CDA and the pre-fork forecast. Decoded fields are converted to physical units on the CPU
+at every output step. See the [WeatherMesh-5c
+release notes](https://windbornesystems.com/blog/weathermesh-5c-release-notes),
+the [model card](https://huggingface.co/windborne/weathermesh-5c), and the
+[runtime](https://github.com/windborne/weathermesh-5c).
+
+</Note>
+
+<ParamField path="device" type="device">
+Device holding the shared numerical runtime.
+</ParamField>
+
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CWithDA-__call__">
+
+<CodeBlock links={{"earth2studio.models.da.weathermesh5c_da.ObservationInput":"#earth2studio-models-da-weathermesh5c_da-ObservationInput"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.weathermesh5c_da.WeatherMesh5CWithDA.__call__(
+    background: xarray.DataArray,
+    sst: xarray.DataArray,
+    mhs: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    amsua: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    atms: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    iasi: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    gpsro: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    radiosonde: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    windborne: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    satwnd: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    surface: earth2studio.models.da.weathermesh5c_da.ObservationInput = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the first forecast without retaining the state.
+
+**See Also**
+
+- `WeatherMesh5CDA.__call__` — Shared physical and raw-observation inputs.
+
+**Returns:** `xr.DataArray`
+
+Complete physical forecast at analysis lead +3h.
+
+</Indent>
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CWithDA-create_iterator">
+
+<CodeBlock links={{"earth2studio.models.da.weathermesh5c_da.ObservationInput":"#earth2studio-models-da-weathermesh5c_da-ObservationInput"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.weathermesh5c_da.WeatherMesh5CWithDA.create_iterator(
+    background: xarray.DataArray,
+    sst: xarray.DataArray,
+    mhs: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    amsua: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    atms: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    iasi: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    gpsro: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    radiosonde: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    windborne: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    satwnd: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    surface: earth2studio.models.da.weathermesh5c_da.ObservationInput = None
+) -> collections.abc.Generator[xarray.DataArray]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield three-hour forecasts, beginning after initialization.
+
+**See Also**
+
+- `WeatherMesh5CDA.__call__` — Shared physical and raw-observation inputs.
+
+</Indent>
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CWithDA-default_sources">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.weathermesh5c_da.WeatherMesh5CWithDA.default_sources() -> tuple[typing.Any, ...]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the analysis component's sources in input-slot order.
+
+</Indent>
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CWithDA-forcing_coords">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.weathermesh5c_da.WeatherMesh5CWithDA.forcing_coords() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+No continuing assimilation is performed after initialization.
+
+</Indent>
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CWithDA-initialize">
+
+<CodeBlock links={{"earth2studio.models.da.weathermesh5c_da.ObservationInput":"#earth2studio-models-da-weathermesh5c_da-ObservationInput","earth2studio.models.px.weathermesh5c._State":"../px/weathermesh5c.mdx#earth2studio-models-px-weathermesh5c-_State"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.weathermesh5c_da.WeatherMesh5CWithDA.initialize(
+    background: xarray.DataArray,
+    sst: xarray.DataArray,
+    mhs: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    amsua: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    atms: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    iasi: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    gpsro: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    radiosonde: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    windborne: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    satwnd: earth2studio.models.da.weathermesh5c_da.ObservationInput = None,
+    surface: earth2studio.models.da.weathermesh5c_da.ObservationInput = None
+) -> tuple[xarray.DataArray, earth2studio.models.px.weathermesh5c._State]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Assimilate observations, then compute the first +3h forecast.
+
+**See Also**
+
+- `WeatherMesh5CDA.__call__` — Shared physical and raw-observation inputs.
+
+**Returns:** `tuple[xr.DataArray, _State]`
+
+Forecast and private latent/RNG continuation state.
+
+</Indent>
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CWithDA-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.FrameSchema":"../../utils/type.mdx#earth2studio-utils-type-FrameSchema"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.weathermesh5c_da.WeatherMesh5CWithDA.input_coords() -> tuple[xarray.DataArray | earth2studio.utils.type.FrameSchema, ...]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Declare the analysis component's background and observation inputs.
+
+</Indent>
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CWithDA-load_default_package">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.weathermesh5c_da.WeatherMesh5CWithDA.load_default_package() -> earth2studio.models.auto.Package
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load the default WeatherMesh-5c DA package.
+
+</Indent>
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CWithDA-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.da.weathermesh5c_da.WeatherMesh5CWithDA":"#earth2studio-models-da-weathermesh5c_da-WeatherMesh5CWithDA"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.weathermesh5c_da.WeatherMesh5CWithDA.load_model(
+    package: earth2studio.models.auto.Package,
+    variables: tuple[str, ...] | None = None,
+    assimilation_steps: int = 3,
+    max_observations: int | None = None,
+    fork_hour: int | None = 72
+) -> earth2studio.models.da.weathermesh5c_da.WeatherMesh5CWithDA
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load the coupled model on CPU in evaluation mode.
+
+**Parameters:**
+
+<ParamField path="package" type="Package">
+[`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — Checkpoint and assets resolved through the standard package cache.
+</ParamField>
+
+<ParamField path="variables" type="tuple[str, ...] | None" default="None">
+Forecast fields, by default all supported fields
+</ParamField>
+
+<ParamField path="assimilation_steps" type="int" default="3">
+Number of three-hour WeatherMesh5CDA updates, by default 3
+</ParamField>
+
+<ParamField path="max_observations" type="int | None" default="None">
+Maximum reports per source per update, by default None
+</ParamField>
+
+<ParamField path="fork_hour" type="int | None" default="72">
+Hour when branches diverge, by default 72; None disables branching
+</ParamField>
+
+**Returns:** [`WeatherMesh5CWithDA`](#earth2studio-models-da-weathermesh5c_da-WeatherMesh5CWithDA)
+
+Loaded forecast model.
+
+</Indent>
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CWithDA-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.FrameSchema":"../../utils/type.mdx#earth2studio-utils-type-FrameSchema"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.weathermesh5c_da.WeatherMesh5CWithDA.output_coords(
+    background: xarray.DataArray,
+    sst: xarray.DataArray,
+    mhs: earth2studio.utils.type.FrameSchema | None = None,
+    amsua: earth2studio.utils.type.FrameSchema | None = None,
+    atms: earth2studio.utils.type.FrameSchema | None = None,
+    iasi: earth2studio.utils.type.FrameSchema | None = None,
+    gpsro: earth2studio.utils.type.FrameSchema | None = None,
+    radiosonde: earth2studio.utils.type.FrameSchema | None = None,
+    windborne: earth2studio.utils.type.FrameSchema | None = None,
+    satwnd: earth2studio.utils.type.FrameSchema | None = None,
+    surface: earth2studio.utils.type.FrameSchema | None = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Plan the first forecast three hours after analysis time.
+
+**See Also**
+
+- `WeatherMesh5CDA.output_coords` — Shared physical and observation input signatures.
+
+**Returns:** `xr.DataArray`
+
+Complete forecast signature at analysis lead +3h.
+
+</Indent>
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CWithDA-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.weathermesh5c_da.WeatherMesh5CWithDA.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed new trajectories without changing existing continuation states.
+
+</Indent>
+<Anchor id="earth2studio-models-da-weathermesh5c_da-WeatherMesh5CWithDA-step">
+
+<CodeBlock links={{"earth2studio.models.px.weathermesh5c._State":"../px/weathermesh5c.mdx#earth2studio-models-px-weathermesh5c-_State"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.weathermesh5c_da.WeatherMesh5CWithDA.step(
+    y: xarray.DataArray,
+    state: earth2studio.models.px.weathermesh5c._State
+) -> tuple[xarray.DataArray, earth2studio.models.px.weathermesh5c._State]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance three hours, applying the seeded fork at its configured hour.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Unchanged physical forecast returned with state.
+</ParamField>
+
+<ParamField path="state" type="_State">
+Complete private continuation state.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, _State]`
+
+Next forecast and state, leaving both arguments unchanged.
+
+</Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="WeatherMesh5CDA and WeatherMesh-5c" icon="fa-solid fa-flask" href="/earth2studio/examples/05_data_assimilation/05_weathermesh5c_da">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}
