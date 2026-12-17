@@ -59,7 +59,9 @@ analyses, and the plot's Initialization selector switches between them.
   cycle.
 
 The plot opens the HealDA v2 and IFS runs on their 06 and 18 UTC initial
-conditions. The Init hour selector switches to all hours or to one hour.
+conditions. Only at these hours do HealDA v2 use observations up
+to 3 hours past the initial time, which is comparable to what ERA5 uses.
+The Init hour selector switches to all hours or to one hour.
 
 ## Reading the plot
 
