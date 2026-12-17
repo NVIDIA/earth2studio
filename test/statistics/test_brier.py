@@ -159,3 +159,23 @@ def test_bs_accuracy(device: str) -> None:
     # test that BS is 1 if x and y are always on different side of threshold
     z = BS(x, y)
     assert (_to_np(z) == 1.0).all()
+
+
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float32, torch.float16])
+def test_bs_value_at_threshold(dtype) -> None:
+    # 0.1 is not exact in binary. An observation equal to the threshold in its
+    # own precision must count as an exceedance.
+    coords = OrderedDict({"station": np.arange(2)})
+    x = from_torch(torch.tensor([0.2, 0.0], dtype=dtype), coords)
+    y = from_torch(torch.tensor([0.1, 0.0], dtype=dtype), coords)
+    z = brier_score(["station"], thresholds=[0.1])(x, y)
+    assert (_to_np(z) == 0.0).all()
+
+
+def test_bs_integer_input_fractional_threshold() -> None:
+    # Threshold 1.5 must not truncate to 1 for integer data
+    coords = OrderedDict({"station": np.arange(2)})
+    x = from_torch(torch.tensor([1, 2]), coords)
+    y = from_torch(torch.tensor([2, 2]), coords)
+    z = brier_score(["station"], thresholds=[1.5])(x, y)
+    assert (_to_np(z) == 0.5).all()
