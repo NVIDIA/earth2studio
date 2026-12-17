@@ -67,13 +67,13 @@ def test_rmse_half_precision(device: str) -> None:
         (np.float64, 1 + 2**-30, 1),
     ],
 )
-@pytest.mark.parametrize("metric", [rmse, mae])
 def test_error_metric_residual_precision(
-    metric: type[rmse], dtype: type[np.generic], prediction: float, truth: float
+    dtype: type[np.generic], prediction: float, truth: float
 ) -> None:
     x = xr.DataArray(np.array([prediction], dtype=dtype), dims="station")
     y = xr.DataArray(np.array([truth], dtype=dtype), dims="station")
-    assert metric(["station"])(x, y).item() == abs(prediction - truth)
+    for metric in (rmse, mae):
+        assert metric(["station"])(x, y).item() == abs(prediction - truth)
 
 
 @pytest.mark.parametrize("coordinate", [None, "lat", "lon"])
