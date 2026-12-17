@@ -60,7 +60,7 @@ analyses, and the plot's Initialization selector switches between them.
 
 The plot opens the HealDA v2 and IFS runs on their 06 and 18 UTC initial
 conditions. At these hours, HealDA v2 and IFS Analysis use observations up
-to 3 hours past the initial time, which makes it comparable to ERA5. ERA5 
+to 3 hours before the initial time, which makes it comparable to ERA5. ERA5 
 uses a longer lookahead at 00/12. The Init hour selector switches to all
 hours or to one hour.
 
