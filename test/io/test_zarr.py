@@ -21,6 +21,7 @@ import zarr
 
 from earth2studio.grids import CurvilinearGrid, LatLonGrid
 from earth2studio.io import ZarrBackend
+from earth2studio.io.utils import TIME_UNIT_ENV
 from earth2studio.utils.coords import coord_array
 
 # Protocol behavior is covered by test_io_contract.py
@@ -50,14 +51,15 @@ def make_field(
     lead_time: np.ndarray = LEADS,
     variables: list[str] = VARIABLES,
     seed: int = 0,
+    time: np.ndarray = TIMES,
 ) -> xr.DataArray:
-    shape = (len(TIMES), len(lead_time), len(variables), *GRID.shape)
+    shape = (len(time), len(lead_time), len(variables), *GRID.shape)
     data = np.random.default_rng(seed).standard_normal(shape).astype(np.float32)
     return xr.DataArray(
         data,
         dims=("time", "lead_time", "variable", "lat", "lon"),
         coords={
-            "time": TIMES,
+            "time": time,
             "lead_time": lead_time,
             "variable": variables,
             "lat": GRID.latitude,
@@ -132,6 +134,36 @@ def test_zarr_file_store(tmp_path: str) -> None:
 
     with pytest.raises(ValueError, match="time"):
         reopened.add_array(make_template(time=TIMES + np.timedelta64(1, "h")))
+
+
+def test_zarr_out_of_range_times(
+    tmp_path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Climate years and lead times nanoseconds cannot hold are stored in
+    # microseconds, which the Zarr data type records, and the reopened store keeps
+    # that unit for reads, re-adds and writes while the setting says ns
+    monkeypatch.setenv(TIME_UNIT_ENV, "us")
+    times = np.array(["0311-01-01", "2311-07-01"], dtype="datetime64[s]")
+    leads = np.array([0, 400 * 365 * 24], dtype="timedelta64[h]")
+    file_name = str(tmp_path / "climate.zarr")
+    z = ZarrBackend(file_name=file_name)
+    z.add_array(make_template(time=times, lead_time=leads))
+    z.write(make_field(lead_time=leads, time=times))
+    assert z.root["time"].dtype == np.dtype("datetime64[us]")
+    assert z.root["lead_time"].dtype == np.dtype("timedelta64[us]")
+
+    monkeypatch.setenv(TIME_UNIT_ENV, "ns")
+    reopened = ZarrBackend(file_name=file_name)
+    assert reopened.coords["time"].dtype == np.dtype("datetime64[us]")
+    np.testing.assert_array_equal(reopened.coords["time"], times)
+    np.testing.assert_array_equal(reopened.coords["lead_time"], leads)
+    reopened.add_array(make_template(time=times, lead_time=leads))
+    field = make_field(lead_time=leads, time=times, seed=1)
+    reopened.write(field)
+    selection = {"time": times[1:], "lead_time": leads, "variable": VARIABLES}
+    result = reopened.read({**selection, **GRID.coords()})
+    np.testing.assert_array_equal(result.values, field.values[1:])
+    np.testing.assert_array_equal(reopened.to_xarray()["time"].values, times)
 
 
 def test_zarr_overwrite(tmp_path: str) -> None:

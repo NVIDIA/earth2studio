@@ -143,3 +143,6 @@ Earth2Studio uses a few environment variables to configure package behavior:
   `EARTH2STUDIO_CACHE` for model checkpoint caching.
 - `EARTH2STUDIO_PACKAGE_TIMEOUT`: Maximum number of seconds for a model package download
   from a remote store such as NGC, Hugging Face, or S3.
+- `EARTH2STUDIO_TIME_UNIT`: Unit IO backends store time coordinates in: `ns` (default),
+  `us`, `ms`, or `s`. See
+  [Time Units in Stored Outputs](../components/coordinates.md#time_unit_userguide).
