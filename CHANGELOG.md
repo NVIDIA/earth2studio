@@ -102,12 +102,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   percent from the field maximum so sparse fields convert correctly.
 - Fixed asymmetric cyclic coordinate reorderings in map_coords bypassing the torch.roll
   path.
-- `WeatherNext2Cyclones` and `WeatherNext2CyclonesMini` with `track_cyclones=True` ran
-  the cyclone tracker on all steps so far after every step of a rollout, and copied
-  the cyclone fields of all steps twice per step, so the cost grew with the square of
-  the forecast length. The tracker now runs when `cyclone_tracks` is read, once per
-  forecast. A rollout from several initial times now gets whole tracks per initial
-  time, where each step used to be tracked on its own.
 - `GHCNDaily` returns `sde` from snow depth (`SNWD`) and `sd` from the water
   equivalent of snow on the ground (`WESD`). `sde` returned the day's snowfall
   (`SNOW`) and `sd` the snow depth, which is not a water equivalent.
