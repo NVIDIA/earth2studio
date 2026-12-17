@@ -20,7 +20,8 @@
 #         (a per-model config's `label:` always wins).
 # metrics.lower_is_better: metrics whose skill curves read "lower is better";
 #         drives the plot's subtitle. Anything not listed reads higher-better
-#         (acc) or has its own rule (spread_skill targets 1.0).
+#         (acc) or has its own rule (spread_skill targets 1.0, and
+#         ensemble_variance, the Spread, should match the ensemble-mean RMSE).
 # baselines: reference runs (exported like any model) that the plot overlays
 #         as dashed lines instead of giving them their own scorecard pages.
 baselines:
@@ -35,12 +36,16 @@ baselines:
 #         docs/scorecard/methodology.md holds the details. A plain string is
 #         the label alone.
 #         `standalone: true` marks a campaign scored against its own truth,
-#         so the plot draws no ERA5-initialized run or baselines beside it.
+#         so the plot draws no baselines beside it.
+#         `default_hour` is the Init hour split the plot opens on for that
+#         initialization, such as 06Z+18Z (an hour group of
+#         recipes/eval/scorecard/export_scores.py).
 #         A run from a different year than the ERA5 run adds a Year selector
 #         to the plot.
 initializations:
   healda:
     label: HealDA v2
+    default_hour: 06Z+18Z
     description: started from HealDA v2 analyses, scored against ERA5.
     reference: >-
       Gupta, A., Subramaniam, A., Pritchard, M. S., Kashinath, K., Frolov, S.,
@@ -50,6 +55,7 @@ initializations:
   ifs:
     label: IFS
     standalone: true
+    default_hour: 06Z+18Z
     description: >-
       a separate 2026 scorecard, started from and scored against IFS analyses.
 labels:
@@ -77,5 +83,5 @@ data_sources:
   ARCO_ERA5T: ERA5T (ARCO)
   IFS+ARCO_ERA5T: IFS analyses (ECMWF open data), filled from ERA5T
 metrics:
-  lower_is_better: [rmse, mae, lsd, ensemble_mean_mse, crps, ensemble_variance]
+  lower_is_better: [rmse, mae, lsd, ensemble_mean_mse, crps]
 ---
