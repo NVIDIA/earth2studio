@@ -327,7 +327,9 @@ def _jax_forward(
             )
             if hasattr(model, "_record_cyclone_fields"):
                 model._record_cyclone_fields(
-                    prediction, model.output_coords(packed.isel(time=slice(t, t + 1)))
+                    prediction,
+                    model.output_coords(packed.isel(time=slice(t, t + 1))),
+                    forecast_index=t,
                 )
             results.append(model.iterator_result_to_tensor(prediction))
             next_keys.append(np.asarray(next_key).copy())

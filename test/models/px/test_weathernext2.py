@@ -246,27 +246,10 @@ def test_weathernext2_cyclone_track_aliases():
     np.testing.assert_allclose(tracks[["tcmsl", "tcw10m"]], [[99000.0, 10.28888]])
 
 
-def test_weathernext2_call_records_cyclone_fields(mock_weathernext2_model):
-    model = mock_weathernext2_model
-    model.track_cyclones = True
-    x = fetch_random_input(model)
-    with (
-        mock.patch.object(model, "_reset_cyclone_tracks") as reset,
-        mock.patch.object(model, "_record_cyclone_fields") as record,
-    ):
-        model(x)
-    reset.assert_called_once_with()
-    record.assert_called_once()
-
-
 TRACK_TIMES = np.array(["2025-01-01T00:00", "2025-01-02T00:00"], dtype="datetime64[ns]")
 
 
 def _fake_tracker(model, monkeypatch):
-    """Switch tracking on, with a tracker that finds one point per lead time.
-
-    Returns the forecasts the tracker was called on, as (initial time, lead hours).
-    """
     calls = []
 
     def tracker(fields, initial_storms_df):
@@ -274,6 +257,7 @@ def _fake_tracker(model, monkeypatch):
         calls.append((fields.init_time.values[()], hours.tolist()))
         return pd.DataFrame(
             {
+                "track_id": "0",
                 "init_time": fields.init_time.values[()],
                 "lead_hours": hours,
                 "minimum_sea_level_pressure_hpa": 990.0,
@@ -293,30 +277,20 @@ def _fake_tracker(model, monkeypatch):
     return calls
 
 
-def _record_step(model, lead_hours, time=TRACK_TIMES[0]):
-    """Record the cyclone fields of one predicted step"""
-    field = (("batch", "time", "lat", "lon"), np.ones((1, 1, 9, 12)))
-    model._record_cyclone_fields(
-        xr.Dataset({"cyclone_field": field, "2m_temperature": field}),
-        OrderedDict(
-            time=np.array([time]),
-            lead_time=np.array([np.timedelta64(lead_hours, "h")]),
-        ),
-    )
-
-
 def test_weathernext2_cyclones_tracked_when_read(monkeypatch, mock_weathernext2_model):
     model = mock_weathernext2_model
     calls = _fake_tracker(model, monkeypatch)
     assert model.cyclone_tracks.empty
-    # Steps arrive in any order: the tracker gets them sorted by lead time
-    for lead_hours in (6, 18, 12):
-        _record_step(model, lead_hours)
+    x = fetch_random_input(model)
+    iterator = model.create_iterator(x)
+    for _ in range(3):
+        next(iterator)
     assert not calls
 
     tracks = model.cyclone_tracks
     assert calls == [(TRACK_TIMES[0], [6, 12, 18])]
     assert tracks["lead_hours"].tolist() == [6, 12, 18]
+    assert tracks["track_id"].tolist() == ["0"] * 3
     np.testing.assert_allclose(tracks["tcmsl"], 99000.0)
 
     # Unchanged steps are not tracked again, and the caller owns its copy
@@ -324,26 +298,13 @@ def test_weathernext2_cyclones_tracked_when_read(monkeypatch, mock_weathernext2_
     np.testing.assert_allclose(model.cyclone_tracks["tcmsl"], 99000.0)
     assert len(calls) == 1
 
-    _record_step(model, 24)
+    next(iterator)
     assert len(model.cyclone_tracks) == 4 and len(calls) == 2
 
-    model._reset_cyclone_tracks()
-    assert model.cyclone_tracks.empty and len(calls) == 2
-
-
-def test_weathernext2_cyclones_tracked_per_forecast(
-    monkeypatch, mock_weathernext2_model
-):
-    model = mock_weathernext2_model
-    calls = _fake_tracker(model, monkeypatch)
-    for lead_hours in (6, 12):
-        for time in TRACK_TIMES:
-            _record_step(model, lead_hours, time)
-
-    tracks = model.cyclone_tracks
-    assert calls == [(time, [6, 12]) for time in TRACK_TIMES]
-    assert tracks["init_time"].tolist() == list(np.repeat(TRACK_TIMES, 2))
-    assert tracks.index.tolist() == [0, 1, 2, 3]
+    model(x)
+    assert len(calls) == 2
+    assert model.cyclone_tracks["lead_hours"].tolist() == [6]
+    assert len(calls) == 3
 
 
 def test_weathernext2_cyclone_tracks_skip_trackless_forecasts(
@@ -358,10 +319,10 @@ def test_weathernext2_cyclone_tracks_skip_trackless_forecasts(
         return tracks if fields.init_time.values[()] == TRACK_TIMES[1] else tracks[:0]
 
     model._cyclone_tracker = no_tracks_in_first_forecast
-    _record_step(model, 6)
+    model(fetch_random_input(model))
     assert model.cyclone_tracks.empty
     assert "lead_hours" in model.cyclone_tracks.columns
-    _record_step(model, 6, TRACK_TIMES[1])
+    model(fetch_random_input(model, TRACK_TIMES))
     assert model.cyclone_tracks["init_time"].tolist() == [TRACK_TIMES[1]]
 
 
@@ -370,12 +331,20 @@ def test_weathernext2_rollout_tracks_cyclones_once(
 ):
     model = mock_weathernext2_model
     calls = _fake_tracker(model, monkeypatch)
-    iterator = model.create_iterator(fetch_random_input(model, TRACK_TIMES))
+    times = TRACK_TIMES[[0, 1, 0]]
+    iterator = model.create_iterator(fetch_random_input(model, times))
     for _ in range(3):
         next(iterator)
     assert not calls
-    assert len(model.cyclone_tracks) == 6
-    assert calls == [(time, [6, 12, 18]) for time in TRACK_TIMES]
+    tracks = model.cyclone_tracks
+    assert calls == [(time, [6, 12, 18]) for time in times]
+    assert tracks["init_time"].tolist() == list(np.repeat(times, 3))
+    assert tracks.index.tolist() == list(range(9))
+    assert tracks["track_id"].nunique() == 3
+    assert (
+        tracks.groupby("track_id")["lead_hours"].apply(list).tolist()
+        == [[6, 12, 18]] * 3
+    )
 
 
 def test_weathernext2_cyclone_tracks_follow_state(monkeypatch, mock_weathernext2_model):
@@ -474,7 +443,6 @@ def test_weathernext2_package():
 
 @pytest.mark.parametrize("n_batch", [1, 4])
 def test_weathernext2_tisr_batched(n_batch):
-    """TISR is broadcast across members and matches the single-member value."""
     import xarray as xr
 
     data_utils = pytest.importorskip("weathernext.utils.data_utils")
@@ -516,7 +484,6 @@ def test_weathernext2_tisr_batched(n_batch):
 
 @pytest.mark.parametrize("n_batch", [1, 4])
 def test_weathernext2_from_dataarray_batched(n_batch, mock_weathernext2_model):
-    """Converted datasets keep the caller's batch width on data and datetime."""
     import xarray as xr
 
     model = mock_weathernext2_model
