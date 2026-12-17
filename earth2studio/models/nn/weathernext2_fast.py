@@ -14,49 +14,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""GPU-oriented drop-in replacements for parts of the WeatherNext 2 network.
+"""GPU-oriented WeatherNext 2 attention, blocked graph networks, and noise helpers.
 
-Everything here computes the function of its counterpart in the upstream
-``weathernext`` package and creates Haiku parameters under the same names, so
-the published checkpoints load unchanged. The package itself is not modified:
-the classes subclass upstream's, reuse its sub-modules, and are swapped in
-through the constructors of the model configuration (the ``use_*`` functions).
-
-Mesh attention
-    WeatherNext 2 lets a mesh node attend to the nodes within a number of
-    mesh edges, about 8 % of the mesh. Upstream evaluates this with a TPU
-    kernel; its GPU fallback ``triblockdiag_mha`` scores every query against
-    about ten times more keys than the mask allows and stores all scores.
-    Both replacements order the nodes so that consecutive nodes are close on
-    the sphere (:func:`compact_blocks`) and then work on blocks of queries:
-
-    - :class:`BlockSparseAttention` scores each block against the keys its
-      mask touches. Plain JAX, runs anywhere.
-    - :class:`FusedTileAttention` does the same in one GPU kernel that never
-      writes the scores to memory (Pallas with the Triton backend, NVIDIA
-      GPUs from the Ampere generation on).
-
-    :class:`FastMeshSparseTransformer` is upstream's mesh transformer with
-    one of them in place of upstream's attention.
-
-Grid encoder and decoder
-    :class:`BlockedPointsMeshGNN` is upstream's graph network between grid
-    points and mesh nodes, evaluated block by block, so that its per-edge
-    activations do not exist for the whole grid at once. This bounds memory.
-
-Noise
-    :func:`draw_noise_in_float32` keeps the ensemble member of a seed when the
-    network runs on bfloat16 activations.
-
-Precision on GPUs: XLA computes float32 matrix products on tensor cores in
-TF32 unless asked for ``precision="highest"`` (relative error about 3e-4
-instead of 1e-6). The fused kernel multiplies float16 factors by default and
-can do the same as XLA (``products="tf32"``); both accumulate in float32.
-
-Written against ``weathernext`` at revision 9c034db, of which it uses a
-number of private helpers (the module-level ones are listed in
-``_UPSTREAM_PRIVATE``; the two drop-in classes also read private attributes of
-the classes they extend).
+Replacements preserve upstream Haiku parameter names for checkpoint loading.
+Targets ``weathernext`` revision 9c034db, including its private helpers.
 """
 
 import abc
@@ -98,8 +59,6 @@ try:
     _Transformer = sparse_transformer.Transformer
     _MeshSparseTransformer = mesh_transformer.MeshSparseTransformer
     _PointsMeshGNN = points_mesh_gnn.PointsMeshTypedGraphGNN
-    # Sub-modules made in a constructor are named as if made in the call, as
-    # upstream does, so that their parameters keep upstream's names.
     _named_like_call = hk.name_like("__call__")
 except ImportError:
     OptionalDependencyFailure("weathernext")
@@ -113,10 +72,8 @@ except ImportError:
         return method
 
 
-#: Arithmetic of the two matrix products of the fused kernel
 KernelProducts = Literal["float16", "tf32"]
 
-# Private helpers of upstream that this module relies on, as (module, name).
 _UPSTREAM_PRIVATE = (
     ("sparse_transformer", "_ModelConfig"),
     ("mesh_transformer", "_get_adjacency_matrix"),
@@ -124,19 +81,13 @@ _UPSTREAM_PRIVATE = (
     ("points_mesh_gnn", "_get_static_lat_lon_removing_trailing_padding"),
 )
 
-# Bump when the content of a plan changes, so that stored plans are not reused.
 _PLAN_VERSION = 1
 
-# Keys per tile of the fused kernel: the mask of one query for one key tile is
-# one 32 bit word.
 _TILE_KEYS = 32
 
-# A score that removes a key from the softmax; finite, so that a query whose
-# keys are all masked (padding) still gives finite numbers.
 _MASKED = -1e30
 
 
-# ---- Node order and attention plans (NumPy, computed once per mesh) ----
 def compact_blocks(positions: np.ndarray, block_size: int) -> np.ndarray:
     """Order points so that consecutive runs of ``block_size`` are compact.
 
@@ -208,7 +159,6 @@ def distance_shells(
     for _ in range(k_hop):
         step = (current @ edges).tocsr()
         step.data[:] = 1
-        # neighbours of a shell lie in the shell itself and its two neighbours
         new = step - step.multiply(current + previous)
         new.eliminate_zeros()
         previous, current = current, new
@@ -283,11 +233,9 @@ def block_attention_plan(
     for reach in _reach_by_block(adjacency, k_hop, order, queries, len(order)):
         key_list = np.flatnonzero(reach.any(axis=0))
         key_lists.append(key_list)
-        masks.append(reach[:, key_list].T)  # [keys, queries]
+        masks.append(reach[:, key_list].T)
 
     allowed = _stack_ragged(masks, bool).transpose(0, 2, 1)
-    # Padded queries of the last block attend to one key, so that their
-    # (discarded) softmax stays finite.
     allowed[~allowed.any(axis=-1), 0] = True
     return {
         "order": order,
@@ -339,12 +287,9 @@ def tile_attention_plan(
         listed = np.flatnonzero(by_tile.any(axis=(0, 2)))
         packed = np.packbits(by_tile[:, listed], axis=-1, bitorder="little")
         lists.append(listed)
-        # [listed, queries]
         words.append(np.ascontiguousarray(packed).view("<u4")[..., 0].T)
 
     mask_words = _stack_ragged(words, np.uint32)
-    # Padded queries of the last tile attend to one key, so that their
-    # (discarded) softmax stays finite.
     mask_words[:, 0][~mask_words.any(axis=1)] = 1
     return {
         "order": order,
@@ -412,17 +357,14 @@ def cached_plan(
     plan = build(adjacency, k_hop, positions, queries)
     try:
         os.makedirs(cache_dir, exist_ok=True)
-        # written under another name first, so that a reader never sees half a file
         temporary = f"{path}.{os.getpid()}.tmp.npz"
         np.savez(temporary, **plan)  # type: ignore[arg-type]
         os.replace(temporary, path)
     except OSError as error:
-        # the cache is an optimisation only
         logger.debug(f"Could not store the attention plan in {cache_dir}: {error}")
     return plan
 
 
-# ---- Mesh attention ----
 def _pad_nodes(x: "jax.Array", multiple: int) -> "jax.Array":
     """Pad the node axis of [batch, node, ...] to a multiple of ``multiple``."""
     return jnp.pad(x, ((0, 0), (0, -x.shape[1] % multiple)) + ((0, 0),) * (x.ndim - 2))
@@ -450,7 +392,6 @@ class MeshAttention(abc.ABC):
         Directory to keep the plan in between runs, by default None
     """
 
-    #: Function that builds the plan, see :func:`cached_plan`
     build_plan: Callable[..., dict[str, np.ndarray]]
 
     def __init__(
@@ -515,7 +456,6 @@ class BlockSparseAttention(MeshAttention):
             jnp.asarray(self.plan["mask_bits"]), axis=-1, count=keys.shape[1]
         ).astype(bool)
 
-        # k[:, keys] is [batch, n_blocks, n_keys, heads, key_size]
         scores = jnp.einsum("bnqhd,bnkhd->bnhqk", q, k[:, keys])
         scores = jnp.where(allowed[None, :, None], scores, _MASKED)
         weights = transformer_utils.wrap_fn_for_upcast_downcast(scores, jax.nn.softmax)
@@ -526,15 +466,8 @@ class BlockSparseAttention(MeshAttention):
 class FusedTileAttention(MeshAttention):
     """Scores, softmax and weighted sum in one GPU kernel, tile by tile.
 
-    One GPU block handles one tile of queries of one head. It walks through
-    the tiles of 32 keys listed for it and folds their scores into a running
-    softmax (maximum, normaliser and weighted value sum, as in
-    FlashAttention). Only queries, keys, values and the mask words are read
-    and only the result is written; the scores never reach memory, which is
-    what limits :class:`BlockSparseAttention` on a GPU.
-
-    The compiled kernel needs powers of two for the queries per tile and for
-    the key and value sizes per head (WeatherNext 2: 64, 128 and 128).
+    Uses Pallas with the Triton backend on NVIDIA Ampere or newer GPUs.
+    The compiled kernel requires power-of-two query tiles and per-head sizes.
 
     Parameters
     ----------
@@ -582,7 +515,6 @@ class FusedTileAttention(MeshAttention):
         super().__init__(adjacency, k_hop, positions, queries, cache_dir)
         if products not in get_args(KernelProducts):
             raise ValueError(f"Unknown arithmetic of the products: {products!r}")
-        # type of the factors of the two products
         self._factor = "float16" if products == "float16" else "float32"
         self.warps = warps
         self.stages = stages
@@ -591,21 +523,17 @@ class FusedTileAttention(MeshAttention):
     def __call__(self, q: "jax.Array", k: "jax.Array", v: "jax.Array") -> "jax.Array":
         batch, n, heads, _ = q.shape
 
-        # [batch, n, heads, size] -> [tiles, batch * heads, tile, size]
         q = _pad_nodes(q, self.queries)
         q = q.reshape(batch, -1, self.queries, heads, q.shape[-1])
         q = jnp.transpose(q, (1, 0, 3, 2, 4))
         q = q.reshape(q.shape[0], batch * heads, self.queries, q.shape[-1])
 
         def by_head(x: "jax.Array") -> "jax.Array":
-            # [batch, n, heads, size] -> [batch * heads, n padded to key tiles, size]
             x = _pad_nodes(x, _TILE_KEYS)
             return jnp.transpose(x, (0, 2, 1, 3)).reshape(-1, x.shape[1], x.shape[3])
 
         dtype = q.dtype
         k, v = by_head(k), by_head(v)
-        # Converted once here, not tile by tile in the kernel, which then
-        # reads half the bytes with half-width factors.
         q, k, v = (x.astype(self._factor) for x in (q, k, v))
         out = self._kernel(q, k, v, dtype)
         out = out.reshape(-1, batch, heads, self.queries, out.shape[-1])
@@ -622,7 +550,6 @@ class FusedTileAttention(MeshAttention):
         of the factors; the result is [n_tiles, heads, tile, value_size] in
         ``dtype``.
         """
-        # Imported here: the rest of the fast path does not need Pallas.
         try:
             from jax.experimental import pallas as pl
             from jax.experimental.pallas import triton as plgpu
@@ -645,7 +572,7 @@ class FusedTileAttention(MeshAttention):
             )
         n_listed = self.plan["tiles"].shape[1]
         factor = jnp.dtype(self._factor)
-        precision = lax.Precision.HIGH  # exact products would not use tensor cores
+        precision = lax.Precision.HIGH
 
         def kernel(
             q_ref: Any,
@@ -769,7 +696,6 @@ def sparse_mha(x: "jax.Array", cfg: Any, attention: MeshAttention) -> "jax.Array
         Attention output [batch, n, d_model]
     """
     q, k, v = (sparse_transformer.multihead_linear(x, name, cfg) for name in "qkv")
-    # scaling the queries instead of the scores saves a pass over the scores
     out = attention(q * cfg.key_size**-0.5, k, v)
     out = out.reshape(*out.shape[:2], cfg.num_heads * cfg.value_size)
     w_init = hk.initializers.VarianceScaling(cfg.attn_winit_final_mult / cfg.num_layers)
@@ -910,7 +836,6 @@ class FastMeshSparseTransformer(_MeshSparseTransformer):  # type: ignore[misc,va
             attention=self._attention,
             **self._transformer_kwargs,
         )
-        # [node, batch, features] -> [batch, node, features] and back
         outputs = transformer(
             jnp.transpose(features, axes=[1, 0, 2]),
             global_norm_conditioning=global_norm_conditioning,
@@ -920,14 +845,13 @@ class FastMeshSparseTransformer(_MeshSparseTransformer):  # type: ignore[misc,va
         )
 
 
-# ---- Grid encoder and decoder ----
 class _Edges(NamedTuple):
     """Edges between grid points and mesh nodes, sorted by receiver."""
 
-    senders: np.ndarray  # [n_edges] sending node of each edge
-    receivers: np.ndarray  # [n_edges] receiving node of each edge, ascending
-    raw: np.ndarray  # [n_edges, 1, n_features] spatial features before encoding
-    names: np.ndarray  # [n_features] names of the features
+    senders: np.ndarray
+    receivers: np.ndarray
+    raw: np.ndarray
+    names: np.ndarray
 
 
 def _scan_blocks(
@@ -962,26 +886,10 @@ def _scan_blocks(
 class BlockedPointsMeshGNN(_PointsMeshGNN):  # type: ignore[misc,valid-type]
     """Upstream's graph network between grid points and mesh, in blocks.
 
-    Upstream builds every per-edge and per-node activation for the whole
-    grid at once; on the 0.25 degree grid these set the memory peak of the
-    model. With one message passing step, as WeatherNext 2 uses in both its
-    encoder (points to mesh) and decoder (mesh to points), the network is two
-    independent parts, which are evaluated here block by block with
-    upstream's own sub-modules on small graphs:
-
-    - every receiving node is updated from the edges it receives: blocks of
-      receivers with their incoming edges;
-    - every sending node is updated from its own features: blocks of senders.
-
-    If every receiver has the same number of edges (decoder: three mesh
-    nodes per grid point) all blocks are alike and run as a scan. Otherwise
-    (encoder) upstream's aggregation needs the edge indices of each block
-    when the function is compiled, and the blocks run as a plain loop.
-
-    Works for both directions; stacked inputs, more than one message passing
-    step and graphs that fit into one block are passed to upstream. As in
-    WeatherNext 2, spatial norm conditioning and global main inputs are not
-    supported.
+    Evaluates one message-passing step in sender and receiver blocks using
+    upstream sub-modules. Uniform receiver degrees use a scan; others use a loop.
+    Stacked inputs, multiple steps, and graphs fitting one block use upstream.
+    Spatial norm conditioning and global main inputs are unsupported.
 
     Parameters
     ----------
@@ -1045,8 +953,6 @@ class BlockedPointsMeshGNN(_PointsMeshGNN):  # type: ignore[misc,valid-type]
             conditioning=conditioning,
         )
         new_receivers = self._update_receivers(update, senders, receivers, edges)
-        # Senders receive nothing: each block of them is the sending side of a
-        # graph with one receiver and one edge.
         one: np.ndarray = np.zeros(1, dtype=np.int32)
         new_senders = _scan_blocks(
             lambda rows: update(rows, receivers[:1], edges.raw[:1], one, one)[0],
@@ -1054,7 +960,6 @@ class BlockedPointsMeshGNN(_PointsMeshGNN):  # type: ignore[misc,valid-type]
             self._sender_block,
         )
 
-        # the same swap maps (senders, receivers) back to (points, mesh)
         new_points, new_mesh = self._by_direction(new_senders, new_receivers)
         return (
             update_blocks.update_main_data(triangular_mesh_data, new_mesh),
@@ -1077,16 +982,12 @@ class BlockedPointsMeshGNN(_PointsMeshGNN):  # type: ignore[misc,valid-type]
         ) -> "jax.Array":
             sender_rows = senders
             if n_senders > raw.shape[0]:
-                # Fewer rows for the network when every edge brings its sender
-                # than when all senders are passed (encoder).
                 sender_rows = senders[edge_senders]
                 edge_senders = np.arange(raw.shape[0])
             return update(sender_rows, rows, raw, edge_senders, edge_receivers)[1]
 
         degree = np.bincount(edges.receivers, minlength=n_receivers)
         if degree.min() == degree.max():
-            # All blocks are alike, with receiver r owning edges r * k to
-            # r * k + k - 1 of its block: one compiled body, run as a scan.
             k = int(degree[0])
             block_receivers: np.ndarray = np.repeat(np.arange(block), k)
             return _scan_blocks(
@@ -1103,8 +1004,6 @@ class BlockedPointsMeshGNN(_PointsMeshGNN):  # type: ignore[misc,valid-type]
                 ),
                 block,
             )
-        # Blocks differ in their edges, which upstream's aggregation needs to
-        # know when the function is compiled: a plain loop over the blocks.
         starts = np.arange(0, n_receivers, block)
         bounds: np.ndarray = np.asarray(
             np.searchsorted(edges.receivers, np.append(starts, n_receivers))
@@ -1254,7 +1153,6 @@ class BlockedPointsMeshGNN(_PointsMeshGNN):  # type: ignore[misc,valid-type]
         )
 
 
-# ---- Hooks into the model configuration ----
 def _swap_constructor(
     constructor: "functools.partial[Any]",
     upstream: type,
@@ -1326,7 +1224,6 @@ def use_blocked_points_mesh(
     )
 
 
-# ---- Noise ----
 def draw_noise_in_float32(noise_generator: Callable[..., Any]) -> Callable[..., Any]:
     """Make a WeatherNext 2 noise generator independent of the compute dtype.
 
