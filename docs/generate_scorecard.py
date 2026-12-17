@@ -712,7 +712,9 @@ function onView(){
       .catch(()=>{if(st===S){vwSel.value="curve";syncControls();draw();}});
     return;
   }
-  fillMetrics();fillVars();syncControls();draw();
+  fillMetrics();fillVars();
+  // Back on the curve, the split chosen meanwhile may still need its file.
+  if(vwSel.value==="heat"){syncControls();draw();}else loadSplit();
 }
 function fetchJSON(name){
   return fetch(name).then(r=>{
@@ -801,6 +803,10 @@ function setupControls(){
 function afterLoad(){
   setupControls();fillMetrics();fillVars();
   if(vwSel.value==="heat"&&!S.HEAT){onView();return;}
+  loadSplit();
+}
+// Fetch the selected split's file when it is not loaded yet, then draw.
+function loadSplit(){
   if(rSel.value&&rSel.value!=="global"){onRegion();return;}
   if(moSel.value&&moSel.value!=="all"){onMonth();return;}
   if(hSel.value&&hSel.value!=="all"){onHour();return;}
