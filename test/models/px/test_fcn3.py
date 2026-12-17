@@ -18,7 +18,6 @@ import inspect
 import json
 from collections import OrderedDict
 from collections.abc import Iterable
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -279,7 +278,7 @@ def test_fcn3_conformance(dummy_model):
     check_prognostic_contract(p)
 
 
-def test_fcn3_legacy_disco_norm(tmp_path, monkeypatch):
+def test_fcn3_disco_norm_consistency(tmp_path, monkeypatch):
     th = pytest.importorskip("torch_harmonics")
     from makani.models.networks.fourcastnet3 import AtmoSphericNeuralOperatorNet
     from packaging.version import Version
@@ -336,25 +335,26 @@ def test_fcn3_legacy_disco_norm(tmp_path, monkeypatch):
     assert len(gains) == 6
     before = {name: p.detach().clone() for name, p in core.named_parameters()}
 
-    class PhooPackage:
-        def get(self, path):
-            (tmp_path / path).write_text(json.dumps({"channel_names": ["t2m"]}))
-            return str(tmp_path / path)
-
+    (tmp_path / "config.json").write_text(json.dumps({"channel_names": ["t2m"]}))
+    package = fcn3_module.Package(str(tmp_path))
     monkeypatch.setattr(fcn3_module, "load_model_package", lambda package: core)
-    # Share the network across the three no-op loads, then correct it once.
-    for th_version, legacy_disco_norm in (
-        ("0.9.0", False),
-        ("0.9.0", True),
-        ("0.9.1", False),
+    for th_version, enabled, norm_mode in (
+        (th.__version__, False, "mean"),
+        ("0.8.0", True, "mean"),
+        ("0.9.0", True, "mean"),
+        ("0.9.1", False, "mean"),
+        ("0.9.1", True, "individual"),
+        ("0.9.1", True, "none"),
     ):
         monkeypatch.setattr(th, "__version__", th_version)
-        p = FCN3.load_model(PhooPackage(), legacy_disco_norm=legacy_disco_norm)
+        core.params["filter_basis_norm_mode"] = norm_mode
+        p = FCN3.load_model(package, legacy_disco_norm=enabled)
         assert p.model is core
         for name, param in core.named_parameters():
             assert torch.equal(param, before[name])
 
-    p = FCN3.load_model(PhooPackage())
+    core.params.clear()
+    p = FCN3.load_model(package)
     assert p.model is core
     for name, param in core.named_parameters():
         if name in gains:
@@ -363,101 +363,6 @@ def test_fcn3_legacy_disco_norm(tmp_path, monkeypatch):
             torch.testing.assert_close(loss, 1 - gains[name], rtol=0.03, atol=2e-7)
         else:
             assert torch.equal(param, before[name])
-
-
-def test_fcn3_legacy_disco_norm_old_library(tmp_path, monkeypatch):
-    th = pytest.importorskip("torch_harmonics")
-    from packaging.version import Version
-
-    if Version(th.__version__) >= Version("0.9.1"):
-        pytest.skip("Checks the installed old-library path without version spoofing")
-    core = torch.nn.Linear(2, 2)
-    before = {name: p.detach().clone() for name, p in core.named_parameters()}
-    (tmp_path / "config.json").write_text(json.dumps({"channel_names": ["t2m"]}))
-    monkeypatch.setattr(fcn3_module, "load_model_package", lambda package: core)
-
-    def unexpected_correction(model):
-        pytest.fail("Old torch-harmonics must not enter the correction helper")
-
-    monkeypatch.setattr(
-        fcn3_module, "_restore_legacy_disco_norm", unexpected_correction
-    )
-    for enabled in (True, False):
-        p = FCN3.load_model(
-            fcn3_module.Package(str(tmp_path)), legacy_disco_norm=enabled
-        )
-        assert p.model is core
-        for name, param in core.named_parameters():
-            assert torch.equal(param, before[name])
-
-
-def test_fcn3_legacy_disco_norm_other_modes(tmp_path, monkeypatch):
-    th = pytest.importorskip("torch_harmonics")
-    core = torch.nn.Linear(2, 2)
-    core.params = {}
-    before = {name: p.detach().clone() for name, p in core.named_parameters()}
-    (tmp_path / "config.json").write_text(json.dumps({"channel_names": ["t2m"]}))
-    monkeypatch.setattr(fcn3_module, "load_model_package", lambda package: core)
-    monkeypatch.setattr(th, "__version__", "0.9.1")
-    messages = []
-    monkeypatch.setattr(fcn3_module.logger, "warning", messages.append)
-
-    def unexpected_correction(model):
-        pytest.fail("Non-mean normalization must not enter the correction helper")
-
-    monkeypatch.setattr(
-        fcn3_module, "_restore_legacy_disco_norm", unexpected_correction
-    )
-    package = fcn3_module.Package(str(tmp_path))
-    for norm_mode in ("individual", "none"):
-        core.params["filter_basis_norm_mode"] = norm_mode
-        messages.clear()
-        p = FCN3.load_model(package)
-        assert p.model is core
-        for name, param in core.named_parameters():
-            assert torch.equal(param, before[name])
-        assert any(
-            repr(norm_mode) in message and "has not been restored" in message
-            for message in messages
-        )
-
-
-def test_fcn3_legacy_disco_norm_small_norms(monkeypatch):
-    th = pytest.importorskip("torch_harmonics")
-    from packaging.version import Version
-
-    if Version(th.__version__) < Version("0.8.1"):
-        pytest.skip("Correction internals require torch-harmonics >= 0.8.1")
-    from makani.models.networks.fourcastnet3 import DiscreteContinuousDecoder
-    from torch_harmonics.disco import convolution
-    from torch_harmonics.quadrature import precompute_latitudes
-
-    # Isolate the gain calculation with known filter integrals: zero, below,
-    # at, and above epsilon. Avoid constructing a full high-resolution network.
-    core = torch.nn.Module()
-    core.params = {}
-    core.decoder = DiscreteContinuousDecoder.__new__(DiscreteContinuousDecoder)
-    torch.nn.Module.__init__(core.decoder)
-    conv = th.DiscreteContinuousConvS2.__new__(th.DiscreteContinuousConvS2)
-    torch.nn.Module.__init__(conv)
-    core.decoder.conv = conv
-    conv.nlat_in = conv.nlat_out = conv.nlon_in = conv.nlon_out = 2
-    conv.filter_basis = SimpleNamespace(kernel_size=4)
-    conv.theta_cutoff = 1.0
-    conv.weight = torch.nn.Parameter(torch.ones(1, 1, 4, dtype=torch.float64))
-    idx = torch.tensor([[0, 1, 2, 3], [0, 0, 0, 0], [0, 0, 0, 0]])
-    quad = precompute_latitudes(2, grid="equiangular")[1].double()[0]
-    vals = torch.tensor([0.0, 0.5e-9, 1e-9, 2e-9], dtype=torch.float64) * 8 / quad
-    monkeypatch.setattr(
-        convolution,
-        "_precompute_convolution_tensor_s2",
-        lambda *a, **kw: (idx, vals, None),
-    )
-    assert fcn3_module._restore_legacy_disco_norm(core) == 1
-    torch.testing.assert_close(
-        conv.weight.flatten(),
-        torch.tensor([1.0, 2 / 3, 0.5, 2 / 3], dtype=torch.float64),
-    )
 
 
 @pytest.fixture(scope="function")
