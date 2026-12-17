@@ -165,16 +165,17 @@ A campaign can start a model from several different initial conditions.
 An `initializations.<key>` entry in `docs/scorecard/config/default.md`
 adds the run to the model's page, under the plot's Initialization
 selector. A run from a different year than the ERA5 run also adds a
-Year selector. Its project is `<model>_<key>`, so it exports as
+Year selector. Its `default_hour`, such as `06Z+18Z`, sets the Init hour
+split the plot opens on. The exporter writes that group beside the
+single hours. Its project is `<model>_<key>`, so it exports as
 `eval_scores_<model>_<key>*.json`. Some examples:
 
 * `<model>_healda_2025_scorecard` builds its initial conditions from
-  HealDA v2 analyses and changes nothing else, so the plot draws the
-  ERA5-initialized run beside it.
+  HealDA v2 analyses and changes nothing else.
 * `aurora1p5ens_ifs_2026_scorecard` is a scorecard of its own, marked
   `standalone: true`. Its initial conditions and its truth both come
   from the IFS HRES analyses of ECMWF open data, read live. The plot
-  draws neither the ERA5 run nor the baselines beside it. From the
+  draws no baselines beside it. From the
   2026-10-20 06 UTC cycle on, the open data carries every Aurora input
   except sea ice. Low, medium, and high cloud cover joined it then.
   `utils/sources.ARCO_ERA5T` supplies the sea ice from the preliminary
