@@ -93,7 +93,7 @@ runs:
         esac
 
         cat changed-files.txt
-        if grep -qE '^test/_ci/' changed-files.txt; then
+        if grep -qE '^test/(_ci|_lint)/' changed-files.txt; then
           echo "ci=true" >> "$GITHUB_OUTPUT"
         else
           echo "ci=false" >> "$GITHUB_OUTPUT"

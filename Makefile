@@ -44,6 +44,11 @@ lint:
 	uv run pre-commit run pyupgrade -a --show-diff-on-failure
 	uv run pre-commit run ruff -a
 	uv run pre-commit run mypy -a
+	$(MAKE) lint-repo
+
+.PHONY: lint-repo
+lint-repo:
+	uv run --no-project python test/_lint/lint.py
 
 .PHONY: zizmor
 zizmor:

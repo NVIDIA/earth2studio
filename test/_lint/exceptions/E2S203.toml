@@ -1,0 +1,243 @@
+[[exception]]
+key = "missing:earth2studio/data/_gdal.py"
+reason = "Rollout debt: add dedicated test__gdal.py."
+
+[[exception]]
+key = "missing:earth2studio/data/ace2.py"
+reason = "Rollout debt: rename test_ace2_era5.py to test_ace2.py."
+
+[[exception]]
+key = "missing:earth2studio/data/base.py"
+reason = "Rollout debt: add dedicated test_base.py."
+
+[[exception]]
+key = "missing:earth2studio/data/camulator.py"
+reason = "Rollout debt: rename test_camulator_forcing.py to test_camulator.py."
+
+[[exception]]
+key = "missing:earth2studio/data/const.py"
+reason = "Rollout debt: rename test_constant.py to test_const.py."
+
+[[exception]]
+key = "missing:earth2studio/data/ghcn.py"
+reason = "Rollout debt: consolidate daily/hourly tests into test_ghcn.py."
+
+[[exception]]
+key = "missing:earth2studio/data/rand.py"
+reason = "Rollout debt: rename test_random.py to test_rand.py."
+
+[[exception]]
+key = "missing:earth2studio/data/samudrace.py"
+reason = "Rollout debt: rename test_samudrace_data.py to test_samudrace.py."
+
+[[exception]]
+key = "missing:earth2studio/data/utils.py"
+reason = "Rollout debt: consolidate utility tests into test_utils.py."
+
+[[exception]]
+key = "missing:earth2studio/data/utils_bufr.py"
+reason = "Rollout debt: add dedicated test_utils_bufr.py."
+
+[[exception]]
+key = "missing:earth2studio/data/utils_eumetsat.py"
+reason = "Rollout debt: add dedicated test_utils_eumetsat.py."
+
+[[exception]]
+key = "missing:earth2studio/data/utils_ncep.py"
+reason = "Rollout debt: add dedicated test_utils_ncep.py."
+
+[[exception]]
+key = "missing:earth2studio/data/wb2.py"
+reason = "Rollout debt: consolidate climate/ERA5 tests into test_wb2.py."
+
+[[exception]]
+key = "missing:earth2studio/io/base.py"
+reason = "Rollout debt: give base.py its own test_base.py."
+
+[[exception]]
+key = "missing:earth2studio/io/utils.py"
+reason = "Rollout debt: rename test_io_utils.py to test_utils.py."
+
+[[exception]]
+key = "missing:earth2studio/models/da/base.py"
+reason = "Rollout debt: add dedicated test_base.py."
+
+[[exception]]
+key = "missing:earth2studio/models/da/healda.py"
+reason = "Rollout debt: rename test_da_healda.py to test_healda.py."
+
+[[exception]]
+key = "missing:earth2studio/models/da/healda_v2.py"
+reason = "Rollout debt: rename test_da_healda_v2.py to test_healda_v2.py."
+
+[[exception]]
+key = "missing:earth2studio/models/da/interp.py"
+reason = "Rollout debt: rename test_da_interp.py to test_interp.py."
+
+[[exception]]
+key = "missing:earth2studio/models/da/sda_corrdiff_cosmo_era5.py"
+reason = "Rollout debt: remove the extra da_ prefix from its test filename."
+
+[[exception]]
+key = "missing:earth2studio/models/da/sda_stormcast.py"
+reason = "Rollout debt: remove the extra da_ prefix from its test filename."
+
+[[exception]]
+key = "missing:earth2studio/models/da/sda_stormcastconus.py"
+reason = "Rollout debt: add dedicated test_sda_stormcastconus.py."
+
+[[exception]]
+key = "missing:earth2studio/models/da/weathermesh5c_da.py"
+reason = "Rollout debt: remove the extra da_ prefix from its test filename."
+
+[[exception]]
+key = "missing:earth2studio/models/dx/base.py"
+reason = "Rollout debt: add dedicated test_base.py."
+
+[[exception]]
+key = "missing:earth2studio/models/dx/precipitation_afno.py"
+reason = "Rollout debt: rename test_precip_afno.py to test_precipitation_afno.py."
+
+[[exception]]
+key = "missing:earth2studio/models/dx/precipitation_afno_v2.py"
+reason = "Rollout debt: rename test_precip_afno_v2.py to test_precipitation_afno_v2.py."
+
+[[exception]]
+key = "missing:earth2studio/models/px/base.py"
+reason = "Rollout debt: add dedicated test_base.py."
+
+[[exception]]
+key = "missing:earth2studio/models/px/graphcast_operational.py"
+reason = "Rollout debt: move operational tests from shared test_graphcast.py into their own file."
+
+[[exception]]
+key = "missing:earth2studio/models/px/graphcast_small.py"
+reason = "Rollout debt: move small-model tests from shared test_graphcast.py into their own file."
+
+[[exception]]
+key = "missing:earth2studio/models/px/utils.py"
+reason = "Rollout debt: add dedicated test_utils.py."
+
+[[exception]]
+key = "missing:earth2studio/models/px/weathernext2_cyclones.py"
+reason = "Rollout debt: rename test_weathernext2.py to test_weathernext2_cyclones.py."
+
+[[exception]]
+key = "unmatched:test/data/test_ace2_era5.py"
+reason = "Rollout debt: rename to test_ace2.py."
+
+[[exception]]
+key = "unmatched:test/data/test_camulator_forcing.py"
+reason = "Rollout debt: rename to test_camulator.py."
+
+[[exception]]
+key = "unmatched:test/data/test_cbottle_package.py"
+reason = "Rollout debt: merge package tests into test_cbottle.py; split suites violate the rule."
+
+[[exception]]
+key = "unmatched:test/data/test_constant.py"
+reason = "Rollout debt: rename to test_const.py."
+
+[[exception]]
+key = "unmatched:test/data/test_data_utils.py"
+reason = "Rollout debt: consolidate utility tests into test_utils.py."
+
+[[exception]]
+key = "unmatched:test/data/test_fetch_data_xarray.py"
+reason = "Rollout debt: move these tests into the corresponding module's canonical test file."
+
+[[exception]]
+key = "unmatched:test/data/test_ghcn_daily.py"
+reason = "Rollout debt: consolidate into test_ghcn.py."
+
+[[exception]]
+key = "unmatched:test/data/test_ghcn_hourly.py"
+reason = "Rollout debt: consolidate into test_ghcn.py."
+
+[[exception]]
+key = "unmatched:test/data/test_mrms_cache.py"
+reason = "Rollout debt: merge cache tests into test_mrms.py."
+
+[[exception]]
+key = "unmatched:test/data/test_mrms_missing.py"
+reason = "Rollout debt: merge missing-data tests into test_mrms.py."
+
+[[exception]]
+key = "unmatched:test/data/test_random.py"
+reason = "Rollout debt: rename to test_rand.py."
+
+[[exception]]
+key = "unmatched:test/data/test_samudrace_data.py"
+reason = "Rollout debt: rename to test_samudrace.py."
+
+[[exception]]
+key = "unmatched:test/data/test_wb2climate.py"
+reason = "Rollout debt: consolidate into test_wb2.py."
+
+[[exception]]
+key = "unmatched:test/data/test_wb2era5.py"
+reason = "Rollout debt: consolidate into test_wb2.py."
+
+[[exception]]
+key = "unmatched:test/io/test_io_contract.py"
+reason = "Rollout debt: distribute shared contract tests into each IO module's own test file."
+
+[[exception]]
+key = "unmatched:test/io/test_io_utils.py"
+reason = "Rollout debt: rename to test_utils.py."
+
+[[exception]]
+key = "unmatched:test/models/da/test_da_healda.py"
+reason = "Rollout debt: rename to test_healda.py."
+
+[[exception]]
+key = "unmatched:test/models/da/test_da_healda_v2.py"
+reason = "Rollout debt: rename to test_healda_v2.py."
+
+[[exception]]
+key = "unmatched:test/models/da/test_da_interp.py"
+reason = "Rollout debt: rename to test_interp.py."
+
+[[exception]]
+key = "unmatched:test/models/da/test_da_sda_corrdiff_cosmo_era5.py"
+reason = "Rollout debt: remove the extra da_ prefix."
+
+[[exception]]
+key = "unmatched:test/models/da/test_da_sda_stormcast.py"
+reason = "Rollout debt: remove the extra da_ prefix."
+
+[[exception]]
+key = "unmatched:test/models/da/test_da_weathermesh5c_da.py"
+reason = "Rollout debt: remove the extra da_ prefix."
+
+[[exception]]
+key = "unmatched:test/models/dx/test_corrdiff_taiwan.py"
+reason = "Rollout debt: move tests to the corresponding model's canonical test file."
+
+[[exception]]
+key = "unmatched:test/models/dx/test_dx_default_sources.py"
+reason = "Rollout debt: distribute shared default-source tests into individual model test files."
+
+[[exception]]
+key = "unmatched:test/models/dx/test_precip_afno.py"
+reason = "Rollout debt: rename to test_precipitation_afno.py."
+
+[[exception]]
+key = "unmatched:test/models/dx/test_precip_afno_v2.py"
+reason = "Rollout debt: rename to test_precipitation_afno_v2.py."
+
+[[exception]]
+key = "unmatched:test/models/px/test_default_helpers.py"
+reason = "Rollout debt: move tests into their corresponding modules' canonical test files."
+
+[[exception]]
+key = "unmatched:test/models/px/test_graphcast.py"
+reason = "Rollout debt: separate shared tests into test_graphcast_small.py and test_graphcast_operational.py."
+
+[[exception]]
+key = "unmatched:test/models/px/test_stormscope_flash.py"
+reason = "Rollout debt: place neural-network tests outside the wrapper test directory."
+
+[[exception]]
+key = "unmatched:test/models/px/test_weathernext2.py"
+reason = "Rollout debt: rename to test_weathernext2_cyclones.py."
