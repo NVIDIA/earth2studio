@@ -2307,7 +2307,7 @@ async def reduce_statistics(
         for plan in stats
         for i, coords in enumerate(plan.samples)
     ]
-    for job in tqdm(jobs, desc=desc, disable=not verbose):
+    for job in tqdm(jobs, desc=desc, disable=not verbose or not jobs):
         await _reduce_window(out, job, fetch, async_workers or 4)
 
 

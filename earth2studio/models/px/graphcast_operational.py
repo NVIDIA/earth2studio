@@ -259,9 +259,30 @@ def _same_jax_input(a: xr.DataArray, b: xr.DataArray) -> bool:
     )
 
 
+def _jax_forward_of(
+    model: Any, hours: int, backend_jax: Any, backend_data_utils: Any
+) -> Callable[[xr.DataArray, list[Any]], tuple[xr.DataArray, dict[str, Any]]]:
+    """The shared forward of a model, called as ``forward(x, keys)``."""
+    return functools.partial(
+        _jax_forward,
+        model,
+        hours=hours,
+        backend_jax=backend_jax,
+        backend_data_utils=backend_data_utils,
+    )
+
+
 def _jax_initialize(
-    model: Any, x: xr.DataArray, hours: int, backend_jax: Any, backend_data_utils: Any
+    model: Any,
+    x: xr.DataArray,
+    hours: int,
+    backend_jax: Any,
+    backend_data_utils: Any,
+    forward: Callable[..., tuple[xr.DataArray, dict[str, Any]]] | None = None,
 ) -> tuple[xr.DataArray, dict[str, Any]]:
+    """First forecast and state. ``forward(x, keys)`` replaces the shared forward."""
+    if forward is None:
+        forward = _jax_forward_of(model, hours, backend_jax, backend_data_utils)
     handshake_nonempty(x)
     if hasattr(model, "_reset_cyclone_tracks"):
         model._reset_cyclone_tracks()
@@ -269,7 +290,7 @@ def _jax_initialize(
         model.get_jax_device_from_tensor(model.device_buffer)
     ):
         keys = [model._next_rng(t) for t in range(x.sizes["time"])]
-    return _jax_forward(model, x, keys, hours, backend_jax, backend_data_utils)
+    return forward(x, keys)
 
 
 def _jax_step(
@@ -279,7 +300,11 @@ def _jax_step(
     hours: int,
     backend_jax: Any,
     backend_data_utils: Any,
+    forward: Callable[..., tuple[xr.DataArray, dict[str, Any]]] | None = None,
 ) -> tuple[xr.DataArray, dict[str, Any]]:
+    """Next forecast and state. ``forward(x, keys)`` replaces the shared forward."""
+    if forward is None:
+        forward = _jax_forward_of(model, hours, backend_jax, backend_data_utils)
     history = state["history"]
     variables = history.coords["variable"].values
     latest = y.reindex(variable=variables)
@@ -288,14 +313,7 @@ def _jax_step(
         latest.loc[{"variable": missing}] = history.sel(variable=missing).data
     if hasattr(model, "_record_cyclone_fields"):
         model._cyclone_fields = state["cyclone_fields"]
-    return _jax_forward(
-        model,
-        _aurora_history(history, latest),
-        state["keys"],
-        hours,
-        backend_jax,
-        backend_data_utils,
-    )
+    return forward(_aurora_history(history, latest), state["keys"])
 
 
 def _jax_forward(

@@ -81,14 +81,17 @@ BASELINES = DEFAULTS.get("baselines", {}) or {}
 # beside its ERA5-initialised run, and the plot offers the two through an
 # Initialization selector on the model's one page instead of a page of its own.
 # Each entry is either the label alone or a mapping with ``label``,
-# ``description`` (the page's Initialization section, ahead of the plot)
-# and ``reference`` (joins the page's Reference section).
+# ``description`` (the page's Initialization section, ahead of the plot),
+# ``reference`` (joins the page's Reference section) and ``standalone``
+# (a campaign scored against its own truth, so the plot draws neither the
+# ERA5-initialized run nor the baselines beside it).
 _INIT_RAW = DEFAULTS.get("initializations", {}) or {}
 INITIALIZATIONS = {
     k: (v if isinstance(v, str) else str(v.get("label", k)))
     for k, v in _INIT_RAW.items()
 }
 INIT_PROSE = {k: (v if isinstance(v, dict) else {}) for k, v in _INIT_RAW.items()}
+STANDALONE = [k for k, v in INIT_PROSE.items() if v.get("standalone")]
 DATA_SOURCES = DEFAULTS.get("data_sources", {})
 STATIC = DOCS / "_static" / "scorecard"  # data + shared plot live here
 
@@ -223,6 +226,7 @@ limitations under the License.
 <body><div class="wrap">
 <h1 class="title" id="title"></h1>
 <div class="bar">
+  <div class="ctl" id="yctl" hidden><label>Year</label><select id="y"></select></div>
   <div class="ctl" id="ictl" hidden><label>Initialization</label><select id="i"></select></div>
   <div class="ctl" id="vwctl" hidden><label>View</label><select id="vw">
     <option value="curve">Skill curve</option>
@@ -266,6 +270,15 @@ $("#title").textContent=LABEL;
 // the state it started from.
 const INITS=__INITS__;
 const INIT_KEYS=["era5",...(Q.get("inits")||"").split(",").filter(k=>k in INITS)];
+// Standalone initializations are campaigns of their own, scored against
+// their own truth: no ERA5-initialized reference and no baselines beside them.
+const SOLO=__SOLO__;
+const solo=()=>SOLO.includes(S.init);
+// Campaign year of each run (?years=era5:2025,ifs:2026), which the Year
+// selector shows for the run on display.
+const YEARS=Object.fromEntries((Q.get("years")||"").split(",")
+  .map(p=>p.split(":")).filter(p=>p.length===2&&INIT_KEYS.includes(p[0])));
+const yearOf=k=>YEARS[k]||YEARS.era5||"";
 const newState=init=>({init,D:null,days:[],MONTHLY:null,RCACHE:{},HEAT:null,HOURLY:null,EVENTS:null});
 const STATES={era5:newState("era5")};
 let S=STATES.era5;    // the initialization on display
@@ -283,7 +296,7 @@ const fmt=v=>{if(!isFin(v))return "–";const a=Math.abs(v);
   if(a!==0&&(a<1e-3||a>=1e5))return v.toExponential(2);
   return v.toFixed(a>=100?1:a>=10?2:3);};
 const mSel=$("#m"),vSel=$("#v"),lSel=$("#l"),rSel=$("#r"),moSel=$("#mo"),
-      hSel=$("#h"),eSel=$("#e"),bSel=$("#b"),vwSel=$("#vw"),iSel=$("#i");
+      hSel=$("#h"),eSel=$("#e"),bSel=$("#b"),vwSel=$("#vw"),iSel=$("#i"),ySel=$("#y");
 const BASELINES=__BASELINES__;
 const BCACHE={}; // baseline name -> its main eval_scores_<name>.json
 // The heatmap view swaps in its own (narrower) metric/variable sets.
@@ -379,15 +392,24 @@ function activeSplit(st=S){
 // Subtitle note naming the initial-condition source of the drawn curve.
 function inote(withRef){
   if(S.init==="era5")return "";
-  return ` Forecasts initialized from ${INITS[S.init]} analyses`
-    +(D.initial_conditions?` (${D.initial_conditions.length} initial conditions)`:"")
+  const nic=(D.initial_conditions||[]).length;
+  const n=nic?` (${nic} initial condition${nic===1?"":"s"})`:"";
+  if(solo()){
+    // Name the truth only when the export records it.
+    const src=D.verification_source,truth=baseInitLabel(src);
+    return ` Forecasts initialized from ${INITS[S.init]} analyses${n}`
+      +(!src?".":truth==="ERA5"?", verified against ERA5.":`, verified against ${truth} analyses.`);
+  }
+  return ` Forecasts initialized from ${INITS[S.init]} analyses`+n
     +(withRef?"; the dashed curve is the same model initialized from ERA5.":".");
 }
-// With another initialization on display, the ERA5-initialised run is
-// drawn dashed beside it under the same metric, variable and split.  Its
-// documents are fetched into the ERA5 state the first time they are
-// needed; a file that is missing (false) just leaves the reference out.
-function refState(){return S.init==="era5"?null:STATES.era5;}
+// With another initialization of the same year on display, the
+// ERA5-initialised run is drawn dashed beside it under the same metric,
+// variable and split.  Its documents are fetched into the ERA5 state the
+// first time they are needed; a file that is missing (false) just leaves
+// the reference out.  A standalone initialization never gets one.
+function refState(){
+  return S.init==="era5"||solo()||yearOf(S.init)!==yearOf("era5")?null:STATES.era5;}
 function refY(){
   const st=refState();if(!st||!st.D)return null;
   const k=mSel.value,v=varName(),sp=activeSplit(st);
@@ -494,10 +516,16 @@ function drawHeat(){
   const cw=(W-L-R)/nc,ch=(H-T-B)/nr;
   rows.forEach((row,ri)=>row.forEach((q,ci)=>{if(!isFin(q))return;
     mk(svg,"rect",{x:L+ci*cw,y:T+ri*ch,width:cw+0.4,height:ch+0.4,fill:col(q)});}));
-  // y: one tick per month (4 ICs/month); x: lead-day ticks like the curve.
-  for(let ri=0;ri<nr;ri+=4)
+  // y: about a dozen date ticks (one per four ICs on year-round campaigns),
+  // each as coarse as keeps the ticks apart: year-month, then month-day,
+  // then month-day-hour for sub-daily ICs; x: lead-day ticks like the curve.
+  const ystep=nr>24?4:Math.ceil(nr/12),yrows=[];
+  for(let ri=0;ri<nr;ri+=ystep)yrows.push(ri);
+  const apart=n=>new Set(yrows.map(ri=>ics[ri].slice(0,n))).size===yrows.length;
+  const ylab=apart(7)?s=>s.slice(0,7):apart(10)?s=>s.slice(5,10):s=>s.slice(5,13)+"Z";
+  for(const ri of yrows)
     mk(svg,"text",{x:L-8,y:T+(ri+0.5)*ch+3,class:"tk","text-anchor":"end"})
-      .textContent=ics[ri].slice(0,7);
+      .textContent=ylab(ics[ri]);
   const ax=leadTicks();
   for(const t of ax.ticks.filter(t=>t.d>0)){
     const d=t.d,X=L+(W-L-R)*(d-days[0])/((days[days.length-1]-days[0])||1);
@@ -564,9 +592,10 @@ function drawCurve(){
   }).filter(s=>s.y);
   // Colour follows the initialization: the ERA5-initialised run is the
   // model's blue (--s1) on every view, another initialization's run takes
-  // the second series colour (--s2).  On such a view the ERA5 run joins it
-  // dashed in blue; the grey dashed references stay the whole-grid and
-  // baseline runs.
+  // the second series colour (--s2).  When refState() gives a reference
+  // (same year as the ERA5 run, not standalone) the ERA5 run joins it
+  // dashed in blue.  The grey dashed references stay the whole-grid and
+  // baseline runs, and a standalone view draws no baselines.
   const tag=S.init==="era5"?"":`, ${INITS[S.init]} IC`;
   const own=S.init==="era5"?LABEL:`${INITS[S.init]} IC`;
   const color=S.init==="era5"?"--s1":"--s2";
@@ -652,9 +681,13 @@ function syncControls(){
   hSel.disabled=heat||regionOn||monthOn||eventOn;
   eSel.disabled=heat||regionOn||monthOn||hourOn;
   bSel.disabled=heat;
+  // The baselines are ERA5-verified runs: a standalone initialization,
+  // scored against its own truth, has nothing to compare with them.
+  $("#bctl").hidden=!BASE_ON||solo();
 }
+let BASE_ON=false;  // the Baseline selector is set up (a global model)
 function activeBaselines(){
-  if(vwSel.value==="heat"||!bSel.value||bSel.value==="none")return [];
+  if(vwSel.value==="heat"||solo()||!bSel.value||bSel.value==="none")return [];
   const names=bSel.value==="both"?Object.keys(BASELINES):[bSel.value];
   return names.filter(b=>b!==MODEL&&BCACHE[b]);
 }
@@ -670,7 +703,7 @@ function onBaseline(){
         // has nothing to compare against. Hide the control, just as the
         // region selector stays hidden without regional splits.
         if(D&&!D.variables.some(v=>d.variables.includes(v))){
-          $("#bctl").hidden=true;bSel.value="none";delete BCACHE[b];
+          BASE_ON=false;$("#bctl").hidden=true;bSel.value="none";delete BCACHE[b];
           syncControls();draw();return;}
         BCACHE[b]=d;syncControls();draw();})
       .catch(()=>{delete BCACHE[b];syncControls();draw();});
@@ -758,11 +791,14 @@ function setupControls(){
   $("#moctl").hidden=!D.has_monthly;
   if(D.has_monthly){
     moSel.appendChild(new Option("All months","all"));
-    // Season blocks first, then the individual months.
-    ["DJF","MAM","JJA","SON"]
+    // Season blocks first, then the individual months: those holding
+    // initial conditions, so a campaign of a few months lists only them.
+    const have=new Set((D.initial_conditions||[]).map(t=>+t.slice(5,7)));
+    const seasons={DJF:[12,1,2],MAM:[3,4,5],JJA:[6,7,8],SON:[9,10,11]};
+    Object.keys(seasons).filter(s=>!have.size||seasons[s].some(m=>have.has(m)))
       .forEach(s=>moSel.appendChild(new Option(s+" (season)",s)));
     ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
-      .forEach(m=>moSel.appendChild(new Option(m,m)));
+      .forEach((m,i)=>{if(!have.size||have.has(i+1))moSel.appendChild(new Option(m,m));});
     moSel.value="all";keep(moSel,mo0);
   }
   $("#hctl").hidden=!D.has_hourly;
@@ -793,22 +829,25 @@ function afterLoad(){
   if(eSel.value&&eSel.value!=="none"){onEvent();return;}
   syncControls();draw();
 }
+// Fetch the current initialization's document.  A failure shows only while
+// that initialization is still on screen, and names the file it requested.
 function loadModel(){
-  const st=S;
-  return fetchJSON(`eval_scores_${DATA()}.json`).then(d=>{
+  const st=S,file=`eval_scores_${DATA()}.json`;
+  return fetchJSON(file).then(d=>{
     st.D=d;st.days=d.lead_hours.map(h=>h/24);
-    if(st===S){D=st.D;days=st.days;afterLoad();}});
+    if(st===S){D=st.D;days=st.days;afterLoad();}
+  }).catch(e=>{
+    if(st===S){$("#t").textContent=`failed to load ${file}`;$("#s").textContent=String(e);}
+    throw e;});
 }
 function onInit(init){
   if(init===S.init)return;
   S=STATES[init]||(STATES[init]=newState(init));
-  D=S.D;days=S.days;iSel.value=init;
+  D=S.D;days=S.days;fillInits();syncControls();
   if(D){afterLoad();return;}
   $("#c").innerHTML="";legend(null);
-  $("#t").textContent=`loading ${init==="era5"?"ERA5":INITS[init]} scores…`;$("#s").textContent="";
-  loadModel().catch(e=>{
-    $("#t").textContent=`failed to load eval_scores_${DATA()}.json`;
-    $("#s").textContent=String(e);});
+  $("#t").textContent=`loading ${initLabel(init)} scores…`;$("#s").textContent="";
+  loadModel().catch(e=>console.error(e));
 }
 // The base run's initial-condition source as the selector names it: any
 // ERA5 variant reads "ERA5", any other source (HRRR for StormCast) its name.
@@ -817,20 +856,35 @@ function baseInitLabel(src){
   return !s||/ERA5|^ARCO$/.test(s)?"ERA5":s.replace(/_/g," ");
 }
 // Every scorecard names its initialization; only models with alternative
-// initializations offer a choice.
+// initializations offer a choice.  The Initialization selector lists every
+// run, whatever its year, and the Year selector follows the run on display.
+// Picking a year shows the run last on display in it, or else its first run.
+let BASE_LABEL="ERA5";  // the base run's initial-condition source, once loaded
+function initLabel(k){return k==="era5"?BASE_LABEL:INITS[k];}
+const LAST_IN_YEAR={};  // year -> the initialization last on display in it
+function fillInits(){
+  iSel.innerHTML="";
+  INIT_KEYS.forEach(k=>iSel.appendChild(new Option(initLabel(k),k)));
+  iSel.value=S.init;ySel.value=yearOf(S.init);LAST_IN_YEAR[yearOf(S.init)]=S.init;
+}
+const YEAR_LIST=[...new Set(INIT_KEYS.map(yearOf))].sort();
+YEAR_LIST.forEach(y=>ySel.appendChild(new Option(y,y)));
+$("#yctl").hidden=YEAR_LIST.length<2;
 $("#ictl").hidden=false;
-INIT_KEYS.forEach(k=>iSel.appendChild(new Option(k==="era5"?"ERA5":INITS[k],k)));
-iSel.value=S.init;
-if(INIT_KEYS.length>1)iSel.addEventListener("change",()=>onInit(iSel.value));
+fillInits();
+iSel.addEventListener("change",()=>onInit(iSel.value));
+ySel.addEventListener("change",()=>{
+  const y=ySel.value,k=LAST_IN_YEAR[y]||INIT_KEYS.find(k=>yearOf(k)===y);
+  if(k)onInit(k);});
 // The export is plain minified JSON.
 loadModel()
   .then(()=>{
-    iSel.options[0].text=baseInitLabel(D.ic_source);
+    BASE_LABEL=baseInitLabel(STATES.era5.D.ic_source);fillInits();
     // The baselines are whole-grid ERA5 reference runs, so they only apply
     // to global models; a limited-area model has no comparable reference.
     const bnames=DOMAIN==="Global"?Object.keys(BASELINES).filter(b=>b!==MODEL):[];
     if(bnames.length){
-      $("#bctl").hidden=false;
+      BASE_ON=true;$("#bctl").hidden=solo();
       bSel.appendChild(new Option("None","none"));
       bnames.forEach(b=>bSel.appendChild(new Option(BASELINES[b],b)));
       if(bnames.length>1)bSel.appendChild(new Option("Both","both"));
@@ -839,8 +893,7 @@ loadModel()
       bSel.value=bnames.includes("climatology")?"climatology":bnames[0];
       onBaseline();
     }})
-  .catch(e=>{$("#t").textContent=`failed to load eval_scores_${DATA()}.json`;
-    $("#s").textContent=String(e);});
+  .catch(e=>console.error(e));
 </script></body></html>
 """
 
@@ -851,7 +904,8 @@ PAGE_MD = """\
 {badges}{description}{init_section}
 ## Skill
 
-Pick a metric and variable; hover for exact values at each lead time.{splits_hint}
+Pick a metric and variable; hover for exact values at each lead time.
+[Scorecard methodology](../methodology.md#reading-the-plot) explains the other selectors.
 
 <!-- The src is resolved in the browser against the FINAL page URL
      (.../scorecard/generated/<model>/), so it stays correct at any site
@@ -862,7 +916,7 @@ Pick a metric and variable; hover for exact values at each lead time.{splits_hin
         loading="lazy"></iframe>
 <script>
 document.getElementById("skill-plot").src = new URL(
-  "../../../_static/scorecard/plot.html?model={model_q}&label={label_q}&domain={domain_q}&inits={inits_q}&v={plot_v}",
+  "../../../_static/scorecard/plot.html?model={model_q}&label={label_q}&domain={domain_q}&inits={inits_q}&years={years_q}&v={plot_v}",
   window.location.href);
 </script>
 
@@ -871,14 +925,14 @@ document.getElementById("skill-plot").src = new URL(
 {summary}
 
 Scores are {weighting} and aggregated over the initial
-conditions. Evaluation is done against {verification_source}.{ic_note}
+conditions. Evaluation is done against {verification_source}.{verification_note}{ic_note}
 
 | | |
 |---|---|
 | Type | {kind} |
 | Initial conditions | {n_ic} ({years}) |
 | Initial condition source | {ic_source} |{init_row}
-| Verification (ground truth) | {verification_source} |
+| Verification (ground truth) | {verification_row} |
 | Lead times | {lead_first} h to {horizon} |
 | Variables scored | {n_var} |
 | Metrics | {metric_list} |{region_row}{event_row}
@@ -893,12 +947,10 @@ All of the model's output variables that have ERA5 verification are scored.
 
 ## Data
 
-The numbers behind the plot are published in the Earth2Studio assets dataset
-on Hugging Face: [`scorecard/{model}/`]({data_url}/{model}) holds
-`eval_scores_{model}.json` and its split files{init_data}. They are exported by
-the [eval recipe scorecard](https://github.com/NVIDIA/earth2studio/tree/main/recipes/eval)
-(`scorecard/export_scores.py --docs`) -- one value per metric, variable
-and lead time, in the variable's own units.
+The numbers behind the plot are in {data_folders} of the Earth2Studio
+assets dataset on Hugging Face.
+[Scorecard methodology](../methodology.md#data-and-reproducibility) describes how the
+recipes produce them.
 
 ## Reproducibility
 
@@ -920,17 +972,11 @@ title: Scorecards
     The scorecards are in beta. We are actively working on adding more models
     and improved evaluation.
 
-Forecast skill of Earth2Studio models, one scorecard per model. These show
-each model's own skill, not a comparison between models. The global models share
-one campaign: {n_ic} initial conditions ({years}), 14-day horizon, ERA5
-verification via ARCO_ERA5. Regional models are scored on event campaigns, described
-on their own pages. Pages are generated from per-model score (JSON) exports,
-published in the
-[Earth2Studio assets dataset]({data_url}) on Hugging Face and produced by the
-[scorecard recipe](https://github.com/NVIDIA/earth2studio/tree/main/recipes/eval/scorecard),
-which documents how to generate a scorecard for any model; the
-[eval recipe](https://github.com/NVIDIA/earth2studio/tree/main/recipes/eval)
-provides the backend support (inference, scoring and metrics).
+Forecast skill of Earth2Studio models, one scorecard per model. The scorecards
+do not compare models with each other. The global models share one campaign:
+{n_ic} initial conditions ({years}), a 14-day horizon, and ERA5 truth.
+[Scorecard methodology](../methodology.md) describes the campaigns, the metrics, the
+initializations, and how to read the plots.
 
 ## Prognostic models
 
@@ -1133,6 +1179,48 @@ def horizon_span(lead_hours: list[int]) -> str:
     return f"{last // 24} days" if last >= 48 else f"{last} hours"
 
 
+def _years(doc: dict) -> str:
+    """Years of an export's initial conditions: ``2025`` or ``2025/2026``."""
+    return "/".join(sorted({t[:4] for t in doc["initial_conditions"]}))
+
+
+def _source_label(source: str | None) -> str:
+    """Display name of a data source label (``data_sources`` in default.md)."""
+    return DATA_SOURCES.get(source, source or "—")
+
+
+def _other_truth(run: dict, base: dict) -> str | None:
+    """Display name of a run's truth when it differs from the base run's.
+
+    The comparison uses display names because exports call ERA5 from ARCO
+    both ``ARCO`` and ``ARCO_ERA5``. An export that does not record its
+    truth counts as having the base run's truth.
+    """
+    truth, base_truth = run.get("verification_source"), base.get("verification_source")
+    if not truth or not base_truth:
+        return None
+    label = _source_label(truth)
+    return label if label != _source_label(base_truth) else None
+
+
+def _run_summary(run: dict, base: dict) -> str:
+    """One run in the Initializations row: its source, initial conditions and
+    year, plus its leads where they differ from the base run's (its truth
+    goes in the Verification row)."""
+    n = len(run["initial_conditions"])
+    text = (
+        f"{_source_label(run.get('ic_source'))}, "
+        f"{n} initial condition{'' if n == 1 else 's'} ({_years(run)})"
+    )
+    leads = run["lead_hours"]
+    if leads != base["lead_hours"]:
+        # Name the cadence only when every lead follows it.
+        steps = {b - a for a, b in zip(leads, leads[1:])}
+        every = f" every {steps.pop()} h" if len(steps) == 1 else ""
+        text += f", leads{every} to {horizon_span(leads)}"
+    return text
+
+
 def _plot_version() -> str:
     """Short content hash of the shared plot, appended to its iframe URL so
     browsers fetch a redeployed plot instead of serving a cached copy."""
@@ -1176,26 +1264,6 @@ def build_page(model: str, doc: dict, conf: dict) -> str:
         doc.get("verification_source"), doc.get("verification_source", "—")
     )
     regions = [r for r in doc.get("regions", []) if r != "global"]
-    hints = []
-    if regions:
-        hints.append("the Region selector for continental splits")
-    if doc.get("has_monthly"):
-        hints.append(
-            "the Month selector for seasonal (DJF/MAM/JJA/SON) and per-month "
-            "skill against the all-month curve"
-        )
-    if doc.get("has_hourly"):
-        hints.append("the Init hour selector for skill by initialization time")
-    if doc.get("has_events"):
-        hints.append("the Event selector for skill during named weather events")
-    if doc.get("has_heatmap"):
-        hints.append("the View selector for the skill of every initial condition")
-    if BASELINES and model not in BASELINES:
-        hints.append(
-            "the Baseline selector to overlay "
-            + " and ".join(v.lower() for v in BASELINES.values())
-            + " reference forecasts"
-        )
     region_row = (
         "\n| Regions | global, "
         + ", ".join(r.replace("_", " ") for r in regions)
@@ -1220,49 +1288,62 @@ def build_page(model: str, doc: dict, conf: dict) -> str:
         for k, v in INITIALIZATIONS.items()
         if (STATIC / f"eval_scores_{model}_{k}.json").exists()
     }
-    if inits:
-        hints.insert(
-            0,
-            "the Initialization selector for forecasts started from "
-            + " and ".join(inits.values())
-            + " analyses, with the ERA5-initialized run dashed for reference",
-        )
     init_docs = {
         k: json.loads((STATIC / f"eval_scores_{model}_{k}.json").read_text())
         for k in inits
     }
+    # Campaign years of every run, for the plot's Year selector.
+    run_years = {k: _years(d) for k, d in {"era5": doc, **init_docs}.items()}
     init_row = (
         "\n| Initializations | "
-        + "; ".join(
-            f"{DATA_SOURCES.get(d.get('ic_source'), d.get('ic_source', '—'))}, "
-            f"{len(d['initial_conditions'])} initial conditions"
-            for d in [doc, *init_docs.values()]
-        )
+        + "; ".join(_run_summary(d, doc) for d in [doc, *init_docs.values()])
         + " |"
         if inits
         else ""
     )
-    if len(hints) > 2:
-        joined = ", ".join(hints[:-1]) + ", and " + hints[-1]
-    else:
-        joined = " and ".join(hints)
-    splits_hint = f" Use {joined}." if hints else ""
-    # The Initialization section ahead of the plot carries the configured
-    # text of each alternative analysis source; their references join the
-    # page's Reference section at the bottom.
-    paragraphs = [
-        INIT_PROSE[k]["description"].strip()
+    # A run scored against other truth than the base run says so beside
+    # the evaluation sentence, and its truth joins the Verification row.
+    other_truth = {k: _other_truth(d, doc) for k, d in init_docs.items()}
+    other_truth = {k: t for k, t in other_truth.items() if t}
+    verification_note = "".join(
+        f" The {inits[k]}-initialized scorecard is evaluated against {t} instead."
+        for k, t in other_truth.items()
+    )
+    verification_row = verification + "".join(
+        f"; {t} for the {inits[k]}-initialized scorecard"
+        for k, t in other_truth.items()
+    )
+    # The Initialization section ahead of the plot lists the ERA5 run and the
+    # configured one-line description of each alternative analysis source,
+    # then links to the shared page that details them; their references
+    # join the page's Reference section at the bottom.
+    bullets = [
+        f"- **{inits[k]}**: " + " ".join(INIT_PROSE[k]["description"].split())
         for k in inits
         if INIT_PROSE[k].get("description")
     ]
+    if bullets:
+        bullets.insert(
+            0,
+            "- **ERA5** (default): started from and scored against ERA5.",
+        )
     init_section = (
-        "\n## Initialization\n\n" + "\n\n".join(paragraphs) + "\n" if paragraphs else ""
+        "\n## Initialization\n\n"
+        + "\n".join(bullets)
+        + "\n\n[Scorecard methodology](../methodology.md#initializations) describes each.\n"
+        if bullets
+        else ""
     )
-    # The alternative initializations' export folders in the dataset.
-    init_data = "".join(
-        f", and [`scorecard/{model}_{k}/`]({DATA_URL}/{model}_{k}) "
-        f"the {v}-initialized run"
-        for k, v in inits.items()
+    # The export folders in the dataset: the ERA5 run's, then one per
+    # alternative initialization.
+    folders = [
+        f"[`scorecard/{name}/`]({DATA_URL}/{name})"
+        for name in [model, *(f"{model}_{k}" for k in inits)]
+    ]
+    data_folders = (
+        ", ".join(folders[:-1]) + " and " + folders[-1]
+        if len(folders) > 1
+        else folders[0]
     )
     extras = _with_references(
         conf["extras"],
@@ -1293,6 +1374,7 @@ def build_page(model: str, doc: dict, conf: dict) -> str:
         n_var=len(doc["variables"]),
         ic_source=DATA_SOURCES.get(doc.get("ic_source"), doc.get("ic_source", "—")),
         verification_source=verification,
+        verification_row=verification_row,
         weighting=(
             "latitude-weighted (cos φ)"
             if doc.get("lat_weights", True)
@@ -1307,14 +1389,14 @@ def build_page(model: str, doc: dict, conf: dict) -> str:
         badges=("\n{% badges " + conf["badges"] + " %}\n" if conf["badges"] else ""),
         description=("\n" + conf["description"] + "\n") if conf["description"] else "",
         reference=("\n" + extras + "\n") if extras else "",
-        splits_hint=splits_hint,
         region_row=region_row,
         event_row=event_row,
         init_row=init_row,
         init_section=init_section,
-        data_url=DATA_URL,
-        init_data=init_data,
+        data_folders=data_folders,
         inits_q=quote(",".join(inits)),
+        years_q=quote(",".join(f"{k}:{y}" for k, y in run_years.items())),
+        verification_note=verification_note,
         ic_note=ic_note,
     )
     return md
@@ -1382,6 +1464,7 @@ def main() -> int:
         PLOT_HTML.replace("__LOWER__", json.dumps(LOWER_IS_BETTER))
         .replace("__BASELINES__", json.dumps(BASELINES))
         .replace("__INITS__", json.dumps(INITIALIZATIONS))
+        .replace("__SOLO__", json.dumps(STANDALONE))
     )
     print("wrote _static/scorecard/plot.html (shared, data-free)")
 
@@ -1401,7 +1484,6 @@ def main() -> int:
     years = sorted({t[:4] for t in any_doc["initial_conditions"]})
     (GENERATED / "index.md").write_text(
         INDEX_MD.format(
-            data_url=DATA_URL,
             n_ic=len(any_doc["initial_conditions"]),
             years="/".join(years),
             entries="\n".join(_card(m, docs[m], confs[m]) for m in models),
