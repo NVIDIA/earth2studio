@@ -108,6 +108,10 @@ class brier_score:
     ) -> torch.Tensor:
         thresholds = torch.as_tensor(self.thresholds, dtype=x.dtype, device=x.device)
         data = (x[..., None] >= thresholds).to(x.dtype)
+        # NaN compares False against every threshold, which would score a missing
+        # value as a non-event. Propagate NaN, as crps does.
+        if x.is_floating_point():
+            data = torch.where(torch.isnan(x)[..., None], torch.nan, data)
         if ensemble_dim is not None:
             data = data.mean(dim=ensemble_dim)
         return data
