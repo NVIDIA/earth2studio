@@ -902,7 +902,8 @@ small files. Each statistics chunk holds one initialization for one statistic
 across all its fields. Finalization keeps this layout by metric and detects it
 from the statistics store. Resume requires the original layout.
 
-Reports and scorecard exports accept both layouts. For direct xarray access,
+Reports load the selected region of a packed score store into memory;
+scorecard exports load all regions. For direct xarray access,
 use `ds["mse"].sel(field="t2m")` instead of `ds["mse__t2m"]`. CRPS uses
 `crps_field` when restricted to a subset of variables. Reading a single field
 can fetch the entire metric chunk. For the original names, use

@@ -123,7 +123,7 @@ def load_scores(cfg: DictConfig) -> xr.Dataset:
             "Run scoring (score.py) before generating a report."
         )
     logger.info(f"Opened score store: {store_path}")
-    ds = unpack_scores(xr.open_zarr(store_path, consolidated=False))
+    ds = xr.open_zarr(store_path, consolidated=False)
     if "region" in ds.dims:
         labels = [str(r) for r in ds.region.values]
         pick = str(
@@ -137,6 +137,8 @@ def load_scores(cfg: DictConfig) -> xr.Dataset:
             )
         logger.info(f"Score store has regional splits {labels}; using '{pick}'.")
         ds = ds.sel(region=pick)
+    if "field" in ds.dims:
+        return unpack_scores(ds.load())
     return ds
 
 

@@ -77,7 +77,12 @@ from src.online import (  # noqa: E402
     variable_family,
     verification_source_names,
 )
-from src.output import build_regridders, progress_path, stream_variables  # noqa: E402
+from src.output import (  # noqa: E402
+    build_regridders,
+    progress_path,
+    progress_tags,
+    stream_variables,
+)
 from src.regions import build_spatial_weights  # noqa: E402
 from src.report.aggregation import load_scores, unpack_scores  # noqa: E402
 from src.runners import build_runner  # noqa: E402
@@ -1585,7 +1590,8 @@ def run_online(cfg: DictConfig) -> OnlineRun:
         cfg, settings, runner, items, schemas, regridders, variables, "cpu"
     )
     resume = bool(cfg.get("resume", False))
-    progress = ProgressStore(progress_path(cfg), overwrite=not resume)
+    tags = {**progress_tags(cfg, online=True), **run.manifest_tags}
+    progress = ProgressStore(progress_path(cfg), tags=tags, overwrite=not resume)
     Pipeline(
         runner,
         output=None,
@@ -1662,6 +1668,22 @@ class TestEndToEnd:
                 scores.mse.sel(lead_time=LEADS[1]), 9.0, atol=1e-6
             )
             assert "crps" in scores
+
+    def test_resume_does_not_recreate_missing_packed_store(self, tmp_path) -> None:
+        cfg = _online_cfg(tmp_path, 2, ["scoring.online.packed=true"])
+        run_online(cfg)
+        path = Path(cfg.output.path) / "stats.zarr"
+        path.rename(path.with_suffix(".backup"))
+        with open_dict(cfg):
+            cfg.resume = True
+        cfg.scoring.online.packed = False
+        with pytest.raises(ValueError, match="packed"):
+            run_online(cfg)
+        assert not path.exists()
+        cfg.scoring.online.packed = True
+        cfg.scoring.online.pairwise_variables = list(reversed(VARIABLES))
+        with pytest.raises(FileNotFoundError, match="progress store records"):
+            run_online(cfg)
 
     def test_persistence_ensemble_scores_its_trend(self, tmp_path) -> None:
         cfg = _online_cfg(tmp_path, members_per_rank=2)

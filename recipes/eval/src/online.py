@@ -2660,7 +2660,12 @@ def add_stats_arrays(
         laid out for another campaign fails here instead of at its first write.
     """
     packed = any("field" in coords for coords, _ in array_groups)
-    if backend.coords and packed != ("field" in backend.coords):
+    # A retry may find only the first few coordinates from interrupted setup.
+    if (
+        backend.coords
+        and packed != ("field" in backend.coords)
+        and (not packed or backend.write_blocks)
+    ):
         raise ValueError("Cannot change scoring.online.packed when resuming a store.")
     if region_names is not None:
         existing = backend.root.attrs.get("regions")
@@ -3981,8 +3986,10 @@ class OnlineRun:
         }
         if settings.packed:
             manifest_tags["packed"] = True
-            manifest_tags["pairwise_variables"] = settings.pairwise_variables
-        if any(isinstance(stat, FairCRPS) for stat in statistics):
+        crps = next((stat for stat in statistics if isinstance(stat, FairCRPS)), None)
+        if crps is not None:
+            if settings.packed:
+                manifest_tags["pairwise_variables"] = crps.variables()
             # The kernel and wire dtype change the CRPS sums in the last bits;
             # a resume must not mix them in one store.
             manifest_tags["crps_pairwise"] = {
@@ -3992,8 +3999,6 @@ class OnlineRun:
         # Items this run's progress store records as done, after order_items
         # dropped the partly recorded initial times: prepare_store refuses a
         # resume whose statistics store has gone missing while records remain.
-        # Records under other tags belong to another run; the pipeline's
-        # manifest check refuses that resume with the reason.
         tags = {**progress_tags(cfg, online=True), **manifest_tags}
         recorded = recorded_items(progress_path(cfg), ordered, tags) if resume else 0
         stores: dict[str | None, ZarrBackend] = {}
