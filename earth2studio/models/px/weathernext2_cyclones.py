@@ -125,6 +125,9 @@ KNOTS_TO_METERS_PER_SECOND = 0.514444
 class FastSettings:
     """GPU fast-path settings, passed as ``fast=FastSettings(...)``.
 
+    Compiled float32 inference on CUDA keeps forecast fields on the device
+    even with ``fast=False``. Tracking copies cyclone diagnostics to the host.
+
     Parameters
     ----------
     direct_step : bool, optional
@@ -645,7 +648,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 network[constructor] = use_blocked_points_mesh(
                     network[constructor], block, settings.sender_block
                 )
-            if on_gpu and isinstance(self, WeatherNext2):
+            if on_gpu:
                 network[constructor] = functools.partial(
                     batched_points_mesh, network[constructor]
                 )
@@ -1204,9 +1207,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     def _device_forward(self, x: xr.DataArray) -> Callable | None:
         """The default GPU predictor shares device I/O without fast kernels."""
         if self.fast or (
-            isinstance(self, WeatherNext2)
-            and self._jit_compile
-            and not self.track_cyclones
+            self._jit_compile
             and self.device_buffer.is_cuda
             and self.run_forward is self._checkpoint_forward
             and isinstance(x, xr.DataArray)
@@ -1319,7 +1320,7 @@ class WeatherNext2CyclonesMini(_WeatherNext2Base):
         Accumulate tropical cyclone tracks in the ``cyclone_tracks`` property,
         by default False.
     fast : bool | FastSettings, optional
-        Enable GPU-resident inference or supply tuning settings, by default False.
+        Enable optimized attention and graph kernels, by default False.
     reduced_precision : bool, optional
         Use bfloat16 activations with ``fast``, by default False (float32).
         Normalization remains float32; forecasts may differ slightly.
@@ -1344,7 +1345,7 @@ class WeatherNext2CyclonesMini(_WeatherNext2Base):
     duration threshold is set by
     `model._cyclone_tracker.cyclogenesis_minimum_duration`.
 
-    Run the GPU-resident path, and trade some of its speed for memory:
+    Enable optimized kernels and tune their memory use:
 
     >>> from earth2studio.models.px.weathernext2_cyclones import FastSettings
     >>> package = WeatherNext2CyclonesMini.load_default_package()
@@ -1427,7 +1428,7 @@ class WeatherNext2Cyclones(_WeatherNext2Base):
         Accumulate tropical cyclone tracks in the ``cyclone_tracks`` property,
         by default False.
     fast : bool | FastSettings, optional
-        Enable GPU-resident inference or supply tuning settings, by default False.
+        Enable optimized attention and graph kernels, by default False.
     reduced_precision : bool, optional
         Use bfloat16 activations with ``fast``, by default False (float32).
         Normalization remains float32; forecasts may differ slightly.
@@ -1452,7 +1453,7 @@ class WeatherNext2Cyclones(_WeatherNext2Base):
     duration threshold is set by
     `model._cyclone_tracker.cyclogenesis_minimum_duration`.
 
-    Run the GPU-resident path, and trade some of its speed for memory:
+    Enable optimized kernels and tune their memory use:
 
     >>> from earth2studio.models.px.weathernext2_cyclones import FastSettings
     >>> package = WeatherNext2Cyclones.load_default_package()
@@ -1549,9 +1550,6 @@ class WeatherNext2(WeatherNext2Cyclones):
     in its weights and in also taking and predicting 100 m wind (``u100m``,
     ``v100m``). Preprocessing, rollout, random number handling and cyclone
     tracking are shared.
-
-    Compiled float32 inference on CUDA keeps fields on the device when cyclone
-    tracking is off. ``fast=True`` additionally changes the network kernels.
 
     Note
     ----

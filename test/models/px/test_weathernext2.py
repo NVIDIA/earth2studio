@@ -68,9 +68,10 @@ from earth2studio.utils import from_torch
 from earth2studio.utils.coords import coord_array_like
 
 TEST_TIME = np.array([np.datetime64("2025-01-01T00:00")])
+WN2_MODELS = [WeatherNext2CyclonesMini, WeatherNext2Cyclones, WeatherNext2]
 
 
-@pytest.fixture(params=[WeatherNext2CyclonesMini, WeatherNext2Cyclones, WeatherNext2])
+@pytest.fixture(params=WN2_MODELS)
 def mock_weathernext2_model(request, monkeypatch):
     if module.jax is not None:
         ckpt = fgn.CheckPoint(params={}, description="test", license="test")
@@ -915,16 +916,22 @@ def test_fast_step_matches_default(track_cyclones, small_config, monkeypatch):
 
 
 @pytest.mark.slow
-def test_default_cuda_rollout_keeps_fields_on_device(small_config, monkeypatch):
+@pytest.mark.parametrize("cls", WN2_MODELS)
+@pytest.mark.parametrize("track_cyclones", [False, True])
+def test_default_cuda_rollout_keeps_fields_on_device(
+    cls, track_cyclones, small_config, monkeypatch
+):
     _require_device(module, "cuda:0")
-    model = _model(False, WeatherNext2).cuda()
-    x = _fast_input(model).expand_dims(ensemble=[0, 1]).copy()
+    model = _model(False, cls, track_cyclones=track_cyclones).cuda()
+    x = _fast_input(model)
+    if not track_cyclones:
+        x = x.expand_dims(ensemble=[0, 1]).copy()
 
     def rollout():
         model.set_rng(7)
         y, state = model.initialize(x)
         z, state = model.step(y + 1, state)
-        return [y, z, state["history"]], state["keys"]
+        return [y, z, state["history"]], state
 
     with monkeypatch.context() as patch:
         patch.setattr(model, "run_forward", lambda **kwargs: None)
@@ -940,7 +947,7 @@ def test_default_cuda_rollout_keeps_fields_on_device(small_config, monkeypatch):
 
     monkeypatch.setattr(glue, "_jax_inputs", unexpected)
     monkeypatch.setattr(model, "_fast_configure", unexpected)
-    actual, keys = rollout()
+    actual, state = rollout()
 
     def compare_fields(a, b):
         assert a.dims == b.dims and a.dtype == b.dtype
@@ -954,7 +961,13 @@ def test_default_cuda_rollout_keeps_fields_on_device(small_config, monkeypatch):
 
     for a, b in zip(expected, actual, strict=True):
         compare_fields(a, b)
-    np.testing.assert_array_equal(keys, reference)
+    np.testing.assert_array_equal(state["keys"], reference["keys"])
+    assert len(state["cyclone_fields"]) == (2 if track_cyclones else 0)
+    for a, b in zip(reference["cyclone_fields"], state["cyclone_fields"], strict=True):
+        assert a.data_vars.keys() == b.data_vars.keys()
+        xr.testing.assert_equal(a.coords.to_dataset(), b.coords.to_dataset())
+        for name in a.data_vars:
+            _assert_close(b[name].values, a[name].transpose(*b[name].dims).values, 5e-3)
 
     calls = []
 
@@ -1194,14 +1207,9 @@ def test_attention_follows_device_and_settings(small_config):
     assert model._fast_attention(on_gpu=True) is None  # upstream's attention
 
 
+@pytest.mark.parametrize("cls", WN2_MODELS)
 @pytest.mark.parametrize(
-    "cls,on_gpu,width,sorted_hint",
-    [
-        (WeatherNext2, True, 4, False),
-        (WeatherNext2, True, 1, True),
-        (WeatherNext2, False, 4, True),
-        (WeatherNext2Cyclones, True, 4, True),
-    ],
+    "on_gpu,width,sorted_hint", [(True, 4, False), (True, 1, True), (False, 4, True)]
 )
 def test_receiver_scatter(cls, on_gpu, width, sorted_hint, small_config):
     model = _bare(cls, fast=True)
