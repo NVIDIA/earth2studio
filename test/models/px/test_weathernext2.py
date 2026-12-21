@@ -1194,6 +1194,45 @@ def test_attention_follows_device_and_settings(small_config):
     assert model._fast_attention(on_gpu=True) is None  # upstream's attention
 
 
+@pytest.mark.parametrize(
+    "cls,on_gpu,width,sorted_hint",
+    [
+        (WeatherNext2, True, 4, False),
+        (WeatherNext2, True, 1, True),
+        (WeatherNext2, False, 4, True),
+        (WeatherNext2Cyclones, True, 4, True),
+    ],
+)
+def test_receiver_scatter(cls, on_gpu, width, sorted_hint, small_config):
+    model = _bare(cls, fast=True)
+    config = fiddle_config_io.get_fiddle_config_by_name(
+        f"weathernext2/configs/{cls.MODEL_NAME}"
+    )
+    model._fast_configure(config, on_gpu)
+    network = config.predictor_kwargs["noisy_function_kwargs"]
+    indices = np.array([0, 0, 2], dtype=np.int32)
+
+    @hk.transform
+    def aggregate(edges):
+        for name in ("points_to_mesh_model_ctor", "mesh_to_grid_model_ctor"):
+            gnn = network[name](points_name="grid")._typed_graph_gnn
+            ctor = gnn._aggregate_edges_for_nodes_constructor
+            with pytest.raises(ValueError, match="not sorted"):
+                ctor.construct_receivers(indices[::-1], 3)
+            result = ctor.construct_receivers(indices, 3)(edges)
+            np.testing.assert_array_equal(
+                result, [edges[0] + edges[1], edges[0] * 0, edges[2]]
+            )
+
+    jraph = nn_fast.gather_scatter_ops.jraph
+    with mock.patch.object(jraph, "segment_sum", wraps=jraph.segment_sum) as scatter:
+        aggregate.apply({}, None, jax.numpy.arange(3 * width).reshape(3, width, 1))
+    assert [c.kwargs["indices_are_sorted"] for c in scatter.call_args_list] == [
+        sorted_hint,
+        sorted_hint,
+    ]
+
+
 def test_reduced_precision_is_checked():
     with pytest.raises(ValueError, match="requires fast=True"):
         _bare(reduced_precision=True)

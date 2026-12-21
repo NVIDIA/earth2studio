@@ -34,6 +34,7 @@ from earth2studio.models.nn.weathernext2_fast import (
     BlockSparseAttention,
     FusedTileAttention,
     KernelProducts,
+    batched_points_mesh,
     draw_noise_in_float32,
     use_blocked_points_mesh,
     use_fast_mesh_transformer,
@@ -139,10 +140,10 @@ class FastSettings:
         Fused product precision: "float16" (default) or "tf32".
         Both accumulate in float32; float16 rounds the factors.
     decoder_block : int, optional
-        Grid points per decoder block, by default 65536; 0 keeps upstream.
+        Grid points per decoder block, by default 65536; 0 disables blocking.
         Smaller blocks reduce memory use.
     encoder_block : int, optional
-        Mesh nodes per encoder block; 0 (default) keeps upstream.
+        Mesh nodes per encoder block; 0 (default) disables blocking.
     sender_block : int, optional
         Sending nodes per encoder/decoder block, by default 65536.
     """
@@ -643,6 +644,10 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             if block:
                 network[constructor] = use_blocked_points_mesh(
                     network[constructor], block, settings.sender_block
+                )
+            if on_gpu and isinstance(self, WeatherNext2):
+                network[constructor] = functools.partial(
+                    batched_points_mesh, network[constructor]
                 )
         if not self.reduced_precision:
             return []
