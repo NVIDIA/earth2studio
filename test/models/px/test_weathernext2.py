@@ -68,9 +68,10 @@ from earth2studio.utils import from_torch
 from earth2studio.utils.coords import coord_array_like
 
 TEST_TIME = np.array([np.datetime64("2025-01-01T00:00")])
+WN2_MODELS = [WeatherNext2CyclonesMini, WeatherNext2Cyclones, WeatherNext2]
 
 
-@pytest.fixture(params=[WeatherNext2CyclonesMini, WeatherNext2Cyclones, WeatherNext2])
+@pytest.fixture(params=WN2_MODELS)
 def mock_weathernext2_model(request, monkeypatch):
     if module.jax is not None:
         ckpt = fgn.CheckPoint(params={}, description="test", license="test")
@@ -915,6 +916,79 @@ def test_fast_step_matches_default(track_cyclones, small_config, monkeypatch):
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("cls", WN2_MODELS)
+@pytest.mark.parametrize("track_cyclones", [False, True])
+def test_default_cuda_rollout_keeps_fields_on_device(
+    cls, track_cyclones, small_config, monkeypatch
+):
+    _require_device(module, "cuda:0")
+    model = _model(False, cls, track_cyclones=track_cyclones).cuda()
+    x = _fast_input(model)
+    if not track_cyclones:
+        x = x.expand_dims(ensemble=[0, 1]).copy()
+
+    def rollout():
+        model.set_rng(7)
+        y, state = model.initialize(x)
+        z, state = model.step(y + 1, state)
+        return [y, z, state["history"]], state
+
+    with monkeypatch.context() as patch:
+        patch.setattr(model, "run_forward", lambda **kwargs: None)
+        assert model._device_forward(x) is None
+
+    with monkeypatch.context() as patch:
+        patch.setattr(model, "_device_forward", lambda x: None)
+        expected, reference = rollout()
+    _ = model._fast_layout
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Default GPU rollout rebuilt host inputs or enabled fast kernels")
+
+    monkeypatch.setattr(glue, "_jax_inputs", unexpected)
+    monkeypatch.setattr(model, "_fast_configure", unexpected)
+    actual, state = rollout()
+
+    def compare_fields(a, b):
+        assert a.dims == b.dims and a.dtype == b.dtype
+        xr.testing.assert_identical(a.coords.to_dataset(), b.coords.to_dataset())
+        for lhs, rhs in zip(
+            a.e2s.to_torch()[0].unbind(a.get_axis_num("variable")),
+            b.e2s.to_torch()[0].unbind(b.get_axis_num("variable")),
+            strict=True,
+        ):
+            _assert_close(rhs.cpu().numpy(), lhs.cpu().numpy(), 5e-3)
+
+    for a, b in zip(expected, actual, strict=True):
+        compare_fields(a, b)
+    np.testing.assert_array_equal(state["keys"], reference["keys"])
+    assert len(state["cyclone_fields"]) == (2 if track_cyclones else 0)
+    for a, b in zip(reference["cyclone_fields"], state["cyclone_fields"], strict=True):
+        assert a.data_vars.keys() == b.data_vars.keys()
+        xr.testing.assert_equal(a.coords.to_dataset(), b.coords.to_dataset())
+        for name in a.data_vars:
+            _assert_close(b[name].values, a[name].transpose(*b[name].dims).values, 5e-3)
+
+    calls = []
+
+    def front(field):
+        calls.append("front")
+        return field + 1
+
+    def rear(field):
+        calls.append("rear")
+        return field.copy()
+
+    model.set_rng(7)
+    model.front_hook = front
+    model.rear_hook = rear
+    iterator = model.create_iterator(x)
+    for forecast in actual[:2]:
+        compare_fields(forecast, next(iterator))
+    assert calls == ["rear", "front", "rear"]
+
+
+@pytest.mark.slow
 def test_fast_step_with_times_and_ensemble_matches_default(small_config):
     times = TIME + np.array([0, 6], dtype="timedelta64[h]")
     runs = {}
@@ -1131,6 +1205,40 @@ def test_attention_follows_device_and_settings(small_config):
 
     model = _bare(fast=module.FastSettings(attention_kernel=False, attention_block=0))
     assert model._fast_attention(on_gpu=True) is None  # upstream's attention
+
+
+@pytest.mark.parametrize("cls", WN2_MODELS)
+@pytest.mark.parametrize(
+    "on_gpu,width,sorted_hint", [(True, 4, False), (True, 1, True), (False, 4, True)]
+)
+def test_receiver_scatter(cls, on_gpu, width, sorted_hint, small_config):
+    model = _bare(cls, fast=True)
+    config = fiddle_config_io.get_fiddle_config_by_name(
+        f"weathernext2/configs/{cls.MODEL_NAME}"
+    )
+    model._fast_configure(config, on_gpu)
+    network = config.predictor_kwargs["noisy_function_kwargs"]
+    indices = np.array([0, 0, 2], dtype=np.int32)
+
+    @hk.transform
+    def aggregate(edges):
+        for name in ("points_to_mesh_model_ctor", "mesh_to_grid_model_ctor"):
+            gnn = network[name](points_name="grid")._typed_graph_gnn
+            ctor = gnn._aggregate_edges_for_nodes_constructor
+            with pytest.raises(ValueError, match="not sorted"):
+                ctor.construct_receivers(indices[::-1], 3)
+            result = ctor.construct_receivers(indices, 3)(edges)
+            np.testing.assert_array_equal(
+                result, [edges[0] + edges[1], edges[0] * 0, edges[2]]
+            )
+
+    jraph = nn_fast.gather_scatter_ops.jraph
+    with mock.patch.object(jraph, "segment_sum", wraps=jraph.segment_sum) as scatter:
+        aggregate.apply({}, None, jax.numpy.arange(3 * width).reshape(3, width, 1))
+    assert [c.kwargs["indices_are_sorted"] for c in scatter.call_args_list] == [
+        sorted_hint,
+        sorted_hint,
+    ]
 
 
 def test_reduced_precision_is_checked():
