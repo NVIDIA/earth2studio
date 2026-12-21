@@ -210,7 +210,7 @@ netcdf4==1.7.2
 networkx==3.6.1
     # via torch
 ninja==1.13.0
-numcodecs==0.16.5
+numcodecs==0.16.6
     # via zarr
 numpy==2.4.6
     # via
