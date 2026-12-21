@@ -108,6 +108,16 @@ class rmse:
         y = _align_xy(x, y)
         x_t, _ = x.e2s.to_torch()
         y_t, _ = y.e2s.to_torch()
+        # The residual can wrap or overflow, and its square can underflow,
+        # before the mean promotes the result. Widen narrow inputs first.
+        if torch.promote_types(x_t.dtype, y_t.dtype) in (
+            torch.float16,
+            torch.bfloat16,
+            torch.uint8,
+            torch.int8,
+            torch.int16,
+        ):
+            x_t, y_t = x_t.float(), y_t.float()
         return from_torch(x_t - y_t, x)
 
     def __call__(self, x: xr.DataArray, y: xr.DataArray) -> xr.DataArray:

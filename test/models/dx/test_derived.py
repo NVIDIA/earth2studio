@@ -875,6 +875,8 @@ def test_derived_tcwv_partial_layer_uses_surface_pressure(device):
     sp = torch.full((lat_size, lon_size), 95000.0, device=device)
     sp[:, lon_size // 2 :] = 100001.0
     x[:, 2, :, :] = sp
+    # Below the surface the 1000 hPa humidity may be finite or undefined (NaN)
+    x[:, 0, 1, : lon_size // 2] = float("nan")
 
     out, out_coords = model(_field(x, coords)).e2s.to_torch()
 

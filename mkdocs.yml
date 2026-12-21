@@ -230,6 +230,11 @@ plugins:
         color: '#3d7a26'
         text_color: '#fff'
         hide_in: [autosummary, filter]
+      provider:windborne:
+        label: WindBorne
+        color: '#343a40'
+        text_color: '#fff'
+        hide_in: [autosummary, filter]
       provider:ecmwf:
         label: ECMWF
         color: '#0b7285'
