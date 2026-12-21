@@ -79,6 +79,7 @@ from src.online import (  # noqa: E402
 )
 from src.output import build_regridders, progress_path, stream_variables  # noqa: E402
 from src.regions import build_spatial_weights  # noqa: E402
+from src.report.aggregation import load_scores, unpack_scores  # noqa: E402
 from src.runners import build_runner  # noqa: E402
 
 from earth2studio.grids import LatLonGrid  # noqa: E402
@@ -1600,6 +1601,68 @@ def run_online(cfg: DictConfig) -> OnlineRun:
 
 
 class TestEndToEnd:
+    @pytest.mark.parametrize("members", [1, 2])
+    def test_packed_matches_per_variable(self, tmp_path, members) -> None:
+        extra = [
+            f"ensemble_size={members}",
+            "scoring.regions={global: null, north: {lat: [0, 90]}}",
+            "scoring.online.pairwise_variables=[z500]",
+            "scoring.online.mae=true",
+        ]
+        base = _online_cfg(tmp_path / "base", members, extra)
+        packed = _online_cfg(
+            tmp_path / "packed", members, extra + ["scoring.online.packed=true"]
+        )
+        run_online(base)
+        run_online(packed)
+        packed.scoring.online.packed = False
+        finalize_online_stats(packed)
+        for name in ("stats.zarr", "scores.zarr"):
+            with (
+                xr.open_zarr(
+                    Path(base.output.path) / name, consolidated=False
+                ) as expected,
+                xr.open_zarr(
+                    Path(packed.output.path) / name, consolidated=False
+                ) as actual,
+            ):
+                assert list(actual.field.values) == list(VARIABLES)
+                assert not any("__" in key for key in actual.data_vars)
+                xr.testing.assert_identical(
+                    expected.load(), unpack_scores(actual).load()
+                )
+        xr.testing.assert_identical(
+            load_scores(base).load(), load_scores(packed).load()
+        )
+
+    def test_packed_resume_after_partial_write(self, tmp_path, monkeypatch) -> None:
+        cfg = _online_cfg(tmp_path, 2, ["scoring.online.packed=true"])
+        write = _ParallelZarrBackend._store
+
+        def interrupt(store, name, selection, data):
+            if name == "w_sum" and selection[0].start == 1:
+                raise OSError("interrupted slab")
+            write(store, name, selection, data)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(_ParallelZarrBackend, "_store", interrupt)
+            with pytest.raises((OSError, RuntimeError), match="interrupted slab"):
+                run_online(cfg)
+        with open_dict(cfg):
+            cfg.resume = True
+        cfg.scoring.online.packed = False
+        with pytest.raises((ValueError, RuntimeError), match="packed"):
+            run_online(cfg)
+        cfg.scoring.online.packed = True
+        run_online(cfg)
+        with xr.open_zarr(
+            Path(cfg.output.path) / "scores.zarr", consolidated=True
+        ) as scores:
+            np.testing.assert_allclose(
+                scores.mse.sel(lead_time=LEADS[1]), 9.0, atol=1e-6
+            )
+            assert "crps" in scores
+
     def test_persistence_ensemble_scores_its_trend(self, tmp_path) -> None:
         cfg = _online_cfg(tmp_path, members_per_rank=2)
         run = run_online(cfg)

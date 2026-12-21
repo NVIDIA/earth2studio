@@ -71,7 +71,7 @@ from src.regions import (  # noqa: E402
     events_from_attrs,
     parse_events,
 )
-from src.report.aggregation import aggregate_over_time  # noqa: E402
+from src.report.aggregation import aggregate_over_time, unpack_scores  # noqa: E402
 
 # An event's time window: (start, end, kind) with kind "valid" or "init".
 Window = tuple[np.datetime64, np.datetime64, str]
@@ -616,7 +616,7 @@ def export(
     the scorecard README).  Its events join the run's own and, on a name
     clash, replace them.
     """
-    ds = drop_unscored_times(xr.open_zarr(run / "scores.zarr"))
+    ds = drop_unscored_times(unpack_scores(xr.open_zarr(run / "scores.zarr")))
     variables = sorted(
         {k.split("__", 1)[1] for k in ds.data_vars if "__" in k}, key=sort_key
     )
@@ -719,7 +719,9 @@ def export(
             [
                 (
                     events_run,
-                    drop_unscored_times(xr.open_zarr(events_run / "scores.zarr")),
+                    drop_unscored_times(
+                        unpack_scores(xr.open_zarr(events_run / "scores.zarr"))
+                    ),
                     None,
                 )
             ]

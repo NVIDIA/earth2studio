@@ -86,6 +86,18 @@ class SectionOutput:
 # ---------------------------------------------------------------------------
 
 
+def unpack_scores(ds: xr.Dataset) -> xr.Dataset:
+    """Expose packed score arrays as lazy ``metric__variable`` views."""
+    if "field" not in ds.dims:
+        return ds
+    columns = {}
+    for metric, data in ds.data_vars.items():
+        axis = "crps_field" if "crps_field" in data.dims else "field"
+        for var, column in data.to_dataset(dim=axis).data_vars.items():
+            columns[f"{metric}__{var}"] = column
+    return xr.Dataset(columns, attrs=ds.attrs)
+
+
 def load_scores(cfg: DictConfig) -> xr.Dataset:
     """Open the scores zarr store as an xarray Dataset.
 
@@ -111,7 +123,7 @@ def load_scores(cfg: DictConfig) -> xr.Dataset:
             "Run scoring (score.py) before generating a report."
         )
     logger.info(f"Opened score store: {store_path}")
-    ds = xr.open_zarr(store_path, consolidated=False)
+    ds = unpack_scores(xr.open_zarr(store_path, consolidated=False))
     if "region" in ds.dims:
         labels = [str(r) for r in ds.region.values]
         pick = str(
