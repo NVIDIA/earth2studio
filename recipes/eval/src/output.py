@@ -139,14 +139,17 @@ def recorded_items(
     items : Sequence[WorkItem]
         The run's items.
     tags : Mapping[str, Any] | None, optional
-        The run's manifest tags, by default None.  Records under a manifest
-        with other tags count as 0: they belong to another run, and the
-        pipeline's own manifest check refuses that resume.
+        The run's manifest tags, by default None.
 
     Returns
     -------
     int
         Items whose every unit the store records.
+
+    Raises
+    ------
+    ValueError
+        If a resume would open stores under a different manifest.
     """
     if not os.path.isdir(progress_dir):
         return 0
@@ -158,7 +161,12 @@ def recorded_items(
             stored = {}
         normalized = json.loads(json.dumps(dict(tags), sort_keys=True, default=str))
         if stored != normalized:
-            return 0
+            changed = sorted(
+                k
+                for k in stored.keys() | normalized.keys()
+                if stored.get(k) != normalized.get(k)
+            )
+            raise ValueError(f"Progress manifest does not match this run: {changed}.")
     store = ProgressStore(progress_dir)
     try:
         return len(items) - len(store.remaining(items))

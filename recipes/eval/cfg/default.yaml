@@ -283,6 +283,7 @@ scoring:
                                        # but assimilation batches them.  See
                                        # member_batch for stochastic models
         stats_store: stats.zarr        # the durable artifact
+        packed: false                  # one array per statistic and score across fields
         stats_write_workers: 16        # threads writing each slab; 1 = serial
         # Where the finalize step writes.  null -> scoring.output.store_name.
         # Set it when also scoring the same run offline, so the two stores

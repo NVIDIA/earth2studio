@@ -890,9 +890,24 @@ group members alike: `members_per_rank` equal to `member_batch`, or both 1.
 | `scoring.online.ensemble_group_size` | Ranks per group `G`; `null` → `G = ensemble_size / K` |
 | `scoring.online.members_per_rank` | Members per rank `K`; `> 1` batches `K` members per item (every runner but `assimilation`) |
 | `scoring.online.stats_store` | The durable artifact (default `stats.zarr`) |
+| `scoring.online.packed` | Store statistics and scores by metric instead of by metric and variable (default `false`) |
 | `scoring.online.stats_write_workers` | Threads writing each initial condition's statistics on the root (default 16; `1` writes serially) |
 | `scoring.online.climatology` | A `DataSource` on the verification grid; required for ACC |
 <!-- markdownlint-enable MD013 -->
+
+#### Packed statistics and scores
+
+Set `scoring.online.packed=true` when creating a run to reduce the number of
+small files. Each statistics chunk holds one initialization for one statistic
+across all its fields. Finalization keeps this layout by metric and detects it
+from the statistics store. Resume requires the original layout.
+
+Reports load the selected region of a packed score store into memory;
+scorecard exports load all regions. For direct xarray access,
+use `ds["mse"].sel(field="t2m")` instead of `ds["mse__t2m"]`. CRPS uses
+`crps_field` when restricted to a subset of variables. Reading a single field
+can fetch the entire metric chunk. For the original names, use
+`src.report.aggregation.unpack_scores(ds)` on either layout.
 
 #### Members per rank (`K > 1`)
 
