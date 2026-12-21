@@ -915,6 +915,67 @@ def test_fast_step_matches_default(track_cyclones, small_config, monkeypatch):
 
 
 @pytest.mark.slow
+def test_default_cuda_rollout_keeps_fields_on_device(small_config, monkeypatch):
+    _require_device(module, "cuda:0")
+    model = _model(False, WeatherNext2).cuda()
+    x = _fast_input(model).expand_dims(ensemble=[0, 1]).copy()
+
+    def rollout():
+        model.set_rng(7)
+        y, state = model.initialize(x)
+        z, state = model.step(y + 1, state)
+        return [y, z, state["history"]], state["keys"]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(model, "run_forward", lambda **kwargs: None)
+        assert model._device_forward(x) is None
+
+    with monkeypatch.context() as patch:
+        patch.setattr(model, "_device_forward", lambda x: None)
+        expected, reference = rollout()
+    _ = model._fast_layout
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Default GPU rollout rebuilt host inputs or enabled fast kernels")
+
+    monkeypatch.setattr(glue, "_jax_inputs", unexpected)
+    monkeypatch.setattr(model, "_fast_configure", unexpected)
+    actual, keys = rollout()
+
+    def compare_fields(a, b):
+        assert a.dims == b.dims and a.dtype == b.dtype
+        xr.testing.assert_identical(a.coords.to_dataset(), b.coords.to_dataset())
+        for lhs, rhs in zip(
+            a.e2s.to_torch()[0].unbind(a.get_axis_num("variable")),
+            b.e2s.to_torch()[0].unbind(b.get_axis_num("variable")),
+            strict=True,
+        ):
+            _assert_close(rhs.cpu().numpy(), lhs.cpu().numpy(), 5e-3)
+
+    for a, b in zip(expected, actual, strict=True):
+        compare_fields(a, b)
+    np.testing.assert_array_equal(keys, reference)
+
+    calls = []
+
+    def front(field):
+        calls.append("front")
+        return field + 1
+
+    def rear(field):
+        calls.append("rear")
+        return field.copy()
+
+    model.set_rng(7)
+    model.front_hook = front
+    model.rear_hook = rear
+    iterator = model.create_iterator(x)
+    for forecast in actual[:2]:
+        compare_fields(forecast, next(iterator))
+    assert calls == ["rear", "front", "rear"]
+
+
+@pytest.mark.slow
 def test_fast_step_with_times_and_ensemble_matches_default(small_config):
     times = TIME + np.array([0, 6], dtype="timedelta64[h]")
     runs = {}
