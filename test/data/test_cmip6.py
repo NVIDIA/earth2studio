@@ -460,3 +460,51 @@ def test_cmip6_multi_realm_consistent_exact_time_match(exact_time_match):
     # Should not raise
     multi = CMIP6MultiRealm([atmos, ocean])
     assert multi is not None
+
+
+def test_cmip6_multi_realm_curvilinear_longitude_convention():
+    """Curvilinear grids regrid the same whatever longitude range they use."""
+    # Regridding needs no sources; skip __init__, which queries ESGF
+    multi = CMIP6MultiRealm.__new__(CMIP6MultiRealm)
+
+    time = [np.datetime64("2015-01-16", "ns")]
+    lat = np.arange(-88.75, 90, 2.5)
+    lon = np.arange(0.2, 360, 3.75)
+    target = xr.DataArray(
+        np.zeros((1, 1, len(lat), len(lon)), dtype=np.float32),
+        dims=["time", "variable", "lat", "lon"],
+        coords={"time": time, "variable": ["t2m"], "lat": lat, "lon": lon},
+    )
+
+    src_lat, src_lon = np.meshgrid(
+        np.arange(-89.5, 90), np.arange(0.5, 360), indexing="ij"
+    )
+    field = (src_lon + 1000.0 * src_lat).astype(np.float32)
+
+    def curvilinear(lon2d: np.ndarray) -> xr.DataArray:
+        return xr.DataArray(
+            field[None, None],
+            dims=["time", "variable", "j", "i"],
+            coords={
+                "time": time,
+                "variable": ["sst"],
+                "_lat": (("j", "i"), src_lat),
+                "_lon": (("j", "i"), lon2d),
+            },
+        )
+
+    out_360 = multi._regrid_to_common_grid([target, curvilinear(src_lon)])[1]
+    # Same points, with longitudes stored as [-180, 180) and [-280, 80)
+    out_180 = multi._regrid_to_common_grid(
+        [target, curvilinear(np.where(src_lon >= 180, src_lon - 360, src_lon))]
+    )[1]
+    out_280 = multi._regrid_to_common_grid(
+        [target, curvilinear(np.where(src_lon >= 80, src_lon - 360, src_lon))]
+    )[1]
+
+    np.testing.assert_array_equal(out_180.values, out_360.values)
+    np.testing.assert_array_equal(out_280.values, out_360.values)
+    # Source cells are centred on half degrees, so the nearest one is known
+    tgt_lat, tgt_lon = np.meshgrid(lat, lon, indexing="ij")
+    expected = np.floor(tgt_lon) + 0.5 + 1000.0 * (np.floor(tgt_lat) + 0.5)
+    np.testing.assert_array_equal(out_360.values[0, 0], expected)
