@@ -565,7 +565,7 @@ class IEM_ASOS:
         lat_lon_bbox : tuple[float, float, float, float]
             Bounding box [lat_min, lon_min, lat_max, lon_max]. Both
             [-180, 180) and [0, 360) longitude conventions are accepted;
-            [0, 360) is detected when lon_max >= 180.
+            [0, 360) is assumed when lon_min >= 0.
 
         Returns
         -------
@@ -578,7 +578,7 @@ class IEM_ASOS:
         frame["LON"] = pd.to_numeric(frame["LON"], errors="coerce")
         frame = frame.dropna(subset=["LAT", "LON"])
 
-        if lon_max >= 180:
+        if lon_min >= 0:
             frame["LON"] = (frame["LON"] + 360.0) % 360.0
         frame = frame[(frame["LAT"] >= lat_min) & (frame["LAT"] <= lat_max)]
         frame = frame[(frame["LON"] >= lon_min) & (frame["LON"] <= lon_max)]

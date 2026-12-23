@@ -304,6 +304,7 @@ def test_iem_asos_station_bbox(tmp_path, monkeypatch):
     assert IEM_ASOS.get_stations_bbox((32.0, -98.0, 34.0, -96.0)) == ["DFW"]
     assert IEM_ASOS.get_stations_bbox((32.0, 262.0, 34.0, 264.0)) == ["DFW"]
     assert IEM_ASOS.get_stations_bbox((32.8968, -97.038, 32.8968, -97.038)) == ["DFW"]
+    assert IEM_ASOS.get_stations_bbox((-90.0, -180.0, 90.0, 180.0)) == ["DFW", "JFK"]
     assert downloads == [
         "https://mesonet.agron.iastate.edu/geojson/network.py?network=AZOS"
     ]
