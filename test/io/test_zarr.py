@@ -165,6 +165,15 @@ def test_zarr_out_of_range_times(
     np.testing.assert_array_equal(result.values, field.values[1:])
     np.testing.assert_array_equal(reopened.to_xarray()["time"].values, times)
 
+    # A time coordinate the reopened store does not have yet takes its unit too
+    valid_time = times[:, None] + leads
+    template = make_template(["u10"], time=times, lead_time=leads)
+    reopened.add_array(
+        template.assign_coords(valid_time=(("time", "lead_time"), valid_time))
+    )
+    assert reopened.root["valid_time"].dtype == np.dtype("datetime64[us]")
+    np.testing.assert_array_equal(reopened.root["valid_time"][...], valid_time)
+
 
 def test_zarr_overwrite(tmp_path: str) -> None:
     file_name = str(tmp_path / "overwrite.zarr")

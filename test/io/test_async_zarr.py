@@ -590,10 +590,17 @@ def test_async_zarr_out_of_range_times(
     reopened.add_array(template(coords, name="t2m"))
     step = OrderedDict(coords, time=times[1:])
     reopened.write(field(step, x[:1], name="t2m"))
+    # A time coordinate the reopened store does not have yet takes its unit too
+    valid_time = times + np.timedelta64(6, "h")
+    auxiliary = OrderedDict(coords, valid_time=("time", valid_time))
+    reopened.add_array(coord_array(tuple(coords), auxiliary, name="u10"))
     reopened.close()
     stored = xr.open_zarr(store, consolidated=False)["t2m"].load()
     np.testing.assert_array_equal(stored.time.values, times)
     np.testing.assert_allclose(stored.values, x[[0, 0]].numpy())
+    array = zarr.open_group(store, mode="r")["valid_time"]
+    assert array.dtype == np.dtype("datetime64[us]")
+    np.testing.assert_array_equal(array[...], valid_time)
 
 
 def _shard_coords(leads: np.ndarray) -> "OrderedDict[str, np.ndarray]":

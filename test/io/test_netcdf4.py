@@ -207,7 +207,18 @@ def test_netcdf4_out_of_range_times(
     result = io.read({**selection, **GRID.coords()})
     np.testing.assert_array_equal(result.values[0], second.values[0])
     np.testing.assert_array_equal(result.values[1], first.values[0])
+
+    # A time coordinate the reopened store does not have yet takes its unit too
+    valid_time = times[:, None] + leads
+    coords = {"time": times, "lead_time": leads}
+    coords["valid_time"] = (("time", "lead_time"), valid_time)
+    io.add_array(coord_array(("time", "lead_time"), coords, name="u10"))
     io.close()
+    with netCDF4.Dataset(path) as dataset:
+        assert dataset["valid_time"].units == "microseconds since 1970-01-01 00:00:00"
+        np.testing.assert_array_equal(
+            dataset["valid_time"][:], valid_time.astype("datetime64[us]").astype(int)
+        )
 
 
 def test_netcdf4_fractional_time_labels(tmp_path: Path) -> None:

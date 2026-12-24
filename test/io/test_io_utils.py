@@ -154,6 +154,34 @@ def test_plan_arrays_keeps_stored_unit(monkeypatch: pytest.MonkeyPatch) -> None:
         plan_arrays(template, {"time": xr.Variable("time", TIMES[::-1])})
 
 
+def test_plan_arrays_new_coords_in_stored_unit(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Time coordinates new to a store take the unit of the ones it already has,
+    # the coarsest if they differ, whatever the setting says
+    monkeypatch.setenv(TIME_UNIT_ENV, "ns")
+    times = np.array(["0311-01-01", "2311-07-01"], dtype="datetime64[s]")
+    leads = np.array([0, 6], dtype="timedelta64[h]")
+    valid_time = times[:, None] + leads
+    template = coord_array(
+        ("time", "lead_time"),
+        {
+            "time": times,
+            "lead_time": leads,
+            "valid_time": (("time", "lead_time"), valid_time),
+        },
+        name="a",
+    )
+    existing = {"time": xr.Variable("time", times.astype("datetime64[us]"))}
+    plan = plan_arrays(template, existing)
+    assert list(plan.coords) == ["lead_time", "valid_time"]
+    assert plan.coords["lead_time"].dtype == np.dtype("timedelta64[us]")
+    assert plan.coords["valid_time"].dtype == np.dtype("datetime64[us]")
+    np.testing.assert_array_equal(plan.coords["valid_time"].values, valid_time)
+
+    existing["lead_time"] = xr.Variable("lead_time", leads.astype("timedelta64[ms]"))
+    plan = plan_arrays(template, existing)
+    assert plan.coords["valid_time"].dtype == np.dtype("datetime64[ms]")
+
+
 def test_plan_arrays_existing_coords() -> None:
     template = coord_array(("lat", "lon"), {"lat": [0.0, np.nan], "lon": [1]}, name="a")
     existing = {"lat": xr.Variable("lat", [0.0, np.nan])}

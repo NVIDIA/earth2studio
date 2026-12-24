@@ -157,8 +157,7 @@ def time_unit() -> str:
     """Unit IO backends store new datetime and timedelta coordinates in.
 
     Read from ``EARTH2STUDIO_TIME_UNIT`` each time a template is planned, by
-    default ``ns``. Coordinates already in a store keep the unit they were stored
-    in.
+    default ``ns``. A store that already has time coordinates keeps their unit.
 
     Returns
     -------
@@ -196,7 +195,7 @@ def plan_arrays(
         Array names, dimensions, missing coordinates, dtype and attributes.
         Coordinates depending on ``variable`` cannot be stored per array and are
         omitted. Datetime and timedelta coordinates are in :func:`time_unit`, or
-        in the unit of the coordinate already in the store.
+        in the unit of the time coordinates already in the store.
 
     Raises
     ------
@@ -209,7 +208,7 @@ def plan_arrays(
     existing = dict(existing or {})
     names = _array_names(template)
     dims = _field_dims(template)
-    unit = time_unit()
+    unit = _store_unit(existing)
     coords: dict[Hashable, xr.Variable] = {}
     for key, value in template.coords.items():
         if key == "variable" or "variable" in value.dims:
@@ -406,9 +405,23 @@ def _to_unit(name: Hashable, values: np.ndarray, unit: str) -> np.ndarray:
         raise ValueError(
             f"Cannot convert '{name}' label {values[lost].flat[0]} to {dtype} "
             f"without {problem}. {TIME_UNIT_ENV} sets the time unit of new "
-            f"coordinates: one of {', '.join(TIME_UNITS)}"
+            f"stores: one of {', '.join(TIME_UNITS)}"
         )
     return converted
+
+
+def _store_unit(existing: Mapping[Hashable, xr.Variable]) -> str:
+    """Unit for new time coordinates: the store's own, otherwise :func:`time_unit`.
+
+    A store's unit is that of its time coordinates, the coarsest if they differ.
+    """
+    setting = time_unit()
+    units = {
+        np.datetime_data(variable.dtype)[0]
+        for variable in existing.values()
+        if variable.dtype.kind in "mM"
+    }
+    return next((unit for unit in reversed(TIME_UNITS) if unit in units), setting)
 
 
 def _match_unit(name: Hashable, values: np.ndarray, stored: np.ndarray) -> np.ndarray:

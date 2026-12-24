@@ -337,6 +337,28 @@ def test_time_unit_round_trip(
     np.testing.assert_array_equal(stored[1], update.sel(variable="t2m").values[0])
 
 
+def test_time_unit_new_coordinate(
+    backend: tuple[IOBackend, Callable], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # I12: a time coordinate added to a store later takes the store's unit, not
+    # the setting's
+    io, read = backend
+    monkeypatch.setenv(TIME_UNIT_ENV, "us")
+    io.add_array(make_template(["t2m"]).assign_coords(time=CLIMATE_TIMES))
+    monkeypatch.setenv(TIME_UNIT_ENV, "ns")
+    valid_time = CLIMATE_TIMES[:, None] + LEADS
+    template = make_template(["u10"]).assign_coords(
+        time=CLIMATE_TIMES, valid_time=(("time", "lead_time"), valid_time)
+    )
+    io.add_array(template)
+    io.flush()
+    assert "valid_time" in read(io)["u10"].coords
+    if hasattr(io, "read"):
+        result = io.read(template)
+        assert result["valid_time"].dtype == np.dtype("datetime64[us]")
+        np.testing.assert_array_equal(result["valid_time"].values, valid_time)
+
+
 def test_close(backend: tuple[IOBackend, Callable]) -> None:
     # I11
     io, read = backend
