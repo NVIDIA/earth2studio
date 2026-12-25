@@ -282,6 +282,14 @@ _register_builtin(
         longitude=np.arange(0.5, 360.0, 1.0),
     ),
 )
+# 4-degree ACE2.5-ERA5 grid: 45 Gaussian latitudes, 90 longitudes starting at 2E.
+_register_builtin(
+    "gaussian-4deg",
+    lambda: LatLonGrid(
+        latitude=np.degrees(np.arcsin(np.polynomial.legendre.leggauss(45)[0])),
+        longitude=np.arange(2.0, 360.0, 4.0),
+    ),
+)
 _register_builtin(
     "hrrr-conus-3km",
     lambda: ProjectedGrid(
