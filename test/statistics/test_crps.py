@@ -192,3 +192,24 @@ def test_crps_accuracy(device: str, rtol: float = 1e-2, atol: float = 1e-2) -> N
         rtol=rtol,
         atol=atol,
     )
+
+
+@pytest.mark.parametrize("fair", [True, False])
+def test_crps_nan_propagates(fair: bool) -> None:
+    nan = float("nan")
+    coords = OrderedDict({"ensemble": np.arange(3), "lat": np.arange(4)})
+    # Per lat point, the ensemble members are:
+    #   0: [1, 2, 3]    clean ensemble, NaN observation
+    #   1: [1, 2, NaN]  one NaN member, observation above the finite members
+    #   2: [NaN] * 3    all-NaN ensemble
+    #   3: [1, 2, 3]    clean ensemble and observation
+    x_t = torch.tensor(
+        [[1.0, 1.0, nan, 1.0], [2.0, 2.0, nan, 2.0], [3.0, nan, nan, 3.0]]
+    )
+    y_t = torch.tensor([nan, 5.0, 1.0, 2.0])
+    x = from_torch(x_t, coords)
+    y = from_torch(y_t, OrderedDict({"lat": coords["lat"]}))
+
+    z = crps("ensemble", fair=fair)(x, y)
+    assert np.isnan(z.values[:3]).all()
+    assert np.isfinite(z.values[3])

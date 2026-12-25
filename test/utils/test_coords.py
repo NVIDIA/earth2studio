@@ -435,17 +435,16 @@ def test_map_nearest(device):
     assert torch.allclose(out, data[:, :2])
 
 
-def test_map_roll_condition():
+def test_map_roll_condition(monkeypatch: pytest.MonkeyPatch):
     input_coords = OrderedDict({"lon": np.array([0, 90, 180, 270])})
     output_coords = OrderedDict({"lon": np.array([180, 270, 0, 90])})
     x = torch.arange(4).float()
 
     mapped_x, mapped_coords = map_coords(x, input_coords, output_coords)
     expected_x = torch.tensor([2, 3, 0, 1], dtype=torch.float32)
-    expected_coords = OrderedDict({"lon": np.array([180, 270, 0, 90])})
 
     assert torch.equal(mapped_x, expected_x)
-    assert np.all(mapped_coords["lon"] == expected_coords["lon"])
+    np.testing.assert_array_equal(mapped_coords["lon"], output_coords["lon"])
 
     input_coords = OrderedDict({"lat": np.array([0, 30, 60, 90])})
     output_coords = OrderedDict({"lat": np.array([60, 90, 0, 30])})
@@ -453,10 +452,9 @@ def test_map_roll_condition():
 
     mapped_x, mapped_coords = map_coords(x, input_coords, output_coords)
     expected_x = torch.tensor([2, 3, 0, 1], dtype=torch.float32)
-    expected_coords = OrderedDict({"lat": np.array([60, 90, 0, 30])})
 
     assert torch.equal(mapped_x, expected_x)
-    assert np.all(mapped_coords["lat"] == expected_coords["lat"])
+    np.testing.assert_array_equal(mapped_coords["lat"], output_coords["lat"])
 
     input_coords = OrderedDict(
         {"lon": np.array([0, 90, 180, 270]), "lat": np.array([0, 30, 60, 90])}
@@ -471,13 +469,24 @@ def test_map_roll_condition():
         [[10, 11, 8, 9], [14, 15, 12, 13], [2, 3, 0, 1], [6, 7, 4, 5]],
         dtype=torch.float32,
     )
-    expected_coords = OrderedDict(
-        {"lon": np.array([180, 270, 0, 90]), "lat": np.array([60, 90, 0, 30])}
-    )
 
     assert torch.equal(mapped_x, expected_x)
-    assert np.all(mapped_coords["lon"] == expected_coords["lon"])
-    assert np.all(mapped_coords["lat"] == expected_coords["lat"])
+    np.testing.assert_array_equal(mapped_coords["lon"], output_coords["lon"])
+    np.testing.assert_array_equal(mapped_coords["lat"], output_coords["lat"])
+
+    # Output checks alone would also pass through the generic fallback.
+    def fail_index_select(*args, **kwargs):
+        pytest.fail("Cyclic reorder should use torch.roll")
+
+    monkeypatch.setattr(torch, "index_select", fail_index_select)
+
+    x = torch.arange(4).float()
+    coords = OrderedDict(lon=np.array([0, 90, 180, 270]))
+    for indices in ([1, 2, 3, 0], [3, 0, 1, 2]):
+        target = OrderedDict(lon=coords["lon"][indices])
+        actual, actual_coords = map_coords(x, coords, target)
+        assert torch.equal(actual, x[indices])
+        np.testing.assert_array_equal(actual_coords["lon"], target["lon"])
 
 
 def test_map_errors():
@@ -657,27 +666,48 @@ def test_map_coords_additional():
         map_coords(torch.randn(3), coords, output_coords)
 
 
-def test_split_coords():
+@pytest.mark.parametrize("size", [1, 3])
+def test_split_coords(size):
     """Test split_coords function"""
-    x = torch.randn(2, 3, 4)
+    x = torch.arange(8 * size).reshape(2, size, 4)
+    labels = np.array(["a", "b", "c"][:size])
     coords = OrderedDict(
         [
             ("batch", np.array([0, 1])),
-            ("variable", np.array(["a", "b", "c"])),
+            ("variable", labels),
             ("time", np.array([1, 2, 3, 4])),
         ]
     )
 
     # Test normal split
     xs, reduced_coords, values = split_coords(x, coords, "variable")
-    assert len(xs) == 3
+    assert len(xs) == size
     assert all(t.shape == (2, 4) for t in xs)
-    assert "variable" not in reduced_coords
-    assert np.array_equal(values, np.array(["a", "b", "c"]))
+    assert list(reduced_coords) == ["batch", "time"]
+    assert "variable" in coords
+    np.testing.assert_array_equal(values, labels)
+    for index, part in enumerate(xs):
+        torch.testing.assert_close(part, x[:, index, :])
 
     # Test invalid dimension
     with pytest.raises(ValueError, match="is not in coords"):
         split_coords(x, coords, "invalid_dim")
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_split_coords_empty_axis(axis):
+    dims = ["batch", "variable", "time"]
+    dims[1], dims[axis] = dims[axis], dims[1]
+    sizes = {"batch": 2, "variable": 0, "time": 3}
+    coords = OrderedDict((dim, np.arange(sizes[dim])) for dim in dims)
+    x = torch.empty(tuple(sizes[dim] for dim in dims))
+
+    parts, reduced, labels = split_coords(x, coords, "variable")
+
+    assert parts == []
+    assert labels.size == 0
+    assert list(reduced) == [dim for dim in dims if dim != "variable"]
+    assert "variable" in coords
 
 
 def test_convert_multidim_to_singledim_additional():

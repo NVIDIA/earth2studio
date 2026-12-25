@@ -14,9 +14,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from typing import Protocol, runtime_checkable
+from __future__ import annotations
 
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
+
+import pandas as pd
 import xarray as xr
+
+from earth2studio.utils.type import FrameSchema
+
+if TYPE_CHECKING:
+    import cudf
 
 
 # --8<-- [start:io-backend-interface]
@@ -57,3 +65,48 @@ class IOBackend(Protocol):
 
 
 # --8<-- [end:io-backend-interface]
+
+
+# --8<-- [start:frame-backend-interface]
+@runtime_checkable
+class FrameIOBackend(Protocol):
+    """Interface for a DataFrame IO backend."""
+
+    def add_table(self, schema: FrameSchema) -> None:
+        """Create storage for the frames a schema describes.
+
+        Adding the same schema again is a no-op; a different one raises
+        ``ValueError``.
+
+        Parameters
+        ----------
+        schema : FrameSchema
+            Column names, in order, mapped to arrays of their dtypes. Includes
+            the ``time`` column and, for ensembles, the ``ensemble`` column.
+        """
+        pass
+
+    def write(self, x: pd.DataFrame | cudf.DataFrame) -> None:
+        """Write the rows of a frame, keyed by its ``time`` and ``ensemble`` columns.
+
+        Rows for one key may arrive over several writes; they are visible to
+        readers once flushed. Writing a key again after a flush replaces it.
+
+        Parameters
+        ----------
+        x : pd.DataFrame | cudf.DataFrame
+            pandas or cuDF frame holding the schema's columns. It is never
+            modified.
+        """
+        pass
+
+    def flush(self) -> None:
+        """Block until every earlier write is visible to readers of the store."""
+        pass
+
+    def close(self) -> None:
+        """Flush, finalize the store and release resources; later writes raise."""
+        pass
+
+
+# --8<-- [end:frame-backend-interface]

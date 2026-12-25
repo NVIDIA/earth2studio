@@ -65,8 +65,10 @@ import json
 import os
 import re
 import shutil
+import zlib
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -128,6 +130,15 @@ _LAYOUT_DIMS: dict[str, tuple[str, ...]] = {
 # Default members per float64 abs-diff tile; see OnlineSettings.
 _PAIRWISE_MEMBER_TILE = 8
 
+CRPS_KERNELS = ("auto", "sorted", "pairwise")
+"""Ways to form the fair-CRPS pairwise term; see :func:`crps_kernel_for`."""
+
+# Smallest ensemble the ``auto`` kernel sorts; below it all-pairs is as fast.
+_SORTED_MIN_MEMBERS = 8
+
+# Default threads writing a statistics slab; see OnlineSettings.
+_STATS_WRITE_WORKERS = 16
+
 
 def _layout_dims(layout: str, n_regions: int) -> tuple[str, ...]:
     """Store dims for ``layout``; a ``region`` axis follows ``time`` with regions."""
@@ -156,6 +167,9 @@ class OnlineSettings:
         Ensemble members per rank ``K``; every item carries this many members.
     stats_store : str
         Filename of the statistics store under ``output.path``.
+    stats_write_workers : int
+        Threads writing each initial condition's statistics slab, one small
+        chunk per array; ``1`` writes them one after another on the root.
     scores_store : str | None
         Where :func:`finalize_stats` writes.  ``None`` falls back to
         ``scoring.output.store_name``.
@@ -166,6 +180,17 @@ class OnlineSettings:
         Required for ACC; ``None`` disables it.
     verification_cache_size : int
         Number of verification valid times held per rank.
+    verification_shard : str
+        How the ranks of an ensemble group split the verification read
+        (:func:`split_read_units`): ``"off"`` (every rank reads every
+        variable), ``"variable"`` (equal counts of variables) or ``"family"``
+        (whole variable families, ``u50`` .. ``u1000`` together, for sources
+        that store a variable's levels in one chunk).  The group all-gathers
+        the shares into the full field.
+    verification_prefetch : int
+        Read-ahead depth: how many future leads' verification shares are read
+        on background threads while the model steps; ``0`` reads on demand.
+        ``true``/``false`` mean 1/0.
     validate_coords : bool
         Whether to cross-check each step's lead time across the group.
     nccl_timeout_s : int
@@ -179,8 +204,17 @@ class OnlineSettings:
         Compute the per-member log spectral distance.
     lsd_wavenumber_cutoff : int | None
         Optional radial-mode cutoff forwarded to the earth2studio metric.
+    crps_kernel : str
+        How the pairwise CRPS term is formed from the exchanged members
+        (:func:`crps_kernel_for`): ``"sorted"`` from the members sorted at
+        each gridpoint, ``sum_k (2k - M - 1) x_(k)``, each rank of the group
+        evaluating a share of the gridpoints; ``"pairwise"`` from
+        ``|x_i - x_j|`` over every pair, on every rank; ``"auto"`` sorts from
+        :data:`_SORTED_MIN_MEMBERS` members up.
     pairwise_comm_dtype : torch.dtype
-        Wire dtype for the member exchange; arithmetic upcasts to float64.
+        Wire dtype for the member exchange, for either kernel.  ``pairwise``
+        upcasts to float64 on arrival, ``sorted`` sorts in float32 (float64
+        for a float64 wire); the spatial sum is float64 for both.
     defer_pairwise_one_step : bool
         Complete the exchange for one update during the next update, so the
         transfer overlaps the model forward.
@@ -198,16 +232,20 @@ class OnlineSettings:
     ensemble_group_size: int | None
     members_per_rank: int
     stats_store: str
+    stats_write_workers: int
     scores_store: str | None
     moment_comm_dtype: torch.dtype
     climatology: Any
     verification_cache_size: int
+    verification_shard: str
+    verification_prefetch: int
     validate_coords: bool
     nccl_timeout_s: int
     crps: bool
     mae: bool
     lsd: bool
     lsd_wavenumber_cutoff: int | None
+    crps_kernel: str
     pairwise_comm_dtype: torch.dtype
     defer_pairwise_one_step: bool
     variable_chunk: int
@@ -276,6 +314,12 @@ def parse_online_settings(cfg: DictConfig) -> OnlineSettings:
             "exchange is always an all-gather bounded by variable_chunk."
         )
 
+    crps_kernel = str(block.get("crps_kernel", "auto")).lower()
+    if crps_kernel not in CRPS_KERNELS:
+        raise ValueError(
+            f"scoring.online.crps_kernel must be one of {', '.join(CRPS_KERNELS)}, "
+            f"got {block.get('crps_kernel')!r}."
+        )
     variable_chunk = _int_or(block.get("variable_chunk", 4), 0)
     if variable_chunk < 0:
         raise ValueError(
@@ -320,11 +364,21 @@ def parse_online_settings(cfg: DictConfig) -> OnlineSettings:
             "scoring.regions."
         )
 
+    stats_write_workers = _int_or(
+        block.get("stats_write_workers", _STATS_WRITE_WORKERS), _STATS_WRITE_WORKERS
+    )
+    if stats_write_workers < 1:
+        raise ValueError(
+            "scoring.online.stats_write_workers must be >= 1, got "
+            f"{stats_write_workers}."
+        )
+
     group_size = block.get("ensemble_group_size", None)
     return OnlineSettings(
         ensemble_group_size=None if group_size is None else int(group_size),
         members_per_rank=members_per_rank,
         stats_store=str(block.get("stats_store", "stats.zarr")),
+        stats_write_workers=stats_write_workers,
         scores_store=(
             None
             if block.get("scores_store", None) is None
@@ -333,12 +387,15 @@ def parse_online_settings(cfg: DictConfig) -> OnlineSettings:
         moment_comm_dtype=moment_dtype,
         climatology=block.get("climatology", None),
         verification_cache_size=int(block.get("verification_cache_size", 4)),
+        verification_shard=_shard_mode(block.get("verification_shard", "family")),
+        verification_prefetch=_prefetch_depth(block.get("verification_prefetch", 1)),
         validate_coords=bool(block.get("validate_coords", True)),
         nccl_timeout_s=int(block.get("nccl_timeout_s", 1800)),
         crps=bool(block.get("crps", True)),
         mae=bool(block.get("mae", False)),
         lsd=lsd,
         lsd_wavenumber_cutoff=lsd_cutoff,
+        crps_kernel=crps_kernel,
         pairwise_comm_dtype=pairwise_dtype,
         defer_pairwise_one_step=bool(block.get("defer_pairwise_one_step", True)),
         variable_chunk=variable_chunk,
@@ -351,6 +408,31 @@ def parse_online_settings(cfg: DictConfig) -> OnlineSettings:
 def _int_or(value: Any, default: int) -> int:
     """``int(value)``, mapping only ``None`` to ``default``."""
     return default if value is None else int(value)
+
+
+def _prefetch_depth(value: Any) -> int:
+    """Normalize ``scoring.online.verification_prefetch`` to a depth >= 0."""
+    if isinstance(value, bool) or value is None:
+        return int(bool(value))
+    depth = int(value)
+    if depth < 0:
+        raise ValueError(
+            f"scoring.online.verification_prefetch must be >= 0, got {value!r}."
+        )
+    return depth
+
+
+def _shard_mode(value: Any) -> str:
+    """Normalize ``scoring.online.verification_shard``."""
+    if isinstance(value, bool) or value is None:
+        return "family" if value else "off"
+    mode = str(value).lower()
+    if mode not in READ_SPLITS:
+        raise ValueError(
+            f"Invalid scoring.online.verification_shard '{value}'; expected one "
+            f"of {', '.join(READ_SPLITS)}."
+        )
+    return mode
 
 
 def _parse_dtype(value: Any, allowed: dict[str, torch.dtype], key: str) -> torch.dtype:
@@ -567,6 +649,12 @@ class GroupComm:
         work = dist.all_gather(buffers, tensor, group=self._pg, async_op=async_op)
         return buffers, (work if async_op else None)
 
+    def broadcast(self, tensor: torch.Tensor, group_rank: int) -> torch.Tensor:
+        """Broadcast ``tensor`` from the group's ``group_rank``-th rank, in place."""
+        if self._pg is not None:
+            dist.broadcast(tensor, src=self._group.ranks[group_rank], group=self._pg)
+        return tensor
+
     def all_and(self, mask: torch.Tensor) -> torch.Tensor:
         """Logical AND of a boolean ``mask`` over the group, on every rank."""
         if self._pg is None:
@@ -771,6 +859,92 @@ def _check_spatial_coords(
             )
 
 
+READ_SPLITS = ("off", "variable", "family")
+"""Ways to split a verification read over the ranks of an ensemble group."""
+
+_LEVEL_SUFFIX = re.compile(r"^([a-z_]+?)(\d+)$")
+
+
+def variable_family(name: str) -> str:
+    """The read unit of ``name``: its family for a levelled name, else itself.
+
+    ``u500`` and ``q50`` belong to ``u`` and ``q``; ``u10m``, ``t2m`` and
+    ``msl`` stand alone.
+    """
+    match = _LEVEL_SUFFIX.match(name)
+    return match.group(1) if match else name
+
+
+def split_read_units(
+    variables: Sequence[str],
+    n_ranks: int,
+    mode: str,
+    units: Sequence[Sequence[str]] | None = None,
+) -> list[list[int]]:
+    """Positions of ``variables`` each of ``n_ranks`` ranks reads.
+
+    ``variable`` gives contiguous slices of equal count.  ``family`` keeps the
+    variables of a family on one rank, so a source storing a variable's levels
+    in one chunk reads each chunk once, and balances the families greedily by
+    size (largest first, onto the least loaded rank).  ``units``, when
+    given, replaces the name-derived families: groups of variable names the
+    source reads together (see :class:`FieldCache`).  ``off`` gives every
+    position to rank 0.
+    """
+    positions = list(range(len(variables)))
+    if mode == "off" or n_ranks <= 1:
+        return [positions] + [[] for _ in range(n_ranks - 1)]
+    if mode == "variable":
+        return [list(p) for p in np.array_split(positions, n_ranks)]
+    families: dict[str, list[int]] = {}
+    unit_of = {
+        str(name): f"unit{u}" for u, group in enumerate(units or ()) for name in group
+    }
+    for k, name in enumerate(variables):
+        key = unit_of.get(str(name)) or variable_family(str(name))
+        families.setdefault(key, []).append(k)
+    shares: list[list[int]] = [[] for _ in range(n_ranks)]
+    for members in sorted(families.values(), key=len, reverse=True):
+        target = min(range(n_ranks), key=lambda r: (len(shares[r]), r))
+        shares[target].extend(members)
+    return [sorted(share) for share in shares]
+
+
+def _check_read_units(units: Any, variables: Sequence[str]) -> None:
+    """Require a source's ``read_units`` to partition ``variables``."""
+    names = [str(name) for group in units for name in group]
+    unknown = sorted(set(names) - set(variables))
+    twice = sorted({name for name in names if names.count(name) > 1})
+    missing = sorted(set(variables) - set(names))
+    if unknown or twice or missing:
+        raise ValueError(
+            "read_units must split the requested variables into disjoint "
+            f"groups covering each once; unknown {unknown}, repeated {twice}, "
+            f"missing {missing}."
+        )
+
+
+def _no_concurrent_calls(source: Any) -> str | None:
+    """Name a known source that breaks when called from several threads at once.
+
+    ``GFS`` (and subclasses) with ``cache=False`` delete their temporary
+    directory after each call, under another call still downloading into it;
+    the ECMWF open-data client blocks the shared event loop.  Returns None for
+    any other source.
+    """
+    from earth2studio.data import GFS
+
+    if isinstance(source, GFS) and not getattr(source, "_cache", True):
+        return f"{type(source).__name__} with cache=False"
+    try:
+        from earth2studio.data.ecmwf import _ECMWFOpenDataSource
+    except ImportError:  # optional dependency not installed: not this source
+        return None
+    if isinstance(source, _ECMWFOpenDataSource):
+        return f"{type(source).__name__} (ECMWF open data)"
+    return None
+
+
 class FieldCache:
     """Valid-time keyed LRU cache over a gridded data source.
 
@@ -806,6 +980,30 @@ class FieldCache:
         Name used in error messages, by default ``"Verification"``
     regrid : OutputRegridder, optional
         The campaign's ``output.regrid`` regridder, by default None
+    comm : GroupComm, optional
+        With a group of more than one rank, each rank reads a share of the
+        variables (see ``split``) and :meth:`get` all-gathers the field over
+        the group, so every rank must call :meth:`get` for the same valid
+        times in the same order; by default None, every rank reads every
+        variable
+    split : str, optional
+        :func:`split_read_units` mode for ``comm``, by default ``"family"``.
+        A source with a ``read_units(variables)`` method returning groups of
+        names it reads together (one chunk, one file) overrides the
+        name-derived families; the method is optional.
+    prefetch : int, optional
+        Read-ahead depth: at most this many valid times read or held by
+        :meth:`prefetch` on background threads, by default 0 (none).  A
+        depth of 1 calls the source from one thread at a time.  Deeper
+        read-ahead calls it from several threads at once, which slow remote
+        sources such as ARCO ERA5 support; ``GFS`` with ``cache=False`` and
+        the ECMWF open-data sources do not and are refused
+    Raises
+    ------
+    ValueError
+        If ``read_units`` does not partition ``variables``, the ranks of the
+        group derive different shares, or ``prefetch`` is above 1 for a source
+        that cannot be called from several threads.
     """
 
     def __init__(
@@ -820,6 +1018,9 @@ class FieldCache:
         valid_ranges: Mapping[str, Any] | None = None,
         label: str = "Verification",
         regrid: OutputRegridder | None = None,
+        comm: GroupComm | None = None,
+        prefetch: int = 0,
+        split: str = "family",
     ) -> None:
         self._source = source
         self._variables = [str(v) for v in variables]
@@ -833,11 +1034,102 @@ class FieldCache:
         self._valid_ranges = dict(valid_ranges or {})
         self._label = label
         self._cache: OrderedDict[int, torch.Tensor] = OrderedDict()
+        # The group agrees on every read's outcome, also when it does not split
+        # the read (off): a rank whose read failed must not leave its peers
+        # waiting in the next collective.
+        self._group = comm if comm is not None and comm.active else None
+        self._comm = self._group if split != "off" else None
+        n_shares = 1 if self._comm is None else self._comm.group.group_size
+        # A source may declare which variables it reads together, through an
+        # optional read_units(variables) -> list of name groups.
+        hint = getattr(source, "read_units", None)
+        units = hint(list(self._variables)) if callable(hint) else None
+        if units is not None:
+            _check_read_units(units, self._variables)
+        self._shares = split_read_units(self._variables, n_shares, split, units)
+        if self._comm is not None:
+            # Rows are matched to variables by these shares on every rank.
+            shares = [[int(i) for i in part] for part in self._shares]
+            digest = zlib.crc32(json.dumps(shares).encode())
+            if not self._comm.all_agree(digest, self._device):
+                raise ValueError(
+                    f"{label}: the ranks of the ensemble group split the read "
+                    "differently; the source's read_units must not depend on "
+                    "the rank."
+                )
+        rank = 0 if self._comm is None else self._comm.group.group_rank
+        self._share = [self._variables[i] for i in self._shares[rank]]
+        self._share_size = max(len(part) for part in self._shares)
+        # Field rows arrive grouped by rank; this restores variable order.
+        gathered = [i for part in self._shares for i in part]
+        self._order: torch.Tensor | None = None
+        if gathered != list(range(len(self._variables))):
+            self._order = torch.tensor(np.argsort(gathered), dtype=torch.long)
+        holders = [r for r, part in enumerate(self._shares) if part]
+        self._sole_holder = holders[0] if len(holders) == 1 else None
+        self._depth = max(0, int(prefetch))
+        unsafe = _no_concurrent_calls(source) if self._depth > 1 else None
+        if unsafe is not None:
+            raise ValueError(
+                f"{label}: scoring.online.verification_prefetch={self._depth} "
+                f"calls the source from several threads at once, which {unsafe} "
+                "does not support; set it to 1."
+            )
+        self._pool: ThreadPoolExecutor | None = (
+            ThreadPoolExecutor(self._depth, thread_name_prefix="verification-read")
+            if self._depth
+            else None
+        )
+        self._pending: dict[int, Future] = {}
 
     @property
     def variables(self) -> list[str]:
         """Variables in field order."""
         return list(self._variables)
+
+    @property
+    def prefetch_depth(self) -> int:
+        """How many valid times :meth:`prefetch` keeps in flight at most."""
+        return self._depth
+
+    def prefetch(self, valid_time: np.datetime64) -> None:
+        """Start reading this rank's share of ``valid_time`` in the background.
+
+        Local to the rank: the group all-gather runs in :meth:`get`, so the
+        ranks still issue their collectives in the same order.  A no-op
+        without read-ahead, when the time is cached or under way, or when
+        ``prefetch`` reads are already in flight; call it in lead order.
+        """
+        if self._pool is None:
+            return
+        key = int(np.datetime64(valid_time, "ns").astype("int64"))
+        if key in self._cache or key in self._pending:
+            return
+        if len(self._pending) >= self._depth:
+            return
+        self._pending[key] = self._pool.submit(
+            self._read_share_async, np.datetime64(valid_time, "ns")
+        )
+
+    def discard_pending(self, before: np.datetime64 | None = None) -> None:
+        """Drop read-ahead results, all or those for times before ``before``.
+
+        Reads not yet started are cancelled; a read under way finishes on its
+        thread and its result is released.
+        """
+        limit = None
+        if before is not None:
+            limit = int(np.datetime64(before, "ns").astype("int64"))
+        for key in list(self._pending):
+            if limit is None or key < limit:
+                self._pending.pop(key).cancel()
+
+    def close(self) -> None:
+        """Cancel queued reads, wait for reads under way and stop the threads."""
+        self.discard_pending()
+        if self._pool is not None:
+            self._pool.shutdown(wait=True, cancel_futures=True)
+            self._pool = None
 
     def get(self, valid_time: np.datetime64) -> torch.Tensor:
         """Return the field at ``valid_time`` as a ``[variable, <spatial...>]`` tensor."""
@@ -852,12 +1144,31 @@ class FieldCache:
             self._cache.popitem(last=False)
         return field
 
-    def _fetch(self, valid_time: np.datetime64) -> torch.Tensor:
+    def _read_share(self, valid_time: np.datetime64) -> torch.Tensor:
+        """Read this rank's share of the variables, padded to the share size.
+
+        Runs on the prefetch thread or inline.  Without a regridder the read
+        stays on the host (pinned for the copy to CUDA); a regridder runs on
+        this rank's device, as without sharding.
+        """
+        # Shares are gathered from host memory (pinned for the copy); without
+        # a group the field goes to the device directly, as before.
+        staged = self._regrid is None and self._comm is not None
+        if not self._share:
+            # The sizes _check_spatial_coords requires of a field; a rank that
+            # only receives a broadcast needs no padding.
+            shape = tuple(len(v) for v in self._spatial_coords.values())
+            rows = 0 if self._sole_holder is not None else self._share_size
+            return torch.zeros((rows, *shape), dtype=torch.float32)
+        if self._device.type == "cuda":
+            # CuPy kernels launch on the thread's current device, also when
+            # the field then goes to the host.
+            torch.cuda.set_device(self._device)
         da = fetch_data(
             self._source,
             np.array([valid_time], dtype="datetime64[ns]"),
-            np.array(self._variables),
-            device=self._device,
+            np.array(self._share),
+            device="cpu" if staged else self._device,
             target_grid=None if self._regrid is not None else self._grid,
         )
         if self._regrid is not None:
@@ -868,7 +1179,88 @@ class FieldCache:
         da = da.transpose("variable", *self._spatial_dims)
         _check_spatial_coords(da, self._spatial_coords, self._label)
         tensor, _ = da.e2s.to_torch()
-        tensor = tensor.to(device=self._device, dtype=torch.float32)
+        tensor = tensor.to(dtype=torch.float32)
+        if tensor.shape[0] < self._share_size:
+            pad = tensor.new_zeros(
+                (self._share_size - tensor.shape[0], *tensor.shape[1:])
+            )
+            tensor = torch.cat([tensor, pad])
+        # Collectives send storage order: rows must be (variable, *spatial).
+        tensor = tensor.contiguous()
+        if staged and self._device.type == "cuda":
+            tensor = tensor.pin_memory()
+        return tensor
+
+    def _read_share_async(self, valid_time: np.datetime64) -> torch.Tensor:
+        tensor = self._read_share(valid_time)
+        if tensor.is_cuda:
+            # Work queued on this thread's stream must finish before the
+            # scoring thread, on its own stream, uses the field.
+            torch.cuda.current_stream(tensor.device).synchronize()
+        return tensor
+
+    def _fetch(self, valid_time: np.datetime64) -> torch.Tensor:
+        key = int(valid_time.astype("int64"))
+        pending = self._pending.pop(key, None)
+        # Reads started for times the scorer has since passed are dropped.
+        self.discard_pending(before=valid_time)
+        if pending is None and self._pool is not None:
+            # A time never read ahead goes through the pool too, so the
+            # source never sees more than the read-ahead depth of calls, also
+            # behind a dropped read still under way.
+            pending = self._pool.submit(self._read_share_async, valid_time)
+        share: torch.Tensor | None = None
+        failure: Exception | None = None
+        try:
+            share = (
+                pending.result()
+                if pending is not None
+                else self._read_share(valid_time)
+            )
+            # Staging and the receive buffer can run out of memory: allocate
+            # them before the group agrees that every rank is ready.
+            if (
+                self._sole_holder is not None
+                and self._comm is not None
+                and self._comm.group.group_rank != self._sole_holder
+            ):
+                share = torch.empty(
+                    (len(self._variables), *share.shape[1:]),
+                    dtype=share.dtype,
+                    device=self._device,
+                )
+            else:
+                share = share.to(device=self._device, non_blocking=True)
+        except Exception as error:  # noqa: BLE001 - raised on every rank below
+            failure = error
+        if self._group is not None:
+            # A read can fail on one rank only: agree before the collectives
+            # that follow, here or in the scorer, and fail together.
+            ok = torch.tensor([failure is None], device=self._device)
+            if not bool(self._group.all_and(ok)[0]):
+                if failure is not None:
+                    raise failure
+                raise RuntimeError(
+                    f"{self._label} read at {valid_time} failed on another rank "
+                    "of the ensemble group; see that rank's log."
+                )
+        if failure is not None:
+            raise failure
+        if share is None:  # unreachable: narrowed for mypy
+            raise RuntimeError(f"{self._label} read at {valid_time} returned nothing")
+        if self._comm is None:
+            tensor = share
+        elif self._sole_holder is not None:
+            # One rank holds every variable: broadcast instead of gathering
+            # padding from the others.
+            tensor = self._comm.broadcast(share, self._sole_holder)
+        else:
+            buffers, _ = self._comm.all_gather(share)
+            tensor = torch.cat(
+                [b[: len(part)] for b, part in zip(buffers, self._shares)]
+            )
+            if self._order is not None:
+                tensor = tensor.index_select(0, self._order.to(tensor.device))
         if self._nan_policy == "zero_fill":
             tensor = torch.nan_to_num(tensor, nan=0.0)
         if self._valid_ranges:
@@ -1721,6 +2113,114 @@ def _abs_diff_weighted_sum(
     return out
 
 
+def crps_kernel_for(kernel: str, ensemble_size: int) -> str:
+    """The kernel ``crps_kernel`` resolves to for an ensemble of ``ensemble_size``.
+
+    Parameters
+    ----------
+    kernel : str
+        ``scoring.online.crps_kernel``, one of :data:`CRPS_KERNELS`.
+    ensemble_size : int
+        Members ``M``.
+
+    Returns
+    -------
+    str
+        ``"sorted"`` or ``"pairwise"``.
+    """
+    if kernel == "auto":
+        return "sorted" if ensemble_size >= _SORTED_MIN_MEMBERS else "pairwise"
+    return kernel
+
+
+def _sorted_pair_sum(
+    blocks: Sequence[torch.Tensor],
+    weights: torch.Tensor,
+    n_spatial: int,
+    w_flat: torch.Tensor | None = None,
+    points: tuple[int, int] | None = None,
+    member_tile: int = _PAIRWISE_MEMBER_TILE,
+) -> torch.Tensor:
+    """``sum_{i<j} sum_s w_s |f_i(s) - f_j(s)|`` from the members sorted per point.
+
+    For values sorted ascending, ``sum_{i<j} |x_i - x_j| = sum_k (2k - M - 1)
+    x_(k)``, so one sort and one weighted sum over the members replace the
+    ``M (M - 1) / 2`` pairs.  Members are upcast from the wire dtype to
+    float32 (float64 for a float64 wire) for the sort; the sum over members
+    and the spatial sum are float64.
+
+    The gridpoints are processed in tiles sized so that the working set
+    (members, sorted values and sort indices) stays within the float64
+    ``member_tile`` temporary of :func:`_abs_diff_weighted_sum`.
+
+    This is the identity behind ``physicsnemo.metrics.general.crps.kcrps``,
+    which returns only the combined score per point; the scorer keeps this
+    term as its own sum, and recovering it from ``kcrps`` by subtraction would
+    lose precision where the spread is small and break the exact zero for
+    identical members.
+
+    Parameters
+    ----------
+    blocks : Sequence[torch.Tensor]
+        The ensemble, in blocks of ``[K, variable, <spatial...>]`` members
+        (e.g. one per rank of the group).
+    weights : torch.Tensor
+        Spatial weights broadcastable over the spatial dims.
+    n_spatial : int
+        Number of trailing spatial dimensions.
+    w_flat : torch.Tensor | None, optional
+        Regional weights ``[n_points, region]``, by default None
+    points : tuple[int, int] | None, optional
+        Half-open range of flattened gridpoints to cover, by default all
+    member_tile : int, optional
+        Working-set bound, as for :func:`_abs_diff_weighted_sum`, by default
+        :data:`_PAIRWISE_MEMBER_TILE`
+
+    Returns
+    -------
+    torch.Tensor
+        Float64 ``[variable]`` tensor (``[variable, region]`` regional).
+    """
+    spatial = blocks[0].shape[blocks[0].ndim - n_spatial :]
+    flat = [b.reshape(b.shape[0], b.shape[1], -1) for b in blocks]
+    m = sum(b.shape[0] for b in flat)
+    n_var, n_points = flat[0].shape[1], flat[0].shape[2]
+    device = flat[0].device
+    lo, hi = points if points is not None else (0, n_points)
+    out_shape: tuple[int, ...] = (n_var,)
+    if w_flat is not None:
+        out_shape = (n_var, w_flat.shape[-1])
+    else:
+        w_points = torch.broadcast_to(weights, spatial).reshape(-1)
+    out = torch.zeros(out_shape, dtype=torch.float64, device=device)
+    if hi <= lo or m < 2:
+        return out
+    dtype = torch.float64 if flat[0].dtype == torch.float64 else torch.float32
+    # Per element: the members, their sorted values and int64 sort indices.
+    per_element = 2 * torch.finfo(dtype).bits // 8 + 8
+    tile = max(1, member_tile * n_points * 8 // (per_element * m))
+    coef = torch.arange(1, m + 1, device=device, dtype=dtype)
+    coef = 2 * coef - m - 1
+    for p0 in range(lo, hi, tile):
+        p1 = min(p0 + tile, hi)
+        x = torch.empty((n_var, p1 - p0, m), dtype=dtype, device=device)
+        k0 = 0
+        for b in flat:
+            x[:, :, k0 : k0 + b.shape[0]].copy_(b[:, :, p0:p1].permute(1, 2, 0))
+            k0 += b.shape[0]
+        x = torch.sort(x, dim=-1).values
+        # The coefficients sum to zero, so offsetting by the smallest member
+        # leaves the sum unchanged and makes identical members exactly zero.
+        x.sub_(x[..., :1].clone()).mul_(coef)
+        per_point = x.sum(dim=-1, dtype=torch.float64)
+        del x
+        if w_flat is not None:
+            out += per_point @ w_flat[p0:p1]
+        else:
+            out += (per_point * w_points[p0:p1]).sum(dim=-1)
+    return out
+
+
 @dataclass
 class _PendingExchange:
     """An in-flight (or ready) member exchange for one step."""
@@ -1743,14 +2243,16 @@ class PairwiseExchange:
         sum_{i<j} d(i,j) = (1/2) sum_g sum_{i in B_g} sum_{j in ALL} d(i,j)
 
     so every rank computes the same expression against every member and the
-    group reduction halves the total.  With ``defer_pairwise_one_step`` the
-    all-gather issued by one update completes during the next, overlapping
-    the model forward.
+    group reduction halves the total (``crps_kernel: pairwise``).  The
+    ``sorted`` kernel instead has each rank evaluate every member over its
+    share of the gridpoints (:func:`_sorted_pair_sum`), and the reduction
+    sums the shares.  With ``defer_pairwise_one_step`` the all-gather issued
+    by one update completes during the next, overlapping the model forward.
 
     Parameters
     ----------
     settings : OnlineSettings
-        Supplies the wire dtype, deferral and chunk size.
+        Supplies the kernel, wire dtype, deferral, chunk and tile sizes.
     """
 
     def __init__(self, settings: OnlineSettings) -> None:
@@ -1837,24 +2339,41 @@ class PairwiseExchange:
         n = len(pending.buf_index)
         out_shape: tuple[int, ...] = (n,) if ctx.w_flat is None else (n, ctx.n_regions)
         total = torch.zeros(out_shape, dtype=torch.float64, device=ctx.d_local.device)
+        kernel = crps_kernel_for(self._settings.crps_kernel, ctx.ensemble_size)
+        group = ctx.comm.group
         offset = 0
         for local, buffers, handle in zip(
             pending.local_chunks, pending.gathered, pending.work
         ):
             if handle is not None:
                 handle.wait()
-            members = torch.cat(buffers, dim=0)
             width = local.shape[1]
-            total[offset : offset + width] = _abs_diff_weighted_sum(
-                local,
-                members,
-                ctx.weights,
-                ctx.n_spatial,
-                member_tile=self._settings.pairwise_member_tile,
-                w_flat=ctx.w_flat,
-            )
+            if kernel == "sorted":
+                # Each rank of the group evaluates an equal share of the
+                # gridpoints; the reduce below sums the disjoint shares.
+                n_points = local[0, 0].numel()
+                share = (
+                    group.group_rank * n_points // group.group_size,
+                    (group.group_rank + 1) * n_points // group.group_size,
+                )
+                total[offset : offset + width] = _sorted_pair_sum(
+                    buffers,
+                    ctx.weights,
+                    ctx.n_spatial,
+                    w_flat=ctx.w_flat,
+                    points=share,
+                    member_tile=self._settings.pairwise_member_tile,
+                )
+            else:
+                total[offset : offset + width] = 0.5 * _abs_diff_weighted_sum(
+                    local,
+                    torch.cat(buffers, dim=0),
+                    ctx.weights,
+                    ctx.n_spatial,
+                    member_tile=self._settings.pairwise_member_tile,
+                    w_flat=ctx.w_flat,
+                )
             offset += width
-        total *= 0.5
         ctx.comm.reduce(total)
         return pending.lead_index, pending.buf_index, total
 
@@ -2140,6 +2659,139 @@ def add_stats_arrays(
         backend.add_array(template)
 
 
+class _ParallelZarrBackend(ZarrBackend):
+    """:class:`~earth2studio.io.ZarrBackend` for the statistics store's slab writes.
+
+    A slab touches one small chunk in each of several hundred arrays.  The
+    base backend lists every array's metadata on each :meth:`write` and
+    writes the chunks one after another, seconds per initial condition on a
+    parallel file system.  This one caches the layout and the array handles
+    (refreshed whenever the base class rereads the store or creates an
+    array) and writes the chunks on a thread pool.  :meth:`flush` waits for
+    every write and raises if any failed; reads flush first, so a flushed
+    store holds exactly what the base backend writes.
+
+    Parameters
+    ----------
+    *args : Any
+        Forwarded to :class:`~earth2studio.io.ZarrBackend`.
+    workers : int, optional
+        Writer threads; ``1`` writes synchronously, by default
+        :data:`_STATS_WRITE_WORKERS`
+    **kwargs : Any
+        Forwarded to :class:`~earth2studio.io.ZarrBackend`.
+    """
+
+    def __init__(
+        self, *args: Any, workers: int = _STATS_WRITE_WORKERS, **kwargs: Any
+    ) -> None:
+        self._pool = (
+            ThreadPoolExecutor(workers, thread_name_prefix="stats-write")
+            if workers > 1
+            else None
+        )
+        self._writes: list[Future] = []
+        self._last: dict[str, Future] = {}
+        self._arrays: dict[str, Mapping[Any, int]] | None = None
+        self._handles: dict[str, Any] = {}
+        super().__init__(*args, **kwargs)
+
+    def _forget_layout(self) -> None:
+        self._arrays = None
+        self._handles = {}
+
+    def _read_store_state(self, chunks: dict[str, int]) -> None:
+        self._forget_layout()
+        super()._read_store_state(chunks)
+
+    def _create(self, *args: Any, **kwargs: Any) -> Any:
+        self._forget_layout()
+        return super()._create(*args, **kwargs)
+
+    def _layout(
+        self,
+    ) -> tuple[dict[str, Mapping[Any, int]], dict[Any, np.ndarray]]:
+        if self._arrays is None:
+            self._arrays, _ = super()._layout()
+        return dict(self._arrays), dict(self.coords)
+
+    def _store(self, name: str, selection: tuple, data: np.ndarray) -> None:
+        array = self._handles.get(name)
+        if array is None:
+            array = self._handles[name] = self.root[name]
+        if any(not isinstance(index, slice) for index in selection):
+            array.oindex[selection] = data
+        else:
+            array[selection] = data
+
+    def _write_array(self, name: str, selection: tuple, data: np.ndarray) -> None:
+        if self._pool is None:
+            self._store(name, selection, data)
+            return
+        # Copied: the caller may reuse its buffer once write() returns.  Writes
+        # to one array run in submission order, as they would serially.
+        future = self._pool.submit(
+            self._store_after, self._last.get(name), name, selection, np.array(data)
+        )
+        self._writes.append(future)
+        self._last[name] = future
+
+    def _store_after(self, previous: Future | None, *args: Any) -> None:
+        # The pool runs tasks in submission order, so `previous` has already
+        # started: waiting on it cannot deadlock.
+        if previous is not None:
+            wait([previous])
+        self._store(*args)
+
+    def flush(self) -> None:
+        """Wait for every pending chunk write; raise the first failure.
+
+        All writes finish (or fail) before this returns, so nothing is left
+        writing behind an exception; failures after the first are logged.
+        """
+        writes, self._writes = self._writes, []
+        self._last = {}
+        wait(writes)
+        errors = [e for e in (f.exception() for f in writes) if e is not None]
+        for error in errors[1:]:
+            logger.error(f"Statistics store write also failed: {error!r}")
+        if errors:
+            raise errors[0]
+        super().flush()
+
+    def __getitem__(self, item: str) -> Any:
+        """Gets item in Zarr Group, flushing pending writes first.
+
+        Parameters
+        ----------
+        item : str
+        """
+        self.flush()
+        return super().__getitem__(item)
+
+    def read(self, *args: Any, **kwargs: Any) -> Any:
+        """Flush pending writes, then :meth:`ZarrBackend.read`.
+
+        Parameters
+        ----------
+        *args : Any
+            Forwarded to :meth:`ZarrBackend.read`.
+        **kwargs : Any
+            Forwarded to :meth:`ZarrBackend.read`.
+        """
+        self.flush()
+        return super().read(*args, **kwargs)
+
+    def close(self) -> None:
+        """Flush, reject later writes and stop the writer threads."""
+        try:
+            super().close()
+        finally:
+            if self._pool is not None:
+                self._pool.shutdown(wait=True)
+                self._pool = None
+
+
 def open_stats_store(
     path: str,
     array_groups: Sequence[tuple[CoordSystem, Sequence[str]]],
@@ -2147,6 +2799,7 @@ def open_stats_store(
     resume: bool,
     overwrite: bool,
     recorded: int = 0,
+    workers: int = _STATS_WRITE_WORKERS,
 ) -> ZarrBackend:
     """Create or reopen a statistics store on every rank.  Collective.
 
@@ -2154,7 +2807,8 @@ def open_stats_store(
     first, then rank 0 creates the store before the other ranks open it,
     through :func:`src.logs.rank0_first_checked`, so a failure on rank 0
     reaches every rank.  Each chunk holds one initial condition, on the
-    synchronous :class:`~earth2studio.io.ZarrBackend`.
+    synchronous :class:`~earth2studio.io.ZarrBackend` with its array writes
+    spread over a thread pool (:class:`_ParallelZarrBackend`).
 
     Parameters
     ----------
@@ -2172,6 +2826,8 @@ def open_stats_store(
         Items the progress store records as done, by default 0;
         :func:`src.output.prepare_store` refuses a resume into a missing
         store with records.
+    workers : int, optional
+        Threads writing each slab, by default :data:`_STATS_WRITE_WORKERS`
 
     Returns
     -------
@@ -2192,7 +2848,7 @@ def open_stats_store(
     prepare_store(path, resume, overwrite, rank, recorded)
 
     def _open() -> ZarrBackend:
-        backend = ZarrBackend(path, chunks={"time": 1})
+        backend = _ParallelZarrBackend(path, chunks={"time": 1}, workers=workers)
         add_stats_arrays(backend, array_groups, region_names)
         return backend
 
@@ -2321,6 +2977,9 @@ class OnlineScorer:
         """Start accumulating a new initial condition."""
         self._item = item
         self._seen_leads = set()
+        # Reads ahead for the previous item's unscored leads are not needed.
+        self._verification.discard_pending()
+        self._prefetch_from(np.datetime64(item.time, "ns"), 0)
         for stat in self._statistics:
             stat.reset(
                 len(self._lead_times),
@@ -2422,6 +3081,12 @@ class OnlineScorer:
         for i, lead in enumerate(leads):
             self._step(tensor[i], lead, variables, var_index)
 
+    def close(self) -> None:
+        """Stop the background verification reads.  Idempotent."""
+        self._verification.close()
+        if self._climatology is not None:
+            self._climatology.close()
+
     def finish_item(self, item: WorkItem) -> None:
         """Complete deferred work and write the IC's slab (group root).
 
@@ -2445,6 +3110,12 @@ class OnlineScorer:
         self._item = None
 
     # -- internals -----------------------------------------------------------
+
+    def _prefetch_from(self, time: np.datetime64, first: int) -> None:
+        """Start reading the verification of leads ``first`` onwards, up to the depth."""
+        last = min(first + self._verification.prefetch_depth, len(self._lead_times))
+        for index in range(first, last):
+            self._verification.prefetch(time + self._lead_times[index])
 
     def _flush_context(self) -> StepContext:
         """A field-free :class:`StepContext` for end-of-IC flushes."""
@@ -2496,6 +3167,7 @@ class OnlineScorer:
         valid_time = np.datetime64(self._item.time, "ns") + lead
         index = torch.tensor(var_index, device=self._device, dtype=torch.long)
         y = self._verification.get(valid_time).index_select(0, index)
+        self._prefetch_from(np.datetime64(self._item.time, "ns"), lead_index + 1)
         clim = (
             self._climatology.get(valid_time).index_select(0, index)
             if self._climatology is not None
@@ -2637,6 +3309,11 @@ class MultiRefScorer:
         """Write every reference's slab."""
         for scorer in self._scorers.values():
             scorer.finish_item(item)
+
+    def close(self) -> None:
+        """Stop every reference's background verification reads."""
+        for scorer in self._scorers.values():
+            scorer.close()
 
 
 # ---------------------------------------------------------------------------
@@ -3261,6 +3938,13 @@ class OnlineRun:
             "stats_store": settings.stats_store,
             "nan_policy": nan_policy,
         }
+        if any(isinstance(stat, FairCRPS) for stat in statistics):
+            # The kernel and wire dtype change the CRPS sums in the last bits;
+            # a resume must not mix them in one store.
+            manifest_tags["crps_pairwise"] = {
+                "kernel": crps_kernel_for(settings.crps_kernel, ensemble_size),
+                "wire_dtype": str(settings.pairwise_comm_dtype).replace("torch.", ""),
+            }
         # Items this run's progress store records as done, after order_items
         # dropped the partly recorded initial times: prepare_store refuses a
         # resume whose statistics store has gone missing while records remain.
@@ -3276,7 +3960,13 @@ class OnlineRun:
             store_names.append(named_store_filename(settings.stats_store, name))
             path = os.path.join(cfg.output.path, store_names[-1])
             stores[name] = open_stats_store(
-                path, groups, region_names, resume, overwrite, recorded
+                path,
+                groups,
+                region_names,
+                resume,
+                overwrite,
+                recorded,
+                workers=settings.stats_write_workers,
             )
             scorers[name] = OnlineScorer(
                 settings=settings,
@@ -3291,6 +3981,9 @@ class OnlineRun:
                     nan_policy=nan_policy,
                     valid_ranges=valid_ranges,  # type: ignore[arg-type]
                     regrid=output_regridder(cfg),
+                    comm=comm,
+                    prefetch=settings.verification_prefetch,
+                    split=settings.verification_shard,
                 ),
                 climatology=climatology,
                 variables=scored,
@@ -3321,6 +4014,10 @@ class OnlineRun:
             stores=stores,
             manifest_tags=manifest_tags,
         )
+
+    def close(self) -> None:
+        """Stop background verification reads; call it whether or not the run failed."""
+        self.scorer.close()
 
     def finalize(self) -> None:
         """Close the statistics stores and, on rank 0, derive the scores stores."""

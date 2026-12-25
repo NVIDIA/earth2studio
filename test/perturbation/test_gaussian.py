@@ -176,6 +176,15 @@ def test_correlated_spherical_gaussian_odd_even_lats(latents: list[int], nlat, d
     # Need a good statistical test for this
 
 
+def test_correlated_spherical_gaussian_members_uncorrelated():
+    x = _da(torch.zeros(4, 2, 32, 64), ("ensemble", "variable", "lat", "lon"))
+    perturbation = CorrelatedSphericalGaussian(noise_amplitude=1.0)
+    perturbation.set_rng(0)
+    noise = perturbation(x)
+    corr = np.corrcoef(noise.values.reshape(8, -1))
+    assert np.abs(corr - np.eye(8)).max() < 0.3
+
+
 @pytest.mark.parametrize(
     "perturbation",
     [lambda: Gaussian(), lambda: CorrelatedSphericalGaussian(noise_amplitude=1.0)],

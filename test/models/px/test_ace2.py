@@ -23,7 +23,8 @@ import torch
 import xarray as xr
 
 import earth2studio.models.px.ace2 as ace_src
-from earth2studio.data import ACE2p5ERA5Data, ACE2SXSHiELDData, Random, fetch_data
+from earth2studio.data import ACE2p5ERA5 as ACE2p5ERA5Source
+from earth2studio.data import ACE2SXSHiELDData, Random, fetch_data
 from earth2studio.data.ace2 import ACE_GRID_LAT, ACE_GRID_LON
 from earth2studio.grids import resolve_grid
 from earth2studio.lexicon.ace import ACELexicon
@@ -38,6 +39,9 @@ from earth2studio.models.px.ace2 import (
     _npdatetime64_to_cftime,
 )
 from earth2studio.utils.imports import OptionalDependencyFailure
+
+# fme requires tensors to already be on its active device.
+_DEVICE = ["cuda:0" if torch.cuda.is_available() else "cpu"]
 
 
 def _mock_fme_batch_data(monkeypatch):
@@ -182,7 +186,7 @@ class PhooStepper(torch.nn.Module):
         return output, None
 
 
-@pytest.mark.parametrize("device", ["cuda:0"])
+@pytest.mark.parametrize("device", _DEVICE)
 def test_ACE2ERA5_call(device):
     torch.cuda.empty_cache()
     # Use a single timestamp; forcing source will handle needed adjustments
@@ -245,7 +249,7 @@ def test_ACE2ERA5_call(device):
 
 
 @pytest.mark.parametrize("batch", [1, 2])
-@pytest.mark.parametrize("device", ["cuda:0"])
+@pytest.mark.parametrize("device", _DEVICE)
 def test_ACE2ERA5_iter(batch, device):
     torch.cuda.empty_cache()
     time = np.array([np.datetime64("2001-01-01T00:00")])
@@ -430,7 +434,7 @@ def test_ace2era5_input_dtype(dtype, device):
     xr.testing.assert_identical(x.e2s.as_numpy(), before.e2s.as_numpy())
 
 
-@pytest.mark.parametrize("device", ["cuda:0"])
+@pytest.mark.parametrize("device", _DEVICE)
 def test_ace2era5_conformance(device):
     p = ACE2ERA5(_DeterministicPhooStepper()).to(device)
     check_prognostic_contract(p, device=device)
@@ -521,10 +525,6 @@ def test_time_conversion_helpers_roundtrip():
     assert np.isnat(dt_bad[0])
     assert dt_bad[1] == np.datetime64("2005-01-01T00:00:00")
 
-
-# fme 2026.8.1 rejects tensors that are not already on get_device(), which is
-# CUDA whenever a GPU is visible, so tests run on the device fme will use.
-_DEVICE = ["cuda:0" if torch.cuda.is_available() else "cpu"]
 
 # (class, grid, default dt, checkpoint file, reference store)
 MODELS = [
@@ -649,10 +649,31 @@ def test_ace2p5_dt_override(cls, grid, dt, checkpoint, store):
 def test_ace2p5_default_sources_read_matching_store(cls, grid, dt, checkpoint, store):
     model = cls(_SmallStepper())
     initial, forcing = model.default_sources()
-    assert isinstance(initial, ACE2p5ERA5Data)
-    assert isinstance(forcing, ACE2p5ERA5Data)
+    assert isinstance(initial, ACE2p5ERA5Source)
+    assert isinstance(forcing, ACE2p5ERA5Source)
     assert initial.store == store
     assert forcing.store == store
+    assert model.lexicon is initial.lexicon is forcing.lexicon
+
+
+@pytest.mark.parametrize(
+    "cls, fme_name, label",
+    [
+        (ACE2p5ERA5, "TMP2m_mean", "t2m:mean:24h"),
+        (ACE2p5ERA5_6H, "eastward_surface_stress", "tauu:mean:6h"),
+        (ACE2p5ERA5_4Deg, "WIND10m_mean", "ws10m:mean:24h"),
+    ],
+)
+def test_ace2p5_output_declares_reference_quantity(cls, fme_name, label):
+    stepper = _SmallStepper()
+    stepper.out_names = [*stepper.out_names, fme_name]
+    model = cls(stepper)
+    output = model.output_coords(model.input_coords())
+    variables = output.coords["variable"].values
+    assert "tpf" in variables
+    assert "tp" not in variables
+    assert label in variables
+    assert label in output.attrs["earth2studio_statistics"]
 
 
 @pytest.mark.parametrize("cls, grid, dt, checkpoint, store", MODELS)

@@ -24,10 +24,11 @@ import pandas as pd
 import torch
 import xarray as xr
 
-from earth2studio.data import ACE2ERA5Data, ACE2p5ERA5Data, ACE2SXSHiELDData
+from earth2studio.data import ACE2ERA5Data, ACE2SXSHiELDData
+from earth2studio.data import ACE2p5ERA5 as ACE2p5ERA5Source
 from earth2studio.data.base import DataSource
 from earth2studio.grids import resolve_grid
-from earth2studio.lexicon.ace import ACELexicon
+from earth2studio.lexicon.ace import ACE2p5ERA5Lexicon, ACE2p5ERA5Lexicon6H, ACELexicon
 from earth2studio.models.auto import AutoModelMixin, Package
 from earth2studio.models.batch import batch_func
 from earth2studio.models.px.base import PrognosticModel
@@ -190,6 +191,7 @@ class ACE2ERA5(torch.nn.Module, AutoModelMixin, PrognosticMixin):
 
     # Registered grid of the horizontal domain. Subclasses on another grid override it.
     _GRID: str = "gaussian-f90"
+    _LEXICON: type[ACELexicon] = ACELexicon
 
     def __init__(
         self,
@@ -214,7 +216,7 @@ class ACE2ERA5(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         out_vars = list(self.stepper.out_names)
 
         # Use shared lexicon
-        self.lexicon = ACELexicon
+        self.lexicon = self._LEXICON
 
         # Establish internal variable orders
         self._all_in_variables_fme = sorted(set(in_vars))
@@ -861,6 +863,7 @@ class ACE2p5ERA5Base(StochasticACE2Base):
     _STORE: Literal["1deg-daily", "1deg-6hourly", "4deg-daily"] = "1deg-daily"
     _GRID: str = "gaussian-f90"
     _DEFAULT_DT: np.timedelta64 = np.timedelta64(24, "h")
+    _LEXICON = ACE2p5ERA5Lexicon
 
     def __init__(self, stepper: Any, dt: np.timedelta64 | None = None) -> None:
         super().__init__(stepper=stepper, dt=self._DEFAULT_DT if dt is None else dt)
@@ -875,8 +878,8 @@ class ACE2p5ERA5Base(StochasticACE2Base):
             reference store matching this checkpoint.
         """
         return (
-            ACE2p5ERA5Data(store=self._STORE),
-            ACE2p5ERA5Data(store=self._STORE),
+            ACE2p5ERA5Source(store=self._STORE),
+            ACE2p5ERA5Source(store=self._STORE),
         )
 
     @classmethod
@@ -996,6 +999,7 @@ class ACE2p5ERA5_6H(ACE2p5ERA5Base):
     _STORE = "1deg-6hourly"
     _GRID = "gaussian-f90"
     _DEFAULT_DT = np.timedelta64(6, "h")
+    _LEXICON = ACE2p5ERA5Lexicon6H
 
 
 @check_optional_dependencies()

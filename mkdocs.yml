@@ -230,6 +230,11 @@ plugins:
         color: '#3d7a26'
         text_color: '#fff'
         hide_in: [autosummary, filter]
+      provider:windborne:
+        label: WindBorne
+        color: '#343a40'
+        text_color: '#fff'
+        hide_in: [autosummary, filter]
       provider:ecmwf:
         label: ECMWF
         color: '#0b7285'
@@ -537,6 +542,7 @@ nav:
   - Developer Guide:
     - userguide/developer/index.md
     - Overview: userguide/developer/overview.md
+    - Software Maturity: userguide/developer/software_maturity.md
     - Dependencies: userguide/developer/dependency.md
     - Style: userguide/developer/style.md
     - Documentation: userguide/developer/documentation.md
@@ -577,6 +583,7 @@ nav:
     - Documentation: blog/categories/documentation.md
 - Scorecards:
   - scorecard/generated/index.md
+  - Scorecard methodology: scorecard/methodology.md
   - Prognostic models:
     - FCN3: scorecard/generated/fcn3.md
     - Aurora: scorecard/generated/aurora.md
@@ -590,6 +597,8 @@ nav:
     - Pangu: scorecard/generated/pangu.md
     - SFNO: scorecard/generated/sfno.md
     - StormCast: scorecard/generated/stormcast.md
+    - WeatherNext 2: scorecard/generated/wn2.md
+- Earth2Academy: https://nvidia.github.io/earth2academy/
 - Changelog: https://github.com/NVIDIA/earth2studio/blob/main/CHANGELOG.md
 not_in_nav: |
   404.md

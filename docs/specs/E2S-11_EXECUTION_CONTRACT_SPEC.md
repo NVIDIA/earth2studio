@@ -74,9 +74,13 @@ final lead time must be a multiple of the runner's step.
 class Runner(Protocol):
     supports_member_batching: bool
     def to(self, device) -> Runner
-    def output_coords(self, final_lead_time) -> Mapping[str, CoordinateSystem]
+    def output_coords(
+        self, final_lead_time
+    ) -> Mapping[str, CoordinateSystem | FrameSchema]
     def data_requests(self, item: WorkItem) -> tuple[DataRequest, ...] | None
-    def run_item(self, item: WorkItem) -> Iterator[Mapping[str, xr.DataArray]]
+    def run_item(
+        self, item: WorkItem
+    ) -> Iterator[Mapping[str, xr.DataArray | pd.DataFrame]]
 ```
 
 - **Built once, run per item.** A runner binds sources, never data; inputs are
@@ -85,7 +89,8 @@ class Runner(Protocol):
   (variables, grid, lead-time pattern), written to its own store. Each yielded
   mapping is one step, holding one output per stream that published at it.
   Different grids or cadences need separate streams. Names follow the producing
-  model or component.
+  model or component. Tabular streams yield DataFrames (see
+  [DataFrame streams](#dataframe-streams)).
 - **Requests.** `data_requests(item)` describes every `fetch_data` call without
   fetching, for predownload. `()` means no inputs; `None` means not knowable
   upfront.
@@ -122,6 +127,33 @@ Each yielded output has dimensions `time`, labeled `item.time` alone, then the
 schema's fixed dimensions, plus a leading `ensemble` labeled `item.member_ids`
 when the runner batches members. Its `lead_time` labels lie within the schema's;
 other fixed labels equal the schema's.
+
+#### DataFrame streams
+
+Tabular products, such as cyclone tracks or observation-space diagnostics, are
+streams whose outputs are pandas or cuDF DataFrames. `Pipeline` passes cuDF
+frames through unchanged, as it does device-backed fields; backends copy them to
+host memory.
+
+- **Schema.** `output_coords` gives a `FrameSchema`: column names mapped to
+  arrays of their dtypes, as model slots declare tabular inputs. It must hold a
+  `lead_time` column and must not hold `time` or `ensemble`, which `Pipeline`
+  adds.
+- **Outputs.** Each yielded frame holds at least the schema's columns, one row
+  per record; `Pipeline` drops other columns. A runner batching members adds an
+  `ensemble` column labeled with member IDs, as fields carry an `ensemble`
+  dimension. A frame may be empty.
+- **Supervision.** `Pipeline` adds a `time` column labeled `item.time`, scores
+  the frame, adds `ensemble` from the item's one member if it is missing, and
+  writes it. `output_variables`, `reduction` and `regridder` apply to field
+  streams only and raise `ValueError` for tabular ones.
+- **Storage.** A tabular stream's backend is a `FrameIOBackend` (see
+  [E2S-10_IO_SPEC.md](E2S-10_IO_SPEC.md#dataframe-backends)), such as
+  `ParquetBackend`, which writes one file per `(time, member)` when each item
+  flushes. Ranks never share a file, so distributed runs need no further
+  coordination, and resume is unchanged: an item is done once its files are
+  written. A rerun at another horizon would replace a finished item's file, so
+  the manifest records the items' final lead times for tabular streams.
 
 #### Seeding
 
@@ -167,6 +199,7 @@ class Pipeline:
         output: Mapping[str, IOBackend] | None = None,
         scorer: Scorer | None = None,
         output_variables: Mapping[str, Sequence[str]] | None = None,
+        reduction: Mapping[str, LeadReduction] | None = None,
         regridder: Mapping[str, Regridder] | None = None,
         progress: ProgressStore | None = None,
         device: torch.device | str = "auto",
@@ -185,11 +218,66 @@ At least one of `output` and `scorer` is required; `output=None` writes nothing,
 for scorer-only runs. `device="auto"`, the default, picks `cuda:{LOCAL_RANK}` when
 CUDA is available, otherwise CPU.
 
-`output`, `output_variables` and `regridder` map stream names to settings. A
-stream left out is not written (logged once), keeps all its variables, or keeps
-its grid. Variables are filtered before regridding; a regridder's `source_grid`
-must equal its stream's grid, and the stored grid becomes `target_grid` (`R4`,
-see [E2S-04_REGRID_SPEC.md](E2S-04_REGRID_SPEC.md)).
+`output`, `output_variables`, `reduction` and `regridder` map stream names to
+settings. A stream left out is not written (logged once), keeps all its
+variables, keeps every lead time, or keeps its grid. Each output is filtered,
+then reduced, then regridded, then scored and written. A regridder's
+`source_grid` must equal its stream's grid, and the stored grid becomes
+`target_grid` (`R4`, see [E2S-04_REGRID_SPEC.md](E2S-04_REGRID_SPEC.md)).
+
+#### Lead-time reductions
+
+A reduction turns a stream's outputs into fewer outputs on another lead axis,
+such as weekly means of a daily rollout, without wrapping the runner. It has
+the same per-item lifecycle as a `Scorer`:
+
+```python
+class LeadReduction(Protocol):
+    def output_coords(self, signature: CoordinateSystem) -> CoordinateSystem: ...
+    def begin_item(self, signature, final_lead_time) -> None: ...  # discard partial results
+    def update(self, x: xr.DataArray) -> list[xr.DataArray]: ...  # completed outputs
+    def finish_item(self) -> None: ...                            # raise if incomplete
+```
+
+`output_coords` plans the reduced store from the filtered signature, so the
+manifest, store and scorer all see the reduced lead axis and labels. `Pipeline`
+calls `begin_item` at the start of every item, passes each of the stream's
+outputs to `update`, and calls `finish_item` when the item ends. During setup
+it also calls `begin_item` once per distinct final lead time, so an item that
+cannot be reduced fails before any item runs. `Pipeline` deep-copies each
+reduction per stream, so a reduction holds the current item's partial results
+on itself and one instance may still be passed for several streams. Streams
+neither written nor scored are not reduced. An output holding none of a
+reduced stream's selected variables still reaches its reduction, as missing
+samples. Resume is per item, so partial results are never checkpointed. The
+progress manifest records the reduced schema, so a resume with other reduction
+settings is rejected when they change the stored labels or lead axis.
+
+`LeadWindow(window, method="mean", ends=None)` is the built-in
+reduction. The window ending at lead `e` covers `(e - window, e]` and is
+labelled `e`; a lead-0 initial condition never enters a window starting at 0.
+By default windows end at `window, 2 * window, ...` and every item's final lead
+time must be a whole number of windows; explicit `ends` may overlap, and leads
+outside every window are dropped. The window must be a whole number of the
+stream's cadence (the smallest gap between its planned positive leads), and the
+stream must plan every lead a window needs. Each stream closes its own windows,
+so streams of different cadence reduce independently. `method` is `mean`, `sum`,
+`min` or `max`, accumulated in place in at least float32; a variable an output
+lacks makes its window NaN. Variables always take the composed label of
+[E2S-03](E2S-03_TIME_STATISTICS_SPEC.md#statistics-of-model-outputs)
+(`t2m` becomes `t2m:mean:168h`), so stored fields say what they hold and
+verification can be fetched under the same labels; a stream whose labels do
+not compose cannot be reduced.
+
+#### Planning ahead
+
+`stored_coords(signatures, output_variables=, reduction=, regridder=)` returns
+what `run` stores per stream for the given runner signatures: selected variables,
+then the reduction's lead axis and labels, then the regridder's target grid.
+Frames pass through. It is the planning `run` itself uses and raises the same
+errors. It plans with copies of the reductions, so the instances passed are left
+unchanged. Callers use it to set up anything that needs the stored coordinates
+before the pipeline runs, such as a scorer or a verification store.
 
 #### Run loop
 
@@ -226,7 +314,8 @@ def run(self, items):
 ```
 
 `_emit` filters, regrids, calls `scorer.update`, adds `ensemble` if the store has
-it and `x` lacks it, then writes.
+it and `x` lacks it, then writes. Frames skip filtering and regridding and gain a
+`time` column instead.
 
 - **Stores span all items**, not the remaining ones, so a resume at any world
   size reuses them. Shorter final lead times leave fill values.
@@ -247,7 +336,9 @@ it and `x` lacks it, then writes.
 ```python
 class Scorer(Protocol):
     def begin_item(self, item: WorkItem) -> None: ...
-    def update(self, item: WorkItem, stream: str, x: xr.DataArray) -> None: ...
+    def update(
+        self, item: WorkItem, stream: str, x: xr.DataArray | pd.DataFrame
+    ) -> None: ...
     def finish_item(self, item: WorkItem) -> None: ...
 ```
 
@@ -284,7 +375,9 @@ class OutputManager:
 ```
 
 - `prepare` builds templates from the sorted unique item times and the sorted
-  union of `member_ids` and adds them to every backend. `Pipeline` runs it on
+  union of `member_ids` and adds them to every backend. Tabular streams get
+  their schema with leading `ensemble` and `time` columns through
+  `FrameIOBackend.add_table`; a backend of the wrong kind raises `ValueError`. `Pipeline` runs it on
   rank 0 first; on the other ranks it only validates (`I4`).
 - `write` skips streams without a backend; `flush` flushes all (`I9`).
 - `close` is idempotent: it closes every backend (`I11`) and returns the first
@@ -300,8 +393,8 @@ output = rank0_first(
 )
 ```
 
-`AsyncZarrBackend` needs its parallel labels at construction, so its caller
-supplies the item times.
+`AsyncZarrBackend` names its parallel dimensions at construction; `prepare` hands
+it the labels of every item through the template, like any other backend.
 
 #### Distributed writes
 
@@ -350,7 +443,8 @@ class ProgressStore:
 - **Listed once.** Only rank 0 calls `remaining`; `Pipeline` broadcasts it.
 
 `Pipeline` builds the manifest as JSON: `version` (`2`), `streams` (per stream:
-dims, non-spatial labels, grid ID and dtype, and whether it is written), `seed`
+dims, non-spatial labels, grid ID and dtype, or for tabular streams column dtypes
+and the items' distinct final lead times, and whether it is written), `seed`
 (`runner.seed` or `null`), `member_groups` (the distinct ordered member groups
 of the items, `[[]]` without members), and `tags`. The store merges its `tags` in, so a tag
 change is a mismatch. Model identity is not detectable, so callers record it in
@@ -446,6 +540,10 @@ All three batch members (`supports_member_batching = True`) and take
 | `X20` | A run or close failure on any rank raises on every rank at the end of `run` |
 | `X21` | With `sync`, every rank calls it once per round, idle ranks with `None` |
 | `X22` | With `source_member`, slots read from ensemble sources fetch the item's mapped members |
+| `X23` | A reduction must fit its stream and every item's final lead time, or `run` raises first |
+| `X24` | Frame schemas have `lead_time`, no `time`/`ensemble`; stores are `FrameIOBackend` |
+| `X25` | Frames hold their schema columns; `Pipeline` adds `time`, and `ensemble` for one member |
+| `X26` | `stored_coords` plans the variables, lead axis and grid `run` stores per stream |
 
 Tests live in `test/run/`. `X7`, `X9`'s collectives, `X13`, `X18`, `X20` and `X21` run
 under `torchrun` with two CPU ranks on gloo; the rest run single-process.
@@ -463,9 +561,8 @@ optional runner capability built on `(y, state)` (open decision 3).
    `run/pipeline.py`. Next: replace the eval `forecast`, `diagnostic` and
    `dlesym` pipelines with built-in runners.
 3. **Coupled runner.** `CoupledRunner` is done
-   ([E2S-12_COUPLING_SPEC.md](E2S-12_COUPLING_SPEC.md)), and `dev/examples/11_stormscope_coupling.py`
-   runs the Flash StormScope GOES and MRMS models as coupled components (GPU
-   check pending). Next: compare against the eval `stormscope` pipeline and
+   ([E2S-12_COUPLING_SPEC.md](E2S-12_COUPLING_SPEC.md)).
+   Next: compare against the eval `stormscope` pipeline and
    replace it.
 4. **Workflows.** `run.deterministic`, `run.diagnostic` and `run.ensemble` become
    thin wrappers over `Pipeline.from_model`.
@@ -495,8 +592,7 @@ optional runner capability built on `(y, state)` (open decision 3).
 ### Integration checks
 
 1. `PrognosticRunner` matches `run.deterministic` — `test/run/test_runner.py`.
-2. A hand-written runner stops early and returns `None` data requests —
-   `dev/examples/06_runner.py`.
+2. A hand-written runner stops early and returns `None` data requests.
 3. `Pipeline` drives `PrognosticRunner` and `DiagnosticRunner` identically,
    writing one store per stream — `test/run/test_pipeline.py`; `CoupledRunner`
    too — `test/coupling/test_coupled_pipeline.py`.

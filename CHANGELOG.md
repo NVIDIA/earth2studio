@@ -7,7 +7,137 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.0.0] - 2026-11-xx
+## [1.1.0a0] - xxxx-xx-xx
+
+### Added
+
+- Added `ACE2SXSHiELDData` for the published ACE2S-X-SHiELD initial conditions and
+  forcing, and `earth2studio.data.ACE2p5ERA5` for the Ai2 reference Zarr stores.
+- Added a 4° Gaussian grid (`gaussian-4deg`) and ACE2.5 diagnostic lexicon entries.
+- Added the ACE2.5-ERA5 daily, 6-hourly, and 4° prognostic models, the
+  ACE2S-X-SHiELD prognostic model, and the HiROv2 downscaler.
+
+- Eval recipe: `load_args_by_member` builds one ensemble from multiple
+  prognostic checkpoints for online scoring.
+- `DWDSynop` reads live SYNOP surface observations from DWD’s German and
+  international BUFR feeds.
+- `DWDSynop` defaults to wide NNJA-style observation frames for `HealDAv2` and
+  supports `layout="long"`.
+- `Pipeline` lead-time reductions per stream, such as weekly means with `LeadWindow`.
+- `earth2studio.run.stored_coords` returns the coordinates a `Pipeline` will store
+  for each stream, so a scorer or verification store can be set up before the
+  pipeline runs.
+- DataFrame output streams: runners may declare a `FrameSchema` stream and yield
+  `pd.DataFrame` outputs, which `Pipeline` scores and writes through the new
+  `FrameIOBackend` protocol. `ParquetBackend` stores one Parquet file per time and
+  member.
+- `CDS_ERA5` serves ERA5 on the 137 model levels from the
+  `reanalysis-era5-complete` dataset: `u`, `v`, `w`, `t`, `q`, `clwc`, `ciwc`,
+  `crwc` and `cswc` with the suffix `k` (e.g. `t137k`), as in `ARCO_ERA5`.
+- `Pipeline.run_items`, which runs a rank's work items and can be overridden to run
+  items that become known during the run.
+- `DerivedHDW` diagnostic for the Hot-Dry-Windy Index, a fire weather index from
+  near-surface wind speed and vapor pressure deficit.
+- TC tracking recipe: unstable batches are retried by whichever rank is free, as soon
+  as the unstable attempt is written, instead of on the same rank.
+- TC tracking recipe: WeatherNext 2 Cyclones with its built-in cyclone tracker,
+  and a notebook comparing its intensities with those of TempestExtremes.
+- TC tracking recipe: analysis notebooks and their helpers in `analysis/`, with a
+  lightweight environment of their own; all units metric.
+- `WeatherNext2` prognostic model: Google DeepMind's operational WeatherNext 2, with its
+  four checkpoints.
+- `NomadsGDASObsConv(dump="gfs")` reads the early-cutoff GFS observation dump, posted
+  about 3 h after the cycle time instead of about 6 h for the GDAS dump.
+- Scorecard updates: a WeatherNext 2 scorecard, IFS analysis initial conditions, and a
+  restructured docs page.
+
+### Changed
+
+- Renamed the AIDA assimilation models to `WeatherMesh5CDA` (analysis only) and
+  `WeatherMesh5CWithDA` (analysis plus forecast), and the `da-aida` extra to
+  `da-weathermesh5c`, to avoid a naming conflict with another product.
+- Eval recipe online scoring writes statistics on a thread pool for faster writes.
+- Eval recipe window means over lead time move from the `window_mean` runner to
+  `output.lead_window`, applied through `Pipeline` with `LeadWindow` for any runner.
+  Stored variables carry the window in their labels (`t2m:mean:720h`), so sources
+  with native time statistics verify them.
+- HealDA v2 model refresh: `HealDAv2` now loads the new Muon-trained checkpoint by
+  default, with improved forecast skill. Hugging Face pinned to a commit; healda moved
+  to 0.2.0.
+- Eval recipe online fair CRPS uses a faster sort-based kernel from 8 members up.
+
+### Deprecated
+
+- `AsyncZarrBackend(parallel_coords=...)`: name the dimensions with `parallel_dims`
+  (default `("ensemble", "time", "lead_time")`). Their labels now come from the
+  `add_array` template; `parallel_coords` still works by its keys and warns.
+
+### Removed
+
+### Fixed
+
+- `reduce_statistics` hides its progress bar when there are no reductions to
+  run.
+- TC tracking recipe: the `DetectNodes` commands of all configs search the warm core
+  within 1 degree of the pressure minimum and take the wind within 2 degrees, as in
+  the tropical cyclone example of TempestExtremes (Ullrich et al. 2021); they had 0
+  and 5 degrees. Tracks made with the old values are not comparable with new ones.
+- `CFS_FX_Flux`, `CFS_Reforecast_FX_Flux` and `IFS_ENS_FX` return NaN instead of
+  9999 for masked GRIB points.
+- `ISD` returns the largest cloud fraction across all reported layers and total
+  cover for `tcc`.
+- `CorrelatedSphericalGaussian` draws spatially correlated noise independently
+  for each batched ensemble member.
+- `ISD` preserves leading zeros in station IDs when reading observations.
+- `IBTrACS` matches exact observation times and excludes rows between requested
+  tolerance windows.
+- `energy_score` preserves float32 precision above 25 members when the mean is
+  large relative to spread.
+- `split_coords` returns an empty tensor list when the selected axis has no
+  labels.
+- `normalize_time_tolerance` raises `ValueError` for negative symmetric
+  tolerances or `NaT` bounds.
+- `crps` (non-fair) returns NaN for NaN observations and NaN ensemble members, like
+  `crps(fair=True)`, instead of a finite score (0.0 for a NaN observation).
+- `OISST(device="cuda")` returns a CuPy-backed array on the requested device instead
+  of raising `ValueError: NumPy backend requires a CPU device`.
+- `OPERA` returns `tprate` in kg m-2 s-1 (converted from the mm h-1 stored in the
+  files) and supports `tpf` as the same quantity, so `tprate` has one unit across
+  data sources. The vocabulary entry for `tprate` now documents kg m-2 s-1.
+- Fixed noisy StormScope Flash GOES forecasts when a missing input band masked
+  every history patch; fill raw NaNs before normalization and patch masking.
+- `CAMulator` converts the CO2 forcing from ppm to mol mol-1 in float64; the
+  float32 round trip lost one ulp for some values and broke bitwise agreement
+  with the CREDIT toolbox after a few steps.
+- `CFS_FX_Flux` and `CFS_Reforecast_FX_Flux` return `tcc`, `hcc`, `mcc` and `lcc` as
+  a 0-1 fraction instead of the percent stored in the GRIB files.
+- Fixed `ISD` returning multi-hour (3, 6, 12, 24 hour) precipitation totals as
+  hourly `tp`.
+- Fixed `ISD` returning duplicate observations when the tolerance windows of
+  several requested times overlap, and missing observations from the neighboring
+  year when a window crosses a year boundary.
+- Fixed weighted running variance and standard deviation (`batch_update=True`) to use
+  the same weighted denominator as the non-batched statistic.
+- CMIP6 `tcc` and `sic` are now returned as fractions (0-1) instead of percent, detecting
+  percent from the field maximum so sparse fields convert correctly.
+- Fixed asymmetric cyclic coordinate reorderings in map_coords bypassing the torch.roll
+  path.
+- `GHCNDaily` returns `sde` from snow depth (`SNWD`) and `sd` from the water
+  equivalent of snow on the ground (`WESD`). `sde` returned the day's snowfall
+  (`SNOW`) and `sd` the snow depth, which is not a water equivalent.
+
+### Security
+
+### Dependencies
+
+- The `data` extra now requires `earth2bufr` version 0.1.2 or later.
+- Raised the `huggingface-hub` and `fsspec` minimums to `1.6.0` and `2024.12.0`
+  for reading Zarr stores from Hugging Face buckets.
+- Updated the `ace2` extra to fme `v2026.10.0` for the new checkpoints and
+  PhysicsNeMo 2.2.2 or later for HiROv2 sampling. The fme update changes
+  `conserve_dry_air`, so ACE2-ERA5 results may differ from the prior release.
+
+## [1.0.0] - 2026-11-18
 
 Breaking API changes; see [MIGRATION.md](MIGRATION.md) for upgrade instructions.
 
@@ -25,16 +155,6 @@ Breaking API changes; see [MIGRATION.md](MIGRATION.md) for upgrade instructions.
 - NNJA raw conventional dumps, GPS-RO profile metadata, and IASI radiances.
 - NumPy/CuPy field backends, an autograd-preserving Torch backend, and `.e2s` accessors.
 - Model contract checks and component specifications.
-- Added ACE2S-X-SHiELD (`ACE2SXSHiELD`) and the HiROv2 downscaler, plus
-  `ACE2SXSHiELDData` for the published X-SHiELD initial conditions and forcing.
-  Both models use the existing `ace2` extra.
-- Added the ACE2.5-ERA5 prognostic models (`ACE2p5ERA5` for the 1° daily
-  checkpoint, `ACE2p5ERA5_6H` for the 1° 6-hourly checkpoint, and
-  `ACE2p5ERA5_4Deg` for the 4° daily checkpoint) and `ACE2p5ERA5Data`, which reads
-  the ACE2.5-ERA5 reference Zarr stores from the Hugging Face bucket. The models use
-  the existing `ace2` extra.
-- Added a 4° Gaussian grid (`gaussian-4deg`) and lexicon entries for the ACE2.5
-  surface stress and `*_mean` outputs.
 
 ### Changed
 
@@ -73,13 +193,6 @@ Breaking API changes; see [MIGRATION.md](MIGRATION.md) for upgrade instructions.
 
 - Added core CuPy (Linux/Windows), RMM (Linux), and pyproj dependencies.
 - Added `weathermesh5c` and `da-aida` extras; updated HealDA.
-- Moved the `ace2` extra's fme git pin from `e211cad` to ace tag `v2026.10.0`, which
-  is required to load the ACE2.5-ERA5 6-hourly and 4° checkpoints (the intermediate
-  `v2026.8.1` pin cannot load them). The pin change may alter ACE2-ERA5 outputs,
-  because fme 2026.8.1 changed `conserve_dry_air`; re-validate ACE2-ERA5 results
-  before relying on exact numbers.
-- Raised the `huggingface-hub` minimum to `1.6.0`, the first release that reads
-  `hf://buckets/` paths used by `ACE2p5ERA5Data`.
 
 ## [0.20.0] - 2026-10-29
 

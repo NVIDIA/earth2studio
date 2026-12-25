@@ -1840,17 +1840,17 @@ wheels = [
 
 [[package]]
 name = "earth2bufr"
-version = "0.1.1"
+version = "0.1.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pyarrow" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c5/9c/9905fdd24862b702ece48ddeb50ef75485817fb07a8f8b2d64d4b5d53071/earth2bufr-0.1.1.tar.gz", hash = "sha256:641428fe03e2314362fac3b29abfd9fe4430edaf90eb0738d42b088d17dd49e7", size = 411201, upload-time = "2026-10-26T20:38:48.331Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b9/9b/fb0bb515241419ea12155118e9d7cead91f6a10518aa43dc8cdf451cda33/earth2bufr-0.1.2.tar.gz", hash = "sha256:22496e61d7e0dddca6927ae6d82413b64cc94af8ec5c101869e20e38e98ad0e1", size = 413943, upload-time = "2026-12-09T02:18:33.761Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/18/06/cceaee843665144f64bfad0b3d8e20ddb19c81052d255964dde9030d14cf/earth2bufr-0.1.1-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:848cb6047979d0928348f231a450e98fdf818a8c97869c6d2e31628d9ab0aec8", size = 2400058, upload-time = "2026-10-26T20:37:20.996Z" },
-    { url = "https://files.pythonhosted.org/packages/9f/a6/e157591c42a99a5162869e54c690787f858ff1f4a9287d6f649e0866d716/earth2bufr-0.1.1-cp311-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:196e8859a8a2216c65ef0b8683e9c4be2d0e96853a2db541844a8e7695d068c1", size = 2541598, upload-time = "2026-10-26T20:37:45.276Z" },
-    { url = "https://files.pythonhosted.org/packages/9a/e0/b8a5643dd6c6fc9a5f8294e0cd0a2503a4021a6e868933b47d0357020ce5/earth2bufr-0.1.1-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:bba9a0f3f27b9cc28648cbdd5d944d88758a47be355508e59a9bea5cbe9a36a5", size = 2768124, upload-time = "2026-10-26T20:38:06.198Z" },
-    { url = "https://files.pythonhosted.org/packages/e6/da/b517356ddec4aab9cb7ed7789cf12a09518baf4aaf6c5f7184dbc7d620ee/earth2bufr-0.1.1-cp311-abi3-win_amd64.whl", hash = "sha256:1c33b74679db4f7368a1eb6c928cb3bb4eb01a5f85c3ff6197cc16647d0ba26e", size = 2913477, upload-time = "2026-10-26T20:38:29.966Z" },
+    { url = "https://files.pythonhosted.org/packages/8d/4b/74046d7e1f875151a27e8418e57ada78183f065818956b69e5957ed2822c/earth2bufr-0.1.2-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:569aab00d25febf307ba1e887597a359de3d5af565826d845c30f00682917735", size = 2408433, upload-time = "2026-12-09T02:17:09.905Z" },
+    { url = "https://files.pythonhosted.org/packages/86/50/ec543fca4e4d8436ca71637cc153e7edd272733d752cc569a43a31873af2/earth2bufr-0.1.2-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:f056d97b72e3187bd3ab7cbc204bcee7ef2e81f2555ab40f52ea08d0873a14f6", size = 2545413, upload-time = "2026-12-09T02:17:26.372Z" },
+    { url = "https://files.pythonhosted.org/packages/90/98/9575718df7a2c4e327414b4d4205139c6b83b1aaafe4c5684cdd964d2bbf/earth2bufr-0.1.2-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:bc1d681cc4d46761325efa8f5e6b0246dc648c3b78d55db248974884e6e0dc59", size = 2776053, upload-time = "2026-12-09T02:17:54.318Z" },
+    { url = "https://files.pythonhosted.org/packages/12/06/abcee7b151eccb9405a5d384ae07eafcabef0826676933ec512031aa9bdd/earth2bufr-0.1.2-cp311-abi3-win_amd64.whl", hash = "sha256:aeca70707c76e7864c75cbeea9e3c25d07784d8132511b5be252866fc931f25f", size = 2931627, upload-time = "2026-12-09T02:18:14.16Z" },
 ]
 
 [[package]]
@@ -1899,6 +1899,7 @@ dependencies = [
 [package.optional-dependencies]
 ace2 = [
     { name = "fme", version = "2026.10.0", source = { git = "https://github.com/ai2cm/ace.git?rev=8935f50b630f7aaf68702fbb61c154159f28678a#8935f50b630f7aaf68702fbb61c154159f28678a" } },
+    { name = "nvidia-physicsnemo" },
     { name = "pandas" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12' and extra == 'extra-12-earth2studio-ace2' or extra == 'extra-12-earth2studio-ace2' and (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation' or extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-sfno') or extra == 'extra-12-earth2studio-aifs' and (extra == 'extra-12-earth2studio-aifs2' or extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2' and (extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2ens' and extra == 'extra-12-earth2studio-aifsens' or (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation') and extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-samudrace' and extra == 'extra-12-earth2studio-sfno'" },
     { name = "scipy", version = "1.18.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and extra == 'extra-12-earth2studio-ace2' or extra == 'extra-12-earth2studio-ace2' and (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation' or extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-sfno') or extra == 'extra-12-earth2studio-aifs' and (extra == 'extra-12-earth2studio-aifs2' or extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2' and (extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2ens' and extra == 'extra-12-earth2studio-aifsens' or (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation') and extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-samudrace' and extra == 'extra-12-earth2studio-sfno'" },
@@ -2024,31 +2025,6 @@ cyclone = [
     { name = "cupy-cuda13x" },
     { name = "scikit-image" },
 ]
-da-aida = [
-    { name = "aiohttp" },
-    { name = "aiohttp-retry" },
-    { name = "arraylake", marker = "python_full_version >= '3.12'" },
-    { name = "cdsapi" },
-    { name = "cfgrib" },
-    { name = "cudf-cu13" },
-    { name = "earth2bufr" },
-    { name = "eccodes" },
-    { name = "eccodeslib" },
-    { name = "ecmwf-opendata" },
-    { name = "eumdac" },
-    { name = "gribberish", marker = "python_full_version >= '3.12'" },
-    { name = "icechunk", marker = "python_full_version >= '3.12'" },
-    { name = "intake-esgf", marker = "python_full_version >= '3.12'" },
-    { name = "pcodec", marker = "python_full_version >= '3.12'" },
-    { name = "pystac-client" },
-    { name = "rasterio", version = "1.4.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "rasterio", version = "1.5.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "rioxarray", version = "0.19.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "rioxarray", version = "0.22.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "scipy", version = "1.18.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "weathermesh-5c", extra = ["windborne"] },
-]
 da-cosmo = [
     { name = "cupy-cuda13x" },
     { name = "einops" },
@@ -2084,6 +2060,31 @@ da-stormcast = [
     { name = "pyproj" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+da-weathermesh5c = [
+    { name = "aiohttp" },
+    { name = "aiohttp-retry" },
+    { name = "arraylake", marker = "python_full_version >= '3.12'" },
+    { name = "cdsapi" },
+    { name = "cfgrib" },
+    { name = "cudf-cu13" },
+    { name = "earth2bufr" },
+    { name = "eccodes" },
+    { name = "eccodeslib" },
+    { name = "ecmwf-opendata" },
+    { name = "eumdac" },
+    { name = "gribberish", marker = "python_full_version >= '3.12'" },
+    { name = "icechunk", marker = "python_full_version >= '3.12'" },
+    { name = "intake-esgf", marker = "python_full_version >= '3.12'" },
+    { name = "pcodec", marker = "python_full_version >= '3.12'" },
+    { name = "pystac-client" },
+    { name = "rasterio", version = "1.4.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "rasterio", version = "1.5.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "rioxarray", version = "0.19.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "rioxarray", version = "0.22.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "weathermesh-5c", extra = ["windborne"] },
 ]
 data = [
     { name = "aiohttp" },
@@ -2312,11 +2313,11 @@ docs = [
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", marker = "extra == 'all'", specifier = ">=3.9.0" },
-    { name = "aiohttp", marker = "extra == 'da-aida'", specifier = ">=3.9.0" },
+    { name = "aiohttp", marker = "extra == 'da-weathermesh5c'", specifier = ">=3.9.0" },
     { name = "aiohttp", marker = "extra == 'data'", specifier = ">=3.9.0" },
     { name = "aiohttp", marker = "extra == 'weathermesh5c'", specifier = ">=3.9.0" },
     { name = "aiohttp-retry", marker = "extra == 'all'", specifier = ">=2.8.3" },
-    { name = "aiohttp-retry", marker = "extra == 'da-aida'", specifier = ">=2.8.3" },
+    { name = "aiohttp-retry", marker = "extra == 'da-weathermesh5c'", specifier = ">=2.8.3" },
     { name = "aiohttp-retry", marker = "extra == 'data'", specifier = ">=2.8.3" },
     { name = "aiohttp-retry", marker = "extra == 'weathermesh5c'", specifier = ">=2.8.3" },
     { name = "anemoi-models", marker = "extra == 'aifs'", specifier = "==0.5.1" },
@@ -2324,17 +2325,17 @@ requires-dist = [
     { name = "anemoi-models", marker = "extra == 'aifs2ens'", specifier = "==0.11.2" },
     { name = "anemoi-models", marker = "extra == 'aifsens'", specifier = "==0.5.1" },
     { name = "arraylake", marker = "python_full_version >= '3.12' and extra == 'all'", specifier = ">=1.0.0" },
-    { name = "arraylake", marker = "python_full_version >= '3.12' and extra == 'da-aida'", specifier = ">=1.0.0" },
+    { name = "arraylake", marker = "python_full_version >= '3.12' and extra == 'da-weathermesh5c'", specifier = ">=1.0.0" },
     { name = "arraylake", marker = "python_full_version >= '3.12' and extra == 'data'", specifier = ">=1.0.0" },
     { name = "arraylake", marker = "python_full_version >= '3.12' and extra == 'weathermesh5c'", specifier = ">=1.0.0" },
     { name = "cbottle", marker = "python_full_version >= '3.12' and extra == 'all'", git = "https://github.com/NVlabs/cBottle.git?rev=f0f519987589cc0b368ab892a1adfb2fb30a5587" },
     { name = "cbottle", marker = "python_full_version >= '3.12' and extra == 'cbottle'", git = "https://github.com/NVlabs/cBottle.git?rev=f0f519987589cc0b368ab892a1adfb2fb30a5587" },
     { name = "cdsapi", marker = "extra == 'all'", specifier = ">=0.7.5" },
-    { name = "cdsapi", marker = "extra == 'da-aida'", specifier = ">=0.7.5" },
+    { name = "cdsapi", marker = "extra == 'da-weathermesh5c'", specifier = ">=0.7.5" },
     { name = "cdsapi", marker = "extra == 'data'", specifier = ">=0.7.5" },
     { name = "cdsapi", marker = "extra == 'weathermesh5c'", specifier = ">=0.7.5" },
     { name = "cfgrib", marker = "extra == 'all'", git = "https://github.com/NickGeneva/cfgrib.git?rev=6a9af3173d7050b5fa5d221755f97e6ecb8c3433" },
-    { name = "cfgrib", marker = "extra == 'da-aida'", git = "https://github.com/NickGeneva/cfgrib.git?rev=6a9af3173d7050b5fa5d221755f97e6ecb8c3433" },
+    { name = "cfgrib", marker = "extra == 'da-weathermesh5c'", git = "https://github.com/NickGeneva/cfgrib.git?rev=6a9af3173d7050b5fa5d221755f97e6ecb8c3433" },
     { name = "cfgrib", marker = "extra == 'data'", git = "https://github.com/NickGeneva/cfgrib.git?rev=6a9af3173d7050b5fa5d221755f97e6ecb8c3433" },
     { name = "cfgrib", marker = "extra == 'weathermesh5c'", git = "https://github.com/NickGeneva/cfgrib.git?rev=6a9af3173d7050b5fa5d221755f97e6ecb8c3433" },
     { name = "cftime" },
@@ -2343,11 +2344,11 @@ requires-dist = [
     { name = "cucim-cu13", marker = "extra == 'all'", specifier = ">=25.4.0" },
     { name = "cucim-cu13", marker = "extra == 'cyclone'", specifier = ">=25.4.0" },
     { name = "cudf-cu13", marker = "extra == 'all'", specifier = ">=26.2.0" },
-    { name = "cudf-cu13", marker = "extra == 'da-aida'", specifier = ">=26.2.0" },
     { name = "cudf-cu13", marker = "extra == 'da-healda'", specifier = ">=26.2.0" },
     { name = "cudf-cu13", marker = "extra == 'da-healda-v2'", specifier = ">=26.2.0" },
     { name = "cudf-cu13", marker = "extra == 'da-interp'", specifier = ">=26.2.0" },
     { name = "cudf-cu13", marker = "extra == 'da-stormcast'", specifier = ">=26.2.0" },
+    { name = "cudf-cu13", marker = "extra == 'da-weathermesh5c'", specifier = ">=26.2.0" },
     { name = "cupy-cuda13x", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
     { name = "cupy-cuda13x", marker = "extra == 'all'" },
     { name = "cupy-cuda13x", marker = "extra == 'cyclone'" },
@@ -2364,10 +2365,10 @@ requires-dist = [
     { name = "dm-tree", marker = "extra == 'gencast'", specifier = ">=0.1.9" },
     { name = "dm-tree", marker = "extra == 'graphcast'", specifier = ">=0.1.9" },
     { name = "dm-tree", marker = "extra == 'weathernext'", specifier = ">=0.1.9" },
-    { name = "earth2bufr", marker = "extra == 'all'", specifier = ">=0.1.1" },
-    { name = "earth2bufr", marker = "extra == 'da-aida'", specifier = ">=0.1.1" },
-    { name = "earth2bufr", marker = "extra == 'data'", specifier = ">=0.1.1" },
-    { name = "earth2bufr", marker = "extra == 'weathermesh5c'", specifier = ">=0.1.1" },
+    { name = "earth2bufr", marker = "extra == 'all'", specifier = ">=0.1.2" },
+    { name = "earth2bufr", marker = "extra == 'da-weathermesh5c'", specifier = ">=0.1.2" },
+    { name = "earth2bufr", marker = "extra == 'data'", specifier = ">=0.1.2" },
+    { name = "earth2bufr", marker = "extra == 'weathermesh5c'", specifier = ">=0.1.2" },
     { name = "earth2grid", marker = "extra == 'all'", git = "https://github.com/NVlabs/earth2grid.git?rev=11dcf1b0787a7eb6a8497a3a5a5e1fdcc31232d3" },
     { name = "earth2grid", marker = "extra == 'cbottle'", git = "https://github.com/NVlabs/earth2grid.git?rev=11dcf1b0787a7eb6a8497a3a5a5e1fdcc31232d3" },
     { name = "earth2grid", marker = "extra == 'da-healda'", git = "https://github.com/NVlabs/earth2grid.git?rev=11dcf1b0787a7eb6a8497a3a5a5e1fdcc31232d3" },
@@ -2380,11 +2381,11 @@ requires-dist = [
     { name = "earthkit-regrid", marker = "extra == 'aifs2ens'", specifier = ">=0.5.1" },
     { name = "earthkit-regrid", marker = "extra == 'aifsens'", specifier = "==0.4.0" },
     { name = "eccodes", marker = "extra == 'all'", specifier = ">=2.39.2" },
-    { name = "eccodes", marker = "extra == 'da-aida'", specifier = ">=2.39.2" },
+    { name = "eccodes", marker = "extra == 'da-weathermesh5c'", specifier = ">=2.39.2" },
     { name = "eccodes", marker = "extra == 'data'", specifier = ">=2.39.2" },
     { name = "eccodes", marker = "extra == 'weathermesh5c'", specifier = ">=2.39.2" },
     { name = "eccodeslib", marker = "extra == 'all'", specifier = ">=2.39.2" },
-    { name = "eccodeslib", marker = "extra == 'da-aida'", specifier = ">=2.39.2" },
+    { name = "eccodeslib", marker = "extra == 'da-weathermesh5c'", specifier = ">=2.39.2" },
     { name = "eccodeslib", marker = "extra == 'data'", specifier = ">=2.39.2" },
     { name = "eccodeslib", marker = "extra == 'weathermesh5c'", specifier = ">=2.39.2" },
     { name = "ecmwf-opendata", marker = "extra == 'aifs'", specifier = ">=0.3.29" },
@@ -2392,7 +2393,7 @@ requires-dist = [
     { name = "ecmwf-opendata", marker = "extra == 'aifs2ens'", specifier = ">=0.3.29" },
     { name = "ecmwf-opendata", marker = "extra == 'aifsens'", specifier = ">=0.3.29" },
     { name = "ecmwf-opendata", marker = "extra == 'all'", specifier = ">=0.3.29" },
-    { name = "ecmwf-opendata", marker = "extra == 'da-aida'", specifier = ">=0.3.29" },
+    { name = "ecmwf-opendata", marker = "extra == 'da-weathermesh5c'", specifier = ">=0.3.29" },
     { name = "ecmwf-opendata", marker = "extra == 'data'", specifier = ">=0.3.29" },
     { name = "ecmwf-opendata", marker = "extra == 'weathermesh5c'", specifier = ">=0.3.29" },
     { name = "einops", marker = "extra == 'all'" },
@@ -2404,7 +2405,7 @@ requires-dist = [
     { name = "einops", marker = "extra == 'da-stormcast'", specifier = ">=0.8.1" },
     { name = "einops", marker = "extra == 'stormcast'", specifier = ">=0.8.1" },
     { name = "eumdac", marker = "extra == 'all'", specifier = ">=3.1.0" },
-    { name = "eumdac", marker = "extra == 'da-aida'", specifier = ">=3.1.0" },
+    { name = "eumdac", marker = "extra == 'da-weathermesh5c'", specifier = ">=3.1.0" },
     { name = "eumdac", marker = "extra == 'data'", specifier = ">=3.1.0" },
     { name = "eumdac", marker = "extra == 'weathermesh5c'", specifier = ">=3.1.0" },
     { name = "flash-attn", marker = "extra == 'aifs'" },
@@ -2417,27 +2418,27 @@ requires-dist = [
     { name = "flax", marker = "extra == 'weathernext'", specifier = ">=0.10.6" },
     { name = "fme", marker = "extra == 'ace2'", git = "https://github.com/ai2cm/ace.git?rev=8935f50b630f7aaf68702fbb61c154159f28678a" },
     { name = "fme", marker = "extra == 'samudrace'", specifier = "==2026.4.0" },
-    { name = "fsspec", specifier = ">=2024.2.0" },
+    { name = "fsspec", specifier = ">=2024.12.0" },
     { name = "gcsfs" },
     { name = "gribberish", marker = "python_full_version >= '3.12' and extra == 'all'", specifier = ">=1.5.0" },
-    { name = "gribberish", marker = "python_full_version >= '3.12' and extra == 'da-aida'", specifier = ">=1.5.0" },
+    { name = "gribberish", marker = "python_full_version >= '3.12' and extra == 'da-weathermesh5c'", specifier = ">=1.5.0" },
     { name = "gribberish", marker = "python_full_version >= '3.12' and extra == 'data'", specifier = ">=1.5.0" },
     { name = "gribberish", marker = "python_full_version >= '3.12' and extra == 'weathermesh5c'", specifier = ">=1.5.0" },
     { name = "h5netcdf", specifier = ">=1.0.0" },
     { name = "h5py", specifier = ">=3.2.0" },
-    { name = "healda", marker = "extra == 'all'", git = "https://github.com/NVlabs/HealDA.git?rev=300366c9576ed1f29ef28f7f357e7a0ac27b6b73" },
-    { name = "healda", marker = "extra == 'da-healda-v2'", git = "https://github.com/NVlabs/HealDA.git?rev=300366c9576ed1f29ef28f7f357e7a0ac27b6b73" },
+    { name = "healda", marker = "extra == 'all'", git = "https://github.com/NVlabs/HealDA.git?tag=0.2.0" },
+    { name = "healda", marker = "extra == 'da-healda-v2'", git = "https://github.com/NVlabs/HealDA.git?tag=0.2.0" },
     { name = "huggingface-hub", specifier = ">=1.6.0" },
     { name = "hydra-core", marker = "extra == 'all'", specifier = ">=1.3.2" },
     { name = "hydra-core", marker = "extra == 'dlesym'", specifier = ">=1.3.2" },
     { name = "icechunk", marker = "python_full_version >= '3.12' and extra == 'all'", specifier = ">=2.0.0" },
-    { name = "icechunk", marker = "python_full_version >= '3.12' and extra == 'da-aida'", specifier = ">=2.0.0" },
+    { name = "icechunk", marker = "python_full_version >= '3.12' and extra == 'da-weathermesh5c'", specifier = ">=2.0.0" },
     { name = "icechunk", marker = "python_full_version >= '3.12' and extra == 'data'", specifier = ">=2.0.0" },
     { name = "icechunk", marker = "python_full_version >= '3.12' and extra == 'weathermesh5c'", specifier = ">=2.0.0" },
     { name = "importlib-metadata", marker = "extra == 'all'" },
     { name = "importlib-metadata", marker = "extra == 'dlwp'" },
     { name = "intake-esgf", marker = "python_full_version >= '3.12' and extra == 'all'", specifier = ">=2026.1.26" },
-    { name = "intake-esgf", marker = "python_full_version >= '3.12' and extra == 'da-aida'", specifier = ">=2026.1.26" },
+    { name = "intake-esgf", marker = "python_full_version >= '3.12' and extra == 'da-weathermesh5c'", specifier = ">=2026.1.26" },
     { name = "intake-esgf", marker = "python_full_version >= '3.12' and extra == 'data'", specifier = ">=2026.1.26" },
     { name = "intake-esgf", marker = "python_full_version >= '3.12' and extra == 'weathermesh5c'", specifier = ">=2026.1.26" },
     { name = "jax", extras = ["cuda13"], marker = "extra == 'all'", specifier = ">=0.4.26" },
@@ -2464,6 +2465,7 @@ requires-dist = [
     { name = "netcdf4", specifier = ">=1.6.4,<1.7.3" },
     { name = "nvidia-physicsnemo", marker = "python_full_version < '3.14' and extra == 'all'", specifier = ">=2.0" },
     { name = "nvidia-physicsnemo", marker = "python_full_version < '3.14' and extra == 'da-healda'", specifier = ">=2.0" },
+    { name = "nvidia-physicsnemo", marker = "extra == 'ace2'", specifier = ">=2.2.2" },
     { name = "nvidia-physicsnemo", marker = "extra == 'all'", specifier = ">=1.0.1" },
     { name = "nvidia-physicsnemo", marker = "extra == 'all'", specifier = ">=1.3.0" },
     { name = "nvidia-physicsnemo", marker = "extra == 'all'", specifier = ">=2.0" },
@@ -2522,7 +2524,7 @@ requires-dist = [
     { name = "pandas", marker = "extra == 'ace2'", specifier = ">=2.3.2" },
     { name = "pandas", marker = "extra == 'samudrace'", specifier = ">=2.3.2" },
     { name = "pcodec", marker = "python_full_version >= '3.12' and extra == 'all'", specifier = ">=1.0.2" },
-    { name = "pcodec", marker = "python_full_version >= '3.12' and extra == 'da-aida'", specifier = ">=1.0.2" },
+    { name = "pcodec", marker = "python_full_version >= '3.12' and extra == 'da-weathermesh5c'", specifier = ">=1.0.2" },
     { name = "pcodec", marker = "python_full_version >= '3.12' and extra == 'data'", specifier = ">=1.0.2" },
     { name = "pcodec", marker = "python_full_version >= '3.12' and extra == 'weathermesh5c'", specifier = ">=1.0.2" },
     { name = "pyarrow", specifier = ">=24.0.0" },
@@ -2534,17 +2536,17 @@ requires-dist = [
     { name = "pyproj", marker = "extra == 'da-stormcast'", specifier = ">=3.7.1" },
     { name = "pyproj", marker = "extra == 'stormcast'", specifier = ">=3.7.1" },
     { name = "pystac-client", marker = "extra == 'all'", specifier = ">=0.9.0" },
-    { name = "pystac-client", marker = "extra == 'da-aida'", specifier = ">=0.9.0" },
+    { name = "pystac-client", marker = "extra == 'da-weathermesh5c'", specifier = ">=0.9.0" },
     { name = "pystac-client", marker = "extra == 'data'", specifier = ">=0.9.0" },
     { name = "pystac-client", marker = "extra == 'weathermesh5c'", specifier = ">=0.9.0" },
     { name = "python-dotenv" },
     { name = "rasterio", marker = "extra == 'all'", specifier = ">=1.3.9" },
-    { name = "rasterio", marker = "extra == 'da-aida'", specifier = ">=1.3.9" },
+    { name = "rasterio", marker = "extra == 'da-weathermesh5c'", specifier = ">=1.3.9" },
     { name = "rasterio", marker = "extra == 'data'", specifier = ">=1.3.9" },
     { name = "rasterio", marker = "extra == 'weathermesh5c'", specifier = ">=1.3.9" },
     { name = "rich" },
     { name = "rioxarray", marker = "extra == 'all'", specifier = ">=0.15.5" },
-    { name = "rioxarray", marker = "extra == 'da-aida'", specifier = ">=0.15.5" },
+    { name = "rioxarray", marker = "extra == 'da-weathermesh5c'", specifier = ">=0.15.5" },
     { name = "rioxarray", marker = "extra == 'data'", specifier = ">=0.15.5" },
     { name = "rioxarray", marker = "extra == 'weathermesh5c'", specifier = ">=0.15.5" },
     { name = "rmm-cu13", marker = "sys_platform == 'linux'", specifier = ">=26.2.0" },
@@ -2560,9 +2562,9 @@ requires-dist = [
     { name = "scipy", marker = "extra == 'all'", specifier = ">=1.15.2" },
     { name = "scipy", marker = "extra == 'corrdiff'", specifier = ">=1.15.2" },
     { name = "scipy", marker = "extra == 'cosmo'", specifier = ">=1.15.2" },
-    { name = "scipy", marker = "extra == 'da-aida'", specifier = ">=1.15.2" },
     { name = "scipy", marker = "extra == 'da-cosmo'", specifier = ">=1.15.2" },
     { name = "scipy", marker = "extra == 'da-stormcast'", specifier = ">=1.15.2" },
+    { name = "scipy", marker = "extra == 'da-weathermesh5c'", specifier = ">=1.15.2" },
     { name = "scipy", marker = "extra == 'data'", specifier = ">=1.15.2" },
     { name = "scipy", marker = "extra == 'fcn3'", specifier = ">=1.10.0" },
     { name = "scipy", marker = "extra == 'perturbation'", specifier = ">=1.15.2" },
@@ -2587,7 +2589,7 @@ requires-dist = [
     { name = "torch-harmonics", marker = "extra == 'sfno'", git = "https://github.com/NVIDIA/torch-harmonics.git?rev=a632ca748a12bd9f74dbc1e00653317810991f74" },
     { name = "tqdm", specifier = ">=4.65.0" },
     { name = "weathermesh-5c", extras = ["windborne"], marker = "extra == 'all'", git = "https://github.com/windborne/weathermesh-5c.git?rev=b27c315175982f5bb057c644d4bc0e1a16e0f790" },
-    { name = "weathermesh-5c", extras = ["windborne"], marker = "extra == 'da-aida'", git = "https://github.com/windborne/weathermesh-5c.git?rev=b27c315175982f5bb057c644d4bc0e1a16e0f790" },
+    { name = "weathermesh-5c", extras = ["windborne"], marker = "extra == 'da-weathermesh5c'", git = "https://github.com/windborne/weathermesh-5c.git?rev=b27c315175982f5bb057c644d4bc0e1a16e0f790" },
     { name = "weathermesh-5c", extras = ["windborne"], marker = "extra == 'weathermesh5c'", git = "https://github.com/windborne/weathermesh-5c.git?rev=b27c315175982f5bb057c644d4bc0e1a16e0f790" },
     { name = "weathernext", marker = "python_full_version >= '3.12' and extra == 'all'", git = "https://github.com/google-deepmind/weathernext.git?rev=9c034db1ff412d5db6cbe6bb0c5c9afc5a267719" },
     { name = "weathernext", marker = "python_full_version >= '3.12' and extra == 'gencast'", git = "https://github.com/google-deepmind/weathernext.git?rev=9c034db1ff412d5db6cbe6bb0c5c9afc5a267719" },
@@ -2597,7 +2599,7 @@ requires-dist = [
     { name = "xarray", extras = ["parallel"], specifier = ">=2023.1.0" },
     { name = "zarr", specifier = ">=3.1.3" },
 ]
-provides-extras = ["ace2", "aifs", "aifs2", "aifs2ens", "aifsens", "all", "atlas", "aurora", "camulator", "cbottle", "climatenet", "corrdiff", "corrdiff-era5-hrrr", "cosmo", "cyclone", "da-aida", "da-cosmo", "da-healda", "da-healda-v2", "da-interp", "da-stormcast", "data", "derived", "dlesym", "dlwp", "fcn", "fcn3", "fengwu", "fuxi", "gencast", "graphcast", "interp-crps-dit", "interp-modafno", "orbit", "pangu", "perturbation", "precip-afno", "precip-afno-v2", "samudrace", "sfno", "solarradiation-afno", "statistics", "stormcast", "stormcast-conus", "stormscope", "ucast", "utils", "weathermesh5c", "weathernext", "windgust-afno"]
+provides-extras = ["ace2", "aifs", "aifs2", "aifs2ens", "aifsens", "all", "atlas", "aurora", "camulator", "cbottle", "climatenet", "corrdiff", "corrdiff-era5-hrrr", "cosmo", "cyclone", "da-cosmo", "da-healda", "da-healda-v2", "da-interp", "da-stormcast", "da-weathermesh5c", "data", "derived", "dlesym", "dlwp", "fcn", "fcn3", "fengwu", "fuxi", "gencast", "graphcast", "interp-crps-dit", "interp-modafno", "orbit", "pangu", "perturbation", "precip-afno", "precip-afno-v2", "samudrace", "sfno", "solarradiation-afno", "statistics", "stormcast", "stormcast-conus", "stormscope", "ucast", "utils", "weathermesh5c", "weathernext", "windgust-afno"]
 
 [package.metadata.requires-dev]
 build = [
@@ -3710,8 +3712,8 @@ wheels = [
 
 [[package]]
 name = "healda"
-version = "0.1.0"
-source = { git = "https://github.com/NVlabs/HealDA.git?rev=300366c9576ed1f29ef28f7f357e7a0ac27b6b73#300366c9576ed1f29ef28f7f357e7a0ac27b6b73" }
+version = "0.2.0"
+source = { git = "https://github.com/NVlabs/HealDA.git?tag=0.2.0#9a0f1e1df9951cdda5cb24ff8e28f91b7da0e809" }
 dependencies = [
     { name = "cartopy" },
     { name = "cftime" },
@@ -3729,6 +3731,7 @@ dependencies = [
     { name = "psutil" },
     { name = "pyarrow" },
     { name = "python-dotenv" },
+    { name = "pyyaml" },
     { name = "s3fs" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -10050,25 +10053,25 @@ wheels = [
 
 [[package]]
 name = "zarrs"
-version = "0.2.3"
+version = "0.2.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "zarr", version = "3.1.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12' and extra == 'extra-12-earth2studio-ace2' or extra == 'extra-12-earth2studio-ace2' and (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation' or extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-sfno') or extra == 'extra-12-earth2studio-aifs' and (extra == 'extra-12-earth2studio-aifs2' or extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2' and (extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2ens' and extra == 'extra-12-earth2studio-aifsens' or (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation') and extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-samudrace' and extra == 'extra-12-earth2studio-sfno'" },
     { name = "zarr", version = "3.2.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and extra == 'extra-12-earth2studio-ace2' or extra == 'extra-12-earth2studio-ace2' and (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation' or extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-sfno') or extra == 'extra-12-earth2studio-aifs' and (extra == 'extra-12-earth2studio-aifs2' or extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2' and (extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2ens' and extra == 'extra-12-earth2studio-aifsens' or (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation') and extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-samudrace' and extra == 'extra-12-earth2studio-sfno'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f9/b3/9e088d4ab5c971e5d2b52cd4d58e3acce35acb3e131990fdc28b69366233/zarrs-0.2.3.tar.gz", hash = "sha256:61640dbbffb9a0b0ebd73f970ce97b52ef56df2828c2809058016d76da59ee60", size = 64827, upload-time = "2026-03-27T08:47:44.186Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/51/16/9c127cb4da2b0c5552a2960798c307465e17ada7f1b3300294aa15268ce2/zarrs-0.2.4.tar.gz", hash = "sha256:f1b774bc15cfdb34a084a0ed11194bbd4fb8137e9c3d49c03047a300146fbb74", size = 69353, upload-time = "2026-12-21T20:34:00.43Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4a/c0/e10e618293351247e948527c0d2b4c3d8fa9f7478e9f8e945755fc47ecdc/zarrs-0.2.3-cp311-abi3-macosx_10_12_x86_64.whl", hash = "sha256:b9470b17629961badf4261fb0d26ad5fcbe316b63c1b00fb0489a51c3f8ef157", size = 6276814, upload-time = "2026-03-27T08:47:24.992Z" },
-    { url = "https://files.pythonhosted.org/packages/80/ad/8a8525a72190db2c8d6807c69695ef0ea959fd50a4ac887af80803ff5487/zarrs-0.2.3-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:e6998bf1a61cd7c4afd3c263130317c1001599b37ff6f27082cc900a0ad48baa", size = 5776732, upload-time = "2026-03-27T08:47:26.685Z" },
-    { url = "https://files.pythonhosted.org/packages/56/63/27f9f7784006a900ffaa3d62d5c4d0dde98821683cd298cad79f66aa25c5/zarrs-0.2.3-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:19b194f80139b838bb4bf18ed6ef93ecb1904717a04695fbc50cdc0c6074f282", size = 6139081, upload-time = "2026-03-27T08:47:28.465Z" },
-    { url = "https://files.pythonhosted.org/packages/59/a9/28b91493c7db9f3db191a1bc396cd2e212559536f2bc7325e5d5cdbb8b53/zarrs-0.2.3-cp311-abi3-manylinux_2_28_armv7l.whl", hash = "sha256:59a29dfdea088bb25c1e9b5107cbb8de15c8d571d51484ff128cd526c40521b9", size = 5966557, upload-time = "2026-03-27T08:47:30.064Z" },
-    { url = "https://files.pythonhosted.org/packages/3f/c1/0aba516796af22be08e82e37ded59f46cc7ffabf6932957455fccb9c6109/zarrs-0.2.3-cp311-abi3-manylinux_2_28_ppc64le.whl", hash = "sha256:1d387b75a19c31795cb2a81ef973c905c2c04ca3b1a4cca4bc84c81050974827", size = 6736692, upload-time = "2026-03-27T08:47:31.988Z" },
-    { url = "https://files.pythonhosted.org/packages/c5/fa/471e2511b0c77419ac2228ce72770e94e994ab99c6b9275cb3de1dcead2d/zarrs-0.2.3-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:ab4074056f01f3292c89cd769e8c0db92c0df076e3d36665eec7fc557a62a2ed", size = 6467125, upload-time = "2026-03-27T08:47:34.107Z" },
-    { url = "https://files.pythonhosted.org/packages/a9/6a/7a4230676bd66c0181b4e9000bec30deee1b1695557e5d245514f0454103/zarrs-0.2.3-cp311-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:9db202e95c3b5c9116afdfebf9912e1faa5ab60e6a1982e0406953cdb47bec38", size = 12507436, upload-time = "2026-03-27T08:47:36.138Z" },
-    { url = "https://files.pythonhosted.org/packages/e3/85/7ad323d428540ca7add343ade347841d181e4e3d73a69f39e34e447f0acc/zarrs-0.2.3-cp311-abi3-musllinux_1_2_armv7l.whl", hash = "sha256:991556a7589e93bc5445da2b97e0c89d7d871e539b9ef28dae857b8573c65f5c", size = 12209703, upload-time = "2026-03-27T08:47:38.619Z" },
-    { url = "https://files.pythonhosted.org/packages/6c/90/ca544236092ab4803d1c3c88ac7b143885e280a63954d454d60885784af8/zarrs-0.2.3-cp311-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:437dd4fcf74607480361f401f15b47416aa69f0ff4379c4ea330c453b7e05098", size = 13044036, upload-time = "2026-03-27T08:47:40.589Z" },
-    { url = "https://files.pythonhosted.org/packages/7f/c1/be4e37d80a95347334c287cbb42d94c6181d447f1624c0c5354f593e1fda/zarrs-0.2.3-cp311-abi3-win_amd64.whl", hash = "sha256:72eb1f5c4ca8382cb9e38dd98a48a0e484170d703152110f32a39520c7fa570d", size = 5854312, upload-time = "2026-03-27T08:47:42.856Z" },
+    { url = "https://files.pythonhosted.org/packages/6f/31/3b0b36f35dd8e9ee4d3b8be90944e67582119414ec290fefdc0520aa6f3c/zarrs-0.2.4-cp311-abi3-macosx_10_12_x86_64.whl", hash = "sha256:cb68d5b3c1b5cc4afe69f648a958c3f5ca40c88aec113378fec816541f87b721", size = 6023496, upload-time = "2026-12-21T20:33:35.323Z" },
+    { url = "https://files.pythonhosted.org/packages/45/2a/6a0d8932084f5f61a63b542cc6cba9133be9b4303d9ff8c2c36fb2a98a98/zarrs-0.2.4-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:c460bfa2ef72a352e15d36c8857f5fda0ca5aa3bb3f48ce7898536158107e7f0", size = 5539132, upload-time = "2026-12-21T20:33:37.302Z" },
+    { url = "https://files.pythonhosted.org/packages/27/d1/90e9e071ab94cf2d8c5e7e1bb1347c7c1c89802261777b2f2c19e9268f14/zarrs-0.2.4-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:992c099ed2e85ec8755234bf86f703f756e27c6681df406d132b85c15893212a", size = 5928881, upload-time = "2026-12-21T20:33:39.525Z" },
+    { url = "https://files.pythonhosted.org/packages/9c/4e/e25f41f891a74b915f25fa81276a52b2f3e9a3d8746b453a0dcbdddacefc/zarrs-0.2.4-cp311-abi3-manylinux_2_28_armv7l.whl", hash = "sha256:2f599e413b086a897867e99da82b7ca1699e09cd1fbeaf3c72f5bde5da3c7323", size = 5771610, upload-time = "2026-12-21T20:33:41.846Z" },
+    { url = "https://files.pythonhosted.org/packages/95/f1/21053e2ec7c27653b6c984971adefd86e0cd5a978ea07e1acffb785d070f/zarrs-0.2.4-cp311-abi3-manylinux_2_28_ppc64le.whl", hash = "sha256:13ecc7895f07db33dc26e697ce04ace72254e7589d285bc8f42520982428b159", size = 6516166, upload-time = "2026-12-21T20:33:44.133Z" },
+    { url = "https://files.pythonhosted.org/packages/de/55/0e26aed092aab41cf3c55d3eb7396e58d4301a9de462ab99b35285524315/zarrs-0.2.4-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:366b51544dec87c0081b0eab363b6050d8373d0e823be8ae1854f63f28b9e891", size = 6227628, upload-time = "2026-12-21T20:33:46.44Z" },
+    { url = "https://files.pythonhosted.org/packages/b6/f1/15453f4c2789079d4d6e6fdfb27c3d5dd9084936b0dd175d6aabc031a6c0/zarrs-0.2.4-cp311-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:32c9cd40147e89c63c3cb2ff656dd6505083cf86cada1a7210ade68989d3dfa0", size = 12293791, upload-time = "2026-12-21T20:33:49.522Z" },
+    { url = "https://files.pythonhosted.org/packages/a2/11/6d6e7e9a2c59f9e0576a7483b582a117906d2484d6d7f16d3c86efc83443/zarrs-0.2.4-cp311-abi3-musllinux_1_2_armv7l.whl", hash = "sha256:7a94c3feb189af9220947feaa09c1e363bbe4b75044c8db90ccc26a6b2fd26a9", size = 12018786, upload-time = "2026-12-21T20:33:52.735Z" },
+    { url = "https://files.pythonhosted.org/packages/33/80/1055c6b24deb4951d835cecda753dfa9072c57547b20ee3509d132757577/zarrs-0.2.4-cp311-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:068b0cab5a888e97f9ea7aad0219f19354e565c1d4bccbde9d108a5621f3c5eb", size = 12814266, upload-time = "2026-12-21T20:33:56.096Z" },
+    { url = "https://files.pythonhosted.org/packages/32/e7/6e843820e0d46f6a8912a199677668aed112c865274b52af44fb62ff6a42/zarrs-0.2.4-cp311-abi3-win_amd64.whl", hash = "sha256:60f420838aa7d4c4d950a3b43748589db74024989cff3c972a6ad4cba3103cf9", size = 5748784, upload-time = "2026-12-21T20:33:58.765Z" },
 ]
 
 [[package]]

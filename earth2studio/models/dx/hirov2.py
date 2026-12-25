@@ -18,7 +18,8 @@
 
 HiROv2 is the diffusion downscaler in HiRO-ACEv2. It maps coarse ACE2S fields
 on a 1 degree grid to a 1/32 degree grid (about 3 km). The packaged checkpoint
-is a mixture of two diffusion experts and is loaded with the ``ace2`` extra.
+contains two fme diffusion experts. The ``ace2`` extra loads those experts
+and runs their denoising schedule with the PhysicsNeMo EDM samplers.
 """
 
 from __future__ import annotations

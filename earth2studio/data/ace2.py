@@ -16,6 +16,7 @@
 
 import os
 import shutil
+import tempfile
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Literal
@@ -147,7 +148,14 @@ class ACE2ERA5Data:
 
             # Download to cache if missing
             if not os.path.exists(path):
-                self._hf_fs.get_file(hf_path, path)
+                # Publish only completed downloads. A timeout may terminate the
+                # process, so partial files must never occupy the cache path.
+                parent = os.path.dirname(path)
+                os.makedirs(parent, exist_ok=True)
+                with tempfile.TemporaryDirectory(dir=parent) as staging:
+                    temporary_path = os.path.join(staging, os.path.basename(path))
+                    self._hf_fs.get_file(hf_path, temporary_path)
+                    os.replace(temporary_path, path)
 
             paths.append(path)
 
@@ -259,56 +267,3 @@ class ACE2ERA5Data:
         if not self._cache:
             cache_location = os.path.join(cache_location, f"tmp_{self._CACHE_NAME}")
         return cache_location
-
-
-@check_optional_dependencies("ace2")
-class ACE2SXSHiELDData(ACE2ERA5Data):
-    """ACE2S-X-SHiELD initial conditions and forcing from ``allenai/HiRO-ACEv2``.
-
-    The files use the same layout as :class:`ACE2ERA5Data`: yearly
-    ``initial_conditions/ic_{year}.nc`` and ``forcing_data/forcing_{year}.nc``.
-    Initial conditions are published for 2014 and 2023. Forcing covers 2014
-    through 2023. A later ACE2S-ERA5 wrapper can keep using
-    :class:`ACE2ERA5Data` instead of this class.
-
-    Parameters
-    ----------
-    mode : str
-        Either ``"forcing"`` or ``"initial_conditions"``, by default
-        ``"initial_conditions"``.
-    co2_fn : Callable[[Sequence[datetime]], np.ndarray] | None, optional
-        Optional replacement for the published global-mean CO2 series.
-    cache : bool, optional
-        Cache downloaded files locally, by default True.
-    verbose : bool, optional
-        Print download progress, by default True.
-
-    References
-    ----------
-    - HiRO-ACEv2: https://arxiv.org/abs/2610.17693
-    - Hugging Face: https://huggingface.co/allenai/HiRO-ACEv2
-    """
-
-    _IC_ALLOWED_YEARS = [2014, 2023]
-    _HF_REPO_ID = "allenai/HiRO-ACEv2"
-    _LABEL = "ACE2S-X-SHiELD"
-    _CACHE_NAME = "ace2s_xshield_data"
-
-    def _with_datetime_time(self, ds: xr.Dataset) -> xr.Dataset:
-        """Index the published Julian-calendar time labels as ``datetime64``.
-
-        The files label each step with the same year, month, day and hour as
-        the requested UTC time, but in the Julian calendar. Matching on those
-        fields avoids a calendar mismatch in ``sel``.
-        """
-        index = ds.indexes["time"]
-        if isinstance(index, xr.CFTimeIndex):
-            labels = [
-                np.datetime64(
-                    f"{t.year:04d}-{t.month:02d}-{t.day:02d}"
-                    f"T{t.hour:02d}:{t.minute:02d}"
-                )
-                for t in index
-            ]
-            ds = ds.assign_coords(time=np.asarray(labels, dtype="datetime64[ns]"))
-        return ds

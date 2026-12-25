@@ -36,6 +36,46 @@ from earth2studio.utils.cupy import backend, from_torch
 lat_weights = lat_weight(torch.as_tensor(np.linspace(-90.0, 90.0, 361)))
 
 
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_rmse_half_precision(device: str) -> None:
+    # Squaring in float16 overflows the first row and underflows the second.
+    forecast = torch.tensor(
+        [[300, 400], [1e-5, 2e-5]],
+        dtype=torch.float16,
+        device=device,
+        requires_grad=True,
+    )
+    coords = {"time": np.arange(2), "station": np.arange(2)}
+    with backend("torch"):
+        x = from_torch(forecast, coords)
+        y = from_torch(torch.zeros_like(forecast), coords)
+        score, _ = rmse(["station"])(x, y).e2s.to_torch()
+
+    expected = forecast.float().square().mean(dim=1).sqrt()
+    torch.testing.assert_close(score, expected, atol=0, rtol=1e-6)
+    (grad,) = torch.autograd.grad(score.sum(), forecast)
+    (expected_grad,) = torch.autograd.grad(expected.sum(), forecast)
+    torch.testing.assert_close(grad, expected_grad)
+
+
+@pytest.mark.parametrize(
+    "dtype, prediction, truth",
+    [
+        (np.float16, 40000, -40000),
+        (np.int16, 300, 0),
+        (np.uint8, 1, 21),
+        (np.float64, 1 + 2**-30, 1),
+    ],
+)
+def test_error_metric_residual_precision(
+    dtype: type[np.generic], prediction: float, truth: float
+) -> None:
+    x = xr.DataArray(np.array([prediction], dtype=dtype), dims="station")
+    y = xr.DataArray(np.array([truth], dtype=dtype), dims="station")
+    for metric in (rmse, mae):
+        assert metric(["station"])(x, y).item() == abs(prediction - truth)
+
+
 @pytest.mark.parametrize("coordinate", [None, "lat", "lon"])
 def test_rmse_geographic_coordinates(coordinate) -> None:
     x = xr.DataArray(

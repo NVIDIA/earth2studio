@@ -27,9 +27,10 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Iterator, Mapping
 from dataclasses import dataclass, field
 from itertools import chain
-from typing import Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import numpy as np
+import pandas as pd
 import torch
 import xarray as xr
 
@@ -52,7 +53,10 @@ from earth2studio.run._fields import (
 )
 from earth2studio.run.work import WorkItem, member_seed
 from earth2studio.utils.coords import E2S_DYNAMIC_DIMS, coord_array
-from earth2studio.utils.type import CoordinateSystem
+from earth2studio.utils.type import CoordinateSystem, FrameSchema
+
+if TYPE_CHECKING:
+    import cudf
 
 
 @dataclass(frozen=True)
@@ -93,6 +97,8 @@ class Runner(Protocol):
     - An output may hold a subset of its stream's variables, as an initial
       condition holding only a model's inputs does; stores keep NaN for the
       rest.
+    - A tabular stream, such as cyclone tracks, declares a ``FrameSchema`` and
+      yields pandas or cuDF DataFrame outputs holding its columns.
     """
 
     supports_member_batching: bool
@@ -104,13 +110,15 @@ class Runner(Protocol):
 
     def output_coords(
         self, final_lead_time: np.timedelta64
-    ) -> Mapping[str, CoordinateSystem]:
+    ) -> Mapping[str, CoordinateSystem | FrameSchema]:
         """Return each stream's planning signature for one item.
 
-        Each signature is an allocation-free DataArray whose fixed dimensions are
-        ``lead_time`` followed by the field dimensions. ``time`` and ``ensemble``
-        appear only in the dynamic prefix; supervision replaces them with the
-        concrete values from the items.
+        A field stream's signature is an allocation-free DataArray whose fixed
+        dimensions are ``lead_time`` followed by the field dimensions. ``time``
+        and ``ensemble`` appear only in the dynamic prefix; supervision replaces
+        them with the concrete values from the items. A tabular stream's is a
+        ``FrameSchema`` with a ``lead_time`` column and neither ``time`` nor
+        ``ensemble``, which supervision adds.
         """
         ...
 
@@ -118,7 +126,9 @@ class Runner(Protocol):
         """Describe every fetch ``item`` will make, or ``None`` if not knowable."""
         ...
 
-    def run_item(self, item: WorkItem) -> Iterator[Mapping[str, xr.DataArray]]:
+    def run_item(
+        self, item: WorkItem
+    ) -> Iterator[Mapping[str, xr.DataArray | pd.DataFrame | cudf.DataFrame]]:
         """Yield, per step, one output for each stream that published at it."""
         ...
 

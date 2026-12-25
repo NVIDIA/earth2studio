@@ -239,36 +239,41 @@ class ISD:
                 logger.error(f"variable id {v} not found in ISD lexicon")
                 raise e
 
-        # Load dataframes for each station-year (cached parquet if available)
-        func_map: list[Any] = []
-        for station in self.stations:
-            for dt in time:
-                func_map.append(  # noqa: PERF401
-                    self._fetch_station_year(station, dt.year)
+        # Load dataframes for each unique station-year, covering every year touched
+        # by a tolerance window so windows crossing a year boundary are not cut off
+        station_years = sorted(
+            {
+                (station, year)
+                for station in self.stations
+                for dt in time
+                for year in range(
+                    (dt + self._tolerance_lower).year,
+                    (dt + self._tolerance_upper).year + 1,
                 )
+            }
+        )
+        func_map: list[Any] = [
+            self._fetch_station_year(station, year) for station, year in station_years
+        ]
 
         # Launch all fetch requests
         station_year_dfs = await tqdm.gather(
             *func_map, desc="Fetching NOAA ISD data", disable=(not self._verbose)
         )
 
-        # Gather all dataframes by station and by year
+        # Select observations in the window of any requested time. One mask per
+        # station-year so overlapping windows do not return a row twice
         filtered_df = []
-        index = 0
-        for station in self.stations:
+        for df in station_year_dfs:
+            if df.empty:
+                continue
+            mask = pd.Series(False, index=df.index)
             for dt in time:
-                df = station_year_dfs[index]
-                index += 1
-
-                tmin = dt + self._tolerance_lower
-                tmax = dt + self._tolerance_upper
-
-                if df.empty:
-                    continue
-
-                df_window = df[(df["DATE"] >= tmin) & (df["DATE"] <= tmax)]
-                if not df_window.empty:
-                    filtered_df.append(df_window)
+                mask |= (df["DATE"] >= dt + self._tolerance_lower) & (
+                    df["DATE"] <= dt + self._tolerance_upper
+                )
+            if mask.any():
+                filtered_df.append(df[mask])
 
         if len(filtered_df) == 0:
             return pd.DataFrame(columns=schema.names)
@@ -370,6 +375,7 @@ class ISD:
                     pd.read_csv,
                     io.BytesIO(data),
                     parse_dates=["DATE"],
+                    dtype={"STATION": str},
                     low_memory=False,  # Mixed types
                 )
                 await asyncio.to_thread(df.to_parquet, parquet_path, index=False)
@@ -611,7 +617,9 @@ class ISD:
         """Extract the hourly total precipitation in meters
 
         Liquid precipitation period quantity is indicated by column AA1 and is provided
-        in mm at a scale factor of 10 (so 10^-5). 9999 is missing
+        in mm at a scale factor of 10 (so 10^-5). 9999 is missing. AA1 is a string
+        field (period (hours), depth, condition code, quality code); only one hour
+        periods are kept, since reports of 3, 6 or 24 hour totals are not hourly.
         """
         if "AA1" not in df:
             df["tp"] = np.nan
@@ -621,9 +629,10 @@ class ISD:
         if parts.shape[1] < 2:
             df["tp"] = np.nan
             return df
+        period = pd.to_numeric(parts[0], errors="coerce")
         amt = pd.to_numeric(parts[1], errors="coerce")
-        # 9999 indicates missing
-        amt = amt.where(amt != 9999.0, np.nan) / 10000.0
+        # 9999 indicates missing, only keep one hour accumulation periods
+        amt = amt.where((amt != 9999.0) & (period == 1), np.nan) / 10000.0
         df["tp"] = amt
         return df
 
@@ -694,8 +703,9 @@ class ISD:
         """Extract the total cloud cover (0 - 1)
 
         Cloud cover seems to denoted by a handful of identifies that are labeled as
-        "domain specific", this will check to see if GA1, GD1 or GF1 are present. Cloud
-        cover is described through a few different codes in a string field:
+        "domain specific", this will take the largest cover of the cloud layers (GA1-6,
+        GD1-6) and the total cover (GF1). Cloud cover is described through a few
+        different codes in a string field:
             (coverage code, coverage code #2, ...)
         The identifier codes include:
             For GA:
@@ -751,29 +761,27 @@ class ISD:
             7: 0.9,
             8: 1.0,
         }
+        # Map GD categories to approximate fraction cover (0-1)
+        gd_map = {0: 0.0, 1: 0.125, 2: 0.375, 3: 0.75, 4: 1.0}
+        # GF also has the categories of GD
+        gf_lookup = {
+            **okta_lookup,
+            12: 0.375,
+            13: 0.375,
+            15: 0.75,
+            16: 0.75,
+            18: 1.0,
+            19: 1.0,
+        }
+        lookups = {"GF1": gf_lookup}
+        for i in range(1, 7):
+            lookups[f"GA{i}"] = okta_lookup
+            lookups[f"GD{i}"] = gd_map
+
         df["tcc"] = np.nan
-        # Prefer GA1, then GD1, then GF1
-        if "GA1" in df:
-            s = df["GA1"].astype(str)
-            parts = s.str.split(",", expand=True)
-            code = pd.to_numeric(parts[0], errors="coerce")
-            df["tcc"] = code.map(
-                lambda x: okta_lookup[x] if x in okta_lookup else np.nan
-            )
-        elif "GD1" in df:
-            # Map GD categories to approximate fraction cover (0-1)
-            gd_map = {0: 0.0, 1: 0.125, 2: 0.375, 3: 0.75, 4: 1.0}
-            s = df["GD1"].astype(str)
-            parts = s.str.split(",", expand=True)
-            code = pd.to_numeric(parts[0], errors="coerce")
-            df["tcc"] = code.map(lambda x: gd_map[x] if x in gd_map else np.nan)
-        elif "GF1" in df:
-            s = df["GF1"].astype(str)
-            parts = s.str.split(",", expand=True)
-            code = pd.to_numeric(parts[0], errors="coerce")
-            df["tcc"] = code.map(
-                lambda x: okta_lookup[x] if x in okta_lookup else np.nan
-            )
-        # Ensure output bounded [0,1]
-        df["tcc"] = df["tcc"].where((df["tcc"] >= 0.0) & (df["tcc"] <= 1.0), np.nan)
+        for col, lookup in lookups.items():
+            if col in df:
+                parts = df[col].astype(str).str.split(",", expand=True)
+                code = pd.to_numeric(parts[0], errors="coerce")
+                df["tcc"] = np.fmax(df["tcc"], code.map(lookup))
         return df

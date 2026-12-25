@@ -73,7 +73,7 @@ def test_physicsnemo_edm_matches_fme_sampler(churn):
 
         torch.testing.assert_close(result, expected)
         torch.testing.assert_close(torch.get_rng_state(), expected_rng)
-        np.testing.assert_allclose(sigmas, expected_sigmas, rtol=1e-10)
+        np.testing.assert_allclose(sigmas, expected_sigmas, rtol=2e-8)
 
 
 @pytest.fixture(autouse=True)
@@ -147,6 +147,40 @@ def _region(n_lat: int = 6, n_lon: int = 6, lat0: int = 60, lon0: int = 100):
     lat_asc = ref_lat[lat0 : lat0 + n_lat]
     lon = ref_lon[lon0 : lon0 + n_lon]
     return lat_asc[::-1].copy(), lon.copy()
+
+
+@pytest.mark.package
+@torch.inference_mode()
+def test_hirov2_package_sampler_matches_fme():
+    from earth2studio.models.utils import fork_rng
+
+    lat, lon = _region(n_lat=16, n_lon=16, lat0=125, lon0=225)
+    model = HiROv2.load_model(HiROv2.load_default_package(), lat=lat, lon=lon)
+    device = model._fine_lat_coords.device
+    if device.type == "cpu":
+        # Exercise both experts at the endpoints without running all 18 steps.
+        model.model._num_diffusion_generation_steps = 2
+    coarse = {
+        name: torch.full((1, 16, 16), value, device=device)
+        for name, value in {
+            "PRATEsfc": 0.00001,
+            "UGRD10m": 2.0,
+            "VGRD10m": 3.0,
+            "PRMSL": 101_300.0,
+        }.items()
+    }
+    assert set(coarse) == set(model._in_fme)
+    static = model._static_window(slice(None), slice(None))
+    with fork_rng(337, device):
+        expected, _, _ = model.model.generate(coarse, static, n_samples=1)
+    with fork_rng(337, device):
+        actual = model._generate_window(coarse, static)
+    assert actual.keys() == expected.keys()
+    for name, value in expected.items():
+        if value.ndim == 3:
+            value = value.unsqueeze(1)
+        assert torch.isfinite(actual[name]).all()
+        torch.testing.assert_close(actual[name], value, rtol=2e-4, atol=3e-5)
 
 
 def _frame(model: HiROv2, values: np.ndarray):

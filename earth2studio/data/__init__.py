@@ -15,8 +15,8 @@
 # limitations under the License.
 
 from . import _gdal  # noqa: F401  (must come before the ECMWF-backed sources)
-from .ace2 import ACE2ERA5Data, ACE2SXSHiELDData
-from .ace2_5 import ACE2p5ERA5Data
+from .ace2 import ACE2ERA5Data
+from .ai2 import ACE2p5ERA5, ACE2SXSHiELDData
 from .arco import ARCO, ARCO_ERA5
 from .base import (
     DataFrameSource,
@@ -35,6 +35,7 @@ from .cfs_reforecast import CFS_Reforecast_FX, CFS_Reforecast_FX_Flux
 from .cmip6 import CMIP6, CMIP6MultiRealm
 from .composite import CompositeForecastSource, CompositeSource
 from .const import Constant, Constant_FX
+from .dwd_synop import DWDSynop
 from .dynamical import (
     DynamicalAIFS,
     DynamicalAIFS_ENS,

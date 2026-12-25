@@ -20,6 +20,7 @@ import os
 import weakref
 from collections import OrderedDict
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import obstore as obs
@@ -46,6 +47,7 @@ from earth2studio.data.utils import (
     async_retry,
     cancellable_to_thread,
     datasource_cache_root,
+    decode_grib_message,
     ensure_utc,
     gather_with_concurrency,
     managed_session,
@@ -1710,6 +1712,14 @@ def test_fetch_dataframe_arrow_types_to_cudf():
     values = result["observation_x"].to_arrow().to_pylist()
     assert values == [[1.0, 2.0], [3.0, None]]
     assert result["class"].to_arrow().to_pylist() == ["rad", "ADPSFC"]
+
+
+def test_decode_grib_message_missing_points():
+    grbs = MagicMock()
+    grbs[1].values = np.ma.masked_equal([[1.0, 9999.0]], 9999.0)
+    with patch("pygrib.open", return_value=grbs):
+        values = decode_grib_message("test.grib2")
+    np.testing.assert_array_equal(values, [[1.0, np.nan]])
 
 
 def test_fetch_once():

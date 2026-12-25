@@ -1,72 +1,75 @@
 # Tests
 
-## Test 1: Generate Ensemble Forecast with Cyclone Tracking
+Run the test scripts from `earth2studio/recipes/tc_tracking/test`. A test
+passed if its last message contains `all good, yay (:`.
 
-> [!Note]
-> The test can be done manually following the steps below. Alternatively,
-> `test_tc_hunt.sh` provides an automated way for running the full test.
-> If, at the end you see a message containing `all good, yay (:`, the test
-> finished successfully.
-
-This case will test whether the pipeline can generate an ensemble forecast
-using FCN3 and track tropical cyclones using TempestExtremes.
-Furthermore, it is tested if those exact tracks can be reproduced.
-Note that reproducing with AIFS-ENS won't work as the model does not provide
-access to its internal random state.
-
-First, let us produce a five member ensemble of a 90h prediction of Hurricane Helene
+## Tests 1 and 2: Generate an Ensemble with Cyclone Tracking, Reproduce Members
 
 ```bash
-cd earth2studio/recipes/tc_tracking/test
-python ../main.py --config-path=$(pwd)/cfg --config-name=baseline_helene.yaml
+./test_tc_hunt.sh          # FCN3
+./test_tc_hunt.sh aifs     # AIFS-ENS v1 (aifs-v2 for version 2)
 ```
 
-### Expected Result: Generate Ensemble
+The script runs two steps:
 
-You can find the track files in `outputs_baseline_helene/cyclone_tracks_te`.
-The directory should contain five csv files with naming pattern according to
-`tracks_2024-09-24T00:00:00_mem_000X_seed_YYYYYYYYY_bs_2.csv`
-This pattern provides information about initial condition, ensemble member ID
-and batch size.
+1. It generates a five-member ensemble of a 90 h forecast of Hurricane Helene
+   with `cfg/baseline_helene.yaml` and tracks the cyclones with
+   TempestExtremes.
+2. It reproduces members three and four with `cfg/reproduce_helene.yaml` and
+   checks that their track files are identical to those of the first step.
 
-## Test 2: Reproducibility of Helene Ensemble Members
+For AIFS-ENS, reproduction requires `deterministic=True` and, given its memory
+needs, `batch_size=1`, which the script sets.
 
-Next, check if the random seeds for members three and four provided in
-`cfg/reproduce_helene.yaml` are identical to the seeds in the csv file names.
-If not, replace the seeds for both members in the yaml file with the seeds
-from the csv file names.
+### Expected Result: Generate and Reproduce
 
-Having made sure that the configurations for reproducing the ensemble members
-is correct, let us now reproduce members three and four of the previous run:
+`outputs_baseline_helene/cyclone_tracks_te` holds five track files named
+`tracks_2024-09-24T00:00:00_mem_000X_seed_YYYYYYYYY_bs_2.csv`, i.e. by initial
+condition, ensemble member, random seed and batch size. The seed is the one
+the member was run with: if its batch became unstable and was retried (see the
+stability check in the main README), it is the seed of the retry. With field
+output (`store_type` `netcdf` or `zarr`), the same seed is stored in the array
+`random_seed`; NetCDF output is one file per batch.
+
+`outputs_reproduce_helene/cyclone_tracks_te` holds three track files, identical
+in name and content to those of the baseline. There are three because members
+are reproduced as whole batches: the seeds of all batches are derived from
+`random_seed: 7777`, and member two shares its batch with member three. A
+reproduction therefore needs the batch size, ensemble size and random seed of
+the original run.
+
+To reproduce members by hand, take their seeds from the names of their track
+files and pass them in place of the `'???'` placeholders of
+`cfg/reproduce_helene.yaml`:
 
 ```bash
-python ../main.py --config-path=$(pwd)/cfg --config-name=reproduce_helene.yaml
+python ../main.py --config-path=$(pwd)/cfg --config-name=reproduce_helene.yaml \
+    reproduce_members.0.2=<seed of member 3> reproduce_members.1.2=<seed of member 4>
 ```
 
-Note that the baseline run was produced with batch size two. For reproducibility,
-we need to apply the same batch size in the reproduction run and reproduce the full
-batch that contained the ensemble member in question. For the present case, this means
-that member two will also be reproduced, as it is in the same batch as member three.
-
-### Expected Result: Reproduce Helene
-
-There should now be three track files in `outputs_reproduce_helene/cyclone_tracks_te`,
-with file names identical to the associated files in `outputs_baseline_helene/cyclone_tracks_te`.
-Whether the content of the files (i.e., the generated tracks) is also identical can be tested through
-a simple `diff` call:
-
-<!-- markdownlint-disable MD013 -->
+## Test 3: Retries of Unstable Batches
 
 ```bash
-diff outputs_baseline_helene/cyclone_tracks_te/tracks_2024-09-24T00:00:00_mem_0002_seed_4045540270_bs_2.csv \
-     outputs_reproduce_helene/cyclone_tracks_te/tracks_2024-09-24T00:00:00_mem_0002_seed_4045540270_bs_2.csv
+./test_retries.sh          # FCN3
+./test_retries.sh aifs     # AIFS-ENS v1
 ```
 
-<!-- markdownlint-enable MD013 -->
+The script runs three batches of one member each on one GPU with stability
+thresholds no forecast can meet and `max_retries=1`, so every attempt of every
+batch is unstable. It checks that each batch was attempted twice and then ended
+as failed: recorded in `outputs_retries/retries_progress/failed-*.log`, with
+NaN fields, seed `-1` and no track files. The run takes one to two minutes,
+most of it loading the model.
 
-Repeat the diff call for all reproduced ensemble members, the return should always be empty.
+With several GPUs (`torchrun`), a retry runs on whichever rank is free, see
+the main README. How the ranks pass retries to each other is covered by unit
+tests, which need neither a GPU nor a model and run in seconds:
 
-## Test 3: Extracting individual storms from historic data
+```bash
+pytest test/test_schedule.py
+```
+
+## Test 4: Extracting individual storms from historic data
 
 > [!Note]
 > The test can be done manually following the steps below. Alternatively,
@@ -115,3 +118,36 @@ diff outputs_reference_tracks/reference_track_helene_2024_north_atlantic.csv \
 ```
 
 <!-- markdownlint-enable MD013 -->
+
+## Test 4: WeatherNext 2 Cyclones with Both Trackers
+
+```bash
+cd earth2studio/recipes/tc_tracking/test
+./test_wn2.sh
+```
+
+Runs two members of WeatherNext 2 Cyclones for Hurricane Melissa (needs an
+80 GB GPU), tracked by the model's built-in tracker and by TempestExtremes,
+and reproduces them. The test also checks that the built-in tracker is
+rejected for another model.
+
+WeatherNext 2 is not bitwise reproducible on GPU, so the reproduced tracks
+are compared with tolerances instead of byte by byte: over the first 48 h,
+every track lasting 2.5 days has to stay within 100 km, 5 m/s and 5 hPa of
+the original. `python test/compare_tracks.py --help` lists these tolerances
+as options. Reproduced members drift by up to a few hPa and tens of
+kilometres, mostly in weak systems; different members differ by hundreds of
+kilometres.
+
+### Expected Result: WeatherNext 2
+
+`outputs_baseline_melissa_wn2/cyclone_tracks_wn2` and
+`outputs_baseline_melissa_wn2/cyclone_tracks_te` hold two track files each,
+under the same names, and the script ends with `all good, yay (:`.
+
+The format of the built-in tracker's files is tested without model or GPU by
+
+```bash
+cd earth2studio/recipes/tc_tracking
+pytest test/test_wn2_tracks.py
+```
