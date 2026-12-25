@@ -14,8 +14,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import contextlib
-import random
 from collections.abc import Generator
 from copy import deepcopy
 from typing import Any, Literal
@@ -34,6 +32,7 @@ from earth2studio.models.auto import AutoModelMixin, Package
 from earth2studio.models.batch import batch_func
 from earth2studio.models.px.base import PrognosticModel
 from earth2studio.models.px.utils import PrognosticMixin
+from earth2studio.models.utils import fork_rng
 from earth2studio.utils.coords import (
     coord_array,
     coord_array_like,
@@ -131,32 +130,8 @@ def _indexed_seed(rollout_seed: int, index: int) -> int:
     """
     generator = torch.Generator()
     generator.manual_seed(int(rollout_seed))
-    draws = torch.randint(0, 2**31 - 1, (index + 1,), generator=generator)
+    draws = torch.randint(0, 2**31 - 1, (index + 1,), generator=generator, device="cpu")
     return int(draws[-1].item())
-
-
-@contextlib.contextmanager
-def _fork_global_rng(seed: int) -> Generator[None]:
-    """Seed the global generators fme reads, then restore them.
-
-    fme's ``randn`` helpers call ``torch.randn`` with no generator argument.
-    The fork covers the Torch state on CPU and CUDA. NumPy and the Python
-    ``random`` module are saved and restored around the same block.
-    """
-    devices = [torch.cuda.current_device()] if torch.cuda.is_available() else []
-    numpy_state = np.random.get_state()
-    python_state = random.getstate()
-    try:
-        with torch.random.fork_rng(devices=devices):
-            torch.manual_seed(int(seed))
-            if devices:
-                torch.cuda.manual_seed_all(int(seed))
-            np.random.seed(int(seed) % (2**32))
-            random.seed(int(seed))
-            yield
-    finally:
-        np.random.set_state(numpy_state)
-        random.setstate(python_state)
 
 
 @check_optional_dependencies()
@@ -751,15 +726,15 @@ class StochasticACE2Base(ACE2ERA5):
             self._rng.manual_seed(int(seed))
 
     def _next_rollout_seed(self) -> int:
-        if self._rng is None:
-            return int(torch.randint(0, 2**31 - 1, (1,)).item())
-        return int(torch.randint(0, 2**31 - 1, (1,), generator=self._rng).item())
+        return int(
+            torch.randint(0, 2**31 - 1, (1,), generator=self._rng, device="cpu").item()
+        )
 
     def _predict(
         self, x: xr.DataArray, forcing: xr.DataArray, seed: int | None = None
     ) -> xr.DataArray:
         step_seed = self._next_rollout_seed() if seed is None else int(seed)
-        with _fork_global_rng(step_seed):
+        with fork_rng(step_seed, self.device_buffer.device):
             return super()._predict(x, forcing)
 
     def _retain_missing(self, x: xr.DataArray) -> xr.DataArray:

@@ -97,6 +97,7 @@ ace2 = [
     # Git pin below is ace tag v2026.10.0, the first release that loads
     # ACE2S-X-SHiELD, HiRO-ACEv2 and the ACE2.5-ERA5 checkpoints.
     "fme",
+    "nvidia-physicsnemo>=2.2.2", # HiROv2 EDM sampler
     "pandas>=2.3.2",
     "scipy>=1.15.2",
 ]

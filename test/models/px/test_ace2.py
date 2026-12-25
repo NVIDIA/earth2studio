@@ -40,22 +40,25 @@ from earth2studio.models.px.ace2 import (
 from earth2studio.utils.imports import OptionalDependencyFailure
 
 
+def _mock_fme_batch_data(monkeypatch):
+    class Batch:
+        @classmethod
+        def new_on_device(cls, **kwargs):
+            return SimpleNamespace(**kwargs)
+
+    monkeypatch.setattr(ace_src, "BatchData", Batch)
+    monkeypatch.setattr(
+        ace_src, "PrognosticState", lambda data: SimpleNamespace(_data=data)
+    )
+
+
 @pytest.fixture(autouse=True)
 def optional_backend(monkeypatch):
     if ace_src.__file__ in OptionalDependencyFailure.failures:
         monkeypatch.delitem(OptionalDependencyFailure.failures, ace_src.__file__)
 
     if not hasattr(ace_src.BatchData, "new_on_device"):
-
-        class Batch:
-            @classmethod
-            def new_on_device(cls, **kwargs):
-                return SimpleNamespace(**kwargs)
-
-        monkeypatch.setattr(ace_src, "BatchData", Batch)
-        monkeypatch.setattr(
-            ace_src, "PrognosticState", lambda data: SimpleNamespace(_data=data)
-        )
+        _mock_fme_batch_data(monkeypatch)
 
 
 class PhooOutput:
@@ -662,7 +665,7 @@ def test_ace2p5_load_model_resolves_checkpoint(
         seen.append(path)
         return _SmallStepper()
 
-    monkeypatch.setattr(ace_src, "load_stepper", fake_load_stepper)
+    monkeypatch.setattr(ace_src, "load_stepper", fake_load_stepper, raising=False)
     model = cls.load_model(_Package())
     assert seen == [checkpoint]
     assert model._dt == dt
@@ -691,6 +694,46 @@ def test_ace2p5_rollout_replay_ignores_later_set_rng(
     y_tensor, _ = y.e2s.to_torch()
     other_tensor, _ = other.e2s.to_torch()
     assert not torch.allclose(y_tensor, other_tensor)
+
+
+@pytest.mark.parametrize("cls", [ACE2p5ERA5_4Deg, ACE2SXSHiELD])
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param(
+            "cuda:1",
+            marks=pytest.mark.skipif(
+                torch.cuda.device_count() < 2, reason="requires two GPUs"
+            ),
+        ),
+    ],
+)
+def test_ace_seeded_prediction_preserves_ambient_rng(cls, device, monkeypatch):
+    # Stub fme's process-wide device check so the stepper can exercise an
+    # explicitly placed compute device independent of the input and current GPU.
+    _mock_fme_batch_data(monkeypatch)
+    if device != "cpu":
+        device = f"cuda:{(torch.cuda.current_device() + 1) % torch.cuda.device_count()}"
+    model = cls(_SmallStepper()).to(device)
+    x = _initial(model, "cpu")
+    forcing = _forcing(model, x)
+    cpu_state = torch.get_rng_state()
+    cuda_states = torch.cuda.get_rng_state_all()
+    monkeypatch.setattr(
+        torch.cuda, "manual_seed_all", lambda _: pytest.fail("seeded all CUDA devices")
+    )
+    model.set_rng(17)
+    y, _ = model.initialize(x, forcing)
+    model.set_rng(17)
+    replay, _ = model.initialize(x, forcing)
+    y_tensor, _ = y.e2s.to_torch()
+    replay_tensor, _ = replay.e2s.to_torch()
+    assert y_tensor.device == torch.device(device)
+    torch.testing.assert_close(y_tensor, replay_tensor, rtol=0, atol=0)
+    assert torch.equal(cpu_state, torch.get_rng_state())
+    for index, before in enumerate(cuda_states):
+        assert torch.equal(before, torch.cuda.get_rng_state(index))
 
 
 @pytest.mark.parametrize("cls, grid, dt, checkpoint, store", MODELS)

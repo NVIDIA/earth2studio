@@ -24,8 +24,7 @@ is a mixture of two diffusion experts and is loaded with the ``ace2`` extra.
 from __future__ import annotations
 
 import contextlib
-import random
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from copy import deepcopy
 from typing import Any
 
@@ -37,6 +36,7 @@ from loguru import logger
 from earth2studio.grids import GridDefinition, LatLonGrid, resolve_grid
 from earth2studio.lexicon.ace import ACELexicon
 from earth2studio.models.auto import AutoModelMixin, Package
+from earth2studio.models.utils import fork_rng
 from earth2studio.utils.coords import (
     coord_array,
     handshake_dataarray,
@@ -49,14 +49,21 @@ from earth2studio.utils.imports import (
 )
 from earth2studio.utils.type import CoordinateSystem
 
+get_fme_device: Callable[[], torch.device] | None
 try:
     from fme.core.coordinates import LatLonCoordinates
+    from fme.core.device import get_device
     from fme.core.distributed import Distributed
     from fme.downscaling.data.static import StaticInput, StaticInputs
     from fme.downscaling.predictors.serial_denoising import DenoisingMoEPredictor
+
+    from earth2studio.models.dx._hirov2_diffusion import generate_fields
+
+    get_fme_device = get_device
 except ImportError:
     OptionalDependencyFailure("ace2")
     LatLonCoordinates = Any
+    get_fme_device = None
     Distributed = Any
     StaticInput = Any
     StaticInputs = Any
@@ -93,7 +100,7 @@ def _tile_starts(length: int, window: int, overlap: int) -> list[int]:
 
 
 def _grid_indices(values: np.ndarray, reference: np.ndarray, name: str) -> np.ndarray:
-    """Return the reference index of each value, raising if one is missing."""
+    """Map a contiguous, ascending subset to its reference indices."""
     matches = np.isclose(
         values[:, None], reference[None, :], atol=_COORD_TOLERANCE, rtol=0.0
     )
@@ -103,30 +110,12 @@ def _grid_indices(values: np.ndarray, reference: np.ndarray, name: str) -> np.nd
             f"{name} coordinates {missing.tolist()} are not points of the "
             "reference grid used by the checkpoint"
         )
-    return np.argmax(matches, axis=1)
-
-
-def _fork_global_rng(seed: int) -> contextlib.AbstractContextManager[None]:
-    """Seed the global generators fme reads, then restore them."""
-
-    @contextlib.contextmanager
-    def _fork() -> Any:
-        devices = [torch.cuda.current_device()] if torch.cuda.is_available() else []
-        numpy_state = np.random.get_state()
-        python_state = random.getstate()
-        try:
-            with torch.random.fork_rng(devices=devices):
-                torch.manual_seed(int(seed))
-                if devices:
-                    torch.cuda.manual_seed_all(int(seed))
-                np.random.seed(int(seed) % (2**32))
-                random.seed(int(seed))
-                yield
-        finally:
-            np.random.set_state(numpy_state)
-            random.setstate(python_state)
-
-    return _fork()
+    indices = np.argmax(matches, axis=1)
+    if np.any(np.diff(indices) != 1):
+        raise ValueError(
+            f"{name} coordinates must be contiguous on the checkpoint's reference grid"
+        )
+    return indices
 
 
 def _ensure_fme_distributed() -> None:
@@ -144,13 +133,21 @@ def _output_signature(
     variables: Sequence[str],
     number_of_samples: int,
 ) -> CoordinateSystem:
-    """Replace the spatial grid and insert a sample axis before ``variable``."""
-    spatial = tuple(x.attrs["dims"])
+    """Replace the spatial grid and insert a distinct draw axis before ``variable``."""
+    spatial = ("lat", "lon")
     removed = set(spatial)
     if not np.array_equal(x.coords["variable"].values, np.asarray(variables)):
         removed.add("variable")
+    used_names = set(x.dims) | set(x.coords)
+    draw_dim = "sample"
+    if draw_dim in used_names:
+        draw_dim = "downscale_sample"
+        suffix = 1
+        while draw_dim in used_names:
+            draw_dim = f"downscale_sample_{suffix}"
+            suffix += 1
     dims = list(x.dims[: -len(spatial)])
-    dims.insert(dims.index("variable"), "sample")
+    dims.insert(dims.index("variable"), draw_dim)
     dims.extend(grid.dims)
     coords = {
         key: deepcopy(value.variable)
@@ -159,7 +156,7 @@ def _output_signature(
     }
     if "variable" not in coords:
         coords["variable"] = np.asarray(variables, dtype=object)
-    coords["sample"] = np.arange(number_of_samples)
+    coords[draw_dim] = np.arange(number_of_samples)
     dynamic = tuple(
         dim for dim in x.attrs.get("earth2studio_dynamic_dims", ()) if dim in dims
     )
@@ -242,12 +239,17 @@ def _disable_apex_group_norm(state: dict[str, Any]) -> None:
 class HiROv2(torch.nn.Module, AutoModelMixin):
     """HiROv2 regional downscaler from ~100 km ACE fields to ~3 km.
 
-    The checkpoint is a mixture of two diffusion experts, and each generates one
-    training patch at a time. A larger region is split into those patches with
+    The checkpoint is a mixture of two fme diffusion experts, sampled with
+    PhysicsNeMo on one training patch at a time. A larger region is split into those patches with
     ``overlap`` coarse cells shared between neighbors, and shared fine cells
     are averaged. Fine coordinates come from the checkpoint's own fine grid
     (1/32 degree). Latitude is limited to 88°S–88°N. The model was trained
     between 66°S and 70°N.
+
+    HiROv2 runs on the fme device active at load time and moves input fields
+    there. Keep that device active for inference. To run on a different device,
+    select it in fme before loading a new predictor; in-place device and dtype
+    changes are unsupported.
 
     Parameters
     ----------
@@ -259,10 +261,10 @@ class HiROv2(torch.nn.Module, AutoModelMixin):
         a tuple.
     lat : numpy.ndarray
         Coarse latitudes, strictly north to south, inside [-88, 88]. Each value
-        must be a point of ``reference_grid``.
+        must be part of a contiguous subset of ``reference_grid``.
     lon : numpy.ndarray
         Coarse longitudes, strictly increasing, on [0, 360]. Each value must be
-        a point of ``reference_grid``.
+        part of a contiguous subset of ``reference_grid``.
     in_names : Sequence[str]
         Runtime input names of the checkpoint, such as ``PRATEsfc``.
     out_names : Sequence[str]
@@ -343,10 +345,8 @@ class HiROv2(torch.nn.Module, AutoModelMixin):
                 f"{reference_grid} does not match the checkpoint's fine grid "
                 f"with downscale factor {factor}"
             )
-        lat_index = np.sort(_grid_indices(lat, ref_lat, "latitude"))
-        lon_index = np.sort(_grid_indices(lon, ref_lon, "longitude"))
-        self._lat_index = lat_index
-        self._lon_index = lon_index
+        lat_index = _grid_indices(lat[::-1], ref_lat, "latitude")
+        lon_index = _grid_indices(lon, ref_lon, "longitude")
         block = np.arange(factor)
         fine_lat_index = (lat_index[:, None] * factor + block).reshape(-1)
         fine_lon_index = (lon_index[:, None] * factor + block).reshape(-1)
@@ -376,6 +376,34 @@ class HiROv2(torch.nn.Module, AutoModelMixin):
         self._static_fields: list[torch.Tensor] | None = None
         if static is not None and len(static.fields) > 0:
             self._static_fields = [field.data for field in static.fields]
+
+    def _apply(
+        self, fn: Callable[[torch.Tensor], torch.Tensor], recurse: bool = True
+    ) -> HiROv2:
+        # Probe before PyTorch can move child modules. The fme predictor and its
+        # tensors are not managed by PyTorch, even when a parent module moves.
+        probe = self._fine_lat_coords.new_empty((0,))
+        converted = fn(probe)
+        if converted.device != probe.device:
+            raise RuntimeError(
+                f"HiROv2 is fixed to {probe.device} and cannot move to "
+                f"{converted.device}. Select the desired fme device before "
+                "loading the model."
+            )
+        if converted.dtype != probe.dtype:
+            raise RuntimeError("HiROv2 does not support in-place dtype changes.")
+        return super()._apply(fn, recurse=recurse)  # type: ignore[no-untyped-call]
+
+    def _compute_device(self) -> torch.device:
+        device = self._fine_lat_coords.device
+        if get_fme_device is not None and isinstance(self.model, DenoisingMoEPredictor):
+            active_device = get_fme_device()
+            if active_device != device:
+                raise RuntimeError(
+                    f"HiROv2 was loaded on {device}, but fme is using {active_device}. "
+                    "Restore the load-time fme device or reload HiROv2."
+                )
+        return device
 
     def set_rng(self, seed: int, reset: bool = True) -> None:
         """Seed the stream used by later calls.
@@ -419,8 +447,9 @@ class HiROv2(torch.nn.Module, AutoModelMixin):
         Returns
         -------
         CoordinateSystem
-            Allocation-free signature on the refined grid, with a ``sample``
-            axis before ``variable``.
+            Allocation-free signature on the refined grid, with a ``sample`` axis
+            before ``variable``. If that name is taken, the draw axis uses
+            ``downscale_sample``, with an integer suffix if needed.
         """
         handshake_dataarray(x, self.input_coords())
         return _output_signature(
@@ -439,9 +468,9 @@ class HiROv2(torch.nn.Module, AutoModelMixin):
         return None
 
     def _call_seed(self) -> int:
-        if self._rng is None:
-            return int(torch.randint(0, 2**31 - 1, (1,)).item())
-        return int(torch.randint(0, 2**31 - 1, (1,), generator=self._rng).item())
+        return int(
+            torch.randint(0, 2**31 - 1, (1,), generator=self._rng, device="cpu").item()
+        )
 
     def _static_window(self, fine_lat: slice, fine_lon: slice) -> StaticInputs | None:
         """Topography for one patch, sliced from the checkpoint's global fields."""
@@ -465,9 +494,14 @@ class HiROv2(torch.nn.Module, AutoModelMixin):
         coarse: dict[str, torch.Tensor],
         static: StaticInputs | None,
     ) -> dict[str, torch.Tensor]:
-        generated = self.model.generate(
-            coarse, static, n_samples=self.number_of_samples
-        )
+        if get_fme_device is not None and isinstance(self.model, DenoisingMoEPredictor):
+            generated = generate_fields(
+                self.model, coarse, static, self.number_of_samples
+            )
+        else:
+            generated = self.model.generate(
+                coarse, static, n_samples=self.number_of_samples
+            )
         if isinstance(generated, tuple):
             generated = generated[0]
         fields: dict[str, torch.Tensor] = {}
@@ -544,12 +578,14 @@ class HiROv2(torch.nn.Module, AutoModelMixin):
         Returns
         -------
         xr.DataArray
-            Fine fields on the refined grid. ``sample`` indexes the ensemble.
+            Fine fields on the refined grid, with a draw axis as described in
+            :meth:`output_coords`. Existing leading dimensions are preserved.
             Precipitation is the 6-hour mean rate. Winds and sea-level pressure
             are instantaneous. The input is not modified.
         """
         handshake_nonempty(x)
         signature = self.output_coords(x)
+        device = self._compute_device()
         name, encoding = x.name, deepcopy(x.encoding)
         tensor, _ = x.e2s.to_torch()
         order = list(x.dims)
@@ -559,7 +595,7 @@ class HiROv2(torch.nn.Module, AutoModelMixin):
         lead_shape = tensor.shape[: len(leading)]
         flat = tensor.reshape(-1, *tensor.shape[len(leading) :])
         seed = self._call_seed()
-        with _fork_global_rng(seed):
+        with fork_rng(seed, device):
             fine = self._downscale(flat)
         fine = fine.reshape(
             *lead_shape,
