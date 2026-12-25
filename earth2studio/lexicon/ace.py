@@ -38,6 +38,7 @@ def _build_variable_mappings() -> tuple[dict[str, str], dict[str, str]]:
         "t2m": "TMP2m",
         "q2m": "Q2m",
         "sp": "PRESsfc",
+        "msl": "PRMSL",
         "skt": "surface_temperature",
         "z": "HGTsfc",
         "mtdwswrf": "DSWRFtoa",
@@ -59,6 +60,7 @@ def _build_variable_mappings() -> tuple[dict[str, str], dict[str, str]]:
         "msshf": "SHTFLsfc",
         "mslhf": "LHTFLsfc",
         "mttwp": "tendency_of_total_water_path_due_to_advection",
+        "frzp": "total_frozen_precipitation_rate",
     }
     # Model levels (k = 0..7)
     for k in range(8):
@@ -124,3 +126,44 @@ class ACELexicon(metaclass=LexiconType):
             Name in FME/ACE terminology.
         """
         return cls.VOCAB_REVERSE[val]
+
+
+_ERA5_MEANS = {
+    "sp": "PRESsfc_mean",
+    "t2m": "TMP2m_mean",
+    "d2m": "DPT2m_mean",
+    "q2m": "Q2m_mean",
+    "u10m": "UGRD10m_mean",
+    "v10m": "VGRD10m_mean",
+    "ws10m": "WIND10m_mean",
+    "skt": "surface_temperature_mean",
+}
+_ERA5_STRESS = {
+    "tauu": "eastward_surface_stress",
+    "tauv": "northward_surface_stress",
+}
+
+
+def _ace2p5_vocab(hours: int) -> dict[str, str]:
+    means = _ERA5_STRESS if hours == 6 else {**_ERA5_STRESS, **_ERA5_MEANS}
+    return {
+        **{key: value for key, value in E2S_TO_FME.items() if key != "tp"},
+        "tpf": "PRATEsfc",
+        "orog": "HGTsfc",
+        **{f"{key}:mean:{hours}h": value for key, value in means.items()},
+    }
+
+
+class ACE2p5ERA5Lexicon(ACELexicon):
+    """ACE2.5-ERA5 names for the daily checkpoints and reference stores."""
+
+    TIME_STATISTICS = ("mean",)
+    VOCAB = _ace2p5_vocab(24)
+    VOCAB_REVERSE = {value: key for key, value in VOCAB.items()}
+
+
+class ACE2p5ERA5Lexicon6H(ACE2p5ERA5Lexicon):
+    """ACE2.5-ERA5 names for the six-hourly checkpoint and reference store."""
+
+    VOCAB = _ace2p5_vocab(6)
+    VOCAB_REVERSE = {value: key for key, value in VOCAB.items()}

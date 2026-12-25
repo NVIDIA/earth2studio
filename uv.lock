@@ -1898,7 +1898,8 @@ dependencies = [
 
 [package.optional-dependencies]
 ace2 = [
-    { name = "fme", version = "2026.1.1", source = { git = "https://github.com/ai2cm/ace.git?rev=e211cad3e1a5cff0fa84e8d2f0ee67042eff3d4d#e211cad3e1a5cff0fa84e8d2f0ee67042eff3d4d" } },
+    { name = "fme", version = "2026.10.0", source = { git = "https://github.com/ai2cm/ace.git?rev=8935f50b630f7aaf68702fbb61c154159f28678a#8935f50b630f7aaf68702fbb61c154159f28678a" } },
+    { name = "nvidia-physicsnemo" },
     { name = "pandas" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12' and extra == 'extra-12-earth2studio-ace2' or extra == 'extra-12-earth2studio-ace2' and (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation' or extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-sfno') or extra == 'extra-12-earth2studio-aifs' and (extra == 'extra-12-earth2studio-aifs2' or extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2' and (extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2ens' and extra == 'extra-12-earth2studio-aifsens' or (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation') and extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-samudrace' and extra == 'extra-12-earth2studio-sfno'" },
     { name = "scipy", version = "1.18.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and extra == 'extra-12-earth2studio-ace2' or extra == 'extra-12-earth2studio-ace2' and (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation' or extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-sfno') or extra == 'extra-12-earth2studio-aifs' and (extra == 'extra-12-earth2studio-aifs2' or extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2' and (extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2ens' and extra == 'extra-12-earth2studio-aifsens' or (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation') and extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-samudrace' and extra == 'extra-12-earth2studio-sfno'" },
@@ -2415,9 +2416,9 @@ requires-dist = [
     { name = "flax", marker = "extra == 'gencast'", specifier = ">=0.10.6" },
     { name = "flax", marker = "extra == 'graphcast'", specifier = ">=0.10.6" },
     { name = "flax", marker = "extra == 'weathernext'", specifier = ">=0.10.6" },
-    { name = "fme", marker = "extra == 'ace2'", git = "https://github.com/ai2cm/ace.git?rev=e211cad3e1a5cff0fa84e8d2f0ee67042eff3d4d" },
+    { name = "fme", marker = "extra == 'ace2'", git = "https://github.com/ai2cm/ace.git?rev=8935f50b630f7aaf68702fbb61c154159f28678a" },
     { name = "fme", marker = "extra == 'samudrace'", specifier = "==2026.4.0" },
-    { name = "fsspec", specifier = ">=2024.2.0" },
+    { name = "fsspec", specifier = ">=2024.12.0" },
     { name = "gcsfs" },
     { name = "gribberish", marker = "python_full_version >= '3.12' and extra == 'all'", specifier = ">=1.5.0" },
     { name = "gribberish", marker = "python_full_version >= '3.12' and extra == 'da-weathermesh5c'", specifier = ">=1.5.0" },
@@ -2427,7 +2428,7 @@ requires-dist = [
     { name = "h5py", specifier = ">=3.2.0" },
     { name = "healda", marker = "extra == 'all'", git = "https://github.com/NVlabs/HealDA.git?tag=0.2.0" },
     { name = "healda", marker = "extra == 'da-healda-v2'", git = "https://github.com/NVlabs/HealDA.git?tag=0.2.0" },
-    { name = "huggingface-hub", specifier = ">=0.27.0" },
+    { name = "huggingface-hub", specifier = ">=1.6.0" },
     { name = "hydra-core", marker = "extra == 'all'", specifier = ">=1.3.2" },
     { name = "hydra-core", marker = "extra == 'dlesym'", specifier = ">=1.3.2" },
     { name = "icechunk", marker = "python_full_version >= '3.12' and extra == 'all'", specifier = ">=2.0.0" },
@@ -2464,6 +2465,7 @@ requires-dist = [
     { name = "netcdf4", specifier = ">=1.6.4,<1.7.3" },
     { name = "nvidia-physicsnemo", marker = "python_full_version < '3.14' and extra == 'all'", specifier = ">=2.0" },
     { name = "nvidia-physicsnemo", marker = "python_full_version < '3.14' and extra == 'da-healda'", specifier = ">=2.0" },
+    { name = "nvidia-physicsnemo", marker = "extra == 'ace2'", specifier = ">=2.2.2" },
     { name = "nvidia-physicsnemo", marker = "extra == 'all'", specifier = ">=1.0.1" },
     { name = "nvidia-physicsnemo", marker = "extra == 'all'", specifier = ">=1.3.0" },
     { name = "nvidia-physicsnemo", marker = "extra == 'all'", specifier = ">=2.0" },
@@ -2952,42 +2954,6 @@ wheels = [
 
 [[package]]
 name = "fme"
-version = "2026.1.1"
-source = { git = "https://github.com/ai2cm/ace.git?rev=e211cad3e1a5cff0fa84e8d2f0ee67042eff3d4d#e211cad3e1a5cff0fa84e8d2f0ee67042eff3d4d" }
-resolution-markers = [
-    "python_full_version >= '3.14'",
-    "python_full_version == '3.13.*'",
-    "python_full_version == '3.12.*'",
-    "python_full_version < '3.12'",
-]
-dependencies = [
-    { name = "cartopy" },
-    { name = "dacite" },
-    { name = "einops" },
-    { name = "gcsfs" },
-    { name = "h5netcdf" },
-    { name = "h5py" },
-    { name = "imageio" },
-    { name = "matplotlib" },
-    { name = "moviepy" },
-    { name = "netcdf4" },
-    { name = "numpy" },
-    { name = "omegaconf" },
-    { name = "pandas" },
-    { name = "plotly" },
-    { name = "s3fs" },
-    { name = "tensorly" },
-    { name = "tensorly-torch" },
-    { name = "torch" },
-    { name = "torch-harmonics", version = "0.8.0", source = { registry = "https://pypi.org/simple" } },
-    { name = "wandb", extra = ["media"], marker = "extra == 'extra-12-earth2studio-ace2' or extra == 'extra-12-earth2studio-aifs' and (extra == 'extra-12-earth2studio-aifs2' or extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2' and (extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2ens' and extra == 'extra-12-earth2studio-aifsens' or (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation') and extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-samudrace' and extra == 'extra-12-earth2studio-sfno'" },
-    { name = "xarray" },
-    { name = "zarr", version = "3.1.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12' and extra == 'extra-12-earth2studio-ace2' or extra == 'extra-12-earth2studio-ace2' and (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation' or extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-sfno') or extra == 'extra-12-earth2studio-aifs' and (extra == 'extra-12-earth2studio-aifs2' or extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2' and (extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2ens' and extra == 'extra-12-earth2studio-aifsens' or (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation') and extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-samudrace' and extra == 'extra-12-earth2studio-sfno'" },
-    { name = "zarr", version = "3.2.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and extra == 'extra-12-earth2studio-ace2' or extra == 'extra-12-earth2studio-ace2' and (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation' or extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-sfno') or extra == 'extra-12-earth2studio-aifs' and (extra == 'extra-12-earth2studio-aifs2' or extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2' and (extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2ens' and extra == 'extra-12-earth2studio-aifsens' or (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation') and extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-samudrace' and extra == 'extra-12-earth2studio-sfno'" },
-]
-
-[[package]]
-name = "fme"
 version = "2026.4.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
@@ -3024,6 +2990,41 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/04/fb/b8aa18bdc2524857e7640877a67729501a13255303e57e20ba0f1f7bb265/fme-2026.4.0.tar.gz", hash = "sha256:f6489a0d719c8131b3c2999e7d513f3a641ffddf50a1183abcaab310840609c6", size = 1022309, upload-time = "2026-04-09T20:26:47.105Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d5/49/ca3126e86b66ef27fb6c35ec0b9b0f163c54f2756684b99edcbf2a0d05f3/fme-2026.4.0-py3-none-any.whl", hash = "sha256:846bf3f1296ebf937b69964ac31fb96ef691a8015c0caa5f37af5f2d14a33674", size = 1307553, upload-time = "2026-04-09T20:26:45.385Z" },
+]
+
+[[package]]
+name = "fme"
+version = "2026.10.0"
+source = { git = "https://github.com/ai2cm/ace.git?rev=8935f50b630f7aaf68702fbb61c154159f28678a#8935f50b630f7aaf68702fbb61c154159f28678a" }
+resolution-markers = [
+    "python_full_version >= '3.14'",
+    "python_full_version == '3.13.*'",
+    "python_full_version == '3.12.*'",
+    "python_full_version < '3.12'",
+]
+dependencies = [
+    { name = "cartopy" },
+    { name = "dacite" },
+    { name = "einops" },
+    { name = "gcsfs" },
+    { name = "imageio" },
+    { name = "matplotlib" },
+    { name = "moviepy" },
+    { name = "netcdf4" },
+    { name = "numpy" },
+    { name = "omegaconf" },
+    { name = "pandas" },
+    { name = "plotly" },
+    { name = "s3fs" },
+    { name = "tensorly" },
+    { name = "tensorly-torch" },
+    { name = "torch" },
+    { name = "torch-harmonics", version = "0.8.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "wandb", extra = ["media"], marker = "extra == 'extra-12-earth2studio-ace2' or extra == 'extra-12-earth2studio-aifs' and (extra == 'extra-12-earth2studio-aifs2' or extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2' and (extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2ens' and extra == 'extra-12-earth2studio-aifsens' or (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation') and extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-samudrace' and extra == 'extra-12-earth2studio-sfno'" },
+    { name = "xarray" },
+    { name = "zarr", version = "3.1.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12' and extra == 'extra-12-earth2studio-ace2' or extra == 'extra-12-earth2studio-ace2' and (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation' or extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-sfno') or extra == 'extra-12-earth2studio-aifs' and (extra == 'extra-12-earth2studio-aifs2' or extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2' and (extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2ens' and extra == 'extra-12-earth2studio-aifsens' or (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation') and extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-samudrace' and extra == 'extra-12-earth2studio-sfno'" },
+    { name = "zarr", version = "3.2.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and extra == 'extra-12-earth2studio-ace2' or extra == 'extra-12-earth2studio-ace2' and (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation' or extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-sfno') or extra == 'extra-12-earth2studio-aifs' and (extra == 'extra-12-earth2studio-aifs2' or extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2' and (extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2ens' and extra == 'extra-12-earth2studio-aifsens' or (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation') and extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-samudrace' and extra == 'extra-12-earth2studio-sfno'" },
+    { name = "zarrs" },
 ]
 
 [[package]]
@@ -10048,6 +10049,29 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/93/8d/aeb164004f87543b06ef54f885d02c342c31ceb274e2bbec470a98927621/zarr-3.2.1.tar.gz", hash = "sha256:71565b738a0e7e8ed226f0516eba8c6bb53440ad7669a8c48ebb3534a161d035", size = 675161, upload-time = "2026-05-05T12:37:22.383Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/88/0a/469e2bd01be1490336e6c8707386845655d59261543315778a3ccc7e8019/zarr-3.2.1-py3-none-any.whl", hash = "sha256:f78cdd3d9687ad0e9f9cba2c5683b64f0c52589c19f685eeabe872e93cc0d2c7", size = 319617, upload-time = "2026-05-05T12:37:20.66Z" },
+]
+
+[[package]]
+name = "zarrs"
+version = "0.2.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "zarr", version = "3.1.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12' and extra == 'extra-12-earth2studio-ace2' or extra == 'extra-12-earth2studio-ace2' and (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation' or extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-sfno') or extra == 'extra-12-earth2studio-aifs' and (extra == 'extra-12-earth2studio-aifs2' or extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2' and (extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2ens' and extra == 'extra-12-earth2studio-aifsens' or (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation') and extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-samudrace' and extra == 'extra-12-earth2studio-sfno'" },
+    { name = "zarr", version = "3.2.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12' and extra == 'extra-12-earth2studio-ace2' or extra == 'extra-12-earth2studio-ace2' and (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation' or extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-sfno') or extra == 'extra-12-earth2studio-aifs' and (extra == 'extra-12-earth2studio-aifs2' or extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2' and (extra == 'extra-12-earth2studio-aifs2ens' or extra == 'extra-12-earth2studio-aifsens') or extra == 'extra-12-earth2studio-aifs2ens' and extra == 'extra-12-earth2studio-aifsens' or (extra == 'extra-12-earth2studio-atlas' or extra == 'extra-12-earth2studio-fcn3' or extra == 'extra-12-earth2studio-perturbation') and extra == 'extra-12-earth2studio-samudrace' or extra == 'extra-12-earth2studio-samudrace' and extra == 'extra-12-earth2studio-sfno'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/51/16/9c127cb4da2b0c5552a2960798c307465e17ada7f1b3300294aa15268ce2/zarrs-0.2.4.tar.gz", hash = "sha256:f1b774bc15cfdb34a084a0ed11194bbd4fb8137e9c3d49c03047a300146fbb74", size = 69353, upload-time = "2026-12-21T20:34:00.43Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6f/31/3b0b36f35dd8e9ee4d3b8be90944e67582119414ec290fefdc0520aa6f3c/zarrs-0.2.4-cp311-abi3-macosx_10_12_x86_64.whl", hash = "sha256:cb68d5b3c1b5cc4afe69f648a958c3f5ca40c88aec113378fec816541f87b721", size = 6023496, upload-time = "2026-12-21T20:33:35.323Z" },
+    { url = "https://files.pythonhosted.org/packages/45/2a/6a0d8932084f5f61a63b542cc6cba9133be9b4303d9ff8c2c36fb2a98a98/zarrs-0.2.4-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:c460bfa2ef72a352e15d36c8857f5fda0ca5aa3bb3f48ce7898536158107e7f0", size = 5539132, upload-time = "2026-12-21T20:33:37.302Z" },
+    { url = "https://files.pythonhosted.org/packages/27/d1/90e9e071ab94cf2d8c5e7e1bb1347c7c1c89802261777b2f2c19e9268f14/zarrs-0.2.4-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:992c099ed2e85ec8755234bf86f703f756e27c6681df406d132b85c15893212a", size = 5928881, upload-time = "2026-12-21T20:33:39.525Z" },
+    { url = "https://files.pythonhosted.org/packages/9c/4e/e25f41f891a74b915f25fa81276a52b2f3e9a3d8746b453a0dcbdddacefc/zarrs-0.2.4-cp311-abi3-manylinux_2_28_armv7l.whl", hash = "sha256:2f599e413b086a897867e99da82b7ca1699e09cd1fbeaf3c72f5bde5da3c7323", size = 5771610, upload-time = "2026-12-21T20:33:41.846Z" },
+    { url = "https://files.pythonhosted.org/packages/95/f1/21053e2ec7c27653b6c984971adefd86e0cd5a978ea07e1acffb785d070f/zarrs-0.2.4-cp311-abi3-manylinux_2_28_ppc64le.whl", hash = "sha256:13ecc7895f07db33dc26e697ce04ace72254e7589d285bc8f42520982428b159", size = 6516166, upload-time = "2026-12-21T20:33:44.133Z" },
+    { url = "https://files.pythonhosted.org/packages/de/55/0e26aed092aab41cf3c55d3eb7396e58d4301a9de462ab99b35285524315/zarrs-0.2.4-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:366b51544dec87c0081b0eab363b6050d8373d0e823be8ae1854f63f28b9e891", size = 6227628, upload-time = "2026-12-21T20:33:46.44Z" },
+    { url = "https://files.pythonhosted.org/packages/b6/f1/15453f4c2789079d4d6e6fdfb27c3d5dd9084936b0dd175d6aabc031a6c0/zarrs-0.2.4-cp311-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:32c9cd40147e89c63c3cb2ff656dd6505083cf86cada1a7210ade68989d3dfa0", size = 12293791, upload-time = "2026-12-21T20:33:49.522Z" },
+    { url = "https://files.pythonhosted.org/packages/a2/11/6d6e7e9a2c59f9e0576a7483b582a117906d2484d6d7f16d3c86efc83443/zarrs-0.2.4-cp311-abi3-musllinux_1_2_armv7l.whl", hash = "sha256:7a94c3feb189af9220947feaa09c1e363bbe4b75044c8db90ccc26a6b2fd26a9", size = 12018786, upload-time = "2026-12-21T20:33:52.735Z" },
+    { url = "https://files.pythonhosted.org/packages/33/80/1055c6b24deb4951d835cecda753dfa9072c57547b20ee3509d132757577/zarrs-0.2.4-cp311-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:068b0cab5a888e97f9ea7aad0219f19354e565c1d4bccbde9d108a5621f3c5eb", size = 12814266, upload-time = "2026-12-21T20:33:56.096Z" },
+    { url = "https://files.pythonhosted.org/packages/32/e7/6e843820e0d46f6a8912a199677668aed112c865274b52af44fb62ff6a42/zarrs-0.2.4-cp311-abi3-win_amd64.whl", hash = "sha256:60f420838aa7d4c4d950a3b43748589db74024989cff3c972a6ad4cba3103cf9", size = 5748784, upload-time = "2026-12-21T20:33:58.765Z" },
 ]
 
 [[package]]
