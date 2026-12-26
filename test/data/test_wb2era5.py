@@ -131,6 +131,41 @@ def test_wb2era5_available(time, variable, Datasource):
 
 
 @pytest.mark.timeout(30)
+@pytest.mark.parametrize(
+    "Datasource, store_lat, store_lon",
+    [
+        (WB2ERA5_121x240, -90 + 1.5 * np.arange(121), 1.5 * np.arange(240)),
+        (WB2ERA5_32x64, -87.1875 + 5.625 * np.arange(32), 5.625 * np.arange(64)),
+    ],
+)
+def test_wb2era5_low_res_coords(
+    Datasource, store_lat, store_lon, tmp_path, monkeypatch
+):
+    # Low resolution stores are [time, lon, lat] with latitude south to north. Each
+    # point holds a value unique to its true location, so labels must match the data.
+    monkeypatch.setenv("EARTH2STUDIO_CACHE", str(tmp_path))
+    field = store_lon[:, None] + 1000 * store_lat[None, :]
+
+    class Array:
+        shape = (10**6, *field.shape)
+
+        async def getitem(self, index):
+            return field
+
+    class Group:
+        async def get(self, name):
+            return Array()
+
+    ds = Datasource(cache=False, verbose=False)
+    ds.zarr_group = Group()
+    data = ds(datetime.datetime(2020, 1, 1), "t2m")[0, 0]
+
+    np.testing.assert_allclose(
+        data.values, data.lon.values + 1000 * data.lat.values[:, None]
+    )
+
+
+@pytest.mark.timeout(30)
 def test_wb2era5_time_statistics_mock(mock_statistic_zarr, monkeypatch):
     ds = WB2ERA5(cache=True, verbose=True)
     reads = mock_statistic_zarr(ds)

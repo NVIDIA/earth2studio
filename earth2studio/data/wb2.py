@@ -415,7 +415,7 @@ class WB2ERA5_121x240(_WB2Base):
     """
 
     WB2_ERA5_LAT = np.linspace(90, -90, 121)
-    WB2_ERA5_LON = np.linspace(0, 359.5, 240)
+    WB2_ERA5_LON = np.linspace(0, 360, 240, endpoint=False)
 
     def __init__(
         self,
@@ -471,7 +471,7 @@ class WB2ERA5_32x64(_WB2Base):
     region:global dataclass:reanalysis dataset:era5 product:wind product:precip product:temp product:atmos provider:google
     """
 
-    WB2_ERA5_LAT = np.linspace(-87.1875, 87.1875, 32)
+    WB2_ERA5_LAT = np.linspace(87.1875, -87.1875, 32)
     WB2_ERA5_LON = np.linspace(0, 360, 64, endpoint=False)
 
     def __init__(
