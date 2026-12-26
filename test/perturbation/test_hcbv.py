@@ -20,8 +20,11 @@ from collections import OrderedDict
 import numpy as np
 import pytest
 import torch
+import xarray as xr
 
+import earth2studio.run as run
 from earth2studio.data import Constant, Random
+from earth2studio.io import XarrayBackend
 from earth2studio.models.batch import batch_func
 from earth2studio.models.px.persistence import Persistence
 from earth2studio.perturbation import (
@@ -291,3 +294,51 @@ def test_hem_centered_bred_batching(steps, device):
     # Note that the last two batches are not gaurenteed to be the same here
     # since the batch size 3 run requires two different generators
     assert torch.allclose(torch.cat([xout1a, xout1b])[:4], xout2[:4])
+
+
+@pytest.mark.parametrize("nensemble,batch_size", [(1, 1), (3, 3), (3, 2), (4, 4)])
+def test_hem_centered_bred_new_time(nensemble, batch_size):
+    # Reusing one perturbation for a second forecast date must not start any member
+    # from the paired member left over from the first date
+    dc = OrderedDict(lat=np.linspace(90, -90, 16), lon=np.arange(16))
+
+    def day_of_month(time):
+        return (time - time.astype("datetime64[M]")) / np.timedelta64(1, "D") + 1
+
+    class DaySource:
+        """Every value is 100 times the day of the month"""
+
+        def __call__(self, time, variable):
+            time = np.array(time, dtype="datetime64[ns]")
+            data = np.ones((len(time), len(variable), 16, 16), dtype=np.float32)
+            data *= 100 * day_of_month(time)[:, None, None, None]
+            return xr.DataArray(
+                data,
+                dims=["time", "variable", "lat", "lon"],
+                coords={"time": time, "variable": variable, **dc},
+            )
+
+    model = Persistence(["t2m"], dc)
+    source = DaySource()
+    perturbation = HemisphericCentredBredVector(
+        model=model,
+        data=source,
+        seeding_perturbation_method=Gaussian(),
+        noise_amplitude=0.1,
+        integration_steps=1,
+    )
+    for day in (10, 20):
+        io = run.ensemble(
+            [f"2024-01-{day}"],
+            1,
+            nensemble,
+            model,
+            source,
+            XarrayBackend(),
+            perturbation,
+            batch_size=batch_size,
+            device=torch.device("cpu"),
+            verbose=False,
+        )
+        members = io.root["t2m"].isel(time=0, lead_time=0).mean(("lat", "lon"))
+        np.testing.assert_allclose(members, 100 * day, atol=1)
