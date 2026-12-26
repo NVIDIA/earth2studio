@@ -179,6 +179,11 @@ class rank_histogram:
                 * (rank_diff[ties] + 1)
             ).to(dtype=torch.int32)
 
+        # NaN compares False above, which would rank a NaN observation below every
+        # member and never count a NaN member as exceeded. Propagate NaN, as the CRPS does.
+        invalid = torch.isnan(y_t) | torch.isnan(x_t).any(dim=0)
+        _ranks = torch.where(invalid, torch.nan, _ranks)
+
         # Reshape ranks using reduction dimensions
         dims = [y_dims.index(rd) for rd in self._reduction_dimensions]
         new_dims = list(range(len(dims)))
@@ -197,6 +202,9 @@ class rank_histogram:
             torch.zeros_like(_ranks[0]), torch.ones_like(_ranks[0]), number_of_bins
         )
         _rank_histogram = _count_bins(_ranks, _bin_edges)
+        _rank_histogram = torch.where(
+            torch.isnan(_ranks).any(dim=0), torch.nan, _rank_histogram
+        )
 
         # Create output array
         out = torch.stack((0.5 * (_bin_edges[:-1] + _bin_edges[1:]), _rank_histogram))
