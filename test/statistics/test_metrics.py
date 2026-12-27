@@ -63,6 +63,10 @@ def test_rmse_half_precision(device: str) -> None:
     [
         (np.float16, 40000, -40000),
         (np.int16, 300, 0),
+        (np.int32, 50_000, 0),
+        (np.int32, 65_536, 0),
+        (np.int32, 100_000_001, 100_000_000),
+        (np.int32, 2**31 - 1, -(2**31)),
         (np.uint8, 1, 21),
         (np.float64, 1 + 2**-30, 1),
     ],
