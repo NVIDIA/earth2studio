@@ -244,7 +244,12 @@ def _energy_score_compute(
     diff_xy = ensemble - truth.unsqueeze(ens_dim)
     # Reducing the multivariate axes shifts the position of the ensemble axis.
     reduced_ens_dim = ens_dim - sum(d < ens_dim for d in mv_dims)
-    term1 = torch.sqrt((diff_xy * diff_xy).sum(dim=mv_dims)).mean(dim=reduced_ens_dim)
+    squared_dist = (diff_xy * diff_xy).sum(dim=mv_dims)
+    # Keep the sum reduction for accuracy on large grids. Mask before sqrt
+    # to avoid its infinite derivative at zero, then restore exact matches.
+    zero = squared_dist == 0
+    dist = squared_dist.masked_fill(zero, 1).sqrt().masked_fill(zero, 0)
+    term1 = dist.mean(dim=reduced_ens_dim)
 
     # Term 2: pairwise ensemble spread via cdist
     # Permute to (*remaining, M, *mv) then flatten to (batch, M, D)
