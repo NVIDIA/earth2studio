@@ -958,11 +958,38 @@ Spread and spread-skill ratio come out of the report's existing
 `ensemble_mean_mse` + `ensemble_variance` path.  The full rank histogram
 (with its `rank_bin` axis) stays in `stats.zarr`.
 
-#### The cost of CRPS
+#### Score where the verification fields are read
 
-Every online statistic except CRPS reduces spatially *before*
-communicating, so only scalars cross the wire.  CRPS's `E|X-X'|` term is
-the exception: every member has to meet every other member, costing
+Set `scoring.online.partition_by_variable=true` to send each field's
+forecast members to the rank that reads its verification. Each rank
+scores the complete ensemble for its own fields, even with CRPS disabled.
+All references share one forecast exchange per stream and lead. They
+retain independent masks, residuals and scores. At the end of each
+initialization the group root collects the statistics and writes the
+usual stores. Start a new run when changing the scoring layout, moment
+precision or CRPS field coverage. Older runs with a CRPS subset or
+float32 moments did not record these settings; restart them rather than
+resuming with different settings.
+
+`verification_shard=family` keeps source read units together;
+`verification_shard=variable` balances field counts. The scorer keeps the
+default member layout for a single rank, `verification_shard=off`, an
+empty share or incompatible reference splits. It also keeps member scoring
+for `moment_comm_dtype=float32` to preserve rounding of partial sums.
+Uneven families can put more work and memory on one rank.
+
+The synchronous exchange sends every scored field at forecast precision,
+even when `pairwise_variables` limits CRPS to a subset. Ranks must agree
+on the exchange layout even with `validate_coords=false`.
+`variable_chunk`, `pairwise_comm_dtype` and `defer_pairwise_one_step`
+still control local CRPS computation and buffering, not the exchange.
+For small grids or a slow interconnect, compare both layouts with the
+model running: the default can overlap CRPS communication with inference.
+
+#### The cost of CRPS with the default member layout
+
+Ensemble moments and rank histograms reduce fields across the group.
+CRPS's `E|X-X'|` term also needs every member to meet every other member, costing
 `(G-1) * K * n_vars * field` bytes of egress per rank per lead step — for
 a 50-member 0.25° campaign, ~4 GB per lead step, dominating everything
 else by ~25×.  That single term is where an online run's communication
@@ -977,7 +1004,7 @@ Four levers, roughly in order of leverage:
 | `members_per_rank: K` | A smaller group fits inside a node → NVLink instead of IB (~10× cheaper).  See above. |
 | `pairwise_comm_dtype: bfloat16` (default) | Halves the bytes.  Arithmetic upcasts on arrival (float32 for the sorted kernel, float64 for all-pairs), so the precision loss is far below ensemble sampling noise; `float32` removes it. |
 | `pairwise_variables: [z500, t2m]` | Restrict CRPS to the variables you actually report on; the moment-based metrics stay on the full set. |
-| `crps: false` | Drop it entirely — the run then needs no field-sized communication at all. |
+| `crps: false` | Skip the CRPS member exchange. |
 <!-- markdownlint-enable MD013 -->
 
 Members meet via a single all-gather per variable chunk, which is what
