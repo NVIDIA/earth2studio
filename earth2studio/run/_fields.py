@@ -180,7 +180,24 @@ def _nearest_covering(dim: str, source: np.ndarray, target: np.ndarray) -> np.nd
             "the target domain, so check its extent and conventions such as "
             f"longitude 0..360 versus -180..180; {_REGRID_HINT}"
         )
-    index = np.abs(source[:, None] - target[None, :]).argmin(axis=0)
+    if not (np.isfinite(source).all() and np.isfinite(target).all()):
+        return np.abs(source[:, None] - target[None, :]).argmin(axis=0)
+    # Sort plus binary search instead of a source x target distance matrix.
+    # Distances fall then rise along the sorted labels, so the nearest ones sit
+    # beside the target's insertion point and any ties with them are adjacent.
+    sorter = np.argsort(source, kind="stable")
+    labels = source[sorter]
+    window = np.searchsorted(labels, target) + np.arange(-2, 2)[:, None]
+    valid = (window >= 0) & (window < len(labels))
+    window = np.clip(window, 0, len(labels) - 1)
+    distance = np.where(valid, np.abs(labels[window] - target), np.inf)
+    nearest = distance == distance.min(axis=0)
+    # Like argmin over the matrix, ties go to the lowest source index
+    index = np.where(nearest, sorter[window], len(source)).min(axis=0)
+    # A tie reaching the window's edge may continue past it
+    wide = nearest[0] | nearest[-1]
+    if wide.any():
+        index[wide] = np.abs(source[:, None] - target[None, wide]).argmin(axis=0)
     return index
 
 
