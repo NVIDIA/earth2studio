@@ -225,6 +225,106 @@ def dlwp_phoo_cs_transform():
     )
 
 
+@pytest.fixture(
+    params=[
+        "cpu",
+        pytest.param(
+            "cuda:0",
+            marks=pytest.mark.skipif(
+                not torch.cuda.is_available(), reason="CUDA unavailable"
+            ),
+        ),
+    ]
+)
+def dlwp_output_remap_model(request, monkeypatch):
+    model = make_model("DLWP", monkeypatch)
+    monkeypatch.delattr(model, "to_equirectangular")
+    # Unsorted entries and duplicate coordinates exercise actual coalescing.
+    model.N = torch.sparse_coo_tensor(
+        [[721 * 1440 - 1, 0, 1441, 0, 0, 1441], [6 * 64 * 64 - 1, 1, 65, 0, 1, 65]],
+        [2.0, 0.25, 0.5, 1.0, 0.75, 1.5],
+        size=(721 * 1440, 6 * 64 * 64),
+    )
+    return model.to(request.param)
+
+
+@pytest.mark.parametrize("leading_shape", [(), (2, 3)])
+def test_dlwp_output_remap_coalesces_once_and_preserves_values(
+    dlwp_output_remap_model, leading_shape
+):
+    model = dlwp_output_remap_model
+    original = model.N
+    assert not original.is_coalesced()
+    shape = (*leading_shape, 6, 64, 64)
+    x = torch.arange(
+        np.prod(shape), device=original.device, dtype=original.dtype
+    ).reshape(shape)
+    retained = None
+    for value in (x, x + 1):
+        # The original production expression is the reference, with the same map.
+        expected = (original @ value.reshape(-1, 6 * 64 * 64).T).T.reshape(
+            *leading_shape, 721, 1440
+        )
+        actual = model.to_equirectangular(value)
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+        assert actual.shape == (*leading_shape, 721, 1440)
+        assert actual.dtype == value.dtype and actual.device == value.device
+        assert model.N.is_coalesced() and model.N._nnz() == 4
+        assert model.get_buffer("N") is model.N
+        if retained is not None:
+            assert model.N is retained
+        retained = model.N
+    # The caller's original matrix is not modified in place.
+    assert not original.is_coalesced()
+    torch.testing.assert_close(
+        model.state_dict()["N"], original.coalesce(), rtol=0, atol=0
+    )
+
+
+def test_dlwp_output_remap_with_compiled_core(dlwp_output_remap_model):
+    model = dlwp_output_remap_model
+
+    class Core(torch.nn.Module):
+        def forward(self, x):
+            return x * 2 + 1
+
+    core = Core().to(model.N.device)
+    model.model = torch.compile(core, backend="inductor", fullgraph=True)
+    original = model.N
+    x = torch.arange(6 * 64 * 64, device=original.device, dtype=original.dtype).reshape(
+        1, 1, 6, 64, 64
+    )
+    retained = None
+    for value in (x, x + 1):
+        with torch.no_grad():
+            learned = model.model(value)
+            torch.testing.assert_close(learned, core(value), rtol=0, atol=0)
+            expected = (original @ learned.reshape(-1, 6 * 64 * 64).T).T.reshape(
+                1, 1, 721, 1440
+            )
+            actual = model.to_equirectangular(learned)
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+        assert model.N.is_coalesced()
+        if retained is not None:
+            assert model.N is retained
+        retained = model.N
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
+def test_dlwp_coalesced_output_remap_survives_device_move(monkeypatch):
+    model = make_model("DLWP", monkeypatch)
+    monkeypatch.delattr(model, "to_equirectangular")
+    model.N = torch.sparse_coo_tensor(
+        [[0, 0], [0, 0]], [0.25, 0.75], size=(721 * 1440, 6 * 64 * 64)
+    )
+    value = torch.ones(6, 64, 64)
+    expected = model.to_equirectangular(value)
+    model.to("cuda:0")
+    actual = model.to_equirectangular(value.cuda())
+    torch.testing.assert_close(actual.cpu(), expected, rtol=0, atol=0)
+    assert model.N.is_coalesced() and model.get_buffer("N").device.type == "cuda"
+
+
 @pytest.mark.parametrize(
     "device",
     [
