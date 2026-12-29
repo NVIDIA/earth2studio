@@ -151,12 +151,66 @@ class PrepareInputCoordsDefault:
         return result
 
 
+class _RectilinearEdgeInterpolation(torch.nn.Module):
+    """Use the existing interpolation kernel with separate seam columns."""
+
+    def __init__(
+        self, lat: np.ndarray, lon: np.ndarray, lat_out: np.ndarray, lon_out: np.ndarray
+    ) -> None:
+        super().__init__()
+        seam = None
+        longitude = lon.astype(np.float64)
+        ascending = longitude[-1] > longitude[0]
+        turns = (longitude - longitude[0]) / 360.0
+        periodic = lon.size > 1 and np.allclose(
+            turns,
+            np.arange(lon.size) / lon.size * (1 if ascending else -1),
+            rtol=0,
+            atol=1e-7,
+        )
+        latitude = lat.astype(np.float64)
+        steps = np.diff(latitude)
+        if periodic and steps.size and (np.all(steps > 0) or np.all(steps < 0)):
+            bounds = latitude if steps[0] > 0 else latitude[::-1]
+            if bounds[-1] == 90 and 0 < bounds[0] + 90 <= bounds[1] - bounds[0]:
+                lat_out = np.where(lat_out == -90, bounds[0], lat_out)
+            if bounds[0] == -90 and 0 < 90 - bounds[-1] <= bounds[-1] - bounds[-2]:
+                lat_out = np.where(lat_out == 90, bounds[-1], lat_out)
+
+            west, east = sorted((longitude[0], longitude[-1]))
+            left = (east - 360 <= lon_out) & (lon_out < west)
+            right = (east < lon_out) & (lon_out <= west + 360)
+            columns = np.flatnonzero(left | right)
+            if columns.size:
+                seam = LatLonInterpolation(
+                    *_convert_to_2d(lat, np.array([east, west + 360])),
+                    *_convert_to_2d(lat_out, lon_out[columns] + 360.0 * left[columns]),
+                )
+                self.register_buffer("columns", torch.from_numpy(columns))
+                self.ends = [-1, 0] if ascending else [0, -1]
+
+        self.seam = seam
+        self.interior = LatLonInterpolation(
+            *_convert_to_2d(lat, lon), *_convert_to_2d(lat_out, lon_out)
+        )
+
+    def forward(self, values: torch.Tensor) -> torch.Tensor:
+        result = self.interior(values)
+        if self.seam is not None:
+            result[..., self.columns] = self.seam(values[..., self.ends])
+        return result
+
+
 class PrepareInputTensorDefault:
-    """Select labelled variables and interpolate only when geographic grids differ."""
+    """Select labelled variables and interpolate only when geographic grids differ.
+
+    Rectilinear global longitude grids wrap across the adjacent seam cell. A
+    missing pole within one latitude step is copied from the nearest row when
+    the opposite pole is present. Other out-of-coverage points remain NaN.
+    """
 
     def __init__(self) -> None:
-        self.interp: torch.nn.Module | None = None
-        self._grids: tuple[np.ndarray, ...] | None = None
+        self._cache: tuple[tuple[np.ndarray, ...], torch.nn.Module] | None = None
 
     @torch.inference_mode()
     def __call__(self, x: xr.DataArray, dx_coords: CoordinateSystem) -> xr.DataArray:
@@ -164,25 +218,36 @@ class PrepareInputTensorDefault:
         if "variable" not in dx_coords.dims:
             return x.copy(deep=True)
         selected = x.sel(variable=dx_coords.coords["variable"].values)
-        grids = tuple(
-            np.asarray(a)
-            for a in (
-                *_convert_to_2d(x.lat.values, x.lon.values),
-                *_convert_to_2d(signature.lat.values, signature.lon.values),
-            )
+        lat, lon = x.lat, x.lon
+        lat_out, lon_out = signature.lat, signature.lon
+        axes = (lat.values, lon.values, lat_out.values, lon_out.values)
+        rectilinear = (
+            lat.dims == lat_out.dims == ("lat",)
+            and lon.dims == lon_out.dims == ("lon",)
+            and all(axis.size for axis in axes)
+        )
+        coordinates = (
+            axes
+            if rectilinear
+            else (*_convert_to_2d(*axes[:2]), *_convert_to_2d(*axes[2:]))
         )
         tensor = selected.e2s.to_torch()[0]
         if not (
-            np.array_equal(grids[0], grids[2]) and np.array_equal(grids[1], grids[3])
+            np.array_equal(coordinates[0], coordinates[2])
+            and np.array_equal(coordinates[1], coordinates[3])
         ):
-            if (
-                self.interp is None
-                or self._grids is None
-                or any(not np.array_equal(a, b) for a, b in zip(grids, self._grids))
+            cache = self._cache
+            if cache is None or any(
+                not np.array_equal(a, b) for a, b in zip(coordinates, cache[0])
             ):
-                self.interp = LatLonInterpolation(*grids)
-                self._grids = tuple(a.copy() for a in grids)
-            tensor = self.interp.to(tensor.device)(tensor)
+                interp = (
+                    _RectilinearEdgeInterpolation(*axes)
+                    if rectilinear
+                    else LatLonInterpolation(*coordinates)
+                )
+                cache = tuple(a.copy() for a in coordinates), interp
+                self._cache = cache
+            tensor = cache[1].to(tensor.device)(tensor)
         result = from_torch(tensor, signature)
         result.encoding = deepcopy(x.encoding)
         return result

@@ -91,6 +91,63 @@ def make_input(model, times, device="cpu"):
     return from_torch(torch.randn(signature.shape, device=device), signature)
 
 
+@pytest.mark.parametrize(
+    "source_lat,source_lon,target_lat,target_lon,expected",
+    [
+        ([90, 45, 0, -45], [0, 90, 180, 270], [-90], [0, 180], [[6, 8]]),
+        ([-90, -45, 0, 45], [270, 180, 90, 0], [90], [0, 180], [[12, 14]]),
+        ([90, 0, -90], [0, 90, 180, 270], [0], [-45, 315], [[10.5, 10.5]]),
+        ([90, 0, -90], [270, 180, 90, 0], [0], [-45, 315], [[10.5, 10.5]]),
+        ([90, 45, 0, -45], [0, 90, 180, 270], [-90], [315], [[7.5]]),
+        ([90, 45, 0, -45], [0, 90, 180, 270], [-67.5], [0], [[np.nan]]),
+        ([90, 45, 0], [0, 90, 180, 270], [-90], [0], [[np.nan]]),
+        ([45, 0, -45], [0, 90, 180, 270], [-90], [0], [[np.nan]]),
+        ([90, 45, 0, -45], [0, 90, 180], [-90], [0], [[np.nan]]),
+        ([90, 0, -90], [0, 90, 180], [0], [225], [[np.nan]]),
+        ([90, 0, -90], [0, 90, 180, 269], [0], [315], [[np.nan]]),
+        ([90, 0, -90], [0, 90, 180, 360], [0], [-45], [[np.nan]]),
+        ([90, 0, -90], [0, 90, 180, 270], [0], [450], [[np.nan]]),
+        ([45, 0, -45], [0, 90, 180], [22.5], [45], [[11.0]]),
+    ],
+    ids=[
+        "south-pole",
+        "north-pole",
+        "seam",
+        "descending-seam",
+        "pole-and-seam",
+        "non-pole-latitude",
+        "multiple-missing-rows",
+        "regional-latitude",
+        "regional-pole",
+        "regional-longitude",
+        "nonperiodic-longitude",
+        "duplicated-longitude-endpoint",
+        "beyond-seam-cell",
+        "regional-interior",
+    ],
+)
+def test_dxwrapper_geographic_edges(
+    source_lat, source_lon, target_lat, target_lon, expected
+):
+    source = Persistence(
+        ["u10m", "v10m"], LatLonGrid(np.array(source_lat), np.array(source_lon))
+    )
+    diagnostic = DerivedWS(
+        ["10m"], grid=LatLonGrid(np.array(target_lat), np.array(target_lon))
+    )
+    wrapper = DiagnosticWrapper(source, diagnostic)
+    field = make_input(wrapper, [np.datetime64("2024-01-01")])
+    field.data[..., 0, :, :] = (
+        9 + field.lat.values[:, None] / 15 + field.lon.values[None, :] / 90
+    )
+    field.data[..., 1, :, :] = 0
+
+    result = wrapper(field).sel(variable="ws10m")
+    np.testing.assert_allclose(result.values[0, 0], expected)
+    np.testing.assert_array_equal(result.lat, target_lat)
+    np.testing.assert_array_equal(result.lon, target_lon)
+
+
 @pytest.mark.parametrize("has_time", [False, True])
 def test_make_input_unique_time_dimension(has_time):
     class Model:
