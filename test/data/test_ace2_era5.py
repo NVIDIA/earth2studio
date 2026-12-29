@@ -24,7 +24,7 @@ import pytest
 import xarray as xr
 
 import earth2studio.data.ace2 as ace2_module
-from earth2studio.data import ACE2ERA5Data
+from earth2studio.data import ACE2ERA5Data, ACE2SXSHiELDData
 
 
 @pytest.fixture
@@ -263,3 +263,51 @@ def test_ace2era5_live_fetch(mode, time, variable, monkeypatch, tmp_path):
     )
     np.testing.assert_array_equal(da.coords["variable"].values, variable)
     assert not np.isnan(da.values).any()
+
+
+@pytest.mark.parametrize(
+    "mode, filename, second",
+    [
+        ("initial_conditions", "initial_conditions/ic_2014.nc", 0),
+        ("forcing", "forcing_data/forcing_2014.nc", 37),
+    ],
+)
+def test_ace2s_xshield_julian_time_labels(
+    monkeypatch, tmp_path, mode, filename, second
+):
+    cftime = pytest.importorskip("cftime")
+    times = [cftime.DatetimeJulian(2014, month, 1, 0, 0, second) for month in (1, 2)]
+    src = ACE2SXSHiELDData(mode=mode, verbose=False)
+    lat, lon = src.lat, src.lon
+    values = np.stack(
+        [np.full((len(lat), len(lon)), month, dtype=np.float32) for month in (1, 2)]
+    )
+    dataset = xr.Dataset(
+        data_vars={"UGRD10m": (("time", "latitude", "longitude"), values)},
+        coords={
+            "time": xr.DataArray(times, dims="time"),
+            "latitude": lat,
+            "longitude": lon,
+        },
+    )
+
+    monkeypatch.setattr(ace2_module, "datasource_cache_root", lambda: str(tmp_path))
+    downloads = []
+
+    def get_file(self, hf_path, local_path):
+        downloads.append(hf_path)
+        dataset.to_netcdf(local_path, engine="netcdf4")
+
+    monkeypatch.setattr(ace2_module.HfFileSystem, "get_file", get_file)
+    requested = [datetime.datetime(2014, m, 1, 0, 0, second) for m in (1, 2)]
+    da = src(requested, ["u10m"])
+    xr.testing.assert_identical(da, src(requested, ["u10m"]))
+    assert downloads == [f"allenai/HiRO-ACEv2/{filename}"]
+
+    assert da.dims == ("time", "variable", "lat", "lon")
+    assert np.array_equal(
+        da.coords["time"].values,
+        np.array(requested, dtype="datetime64[ns]"),
+    )
+    assert np.all(da.isel(time=0).values == 1.0)
+    assert np.all(da.isel(time=1).values == 2.0)

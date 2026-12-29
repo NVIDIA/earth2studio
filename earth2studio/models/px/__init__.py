@@ -16,7 +16,13 @@
 
 import warnings
 
-from earth2studio.models.px.ace2 import ACE2ERA5
+from earth2studio.models.px.ace2 import (
+    ACE2ERA5,
+    ACE2p5ERA5,
+    ACE2p5ERA5_4Deg,
+    ACE2p5ERA5_6H,
+    ACE2SXSHiELD,
+)
 from earth2studio.models.px.aifs import AIFS
 from earth2studio.models.px.aifs2 import AIFS2
 from earth2studio.models.px.aifs2ens import AIFS2ENS

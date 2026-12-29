@@ -16,7 +16,7 @@
 
 from collections.abc import Generator
 from copy import deepcopy
-from typing import Any
+from typing import Any, Literal
 
 import cftime
 import numpy as np
@@ -24,14 +24,16 @@ import pandas as pd
 import torch
 import xarray as xr
 
-from earth2studio.data import ACE2ERA5Data
-from earth2studio.data.ace2 import ACE_GRID_LAT, ACE_GRID_LON
+from earth2studio.data import ACE2ERA5Data, ACE2SXSHiELDData
+from earth2studio.data import ACE2p5ERA5 as ACE2p5ERA5Source
 from earth2studio.data.base import DataSource
-from earth2studio.lexicon.ace import ACELexicon
+from earth2studio.grids import resolve_grid
+from earth2studio.lexicon.ace import ACE2p5ERA5Lexicon, ACE2p5ERA5Lexicon6H, ACELexicon
 from earth2studio.models.auto import AutoModelMixin, Package
 from earth2studio.models.batch import batch_func
 from earth2studio.models.px.base import PrognosticModel
 from earth2studio.models.px.utils import PrognosticMixin
+from earth2studio.models.utils import fork_rng
 from earth2studio.utils.coords import (
     coord_array,
     coord_array_like,
@@ -112,6 +114,27 @@ def _cftime_to_npdatetime64(cftime_array: np.ndarray) -> np.ndarray:
     return vec_convert(cftime_array)
 
 
+def _indexed_seed(rollout_seed: int, index: int) -> int:
+    """Derive the noise seed for step ``index`` of one rollout.
+
+    Parameters
+    ----------
+    rollout_seed : int
+        Seed drawn once when the rollout is initialized.
+    index : int
+        Zero-based step within that rollout.
+
+    Returns
+    -------
+    int
+        Seed for that step. The same pair always reproduces it.
+    """
+    generator = torch.Generator()
+    generator.manual_seed(int(rollout_seed))
+    draws = torch.randint(0, 2**31 - 1, (index + 1,), generator=generator, device="cpu")
+    return int(draws[-1].item())
+
+
 @check_optional_dependencies()
 class ACE2ERA5(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     """ACE2-ERA5 prognostic model wrapper.
@@ -166,6 +189,10 @@ class ACE2ERA5(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     provider:ai2 backend:pytorch
     """
 
+    # Registered grid of the horizontal domain. Subclasses on another grid override it.
+    _GRID: str = "gaussian-f90"
+    _LEXICON: type[ACELexicon] = ACELexicon
+
     def __init__(
         self,
         stepper: Stepper,
@@ -189,7 +216,7 @@ class ACE2ERA5(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         out_vars = list(self.stepper.out_names)
 
         # Use shared lexicon
-        self.lexicon = ACELexicon
+        self.lexicon = self._LEXICON
 
         # Establish internal variable orders
         self._all_in_variables_fme = sorted(set(in_vars))
@@ -220,8 +247,8 @@ class ACE2ERA5(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         ]
 
         # Grid handling
-        self.lat = ACE_GRID_LAT
-        self.lon = ACE_GRID_LON
+        self.lat = resolve_grid(self._GRID).coords()["lat"].values
+        self.lon = resolve_grid(self._GRID).coords()["lon"].values
 
     def input_coords(self) -> CoordinateSystem:
         """Input coordinate system of the prognostic model.
@@ -240,7 +267,7 @@ class ACE2ERA5(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 "variable": np.array(self._prog_vars_e2s, dtype=object),
             },
             dynamic=("batch", "time"),
-            grid="gaussian-f90",
+            grid=self._GRID,
         )
         return coords
 
@@ -662,3 +689,456 @@ class ACE2ERA5(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             Forecasts at successive lead times.
         """
         yield from self._default_create_iterator(x, forcing)
+
+
+class StochasticACE2Base(ACE2ERA5):
+    """Stochastic ACE2-family prognostic base built on :class:`ACE2ERA5`.
+
+    Subclasses supply the stepper and packaged weights. This base keeps the
+    noise position of one rollout in the state returned by :meth:`initialize`
+    and :meth:`step`: the missing prognostic fields, the last forcing frame, the
+    rollout seed and the step index. Call :meth:`set_rng` before a new rollout.
+    Continuing an existing ``(y, state)`` pair ignores later :meth:`set_rng`
+    calls.
+
+    Parameters
+    ----------
+    stepper : Stepper
+        Loaded ``fme.ace.stepper.single_module.Stepper``.
+    dt : numpy.timedelta64, optional
+        Lead-time increment, by default 6 hours.
+    """
+
+    stochastic: bool = True
+    _rng: torch.Generator | None = None
+
+    def set_rng(self, seed: int, reset: bool = True) -> None:
+        """Seed the stream used to start new rollouts.
+
+        Parameters
+        ----------
+        seed : int
+            Seed for rollouts created after this call.
+        reset : bool, optional
+            When True, replace any existing stream. When False, seed only if
+            no stream exists yet, by default True.
+        """
+        if reset or self._rng is None:
+            self._rng = torch.Generator()
+            self._rng.manual_seed(int(seed))
+
+    def _next_rollout_seed(self) -> int:
+        return int(
+            torch.randint(0, 2**31 - 1, (1,), generator=self._rng, device="cpu").item()
+        )
+
+    def _predict(
+        self, x: xr.DataArray, forcing: xr.DataArray, seed: int | None = None
+    ) -> xr.DataArray:
+        step_seed = self._next_rollout_seed() if seed is None else int(seed)
+        with fork_rng(step_seed, self.device_buffer.device):
+            return super()._predict(x, forcing)
+
+    def _retain_missing(self, x: xr.DataArray) -> xr.DataArray:
+        missing = [
+            name
+            for name in self._prog_vars_e2s
+            if name not in self._all_out_variables_e2s
+        ]
+        if not missing:
+            retained = x.isel(variable=slice(0, 0))
+        else:
+            retained = x.sel(variable=missing)
+        return retained.copy(deep=True)
+
+    # The state widens ACE2ERA5's (missing, forcing) pair with the rollout seed and
+    # step index, which is why the override signature differs.
+    def initialize(  # type: ignore[override]
+        self, x: xr.DataArray, forcing: xr.DataArray
+    ) -> tuple[xr.DataArray, tuple[xr.DataArray, xr.DataArray, int, int]]:
+        """Predict the first 6-hour state and keep the rollout noise seed.
+
+        Parameters
+        ----------
+        x : xr.DataArray
+            Initial prognostic fields matching ``input_coords()``.
+        forcing : xr.DataArray
+            Forcing window matching ``forcing_coords()`` at the input time and
+            the first forecast time.
+
+        Returns
+        -------
+        tuple[xr.DataArray, tuple[xr.DataArray, xr.DataArray, int, int]]
+            First forecast, then state ``(missing prognostics, last forcing
+            frame, rollout seed, step index)``. The step index is 0 for this
+            forecast. Iterator hooks are not applied.
+        """
+        handshake_nonempty(x)
+        rollout_seed = self._next_rollout_seed()
+        y = self._predict(x, forcing, _indexed_seed(rollout_seed, 0))
+        return y, (
+            self._retain_missing(x),
+            forcing.isel(lead_time=slice(-1, None)).copy(deep=True),
+            int(rollout_seed),
+            0,
+        )
+
+    def step(  # type: ignore[override]
+        self,
+        y: xr.DataArray,
+        forcing: xr.DataArray,
+        state: tuple[xr.DataArray, xr.DataArray, int, int],
+    ) -> tuple[xr.DataArray, tuple[xr.DataArray, xr.DataArray, int, int]]:
+        """Advance one 6-hour step from the previous forecast and its state.
+
+        Parameters
+        ----------
+        y : xr.DataArray
+            Previous forecast, including any caller-applied edits.
+        forcing : xr.DataArray
+            Forcing frame at the next forecast time. The frame before it is
+            the second entry of ``state``.
+        state : tuple[xr.DataArray, xr.DataArray, int, int]
+            Missing prognostic fields, previous forcing frame, rollout seed
+            and the step index of ``y``.
+
+        Returns
+        -------
+        tuple[xr.DataArray, tuple[xr.DataArray, xr.DataArray, int, int]]
+            Next forecast and updated state. ``y`` and ``state`` are not
+            modified, and iterator hooks are not applied.
+        """
+        missing, previous_forcing, rollout_seed, step_index = state
+        self._validate_forcing(y, forcing, continuation=True)
+        window = xr.concat(
+            [previous_forcing, forcing],
+            dim="lead_time",
+            coords="minimal",
+            compat="override",
+            join="exact",
+        )
+        present_names = [
+            name for name in self._prog_vars_e2s if name in self._all_out_variables_e2s
+        ]
+        present = y.sel(variable=present_names)
+        if missing.sizes.get("variable", 0) == 0:
+            x = present
+        else:
+            carried = missing.assign_coords(lead_time=y.lead_time.values)
+            x = xr.concat(
+                [present, carried],
+                dim="variable",
+                coords="minimal",
+                compat="override",
+                join="exact",
+            )
+        x = x.sel(variable=self._prog_vars_e2s)
+        x.attrs, x.encoding = deepcopy(y.attrs), deepcopy(y.encoding)
+        y_next = self._predict(
+            x, window, _indexed_seed(int(rollout_seed), step_index + 1)
+        )
+        return y_next, (
+            self._retain_missing(x),
+            window.isel(lead_time=slice(-1, None)).copy(deep=True),
+            int(rollout_seed),
+            int(step_index) + 1,
+        )
+
+
+class ACE2p5ERA5Base(StochasticACE2Base):
+    """Shared base for the ACE2.5-ERA5 checkpoints.
+
+    Subclasses set the checkpoint file, reference store, grid and default time
+    step. Do not call this class directly.
+
+    Parameters
+    ----------
+    stepper : Stepper
+        Loaded ``fme.ace.stepper.single_module.Stepper``.
+    dt : numpy.timedelta64, optional
+        Lead-time increment. By default the subclass time step.
+    """
+
+    _CHECKPOINT_FILE: str = ""
+    _STORE: Literal["1deg-daily", "1deg-6hourly", "4deg-daily"] = "1deg-daily"
+    _GRID: str = "gaussian-f90"
+    _DEFAULT_DT: np.timedelta64 = np.timedelta64(24, "h")
+    _LEXICON = ACE2p5ERA5Lexicon
+
+    def __init__(self, stepper: Any, dt: np.timedelta64 | None = None) -> None:
+        super().__init__(stepper=stepper, dt=self._DEFAULT_DT if dt is None else dt)
+
+    def default_sources(self) -> tuple[DataSource, DataSource]:
+        """Recommend ACE2.5-ERA5 reference data for initial conditions and forcing.
+
+        Returns
+        -------
+        tuple[DataSource, DataSource]
+            Initial-condition source followed by the forcing source. Both read the
+            reference store matching this checkpoint.
+        """
+        return (
+            ACE2p5ERA5Source(store=self._STORE),
+            ACE2p5ERA5Source(store=self._STORE),
+        )
+
+    @classmethod
+    def load_default_package(cls) -> Package:
+        """Load the default ACE2.5-ERA5 package from Hugging Face.
+
+        Returns
+        -------
+        Package
+            Hugging Face package ``allenai/ACE2.5-ERA5``.
+        """
+        return Package(
+            "hf://allenai/ACE2.5-ERA5",
+            cache_options={
+                "cache_storage": Package.default_cache("ace2p5_era5"),
+                "same_names": True,
+            },
+        )
+
+    @classmethod
+    @check_optional_dependencies()
+    def load_model(
+        cls,
+        package: Package,
+        dt: np.timedelta64 | None = None,
+    ) -> PrognosticModel:
+        """Load an ACE2.5-ERA5 checkpoint from a package.
+
+        Parameters
+        ----------
+        package : Package
+            Package that contains the checkpoint file of this class.
+        dt : numpy.timedelta64, optional
+            Lead-time increment. By default the time step of this checkpoint.
+
+        Returns
+        -------
+        PrognosticModel
+            Loaded ACE2.5-ERA5 prognostic model.
+        """
+        checkpoint_path = package.resolve(cls._CHECKPOINT_FILE)
+        stepper = load_stepper(checkpoint_path)
+        return cls(stepper=stepper, dt=dt)
+
+
+@check_optional_dependencies()
+class ACE2p5ERA5(ACE2p5ERA5Base):
+    """ACE2.5-ERA5 stochastic climate emulator, 1-degree daily checkpoint.
+
+    The primary ACE2.5-ERA5 model: 46M parameters at 1-degree resolution with a
+    daily time step. It is trained on ERA5 and produces calibrated ensemble
+    members. The wrapper keeps the noise position of each rollout in its state,
+    so call :meth:`set_rng` before a new rollout.
+
+    Parameters
+    ----------
+    stepper : Stepper
+        Loaded ``fme.ace.stepper.single_module.Stepper``.
+    dt : numpy.timedelta64, optional
+        Lead-time increment, by default 24 hours.
+
+    References
+    ----------
+    - ACE2.5-ERA5 model: https://huggingface.co/allenai/ACE2.5-ERA5
+    - ACE code: https://github.com/ai2cm/ace
+
+    Warning
+    -------
+    Use input data on the same CUDA device the package was loaded on.
+    ``torch.cuda.current_device()`` at load time is the device fme keeps.
+
+    Badges
+    ------
+    region:global class:climate product:wind product:precip product:temp product:atmos
+    year:2026 provider:ai2 backend:pytorch
+    """
+
+    _CHECKPOINT_FILE = "ace2.5-era5.tar"
+    _STORE = "1deg-daily"
+    _GRID = "gaussian-f90"
+    _DEFAULT_DT = np.timedelta64(24, "h")
+
+
+@check_optional_dependencies()
+class ACE2p5ERA5_6H(ACE2p5ERA5Base):
+    """ACE2.5-ERA5 stochastic climate emulator, 1-degree 6-hourly checkpoint.
+
+    Same architecture as :class:`ACE2p5ERA5` with a 6-hour time step. Released
+    for competitive short-range weather skill with calibrated spread. The
+    wrapper keeps the noise position of each rollout in its state, so call
+    :meth:`set_rng` before a new rollout.
+
+    Parameters
+    ----------
+    stepper : Stepper
+        Loaded ``fme.ace.stepper.single_module.Stepper``.
+    dt : numpy.timedelta64, optional
+        Lead-time increment, by default 6 hours.
+
+    References
+    ----------
+    - ACE2.5-ERA5 model: https://huggingface.co/allenai/ACE2.5-ERA5
+    - ACE code: https://github.com/ai2cm/ace
+
+    Warning
+    -------
+    Use input data on the same CUDA device the package was loaded on.
+    ``torch.cuda.current_device()`` at load time is the device fme keeps.
+
+    Badges
+    ------
+    region:global class:climate product:wind product:precip product:temp product:atmos
+    year:2026 provider:ai2 backend:pytorch
+    """
+
+    _CHECKPOINT_FILE = "ace2.5-era5-6h.tar"
+    _STORE = "1deg-6hourly"
+    _GRID = "gaussian-f90"
+    _DEFAULT_DT = np.timedelta64(6, "h")
+    _LEXICON = ACE2p5ERA5Lexicon6H
+
+
+@check_optional_dependencies()
+class ACE2p5ERA5_4Deg(ACE2p5ERA5Base):
+    """ACE2.5-ERA5 stochastic climate emulator, 4-degree daily checkpoint.
+
+    The coarse ACE2.5-ERA5 model: 14M parameters on a 45 by 90 Gaussian grid with
+    a daily time step. It is a lower-cost option with comparable climate skill at
+    this resolution. The wrapper keeps the noise position of each rollout in its
+    state, so call :meth:`set_rng` before a new rollout.
+
+    Parameters
+    ----------
+    stepper : Stepper
+        Loaded ``fme.ace.stepper.single_module.Stepper``.
+    dt : numpy.timedelta64, optional
+        Lead-time increment, by default 24 hours.
+
+    References
+    ----------
+    - ACE2.5-ERA5 model: https://huggingface.co/allenai/ACE2.5-ERA5
+    - ACE code: https://github.com/ai2cm/ace
+
+    Warning
+    -------
+    Use input data on the same CUDA device the package was loaded on.
+    ``torch.cuda.current_device()`` at load time is the device fme keeps.
+
+    Badges
+    ------
+    region:global class:climate product:wind product:precip product:temp product:atmos
+    year:2026 provider:ai2 backend:pytorch
+    """
+
+    _CHECKPOINT_FILE = "ace2.5-era5-4deg.tar"
+    _STORE = "4deg-daily"
+    _GRID = "gaussian-4deg"
+    _DEFAULT_DT = np.timedelta64(24, "h")
+
+
+@check_optional_dependencies()
+class ACE2SXSHiELD(StochasticACE2Base):
+    """ACE2S-X-SHiELD stochastic climate emulator.
+
+    ACE2S-X-SHiELD is a stochastic Ai2 Climate Emulator trained to reproduce a
+    1-degree coarsening of GFDL's X-SHiELD simulation. It steps the global
+    atmosphere every 6 hours. Precipitation rate, 10 m winds and sea-level
+    pressure from this rollout are the coarse inputs of :class:`HiROv2`.
+
+    The wrapper keeps the noise position of one rollout in the state returned
+    by :meth:`initialize` and :meth:`step`. It does not write an Earth2Studio
+    checkpoint catalog. Call :meth:`set_rng` before a new rollout. Continuing
+    an existing ``(y, state)`` pair ignores later :meth:`set_rng` calls.
+
+    Parameters
+    ----------
+    stepper : Stepper
+        Loaded ``fme.ace.stepper.single_module.Stepper``.
+    dt : numpy.timedelta64, optional
+        Lead-time increment, by default 6 hours.
+
+    References
+    ----------
+    - HiRO-ACEv2: https://arxiv.org/abs/2610.17693
+    - ACE code: https://github.com/ai2cm/ace
+    - Hugging Face: https://huggingface.co/allenai/HiRO-ACEv2
+
+    Warning
+    -------
+    Use input data on the same CUDA device the package was loaded on.
+    ``torch.cuda.current_device()`` at load time is the device fme keeps.
+
+    Badges
+    ------
+    region:global class:climate product:wind product:precip product:temp product:atmos
+    year:2026 provider:ai2 backend:pytorch
+    """
+
+    _CHECKPOINT_FILE = "ACE2S-X-SHiELD.ckpt"
+
+    def __init__(
+        self,
+        stepper: Any,
+        dt: np.timedelta64 = np.timedelta64(6, "h"),
+    ) -> None:
+        super().__init__(stepper=stepper, dt=dt)
+
+    def default_sources(self) -> tuple[DataSource, DataSource]:
+        """Recommend X-SHiELD initial conditions and forcing.
+
+        Returns
+        -------
+        tuple[DataSource, DataSource]
+            ``ACE2SXSHiELDData`` in initial-condition mode, then forcing mode.
+            Both read ``allenai/HiRO-ACEv2``.
+        """
+        return (
+            ACE2SXSHiELDData(mode="initial_conditions"),
+            ACE2SXSHiELDData(mode="forcing"),
+        )
+
+    @classmethod
+    def load_default_package(cls) -> Package:
+        """Load the HiRO-ACEv2 package that contains the ACE2S checkpoint.
+
+        Returns
+        -------
+        Package
+            Hugging Face package ``allenai/HiRO-ACEv2``.
+        """
+        return Package(
+            "hf://allenai/HiRO-ACEv2",
+            cache_options={
+                "cache_storage": Package.default_cache("hiro_acev2"),
+                "same_names": True,
+            },
+        )
+
+    @classmethod
+    @check_optional_dependencies()
+    def load_model(
+        cls,
+        package: Package,
+        dt: np.timedelta64 = np.timedelta64(6, "h"),
+    ) -> PrognosticModel:
+        """Load ACE2S-X-SHiELD from a package.
+
+        Parameters
+        ----------
+        package : Package
+            Package that contains ``ACE2S-X-SHiELD.ckpt``.
+        dt : numpy.timedelta64, optional
+            Lead-time increment, by default 6 hours.
+
+        Returns
+        -------
+        PrognosticModel
+            Loaded ACE2S-X-SHiELD wrapper.
+        """
+        checkpoint_path = package.resolve(cls._CHECKPOINT_FILE)
+        stepper = load_stepper(checkpoint_path)
+        return cls(stepper=stepper, dt=dt)

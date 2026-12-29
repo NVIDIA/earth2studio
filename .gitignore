@@ -114,3 +114,7 @@ docs/_static/scorecard/eval_scores_*.json
 
 # Skills
 skills/*/evals/results/
+
+# Local PR description (not for commit)
+PR_DESCRIPTION.md
+own-dev/
