@@ -1,0 +1,115 @@
+---
+layout: overview
+title: earth2studio.grids.latlon
+---
+Rectilinear latitude-longitude grids.
+
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`LatLonGrid`](#earth2studio-grids-latlon-LatLonGrid) | Define a rectilinear latitude-longitude grid. |
+
+### API
+
+<Anchor id="earth2studio-grids-latlon-LatLonGrid">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.grids.LatLonGrid(
+    latitude: numpy.typing.NDArray[typing.Any],
+    longitude: numpy.typing.NDArray[typing.Any],
+    coordinate_reference_system: typing.Any = 'EPSG:4326'
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Dataclass</Badge>
+
+Define a rectilinear latitude-longitude grid.
+
+<ParamField path="attrs" type="dict[str, Any]">
+Return serializable grid attributes.
+</ParamField>
+
+<Anchor id="earth2studio-grids-latlon-LatLonGrid-cell_bounds">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.LatLonGrid.cell_bounds(
+    indexes: collections.abc.Mapping[str, numpy.typing.NDArray[typing.Any]]
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return no cell bounds.
+
+</Indent>
+<Anchor id="earth2studio-grids-latlon-LatLonGrid-coords">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.LatLonGrid.coords(
+    indexes: collections.abc.Mapping[str, numpy.typing.NDArray[typing.Any]] | None = None,
+    only_index: bool = False
+) -> xarray.Coordinates
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return latitude and longitude coordinates.
+
+</Indent>
+<Anchor id="earth2studio-grids-latlon-LatLonGrid-fingerprint">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.LatLonGrid.fingerprint() -> str
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return stable geometry identity.
+
+</Indent>
+<Anchor id="earth2studio-grids-latlon-LatLonGrid-subset_indexers">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.LatLonGrid.subset_indexers(
+    coordinates: xarray.Coordinates,
+    bounds: tuple[float, float, float, float] | None = None,
+    bounds_crs: typing.Any | None = None
+) -> dict[str, typing.Any]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Translate geographic bounds into indexers.
+
+</Indent>
+</Indent>

@@ -1,0 +1,175 @@
+---
+layout: overview
+title: earth2studio.models.utils
+---
+## Module Contents
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+| [`create_ort_session`](#earth2studio-models-utils-create_ort_session) | Create ORT session on specified device |
+| [`fork_rng`](#earth2studio-models-utils-fork_rng) | Run sampling with isolated Torch RNG state when seeded. |
+| [`recommended_sources`](#earth2studio-models-utils-recommended_sources) | Recommended source for each input and forcing slot of a model. |
+| [`step_interval`](#earth2studio-models-utils-step_interval) | Time a stateful model advances per ``step``, from its declared lead times. |
+
+### API
+
+<Anchor id="earth2studio-models-utils-create_ort_session">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.utils.create_ort_session(
+    onnx_file: str,
+    device: torch.device = torch.device('cpu', 0)
+) -> onnxruntime.InferenceSession
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Create ORT session on specified device
+
+**Parameters:**
+
+<ParamField path="onnx_file" type="str">
+ONNX file
+</ParamField>
+
+<ParamField path="device" type="torch.device" default="torch.device('cpu', 0)">
+Device for session to run on, by default "cpu"
+</ParamField>
+
+**Returns:** `ort.InferenceSession`
+
+ORT inference session
+
+</Indent>
+
+<Anchor id="earth2studio-models-utils-fork_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.utils.fork_rng(
+    seed: int | None = None,
+    device: torch.device = torch.device('cpu'),
+    states: dict[str, torch.Tensor] | None = None
+) -> collections.abc.Iterator[None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Run sampling with isolated Torch RNG state when seeded.
+
+**Parameters:**
+
+<ParamField path="seed" type="int | None" default="None">
+Seed for missing states. None passes through without RNG isolation and
+ignores supplied states, leaving them untouched, by default None
+</ParamField>
+
+<ParamField path="device" type="torch.device" default="torch.device('cpu')">
+Sampling device. Manages CPU RNG and, for CUDA, the selected GPU's RNG,
+by default torch.device("cpu")
+</ParamField>
+
+<ParamField path="states" type="dict[str, torch.Tensor] | None" default="None">
+RNG snapshots keyed by ``cpu`` and ``cuda:N``, updated in place. None
+uses a fresh empty dictionary for each seeded call, by default None
+</ParamField>
+
+<Note>
+
+Provide and reuse a state dictionary to preserve the stream between calls.
+Seeded calls restore global RNG state on exit, including on exceptions.
+
+</Note>
+
+<Warning>
+
+Do not span iterator yields or concurrent access to the same generators.
+
+</Warning>
+
+</Indent>
+
+<Anchor id="earth2studio-models-utils-recommended_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../data/base.mdx#earth2studio-data-base-DataSource","earth2studio.data.base.ForecastSource":"../data/base.mdx#earth2studio-data-base-ForecastSource","earth2studio.data.base.DataFrameSource":"../data/base.mdx#earth2studio-data-base-DataFrameSource","earth2studio.data.base.ForecastFrameSource":"../data/base.mdx#earth2studio-data-base-ForecastFrameSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.utils.recommended_sources(
+    model: typing.Any
+) -> earth2studio.data.base.DataSource | earth2studio.data.base.ForecastSource | earth2studio.data.base.DataFrameSource | earth2studio.data.base.ForecastFrameSource | tuple[earth2studio.data.base.DataSource | earth2studio.data.base.ForecastSource | earth2studio.data.base.DataFrameSource | earth2studio.data.base.ForecastFrameSource | None, ...] | None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommended source for each input and forcing slot of a model.
+
+Prognostic, diagnostic and assimilation models declare ``default_sources()``. Models that
+have not yet implemented it recommend nothing.
+
+**Parameters:**
+
+<ParamField path="model" type="PrognosticModel | DiagnosticModel | AssimilationModel">
+[`PrognosticModel`](./px/base.mdx#earth2studio-models-px-base-PrognosticModel) `|` [`DiagnosticModel`](./dx/base.mdx#earth2studio-models-dx-base-DiagnosticModel) `|` [`AssimilationModel`](./da/base.mdx#earth2studio-models-da-base-AssimilationModel) — Model whose slots need providers.
+</ParamField>
+
+**Returns:** [`DataSource`](../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../data/base.mdx#earth2studio-data-base-ForecastSource) `|` [`DataFrameSource`](../data/base.mdx#earth2studio-data-base-DataFrameSource) `|` [`ForecastFrameSource`](../data/base.mdx#earth2studio-data-base-ForecastFrameSource) `| tuple[` [`DataSource`](../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../data/base.mdx#earth2studio-data-base-ForecastSource) `|` [`DataFrameSource`](../data/base.mdx#earth2studio-data-base-DataFrameSource) `|` [`ForecastFrameSource`](../data/base.mdx#earth2studio-data-base-ForecastFrameSource) `| None, ...] | None`
+
+A source for a single slot, a tuple in input-then-forcing slot order, or
+``None`` for no recommendations. A ``None`` tuple entry means no
+recommendation for that slot.
+
+</Indent>
+
+<Anchor id="earth2studio-models-utils-step_interval">
+
+<CodeBlock links={{"earth2studio.utils.type.LeadTimeArray":"../utils/type.mdx#earth2studio-utils-type-LeadTimeArray"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.utils.step_interval(
+    input_lead_time: earth2studio.utils.type.LeadTimeArray,
+    output_lead_time: earth2studio.utils.type.LeadTimeArray
+) -> numpy.timedelta64
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Time a stateful model advances per ``step``, from its declared lead times.
+
+The interval is the output's last lead time minus the later of the input's
+last lead time and zero. An input ending at zero, the usual case, gives the
+output's last lead time. An input ending before zero, such as a background
+that ``initialize`` first brings up to the analysis time, does not lengthen
+the interval: a background at -9 h with a first output at +3 h steps by 3 h.
+
+**Parameters:**
+
+<ParamField path="input_lead_time" type="LeadTimeArray">
+[`LeadTimeArray`](../utils/type.mdx#earth2studio-utils-type-LeadTimeArray) — Lead times of the first input slot, relative to the analysis time
+</ParamField>
+
+<ParamField path="output_lead_time" type="LeadTimeArray">
+[`LeadTimeArray`](../utils/type.mdx#earth2studio-utils-type-LeadTimeArray) — Lead times of the output ``initialize`` returns
+</ParamField>
+
+**Returns:** `np.timedelta64`
+
+Interval each ``step`` advances
+
+</Indent>

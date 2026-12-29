@@ -1,0 +1,233 @@
+---
+layout: overview
+title: earth2studio.data.oisst
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`OISST`](#earth2studio-data-oisst-OISST) | NOAA daily 0.25° Optimum Interpolation Sea Surface Temperature (OISST v2.1), |
+
+### API
+
+<Anchor id="earth2studio-data-oisst-OISST">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.data.oisst.OISST(
+    lag_days: int = 0,
+    lookback_days: int = 1,
+    cache: bool = True,
+    verbose: bool = True,
+    async_timeout: int = 600,
+    async_workers: int | None = None,
+    retries: int = 3,
+    device: torch.device | str = 'cpu'
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+NOAA daily 0.25° Optimum Interpolation Sea Surface Temperature (OISST v2.1),
+read directly from NCEI.
+
+NCEI publishes a preliminary analysis for each day about one day later and
+replaces it with the final analysis about two weeks later. This source reads
+the final file when it exists and otherwise the preliminary one, so recent
+dates are available for real-time use. `PlanetaryComputerOISST` serves
+the final product only.
+
+Values are in kelvin on the native 720 x 1440 cell-centred grid, with latitude
+from north to south and NaN over land. Subdaily request times select that
+day's analysis. The ``sst_date`` coordinate records the date of the analysis
+returned for each requested time.
+
+**Badges:** `region:global` `dataclass:analysis` `product:ocean` `provider:noaa`
+
+**Parameters:**
+
+<ParamField path="lag_days" type="int" default="0">
+Days before the requested date to start searching, by default 0. For
+example, 1 uses the previous day's analysis, as for a forecast that may
+only use data available at its initial time.
+</ParamField>
+
+<ParamField path="lookback_days" type="int" default="1">
+Number of consecutive days to try, newest first, starting ``lag_days``
+before the requested date, by default 1. Values above 1 fall back to an
+older analysis when the newest one is not yet published.
+</ParamField>
+
+<ParamField path="cache" type="bool" default="True">
+Cache downloaded NetCDF files in the local filesystem cache, by default
+True
+</ParamField>
+
+<ParamField path="verbose" type="bool" default="True">
+Show download progress, by default True
+</ParamField>
+
+<ParamField path="async_timeout" type="int" default="600">
+Time in seconds after which a download is cancelled, by default 600
+</ParamField>
+
+<ParamField path="async_workers" type="int | None" default="None">
+Maximum number of concurrent downloads, by default None
+</ParamField>
+
+<ParamField path="retries" type="int" default="3">
+Retries per file for transient failures, by default 3
+</ParamField>
+
+<ParamField path="device" type="torch.device | str" default="'cpu'">
+Device of the returned array, by default "cpu"
+</ParamField>
+
+<Note>
+
+Additional information on the data repository can be referenced here:
+
+- https://www.ncei.noaa.gov/products/optimum-interpolation-sst
+- https://www.ncei.noaa.gov/data/sea-surface-temperature-optimum-interpolation/v2.1/access/avhrr/
+
+</Note>
+
+<ParamField path="cache" type="str">
+Directory containing NOAA product files.
+</ParamField>
+
+<Anchor id="earth2studio-data-oisst-OISST-__call__">
+
+<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.oisst.OISST.__call__(
+    time: datetime.datetime | list[datetime.datetime] | earth2studio.utils.type.TimeArray,
+    variable: str | list[str] | earth2studio.utils.type.VariableArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Fetch daily SST for the requested UTC dates.
+
+**Parameters:**
+
+<ParamField path="time" type="datetime | list[datetime] | TimeArray">
+`datetime | list[datetime] |` [`TimeArray`](../utils/type.mdx#earth2studio-utils-type-TimeArray) — Requested dates; subdaily times select the same daily analysis.
+</ParamField>
+
+<ParamField path="variable" type="str | list[str] | VariableArray">
+`str | list[str] |` [`VariableArray`](../utils/type.mdx#earth2studio-utils-type-VariableArray) — Variables to return; only ``sst`` is supported.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+SST in kelvin with time, variable, lat and lon dimensions and an
+``sst_date`` coordinate on time.
+
+</Indent>
+<Anchor id="earth2studio-data-oisst-OISST-available">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.oisst.OISST.available(
+    time: datetime.datetime | numpy.datetime64
+) -> bool
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Check if the given date is within the OISST archive range.
+
+**Parameters:**
+
+<ParamField path="time" type="datetime | np.datetime64">
+Date to check (UTC).
+</ParamField>
+
+**Returns:** `bool`
+
+True if the date is between 1981-09-01 and today. A recent date may
+still have no published analysis yet.
+
+</Indent>
+<Anchor id="earth2studio-data-oisst-OISST-cleanup">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.oisst.OISST.cleanup() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Remove temporary files when persistent caching is disabled.
+
+</Indent>
+<Anchor id="earth2studio-data-oisst-OISST-fetch">
+
+<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.oisst.OISST.fetch(
+    time: datetime.datetime | list[datetime.datetime] | earth2studio.utils.type.TimeArray,
+    variable: str | list[str] | earth2studio.utils.type.VariableArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>async</Badge>
+
+Fetch SST in kelvin for the requested UTC dates.
+
+**Parameters:**
+
+<ParamField path="time" type="datetime | list[datetime] | TimeArray">
+`datetime | list[datetime] |` [`TimeArray`](../utils/type.mdx#earth2studio-utils-type-TimeArray) — Requested dates; subdaily times select the same daily product.
+</ParamField>
+
+<ParamField path="variable" type="str | list[str] | VariableArray">
+`str | list[str] |` [`VariableArray`](../utils/type.mdx#earth2studio-utils-type-VariableArray) — The supported variable is sst.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Fields with time, variable, latitude and longitude dimensions.
+
+</Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="WeatherMesh5CDA and WeatherMesh-5c" icon="fa-solid fa-flask" href="/earth2studio/examples/05_data_assimilation/05_weathermesh5c_da">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

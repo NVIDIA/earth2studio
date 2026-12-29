@@ -1,0 +1,2081 @@
+---
+layout: overview
+title: earth2studio.run
+---
+Built-in forecast workflows and work-item runners.
+
+A `Runner` executes one
+`WorkItem`. The built-ins are
+`PrognosticRunner`, which rolls out one prognostic model, and
+`DiagnosticRunner`, which applies diagnostics to source data. Coupled
+runners live with the coupler, never here. `Pipeline` drives any runner
+over many items: distribution across ranks, resume, scoring, and IO.
+
+## Submodules
+
+- **[`earth2studio.run.output`](./output.mdx)**
+- **[`earth2studio.run.pipeline`](./pipeline.mdx)**
+- **[`earth2studio.run.reduce`](./reduce.mdx)**
+- **[`earth2studio.run.runner`](./runner.mdx)**
+- **[`earth2studio.run.work`](./work.mdx)**
+
+## Package Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`DataRequest`](#earth2studio-run-runner-DataRequest) | Arguments for one `fetch_data` call; never fetches. |
+| [`DiagnosticRunner`](#earth2studio-run-runner-DiagnosticRunner) | Apply diagnostics directly to source data, without a prognostic model. |
+| [`LeadReduction`](#earth2studio-run-reduce-LeadReduction) | Reduce one stream over lead time, item by item. |
+| [`LeadWindow`](#earth2studio-run-reduce-LeadWindow) | Reduce a stream over fixed windows of lead time, one output per window. |
+| [`Pipeline`](#earth2studio-run-pipeline-Pipeline) | Run work items through a runner on every rank, writing one store per stream. |
+| [`PrognosticRunner`](#earth2studio-run-runner-PrognosticRunner) | Roll one prognostic model forward, optionally applying diagnostics. |
+| [`ProgressStore`](#earth2studio-run-work-ProgressStore) | Record finished work items so a run can resume. |
+| [`Runner`](#earth2studio-run-runner-Runner) | Execute one work item at a time, yielding outputs keyed by stream. |
+| [`Scorer`](#earth2studio-run-pipeline-Scorer) | Online scoring hook, called with every field before it is written. |
+| [`WorkItem`](#earth2studio-run-work-WorkItem) | One reference time, final lead time, and optional ensemble member group. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+| [`deterministic`](#earth2studio-run-deterministic) | Built in deterministic workflow. |
+| [`diagnostic`](#earth2studio-run-diagnostic) | Built in diagnostic workflow. |
+| [`ensemble`](#earth2studio-run-ensemble) | Built in ensemble workflow. |
+| [`map_field`](#earth2studio-run-_fields-map_field) | Select the variables and domain of ``target`` from ``x``. |
+| [`stored_coords`](#earth2studio-run-pipeline-stored_coords) | Plan what `Pipeline` stores per stream, without running anything. |
+| [`work_items`](#earth2studio-run-work-work_items) | Build a time-major list of work items. |
+
+### API
+
+<Anchor id="earth2studio-run-runner-DataRequest">
+
+<CodeBlock links={{"earth2studio.data.DataSource":"../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.run.DataRequest(
+    source: earth2studio.data.DataSource | earth2studio.data.ForecastSource,
+    time: numpy.ndarray,
+    variable: numpy.ndarray,
+    lead_time: numpy.ndarray = (lambda: np.array([np.timed...,
+    member: numpy.ndarray | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Dataclass</Badge>
+
+Arguments for one `fetch_data` call; never fetches.
+
+``member`` names the source members to fetch, for ensemble sources read per
+member; ``None`` fetches the member the source was built with.
+
+</Indent>
+
+<Anchor id="earth2studio-run-runner-DiagnosticRunner">
+
+<CodeBlock links={{"earth2studio.models.dx.DiagnosticModel":"../models/dx/base.mdx#earth2studio-models-dx-base-DiagnosticModel","earth2studio.data.DataSource":"../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.run.DiagnosticRunner(
+    diagnostics: collections.abc.Mapping[str, earth2studio.models.dx.DiagnosticModel],
+    source: earth2studio.data.DataSource | earth2studio.data.ForecastSource | None = None,
+    step: numpy.timedelta64 | None = None,
+    seed: int = 0,
+    source_member: collections.abc.Callable[[int], collections.abc.Hashable] | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Apply diagnostics directly to source data, without a prognostic model.
+
+Step ``k`` fetches each diagnostic's inputs at the item's time plus
+``k * step`` and yields its output under the diagnostic's stream name, from
+lead time zero through the item's final lead time. A
+`ForecastSource` supplies forecast lead times; a
+`DataSource` supplies later valid times.
+Items with several members run as one batch on a leading ``ensemble``
+dimension, seeded once from the first member, so stochastic members depend on
+their batch; ``member_batch=1`` seeds each member alone.
+
+**Parameters:**
+
+<ParamField path="diagnostics" type="Mapping[str, DiagnosticModel]">
+`Mapping[str,` [`DiagnosticModel`](../models/dx/base.mdx#earth2studio-models-dx-base-DiagnosticModel) `]` — Diagnostics keyed by stream name. Each single-input-slot diagnostic
+fetches its own inputs.
+</ParamField>
+
+<ParamField path="source" type="DataSource | ForecastSource" default="None">
+[`DataSource`](../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../data/base.mdx#earth2studio-data-base-ForecastSource) — Source for every diagnostic, by default each diagnostic's recommendation
+</ParamField>
+
+<ParamField path="step" type="np.timedelta64" default="None">
+Spacing between steps, by default none: each item is one step and its
+final lead time must be zero
+</ParamField>
+
+<ParamField path="seed" type="int" default="0">
+Base seed for per-member seeding of stochastic diagnostics, by default 0
+</ParamField>
+
+<ParamField path="source_member" type="Callable[[int], Hashable]" default="None">
+Maps a work item's member ID to the member ensemble sources supply for
+it, as in `PrognosticRunner`, by default None
+</ParamField>
+
+<ParamField path="device">
+</ParamField>
+
+<ParamField path="diagnostics" type="= dict(diagnostics)">
+</ParamField>
+
+<ParamField path="signatures" type="dict[str, CoordinateSystem] = &#123;&#125;">
+</ParamField>
+
+<ParamField path="sources" type="dict[str, DataSource | ForecastSource] = &#123;&#125;">
+</ParamField>
+<Anchor id="earth2studio-run-runner-DiagnosticRunner-data_requests">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"./work.mdx#earth2studio-run-work-WorkItem","earth2studio.run.runner.DataRequest":"#earth2studio-run-runner-DataRequest"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.DiagnosticRunner.data_requests(
+    item: earth2studio.run.work.WorkItem
+) -> tuple[earth2studio.run.runner.DataRequest, ...]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Describe every diagnostic's fetch at every step of ``item``.
+
+</Indent>
+<Anchor id="earth2studio-run-runner-DiagnosticRunner-lead_times">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.DiagnosticRunner.lead_times(
+    final_lead_time: numpy.timedelta64
+) -> numpy.ndarray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the lead time of every step through ``final_lead_time``.
+
+</Indent>
+<Anchor id="earth2studio-run-runner-DiagnosticRunner-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.DiagnosticRunner.output_coords(
+    final_lead_time: numpy.timedelta64
+) -> collections.abc.Mapping[str, earth2studio.utils.type.CoordinateSystem]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return each stream's planning signature for one item.
+
+Fixed dimensions are ``lead_time`` followed by the field dimensions;
+``time`` and ``ensemble`` are part of the dynamic prefix.
+
+</Indent>
+<Anchor id="earth2studio-run-runner-DiagnosticRunner-run_item">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"./work.mdx#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.DiagnosticRunner.run_item(
+    item: earth2studio.run.work.WorkItem
+) -> collections.abc.Iterator[collections.abc.Mapping[str, xarray.DataArray]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Fetch inputs and apply every diagnostic at each step.
+
+</Indent>
+<Anchor id="earth2studio-run-runner-DiagnosticRunner-to">
+
+<CodeBlock links={{"earth2studio.run.runner.DiagnosticRunner":"#earth2studio-run-runner-DiagnosticRunner"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.DiagnosticRunner.to(
+    device: torch.device
+) -> earth2studio.run.runner.DiagnosticRunner
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Move every diagnostic to ``device`` and fetch onto it.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-run-reduce-LeadReduction">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.run.LeadReduction()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Protocol</Badge>
+
+Reduce one stream over lead time, item by item.
+
+A reduction turns the outputs a runner yields for one stream into fewer
+outputs on another lead axis, such as weekly means of a daily rollout,
+without changing the runner. ``Pipeline`` applies it after selecting the
+stream's ``output_variables`` and before its regridder, scorer and store,
+so it sees the selected variables on the runner's grid.
+
+The lifecycle matches `Scorer`. ``Pipeline``
+deep-copies each reduction per stream, so a reduction may keep the current
+item's partial results on itself, and drives it as follows:
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+stored = reduction.output_coords(signature)        # once, plans the store
+for item in items:
+    reduction.begin_item(signature, item.final_lead_time)
+    for x in outputs_of_the_stream(item):
+        for reduced in reduction.update(x):
+            regrid_score_and_write(reduced)
+    reduction.finish_item()                         # raises if incomplete
+```
+
+</CodeBlock>
+
+`LeadWindow` is the built-in implementation.
+
+<Anchor id="earth2studio-run-reduce-LeadReduction-begin_item">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.LeadReduction.begin_item(
+    signature: earth2studio.utils.type.CoordinateSystem,
+    final_lead_time: numpy.timedelta64
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Discard any partial results and start one work item.
+
+Called at the start of every item, and once per distinct final lead
+time before any item runs, so an item that cannot be reduced fails
+early.
+
+**Parameters:**
+
+<ParamField path="signature" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — The signature passed to `output_coords`.
+</ParamField>
+
+<ParamField path="final_lead_time" type="np.timedelta64">
+The item's final lead time.
+</ParamField>
+
+**Raises:**
+
+- `ValueError`: If an item with this final lead time cannot be reduced.
+
+</Indent>
+<Anchor id="earth2studio-run-reduce-LeadReduction-finish_item">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.LeadReduction.finish_item() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+End the item.
+
+**Raises:**
+
+- `RuntimeError`: If the item ended before every reduced output it owes completed.
+
+</Indent>
+<Anchor id="earth2studio-run-reduce-LeadReduction-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.LeadReduction.output_coords(
+    signature: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Plan the stored signature of a reduced stream.
+
+Called once before any item runs, with the stream's signature for the
+longest item; the result plans the store, the progress manifest and
+what the scorer sees.
+
+**Parameters:**
+
+<ParamField path="signature" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — The stream's planning signature, filtered to its
+``output_variables``.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+The signature of the reduced outputs.
+
+**Raises:**
+
+- `ValueError`: If the stream cannot be reduced.
+
+</Indent>
+<Anchor id="earth2studio-run-reduce-LeadReduction-update">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.LeadReduction.update(
+    x: xarray.DataArray
+) -> list[xarray.DataArray]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Take the stream's next output; return the reduced outputs it completes.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+One output of the stream, holding one or more lead times, in the
+order the runner yields them.
+</ParamField>
+
+**Returns:** `list[xr.DataArray]`
+
+Reduced outputs completed by ``x``, matching the signature from
+`output_coords`; often empty.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-run-reduce-LeadWindow">
+
+<CodeBlock links={{"earth2studio.utils.time_statistics.Duration":"../utils/time_statistics.mdx#earth2studio-utils-time_statistics-Duration"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.run.LeadWindow(
+    window: earth2studio.utils.time_statistics.Duration,
+    method: typing.Literal['mean', 'sum', 'min', 'max'] = 'mean',
+    ends: collections.abc.Sequence[earth2studio.utils.time_statistics.Duration] | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [LeadReduction](#earth2studio-run-reduce-LeadReduction)
+
+Reduce a stream over fixed windows of lead time, one output per window.
+
+The window ending at lead ``e`` covers ``(e - window, e]``, right-closed as
+in time statistics labels, and its output is labelled ``e`` on
+``lead_time``. A lead-0 initial condition therefore never enters a window
+starting at 0. Each output enters every window containing its lead, so
+windows given by ``ends`` may overlap; leads outside every window are
+dropped.
+
+Each variable is renamed with the qualified label of the reduction, from
+`compose_time_statistic`:
+``t2m`` becomes ``t2m:mean:168h`` for seven-day means, so stored fields say
+what they hold and verification can be fetched under the same labels. A
+stream whose labels do not compose with ``method``, such as a mean of
+six-hourly sums, cannot be reduced.
+
+Statistics accumulate in place, one field per open window, in at least
+float32, so a half-precision model does not lose precision; results are
+cast back to the stream's dtype. A missing sample, such as a variable an
+output does not hold, makes that variable's window NaN.
+
+**Parameters:**
+
+<ParamField path="window" type="str | np.timedelta64">
+Window length, such as ``"7d"``, ``"30days"`` or ``"168h"``; a whole
+number of the stream's output cadence. Calendar months are not
+supported; use a number of days.
+</ParamField>
+
+<ParamField path="method" type="('mean', 'sum', 'min', 'max')" default="'mean'">
+Statistic over each window, by default ``"mean"``
+</ParamField>
+
+<ParamField path="ends" type="Sequence[str | np.timedelta64] | None" default="None">
+Lead times at which windows end, each at least ``window``. By default
+``window, 2 * window, ...`` up to the final lead time, which must then
+be a whole number of windows, by default None
+</ParamField>
+
+**Examples:**
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+Store weekly means of the ``forecast`` stream:
+```
+
+</CodeBlock>
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+>>> Pipeline(
+...     runner,
+...     output={"forecast": store},
+...     reduction={"forecast": LeadWindow("7d")},
+... )
+```
+
+</CodeBlock>
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+Days 19-25 and 26-32, as subseasonal benchmarks score them:
+```
+
+</CodeBlock>
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+>>> LeadWindow("7d", ends=["25d", "32d"])
+```
+
+</CodeBlock>
+
+<Anchor id="earth2studio-run-reduce-LeadWindow-begin_item">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.LeadWindow.begin_item(
+    signature: earth2studio.utils.type.CoordinateSystem,
+    final_lead_time: numpy.timedelta64
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Start one item: the windows ending by its final lead time.
+
+**Parameters:**
+
+<ParamField path="signature" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — The stream's planning signature, as passed to `output_coords`.
+</ParamField>
+
+<ParamField path="final_lead_time" type="np.timedelta64">
+The item's final lead time.
+</ParamField>
+
+**Raises:**
+
+- `ValueError`: If the item's final lead time is not a whole number of windows
+(without ``ends``), or the stream misses a lead a window needs.
+
+</Indent>
+<Anchor id="earth2studio-run-reduce-LeadWindow-finish_item">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.LeadWindow.finish_item() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Check every window of the item closed, then end it.
+
+**Raises:**
+
+- `RuntimeError`: If the runner never published the lead closing some window.
+
+</Indent>
+<Anchor id="earth2studio-run-reduce-LeadWindow-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.LeadWindow.output_coords(
+    signature: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Plan the reduced signature: window ends on ``lead_time``, relabelled.
+
+**Parameters:**
+
+<ParamField path="signature" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — The stream's planning signature for the longest item.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Signature with ``lead_time`` holding every window end and the
+reduction's qualified variable labels.
+
+**Raises:**
+
+- `ValueError`: If the window is not a whole number of the stream's steps, the
+stream does not publish every lead a window needs, an explicit end
+lies beyond the longest item, or a label does not compose.
+
+</Indent>
+<Anchor id="earth2studio-run-reduce-LeadWindow-update">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.LeadWindow.update(
+    x: xarray.DataArray
+) -> list[xarray.DataArray]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Add one output to its windows; return the windows it completes.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+One output of the stream, holding one or more lead times.
+</ParamField>
+
+**Returns:** `list[xr.DataArray]`
+
+The reduced output of each window closed by ``x``, in lead order.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-run-pipeline-Pipeline">
+
+<CodeBlock links={{"earth2studio.run.runner.Runner":"./runner.mdx#earth2studio-run-runner-Runner","earth2studio.io.base.IOBackend":"../io/base.mdx#earth2studio-io-base-IOBackend","earth2studio.io.base.FrameIOBackend":"../io/base.mdx#earth2studio-io-base-FrameIOBackend","earth2studio.run.pipeline.Scorer":"#earth2studio-run-pipeline-Scorer","earth2studio.run.reduce.LeadReduction":"./reduce.mdx#earth2studio-run-reduce-LeadReduction","earth2studio.grids.base.Regridder":"../grids/base.mdx#earth2studio-grids-base-Regridder","earth2studio.run.work.ProgressStore":"./work.mdx#earth2studio-run-work-ProgressStore"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.run.Pipeline(
+    runner: earth2studio.run.runner.Runner,
+    output: collections.abc.Mapping[str, earth2studio.io.base.IOBackend | earth2studio.io.base.FrameIOBackend] | None = None,
+    scorer: earth2studio.run.pipeline.Scorer | None = None,
+    output_variables: collections.abc.Mapping[str, collections.abc.Sequence[str]] | None = None,
+    reduction: collections.abc.Mapping[str, earth2studio.run.reduce.LeadReduction] | None = None,
+    regridder: collections.abc.Mapping[str, earth2studio.grids.base.Regridder] | None = None,
+    progress: earth2studio.run.work.ProgressStore | None = None,
+    device: torch.device | str = 'auto',
+    sync: collections.abc.Callable[[WorkItem | None], None] | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Run work items through a runner on every rank, writing one store per stream.
+
+``Pipeline`` owns everything above a single work item: validating the item
+list, planning stores from every item, splitting items over ranks, filtering,
+reducing and regridding outputs, scoring, writing, and resume. The runner owns what
+happens inside an item. Launch distributed runs with ``torchrun`` and
+initialize a process group first; without one, ``run`` is single-process.
+
+**Parameters:**
+
+<ParamField path="runner" type="Runner">
+[`Runner`](./runner.mdx#earth2studio-run-runner-Runner) — Executes one work item at a time, yielding outputs keyed by stream.
+</ParamField>
+
+<ParamField path="output" type="Mapping[str, IOBackend | FrameIOBackend] | None" default="None">
+`Mapping[str,` [`IOBackend`](../io/base.mdx#earth2studio-io-base-IOBackend) `|` [`FrameIOBackend`](../io/base.mdx#earth2studio-io-base-FrameIOBackend) `] | None` — Backend per stream: a `FrameIOBackend` for
+streams yielding DataFrames, an `IOBackend`
+for the rest. Streams left out are not written. ``None`` writes
+nothing, for scorer-only runs, by default None
+</ParamField>
+
+<ParamField path="scorer" type="Scorer | None" default="None">
+[`Scorer`](#earth2studio-run-pipeline-Scorer) `| None` — Online scoring hook, by default None. At least one of ``output`` and
+``scorer`` is required; both may be given.
+</ParamField>
+
+<ParamField path="output_variables" type="Mapping[str, Sequence[str]] | None" default="None">
+Variables kept per stream, in this order. Streams left out keep every
+variable. Each output keeps the selected variables it holds; an output
+holding none of them, such as a lead-0 initial condition when only
+output-only variables like ``tp06`` are selected, is skipped and the
+store keeps NaN there, by default None
+</ParamField>
+
+<ParamField path="reduction" type="Mapping[str, LeadReduction] | None" default="None">
+`Mapping[str,` [`LeadReduction`](./reduce.mdx#earth2studio-run-reduce-LeadReduction) `] | None` — Lead-time reduction per stream, such as
+`LeadWindow`, applied after variable
+filtering and before regridding. The scorer and the store receive the
+reduced outputs, planned on the reduction's lead axis and labels. Each
+stream gets its own copy of its reduction, so one instance may serve
+several streams, by default None
+</ParamField>
+
+<ParamField path="regridder" type="Mapping[str, Regridder] | None" default="None">
+`Mapping[str,` [`Regridder`](../grids/base.mdx#earth2studio-grids-base-Regridder) `] | None` — Regridder per stream, applied after variable filtering and any
+reduction. Its ``source_grid`` must match the stream's grid; the stream
+is stored on its ``target_grid``, by default None
+</ParamField>
+
+<ParamField path="progress" type="ProgressStore | None" default="None">
+[`ProgressStore`](./work.mdx#earth2studio-run-work-ProgressStore) `| None` — Records finished items, so a later run skips them, by default None
+</ParamField>
+
+<ParamField path="device" type="torch.device | str" default="'auto'">
+Device the runner runs on. ``"auto"`` picks ``cuda:&#123;LOCAL_RANK&#125;`` when
+CUDA is available, otherwise CPU, by default "auto"
+</ParamField>
+
+<ParamField path="sync" type="Callable[[WorkItem | None], None] | None" default="None">
+`Callable[[` [`WorkItem`](./work.mdx#earth2studio-run-work-WorkItem) `| None], None] | None` — Per-round hook every rank joins, by default None. When set, ranks run
+their items in lockstep rounds: each runs one item, then every rank
+calls ``sync`` with that item, or ``None`` once it has none left. It may
+run collectives over all ranks, such as reducing a scorer's
+accumulators. Items are marked done only after their round's ``sync``.
+</ParamField>
+
+**Raises:**
+
+- `ValueError`: If neither ``output`` nor ``scorer`` is given, or ``output_variables``
+names no variables for a stream.
+
+**Examples:**
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+>>> items = work_items(times, final_lead_time=np.timedelta64(240, "h"))
+>>> output = {"forecast": ZarrBackend("out/forecast.zarr")}
+>>> Pipeline.from_model(model, GFS(), output=output).run(items)
+```
+
+</CodeBlock>
+
+<Anchor id="earth2studio-run-pipeline-Pipeline-from_model">
+
+<CodeBlock links={{"earth2studio.models.px.PrognosticModel":"../models/px/base.mdx#earth2studio-models-px-base-PrognosticModel","earth2studio.data.DataSource":"../data/base.mdx#earth2studio-data-base-DataSource","earth2studio.models.dx.DiagnosticModel":"../models/dx/base.mdx#earth2studio-models-dx-base-DiagnosticModel","earth2studio.run.pipeline.Pipeline":"#earth2studio-run-pipeline-Pipeline"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.Pipeline.from_model(
+    prognostic: earth2studio.models.px.PrognosticModel,
+    source: earth2studio.data.DataSource | earth2studio.data.ForecastSource | None = None,
+    forcing: tuple[earth2studio.data.DataSource | earth2studio.data.ForecastSource, ...] | None = None,
+    diagnostics: collections.abc.Mapping[str, earth2studio.models.dx.DiagnosticModel] | None = None,
+    seed: int = 0,
+    kwargs: typing.Any = {}
+) -> earth2studio.run.pipeline.Pipeline
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Build a pipeline over a `PrognosticRunner`.
+
+**Parameters:**
+
+<ParamField path="prognostic" type="PrognosticModel">
+[`PrognosticModel`](../models/px/base.mdx#earth2studio-models-px-base-PrognosticModel) — Model to roll out; its stream is ``forecast``.
+</ParamField>
+
+<ParamField path="source" type="DataSource | ForecastSource" default="None">
+[`DataSource`](../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../data/base.mdx#earth2studio-data-base-ForecastSource) — Source of initial conditions, by default the model's recommendation
+</ParamField>
+
+<ParamField path="forcing" type="tuple[DataSource | ForecastSource, ...]" default="None">
+`tuple[` [`DataSource`](../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../data/base.mdx#earth2studio-data-base-ForecastSource) `, ...]` — One source per forcing slot, by default the model's recommendations
+</ParamField>
+
+<ParamField path="diagnostics" type="Mapping[str, DiagnosticModel]" default="None">
+`Mapping[str,` [`DiagnosticModel`](../models/dx/base.mdx#earth2studio-models-dx-base-DiagnosticModel) `]` — Diagnostics applied every step, each yielding the stream it is keyed
+by, by default none
+</ParamField>
+
+<ParamField path="seed" type="int" default="0">
+Base seed for per-member seeding of stochastic models, by default 0
+</ParamField>
+
+<ParamField path="**kwargs" type="Any" default="&#123;&#125;">
+Further `Pipeline` arguments, such as ``output``.
+</ParamField>
+
+**Returns:** [`Pipeline`](#earth2studio-run-pipeline-Pipeline)
+
+A pipeline driving the new runner.
+
+</Indent>
+<Anchor id="earth2studio-run-pipeline-Pipeline-run">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"./work.mdx#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.Pipeline.run(
+    items: collections.abc.Sequence[earth2studio.run.work.WorkItem]
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Run every item not yet done, each on one rank. Collective.
+
+Every rank must call ``run`` with identical items. Stores are planned
+from all items, so a resume at any world size reuses them. An item is
+marked done only after its outputs flush, its scorer finishes and, with
+a ``sync`` hook, its round's ``sync`` returns; an interrupted item reruns
+in full. A failure on any rank raises on every
+rank once all ranks have closed their outputs.
+
+**Parameters:**
+
+<ParamField path="items" type="Sequence[WorkItem]">
+`Sequence[` [`WorkItem`](./work.mdx#earth2studio-run-work-WorkItem) `]` — Full item list, including items already done, usually from
+`work_items`.
+</ParamField>
+
+**Raises:**
+
+- `ValueError`: If the items are inconsistent across ranks, repeat a
+``(time, member)``, mix deterministic and ensemble items, carry
+several members for a runner without member batching, or have a
+final lead time the runner cannot reach; if a per-stream setting names an
+unknown stream or variable, a reduction does not fit its stream or
+an item's final lead time, or a regridder does not match its
+stream's grid; or if the progress manifest does not match this run.
+- `RuntimeError`: On ranks that did not fail themselves, when another rank failed.
+
+</Indent>
+<Anchor id="earth2studio-run-pipeline-Pipeline-run_items">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"./work.mdx#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.Pipeline.run_items(
+    items: collections.abc.Iterable[earth2studio.run.work.WorkItem]
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Run this rank's items in order, marking each done once it finished.
+
+Called by `run` on every rank, also on ranks without items, with
+the rank's share of the items not yet done. Subclasses may override it,
+e.g. to run items that become known only during the run, by passing
+another iterable to ``super().run_items``. Not called with a ``sync``
+hook, whose lockstep rounds need every rank's items up front.
+
+**Parameters:**
+
+<ParamField path="items" type="Iterable[WorkItem]">
+`Iterable[` [`WorkItem`](./work.mdx#earth2studio-run-work-WorkItem) `]` — Items to run, each one of the items passed to `run`
+</ParamField>
+
+<Note>
+
+The pipeline otherwise assumes that every item runs once, on one rank,
+from a list fixed up front. An override that gives this up is
+responsible for the following:
+
+- **Repeated items.** An item run again overwrites the same positions
+  of the stores, calls the scorer and reduction hooks again, and is
+  marked done after every run, so a plain
+  `ProgressStore` records it as done even if
+  a further run is to follow. The override, its runner and its progress
+  store have to make repeats safe.
+- **One run of an item at a time.** An item must not run on two ranks
+  at once, and a repeat may start only after the earlier run was
+  written, i.e. after this method has moved on to the next item.
+  Backends that write in background threads, such as Zarr, would
+  otherwise mix the writes of both runs.
+- **Blocking and collectives.** Ranks may run different numbers of
+  items, so an override must not call collectives. If it waits for
+  other ranks, it has to release them when a rank fails, or the run
+  hangs before the failure is raised on every rank.
+
+</Note>
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-run-runner-PrognosticRunner">
+
+<CodeBlock links={{"earth2studio.models.px.PrognosticModel":"../models/px/base.mdx#earth2studio-models-px-base-PrognosticModel","earth2studio.data.DataSource":"../data/base.mdx#earth2studio-data-base-DataSource","earth2studio.models.dx.DiagnosticModel":"../models/dx/base.mdx#earth2studio-models-dx-base-DiagnosticModel","earth2studio.perturbation.Perturbation":"../perturbation/base.mdx#earth2studio-perturbation-base-Perturbation"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.run.PrognosticRunner(
+    prognostic: earth2studio.models.px.PrognosticModel,
+    source: earth2studio.data.DataSource | earth2studio.data.ForecastSource | None = None,
+    forcing: tuple[earth2studio.data.DataSource | earth2studio.data.ForecastSource, ...] | None = None,
+    diagnostics: collections.abc.Mapping[str, earth2studio.models.dx.DiagnosticModel] | None = None,
+    seed: int = 0,
+    source_member: collections.abc.Callable[[int], collections.abc.Hashable] | None = None,
+    perturbation: earth2studio.perturbation.Perturbation | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Roll one prognostic model forward, optionally applying diagnostics.
+
+Each step yields the prognostic output as stream ``"forecast"`` and each
+diagnostic's output under its own stream name. Steps run from the initial
+condition through the item's final lead time -- the steps ``run.deterministic``
+writes. Each step advances by the output's last lead time less the later of
+the input's last lead time and zero, so a model initialized from a background
+before the analysis time steps at its forecast interval. The initial condition
+is published only when the input ends at zero and the output declares every
+input variable on the input's grid; otherwise the streams start at the first
+forecast. The published initial condition holds only the input variables, so
+output-only variables, such as a model's diagnostic outputs, are NaN in the
+stores at lead time zero, and a
+diagnostic stream whose inputs need such variables starts at the first
+forecast. Forcing declared by the model is fetched and sent at every step.
+Items with several members run as one batch on a leading ``ensemble``
+dimension, seeded once from the first member, so stochastic members depend on
+their batch; ``member_batch=1`` seeds each member alone. A perturbation, by
+contrast, draws each member alone under its own seed.
+
+**Parameters:**
+
+<ParamField path="prognostic" type="PrognosticModel">
+[`PrognosticModel`](../models/px/base.mdx#earth2studio-models-px-base-PrognosticModel) — Model to roll out. Its single input slot is supported.
+</ParamField>
+
+<ParamField path="source" type="DataSource | ForecastSource" default="None">
+[`DataSource`](../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../data/base.mdx#earth2studio-data-base-ForecastSource) — Source of initial conditions, by default the model's recommendation
+</ParamField>
+
+<ParamField path="forcing" type="tuple[DataSource | ForecastSource, ...]" default="None">
+`tuple[` [`DataSource`](../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../data/base.mdx#earth2studio-data-base-ForecastSource) `, ...]` — One source per forcing slot, by default the model's recommendations
+</ParamField>
+
+<ParamField path="diagnostics" type="Mapping[str, DiagnosticModel]" default="None">
+`Mapping[str,` [`DiagnosticModel`](../models/dx/base.mdx#earth2studio-models-dx-base-DiagnosticModel) `]` — Diagnostics applied to every step, by default none. Each key names the
+stream that diagnostic's outputs are yielded under; supervision writes
+each stream to its own store.
+</ParamField>
+
+<ParamField path="seed" type="int" default="0">
+Base seed for per-member seeding of stochastic models, by default 0
+</ParamField>
+
+<ParamField path="source_member" type="Callable[[int], Hashable]" default="None">
+Maps a work item's member ID to the member that ensemble sources (those
+taking a ``member`` keyword, such as `IFS_ENS`;
+see `EnsembleDataSource`) supply for it, in the
+source's own labels, e.g. ``lambda m: m // 4 + 1`` for four members per
+source member. Initial-condition and forcing slots read that member; slots
+from other sources are shared by every member. By default None, which
+reads every slot the same way for every member.
+</ParamField>
+
+<ParamField path="perturbation" type="Perturbation" default="None">
+[`Perturbation`](../perturbation/base.mdx#earth2studio-perturbation-base-Perturbation) — Initial-condition perturbation, applied to each member under its own
+``member_seed`` through the perturbation's ``set_rng``, or a forked
+global RNG without one, by default None. Bred vectors and
+`LaggedEnsemble` are not supported.
+</ParamField>
+
+<ParamField path="_initial_diagnostics">
+</ParamField>
+
+<ParamField path="device" type="= _module_device(prognostic)">
+</ParamField>
+
+<ParamField path="diagnostics" type="= dict(diagnostics or &#123;&#125;)">
+</ParamField>
+
+<ParamField path="forcing" type="tuple[DataSource | ForecastSource, ...] = tuple(s for s in forcing_sources if s is not None)">
+</ParamField>
+
+<ParamField path="forcing_signatures" type="= _slots(prognostic.forcing_coords())">
+</ParamField>
+
+<ParamField path="output_leads" type="= oc['lead_time'].values">
+</ParamField>
+
+<ParamField path="publishes_initial_condition">
+</ParamField>
+
+<ParamField path="source" type="DataSource | ForecastSource = initial_source">
+</ParamField>
+
+<ParamField path="step">
+</ParamField>
+<Anchor id="earth2studio-run-runner-PrognosticRunner-data_requests">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"./work.mdx#earth2studio-run-work-WorkItem","earth2studio.run.runner.DataRequest":"#earth2studio-run-runner-DataRequest"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.PrognosticRunner.data_requests(
+    item: earth2studio.run.work.WorkItem
+) -> tuple[earth2studio.run.runner.DataRequest, ...]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Describe the initial-condition and forcing fetches for ``item``.
+
+</Indent>
+<Anchor id="earth2studio-run-runner-PrognosticRunner-nsteps">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.PrognosticRunner.nsteps(
+    final_lead_time: numpy.timedelta64
+) -> int
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the number of model steps needed to reach ``final_lead_time``.
+
+</Indent>
+<Anchor id="earth2studio-run-runner-PrognosticRunner-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.PrognosticRunner.output_coords(
+    final_lead_time: numpy.timedelta64
+) -> collections.abc.Mapping[str, earth2studio.utils.type.CoordinateSystem]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return each stream's planning signature for one item.
+
+Fixed dimensions are ``lead_time`` followed by the field dimensions;
+``time`` and ``ensemble`` are part of the dynamic prefix, which
+supervision concretizes.
+
+</Indent>
+<Anchor id="earth2studio-run-runner-PrognosticRunner-run_item">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"./work.mdx#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.PrognosticRunner.run_item(
+    item: earth2studio.run.work.WorkItem
+) -> collections.abc.Iterator[collections.abc.Mapping[str, xarray.DataArray]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Publish the initial condition, if any, then every forecast through the final lead time.
+
+</Indent>
+<Anchor id="earth2studio-run-runner-PrognosticRunner-to">
+
+<CodeBlock links={{"earth2studio.run.runner.PrognosticRunner":"#earth2studio-run-runner-PrognosticRunner"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.PrognosticRunner.to(
+    device: torch.device
+) -> earth2studio.run.runner.PrognosticRunner
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Move every model to ``device`` and fetch onto it.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-run-work-ProgressStore">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.run.ProgressStore(
+    path: str | os.PathLike,
+    tags: collections.abc.Mapping[str, typing.Any] | None = None,
+    overwrite: bool = False
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Record finished work items so a run can resume.
+
+Progress is recorded as ``(time, final_lead_time, member_id)`` units, with no
+member for deterministic items, so resume is free to change item order,
+rank count and the times; a partly done member group reruns in full.
+Each rank appends to its own log under ``path``, named by run attempt and
+rank, so no file ever has two writers. ``path`` must be shared by all ranks.
+
+The store is rank-local and runs no collectives. One rank calls
+`setup`; every rank then calls `open` with the attempt it
+returned:
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+attempt = broadcast(store.setup(manifest) if rank == 0 else None)
+store.open(manifest, rank, attempt)
+```
+
+</CodeBlock>
+
+**Parameters:**
+
+<ParamField path="path" type="str | os.PathLike">
+Directory holding the manifest and the progress logs. Created on
+demand.
+</ParamField>
+
+<ParamField path="tags" type="Mapping[str, Any] | None" default="None">
+Caller metadata recorded in the manifest, such as model name and
+checkpoint version, by default None
+</ParamField>
+
+<ParamField path="overwrite" type="bool" default="False">
+Clear existing logs and the manifest in `setup`, by default False
+</ParamField>
+
+<ParamField path="_attempt" type="int | None = None">
+</ParamField>
+
+<ParamField path="_done" type="set[_Unit] | None = None">
+</ParamField>
+
+<ParamField path="_handle" type="IO[str] | None = None">
+</ParamField>
+
+<ParamField path="_rank" type="= 0">
+</ParamField>
+
+<ParamField path="path" type="= Path(path)">
+</ParamField>
+
+<ParamField path="tags" type="dict[str, Any] = dict(tags or &#123;&#125;)">
+</ParamField>
+<Anchor id="earth2studio-run-work-ProgressStore-__enter__">
+
+<CodeBlock links={{"earth2studio.run.work.ProgressStore":"#earth2studio-run-work-ProgressStore"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ProgressStore.__enter__() -> earth2studio.run.work.ProgressStore
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the store, for ``with`` blocks that close the log.
+
+</Indent>
+<Anchor id="earth2studio-run-work-ProgressStore-__exit__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ProgressStore.__exit__(
+    exc_type: type[BaseException] | None,
+    exc: BaseException | None,
+    tb: types.TracebackType | None
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Close this rank's log file.
+
+</Indent>
+<Anchor id="earth2studio-run-work-ProgressStore-clear">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ProgressStore.clear() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Delete the recorded progress and manifest.
+
+</Indent>
+<Anchor id="earth2studio-run-work-ProgressStore-close">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ProgressStore.close() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Close this rank's log file; further writes reopen it.
+
+</Indent>
+<Anchor id="earth2studio-run-work-ProgressStore-is_done">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ProgressStore.is_done(
+    item: earth2studio.run.work.WorkItem
+) -> bool
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Whether every unit of an item is recorded.
+
+**Parameters:**
+
+<ParamField path="item" type="WorkItem">
+[`WorkItem`](#earth2studio-run-work-WorkItem) — Item to check.
+</ParamField>
+
+**Returns:** `bool`
+
+``True`` when all of the item's units are recorded.
+
+</Indent>
+<Anchor id="earth2studio-run-work-ProgressStore-mark_done">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ProgressStore.mark_done(
+    item: earth2studio.run.work.WorkItem
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Record an item as finished.
+
+Appends one line to this rank's log and fsyncs it, so no record
+outlives the data it describes.
+
+**Parameters:**
+
+<ParamField path="item" type="WorkItem">
+[`WorkItem`](#earth2studio-run-work-WorkItem) — The finished item.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-run-work-ProgressStore-open">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ProgressStore.open(
+    manifest: collections.abc.Mapping[str, typing.Any],
+    rank: int = 0,
+    attempt: int | None = None
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Check the manifest and load the recorded progress, after `setup`.
+
+**Parameters:**
+
+<ParamField path="manifest" type="Mapping[str, Any]">
+The run description given to `setup`, identical on every
+rank.
+</ParamField>
+
+<ParamField path="rank" type="int" default="0">
+This process's rank, which names its log, by default 0
+</ParamField>
+
+<ParamField path="attempt" type="int | None" default="None">
+The run attempt `setup` returned, which names this run's
+logs. ``None`` derives it from the logs present, which is only
+safe in a single process, by default None
+</ParamField>
+
+**Raises:**
+
+- `ValueError`: If the stored manifest differs from ``manifest``; the message
+names the differing keys.
+
+</Indent>
+<Anchor id="earth2studio-run-work-ProgressStore-remaining">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ProgressStore.remaining(
+    items: collections.abc.Sequence[earth2studio.run.work.WorkItem]
+) -> list[earth2studio.run.work.WorkItem]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the items that are not yet done.
+
+**Parameters:**
+
+<ParamField path="items" type="Sequence[WorkItem]">
+`Sequence[` [`WorkItem`](#earth2studio-run-work-WorkItem) `]` — Full item list.
+</ParamField>
+
+**Returns:** `list[` [`WorkItem`](#earth2studio-run-work-WorkItem) `]`
+
+The items with at least one unrecorded unit, in input order.
+
+</Indent>
+<Anchor id="earth2studio-run-work-ProgressStore-setup">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ProgressStore.setup(
+    manifest: collections.abc.Mapping[str, typing.Any]
+) -> int
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Prepare the directory for a run, on one rank only, before `open`.
+
+Clears the store when ``overwrite`` is set, compacts existing logs into
+one ``done`` log so the file count stays bounded, and writes the
+manifest if none exists.
+
+**Parameters:**
+
+<ParamField path="manifest" type="Mapping[str, Any]">
+JSON-serializable run description. The store's ``tags`` are merged
+in under ``"tags"``.
+</ParamField>
+
+**Returns:** `int`
+
+The run attempt every rank passes to `open`.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-run-runner-Runner">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.run.Runner()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Protocol</Badge>
+
+Execute one work item at a time, yielding outputs keyed by stream.
+
+A runner is built once and reused across items. It binds sources, never
+data: field values, including initial conditions and forcing, are fetched
+inside `run_item`.
+
+A stream is a named sequence of outputs sharing one structure: the same
+variables, grid, and lead-time pattern. Supervision writes each stream to its
+own store, keyed by its name. When implementing a runner:
+
+- Give outputs with different grids or cadences separate streams, as with
+  DLESyM's atmosphere and ocean.
+- Name streams after the model or component producing them, and keep names
+  stable across items and runs; they key output stores and resume.
+- Declare every stream in `output_coords`. Each output must match its
+  stream's declaration.
+- A stream may skip steps, as a slower component does; a step then omits it.
+- An output may hold a subset of its stream's variables, as an initial
+  condition holding only a model's inputs does; stores keep NaN for the
+  rest.
+- A tabular stream, such as cyclone tracks, declares a ``FrameSchema`` and
+  yields pandas or cuDF DataFrame outputs holding its columns.
+
+<ParamField path="supports_member_batching" type="bool">
+Whether one item may carry several ``member_ids``.
+</ParamField>
+<Anchor id="earth2studio-run-runner-Runner-data_requests">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"./work.mdx#earth2studio-run-work-WorkItem","earth2studio.run.runner.DataRequest":"#earth2studio-run-runner-DataRequest"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.Runner.data_requests(
+    item: earth2studio.run.work.WorkItem
+) -> tuple[earth2studio.run.runner.DataRequest, ...] | None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Describe every fetch ``item`` will make, or ``None`` if not knowable.
+
+</Indent>
+<Anchor id="earth2studio-run-runner-Runner-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem","earth2studio.utils.type.FrameSchema":"../utils/type.mdx#earth2studio-utils-type-FrameSchema"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.Runner.output_coords(
+    final_lead_time: numpy.timedelta64
+) -> collections.abc.Mapping[str, earth2studio.utils.type.CoordinateSystem | earth2studio.utils.type.FrameSchema]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return each stream's planning signature for one item.
+
+A field stream's signature is an allocation-free DataArray whose fixed
+dimensions are ``lead_time`` followed by the field dimensions. ``time``
+and ``ensemble`` appear only in the dynamic prefix; supervision replaces
+them with the concrete values from the items. A tabular stream's is a
+``FrameSchema`` with a ``lead_time`` column and neither ``time`` nor
+``ensemble``, which supervision adds.
+
+</Indent>
+<Anchor id="earth2studio-run-runner-Runner-run_item">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"./work.mdx#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.Runner.run_item(
+    item: earth2studio.run.work.WorkItem
+) -> collections.abc.Iterator[collections.abc.Mapping[str, xarray.DataArray | pandas.DataFrame | cudf.DataFrame]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield, per step, one output for each stream that published at it.
+
+</Indent>
+<Anchor id="earth2studio-run-runner-Runner-to">
+
+<CodeBlock links={{"earth2studio.run.runner.Runner":"#earth2studio-run-runner-Runner"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.Runner.to(
+    device: torch.device
+) -> earth2studio.run.runner.Runner
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Move models to ``device`` and fetch onto it.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-run-pipeline-Scorer">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.run.Scorer()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Protocol</Badge>
+
+Online scoring hook, called with every field before it is written.
+
+Metrics, verification data and any cross-rank communication stay in the
+scorer. It persists durable state in `finish_item`, which runs before
+the item is marked done, so a resumed run never skips an unscored item.
+
+Hooks run only on the rank that owns the item, and ranks own different
+numbers of items, so a hook must never run a collective over the pipeline's
+ranks: unmatched calls hang or fail. Reduce across ranks in a ``sync``
+hook passed to `Pipeline`, which every rank joins once per round, or
+after `Pipeline.run` returns.
+
+<Anchor id="earth2studio-run-pipeline-Scorer-begin_item">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"./work.mdx#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.Scorer.begin_item(
+    item: earth2studio.run.work.WorkItem
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Start scoring ``item``.
+
+</Indent>
+<Anchor id="earth2studio-run-pipeline-Scorer-finish_item">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"./work.mdx#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.Scorer.finish_item(
+    item: earth2studio.run.work.WorkItem
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Finish scoring ``item`` and persist its results.
+
+</Indent>
+<Anchor id="earth2studio-run-pipeline-Scorer-update">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"./work.mdx#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.Scorer.update(
+    item: earth2studio.run.work.WorkItem,
+    stream: str,
+    x: xarray.DataArray | pandas.DataFrame | cudf.DataFrame
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Score one output as written, before ``ensemble`` is added.
+
+Fields are filtered, reduced and regridded; frames hold their stream's
+columns and ``time``.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-run-work-WorkItem">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.run.WorkItem(
+    time: numpy.datetime64,
+    final_lead_time: numpy.timedelta64,
+    member_ids: tuple[int, ...] = ()
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Dataclass</Badge>
+
+One reference time, final lead time, and optional ensemble member group.
+
+</Indent>
+
+<Anchor id="earth2studio-run-deterministic">
+
+<CodeBlock links={{"earth2studio.models.px.PrognosticModel":"../models/px/base.mdx#earth2studio-models-px-base-PrognosticModel","earth2studio.data.DataSource":"../data/base.mdx#earth2studio-data-base-DataSource","earth2studio.io.base.IOBackend":"../io/base.mdx#earth2studio-io-base-IOBackend","earth2studio.utils.coords.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem","earth2studio.utils.checkpoint.Checkpoint":"../utils/checkpoint.mdx#earth2studio-utils-checkpoint-Checkpoint","earth2studio.utils.checkpoint.CheckpointSession":"../utils/checkpoint.mdx#earth2studio-utils-checkpoint-CheckpointSession","earth2studio.utils.checkpoint.NullCheckpoint":"../utils/checkpoint.mdx#earth2studio-utils-checkpoint-NullCheckpoint"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.deterministic(
+    time: list[str] | list[datetime.datetime] | list[numpy.datetime64],
+    nsteps: int,
+    prognostic: earth2studio.models.px.PrognosticModel,
+    data: earth2studio.data.DataSource,
+    io: earth2studio.io.base.IOBackend,
+    output_coords: earth2studio.utils.coords.CoordSystem = OrderedDict({}),
+    device: torch.device | None = None,
+    verbose: bool = True,
+    checkpoint: earth2studio.utils.checkpoint.Checkpoint | earth2studio.utils.checkpoint.CheckpointSession | earth2studio.utils.checkpoint.NullCheckpoint = NullCheckpoint()
+) -> earth2studio.io.base.IOBackend
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Built in deterministic workflow.
+This workflow creates a determinstic inference pipeline to produce a forecast
+prediction using a prognostic model.
+
+**Parameters:**
+
+<ParamField path="time" type="list[str] | list[datetime] | list[np.datetime64]">
+List of string, datetimes or np.datetime64
+</ParamField>
+
+<ParamField path="nsteps" type="int">
+Number of forecast steps
+</ParamField>
+
+<ParamField path="prognostic" type="PrognosticModel">
+[`PrognosticModel`](../models/px/base.mdx#earth2studio-models-px-base-PrognosticModel) — Prognostic model
+</ParamField>
+
+<ParamField path="data" type="DataSource">
+[`DataSource`](../data/base.mdx#earth2studio-data-base-DataSource) — Data source
+</ParamField>
+
+<ParamField path="io" type="IOBackend">
+[`IOBackend`](../io/base.mdx#earth2studio-io-base-IOBackend) — IO object
+</ParamField>
+
+<ParamField path="output_coords" type="CoordSystem" default="OrderedDict(&#123;&#125;)">
+[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — IO output coordinate system override, by default OrderedDict(&#123;&#125;)
+</ParamField>
+
+<ParamField path="device" type="torch.device" default="None">
+Device to run inference on, by default None
+</ParamField>
+
+<ParamField path="verbose" type="bool" default="True">
+Print inference progress, by default True
+</ParamField>
+
+<ParamField path="checkpoint" type="Checkpoint" default="NullCheckpoint()">
+[`Checkpoint`](../utils/checkpoint.mdx#earth2studio-utils-checkpoint-Checkpoint) — Checkpoint manager or checkpoint session used to record and resume workflow
+progress, by default no checkpoint
+</ParamField>
+
+**Returns:** [`IOBackend`](../io/base.mdx#earth2studio-io-base-IOBackend)
+
+Output IO object
+
+</Indent>
+
+<Anchor id="earth2studio-run-diagnostic">
+
+<CodeBlock links={{"earth2studio.models.px.PrognosticModel":"../models/px/base.mdx#earth2studio-models-px-base-PrognosticModel","earth2studio.models.dx.DiagnosticModel":"../models/dx/base.mdx#earth2studio-models-dx-base-DiagnosticModel","earth2studio.data.DataSource":"../data/base.mdx#earth2studio-data-base-DataSource","earth2studio.io.base.IOBackend":"../io/base.mdx#earth2studio-io-base-IOBackend","earth2studio.utils.coords.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem","earth2studio.utils.checkpoint.Checkpoint":"../utils/checkpoint.mdx#earth2studio-utils-checkpoint-Checkpoint","earth2studio.utils.checkpoint.CheckpointSession":"../utils/checkpoint.mdx#earth2studio-utils-checkpoint-CheckpointSession","earth2studio.utils.checkpoint.NullCheckpoint":"../utils/checkpoint.mdx#earth2studio-utils-checkpoint-NullCheckpoint"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.diagnostic(
+    time: list[str] | list[datetime.datetime] | list[numpy.datetime64],
+    nsteps: int,
+    prognostic: earth2studio.models.px.PrognosticModel,
+    diagnostic: earth2studio.models.dx.DiagnosticModel,
+    data: earth2studio.data.DataSource | earth2studio.data.ForecastSource,
+    io: earth2studio.io.base.IOBackend,
+    output_coords: earth2studio.utils.coords.CoordSystem = OrderedDict({}),
+    device: torch.device | None = None,
+    verbose: bool = True,
+    checkpoint: earth2studio.utils.checkpoint.Checkpoint | earth2studio.utils.checkpoint.CheckpointSession | earth2studio.utils.checkpoint.NullCheckpoint = NullCheckpoint()
+) -> earth2studio.io.base.IOBackend
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Built in diagnostic workflow.
+This workflow creates a determinstic inference pipeline that couples a prognostic
+model with a diagnostic model.
+
+**Parameters:**
+
+<ParamField path="time" type="list[str] | list[datetime] | list[np.datetime64]">
+List of string, datetimes or np.datetime64
+</ParamField>
+
+<ParamField path="nsteps" type="int">
+Number of forecast steps
+</ParamField>
+
+<ParamField path="prognostic" type="PrognosticModel">
+[`PrognosticModel`](../models/px/base.mdx#earth2studio-models-px-base-PrognosticModel) — Prognostic model
+</ParamField>
+
+<ParamField path="diagnostic" type="DiagnosticModel">
+[`DiagnosticModel`](../models/dx/base.mdx#earth2studio-models-dx-base-DiagnosticModel) — Diagnostic model, must be on same coordinate axis as prognostic
+</ParamField>
+
+<ParamField path="data" type="DataSource | ForecastSource">
+[`DataSource`](../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../data/base.mdx#earth2studio-data-base-ForecastSource) — Data source
+</ParamField>
+
+<ParamField path="io" type="IOBackend">
+[`IOBackend`](../io/base.mdx#earth2studio-io-base-IOBackend) — IO object
+</ParamField>
+
+<ParamField path="output_coords" type="CoordSystem" default="OrderedDict(&#123;&#125;)">
+[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — IO output coordinate system override, by default OrderedDict(&#123;&#125;)
+</ParamField>
+
+<ParamField path="device" type="torch.device" default="None">
+Device to run inference on, by default None
+</ParamField>
+
+<ParamField path="verbose" type="bool" default="True">
+Print inference progress, by default True
+</ParamField>
+
+<ParamField path="checkpoint" type="Checkpoint" default="NullCheckpoint()">
+[`Checkpoint`](../utils/checkpoint.mdx#earth2studio-utils-checkpoint-Checkpoint) — Checkpoint manager or checkpoint session used to record and resume workflow
+progress, by default no checkpoint
+</ParamField>
+
+**Returns:** [`IOBackend`](../io/base.mdx#earth2studio-io-base-IOBackend)
+
+Output IO object
+
+</Indent>
+
+<Anchor id="earth2studio-run-ensemble">
+
+<CodeBlock links={{"earth2studio.models.px.PrognosticModel":"../models/px/base.mdx#earth2studio-models-px-base-PrognosticModel","earth2studio.data.DataSource":"../data/base.mdx#earth2studio-data-base-DataSource","earth2studio.io.base.IOBackend":"../io/base.mdx#earth2studio-io-base-IOBackend","earth2studio.perturbation.Perturbation":"../perturbation/base.mdx#earth2studio-perturbation-base-Perturbation","earth2studio.utils.coords.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem","earth2studio.utils.checkpoint.Checkpoint":"../utils/checkpoint.mdx#earth2studio-utils-checkpoint-Checkpoint","earth2studio.utils.checkpoint.CheckpointSession":"../utils/checkpoint.mdx#earth2studio-utils-checkpoint-CheckpointSession","earth2studio.utils.checkpoint.NullCheckpoint":"../utils/checkpoint.mdx#earth2studio-utils-checkpoint-NullCheckpoint"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.ensemble(
+    time: list[str] | list[datetime.datetime] | list[numpy.datetime64],
+    nsteps: int,
+    nensemble: int,
+    prognostic: earth2studio.models.px.PrognosticModel,
+    data: earth2studio.data.DataSource,
+    io: earth2studio.io.base.IOBackend,
+    perturbation: earth2studio.perturbation.Perturbation,
+    batch_size: int | None = None,
+    output_coords: earth2studio.utils.coords.CoordSystem = OrderedDict({}),
+    device: torch.device | None = None,
+    verbose: bool = True,
+    checkpoint: earth2studio.utils.checkpoint.Checkpoint | earth2studio.utils.checkpoint.CheckpointSession | earth2studio.utils.checkpoint.NullCheckpoint = NullCheckpoint()
+) -> earth2studio.io.base.IOBackend
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Built in ensemble workflow.
+
+**Parameters:**
+
+<ParamField path="time" type="list[str] | list[datetime] | list[np.datetime64]">
+List of string, datetimes or np.datetime64
+</ParamField>
+
+<ParamField path="nsteps" type="int">
+Number of forecast steps
+</ParamField>
+
+<ParamField path="nensemble" type="int">
+Number of ensemble members to run inference for.
+</ParamField>
+
+<ParamField path="prognostic" type="PrognosticModel">
+[`PrognosticModel`](../models/px/base.mdx#earth2studio-models-px-base-PrognosticModel) — Prognostic models
+</ParamField>
+
+<ParamField path="data" type="DataSource">
+[`DataSource`](../data/base.mdx#earth2studio-data-base-DataSource) — Data source
+</ParamField>
+
+<ParamField path="io" type="IOBackend">
+[`IOBackend`](../io/base.mdx#earth2studio-io-base-IOBackend) — IO object
+</ParamField>
+
+<ParamField path="perturbation" type="Perturbation">
+[`Perturbation`](../perturbation/base.mdx#earth2studio-perturbation-base-Perturbation) — Method to perturb the initial condition to create an ensemble.
+</ParamField>
+
+<ParamField path="batch_size" type="int" default="None">
+Number of ensemble members to run in a single batch,
+by default None.
+</ParamField>
+
+<ParamField path="output_coords" type="CoordSystem" default="OrderedDict(&#123;&#125;)">
+[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — IO output coordinate system override, by default OrderedDict(&#123;&#125;)
+</ParamField>
+
+<ParamField path="device" type="torch.device" default="None">
+Device to run inference on, by default None
+</ParamField>
+
+<ParamField path="verbose" type="bool" default="True">
+Print inference progress, by default True
+</ParamField>
+
+<ParamField path="checkpoint" type="Checkpoint" default="NullCheckpoint()">
+[`Checkpoint`](../utils/checkpoint.mdx#earth2studio-utils-checkpoint-Checkpoint) — Checkpoint manager or checkpoint session used to record and resume workflow
+progress, by default no checkpoint
+</ParamField>
+
+**Returns:** [`IOBackend`](../io/base.mdx#earth2studio-io-base-IOBackend)
+
+Output IO object
+
+</Indent>
+
+<Anchor id="earth2studio-run-_fields-map_field">
+
+<CodeBlock links={{"earth2studio.utils.coords.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.map_field(
+    x: xarray.DataArray,
+    target: xarray.DataArray | earth2studio.utils.coords.CoordSystem
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Select the variables and domain of ``target`` from ``x``.
+
+Use it to fit fetched data or a model's output to another model's inputs, or to
+an output subset. ``batch``, ``time`` and ``lead_time`` are kept from ``x``,
+as are coordinates that ``target`` leaves empty. Exact contiguous selections
+are views; labels missing from a numeric coordinate select the nearest one.
+Curvilinear auxiliaries are never indexed as dimensions; model validation
+checks their geometry at the inference boundary.
+
+``map_field`` selects and never regrids. Nearest selection is accepted only
+when ``x`` covers ``target``: a target label more than one source spacing
+beyond the source's range (a regional source on a global grid, or a
+-180..180 longitude source on a 0..360 grid) raises instead of copying edge
+values. Resolution is not checked, so a source coarser than the target (a
+1 degree source on a 0.25 degree grid) repeats neighbouring values. Fetch
+such data with ``fetch_data(target_grid=...)`` or wrap the source in
+`RegriddedSource`.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Field to select from
+</ParamField>
+
+<ParamField path="target" type="xr.DataArray | CoordSystem">
+`xr.DataArray |` [`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) — Signature to select, such as ``model.input_coords()``, or a mapping of
+coordinate names to labels
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+``x`` on ``target``'s coordinates, carrying ``target``'s grid metadata when
+``target`` is a DataArray
+
+**Raises:**
+
+- `ValueError`: If a label is missing from a non-numeric coordinate, a numeric coordinate
+of ``x`` does not cover ``target``'s range, or the
+geometry or CRS does not match a DataArray ``target``.
+
+</Indent>
+
+<Anchor id="earth2studio-run-pipeline-stored_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem","earth2studio.utils.type.FrameSchema":"../utils/type.mdx#earth2studio-utils-type-FrameSchema","earth2studio.run.reduce.LeadReduction":"./reduce.mdx#earth2studio-run-reduce-LeadReduction","earth2studio.grids.base.Regridder":"../grids/base.mdx#earth2studio-grids-base-Regridder"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.stored_coords(
+    signatures: collections.abc.Mapping[str, earth2studio.utils.type.CoordinateSystem | earth2studio.utils.type.FrameSchema],
+    output_variables: collections.abc.Mapping[str, collections.abc.Sequence[str]] | None = None,
+    reduction: collections.abc.Mapping[str, earth2studio.run.reduce.LeadReduction] | None = None,
+    regridder: collections.abc.Mapping[str, earth2studio.grids.base.Regridder] | None = None
+) -> dict[str, earth2studio.utils.type.CoordinateSystem | earth2studio.utils.type.FrameSchema]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Plan what `Pipeline` stores per stream, without running anything.
+
+Applies the per-stream settings a `Pipeline` is built with to a
+runner's stream signatures, as ``Pipeline.run`` does before it prepares the
+stores: variable selection, then lead-time reduction, then regridding.
+Tabular streams pass through unchanged. Use it to size what must exist
+before the pipeline, such as a scorer's accumulators or a verification
+store, from the same settings.
+
+**Parameters:**
+
+<ParamField path="signatures" type="Mapping[str, CoordinateSystem | FrameSchema]">
+`Mapping[str,` [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) `|` [`FrameSchema`](../utils/type.mdx#earth2studio-utils-type-FrameSchema) `]` — Stream signatures, usually ``runner.output_coords(final_lead_time)``
+for the longest item.
+</ParamField>
+
+<ParamField path="output_variables" type="Mapping[str, Sequence[str]] | None" default="None">
+Variables kept per stream, as for `Pipeline`, by default None
+</ParamField>
+
+<ParamField path="reduction" type="Mapping[str, LeadReduction] | None" default="None">
+`Mapping[str,` [`LeadReduction`](./reduce.mdx#earth2studio-run-reduce-LeadReduction) `] | None` — Lead-time reduction per stream, as for `Pipeline`. Planning uses
+a copy of each, as `Pipeline` does, so the instances passed are
+left unchanged, by default None
+</ParamField>
+
+<ParamField path="regridder" type="Mapping[str, Regridder] | None" default="None">
+`Mapping[str,` [`Regridder`](../grids/base.mdx#earth2studio-grids-base-Regridder) `] | None` — Regridder per stream, as for `Pipeline`, by default None
+</ParamField>
+
+**Returns:** `dict[str,` [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) `|` [`FrameSchema`](../utils/type.mdx#earth2studio-utils-type-FrameSchema) `]`
+
+Stored signature per stream: the store's lead axis, variable labels
+(relabelled by a reduction) and grid. ``time`` and ``ensemble`` stay
+dynamic; the stores span every item's.
+
+**Raises:**
+
+- `ValueError`: If a setting names an unknown stream or variable, applies to a tabular
+stream, a tabular schema is malformed, a reduction does not fit its
+stream, or a regridder does not match its stream's grid.
+
+**Examples:**
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+>>> stored = stored_coords(
+...     runner.output_coords(np.timedelta64(42, "D")),
+...     output_variables={"forecast": ["t2m"]},
+...     reduction={"forecast": LeadWindow("7d")},
+... )
+>>> list(stored["forecast"]["variable"].values)  # relabelled by the reduction
+['t2m:mean:168h']
+```
+
+</CodeBlock>
+
+</Indent>
+
+<Anchor id="earth2studio-run-work-work_items">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.work_items(
+    times: collections.abc.Sequence[numpy.datetime64],
+    final_lead_time: numpy.timedelta64,
+    members: int | collections.abc.Sequence[int] | None = None,
+    member_batch: int = 1
+) -> list[earth2studio.run.work.WorkItem]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Build a time-major list of work items.
+
+Each time's members are split into consecutive groups of ``member_batch``,
+so no group spans two times. ``members=None`` gives deterministic items,
+one per time, with no member IDs. Times and ``final_lead_time`` are normalized to
+second resolution, so items compare and hash by instant.
+
+**Parameters:**
+
+<ParamField path="times" type="Sequence[np.datetime64]">
+Reference times, one or more. Repeats are rejected, since they would
+repeat a ``(time, final_lead_time, member)`` unit.
+</ParamField>
+
+<ParamField path="final_lead_time" type="np.timedelta64">
+Last lead time to produce for every item; ``0`` runs one step.
+</ParamField>
+
+<ParamField path="members" type="int | Sequence[int] | None" default="None">
+Ensemble members: a count, giving ``range(members)``, or explicit
+member IDs. ``None`` gives deterministic items, by default None
+</ParamField>
+
+<ParamField path="member_batch" type="int" default="1">
+Members per item, by default 1
+</ParamField>
+
+**Returns:** `list[` [`WorkItem`](#earth2studio-run-work-WorkItem) `]`
+
+Items ordered time-major, then by member group.
+
+**Raises:**
+
+- `ValueError`: If ``member_batch`` is below 1, ``final_lead_time`` is negative, ``members``
+is empty, negative, or repeats a member ID, ``times`` repeats a
+time, or the resulting items mix deterministic and ensemble members.
+
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Ensemble Forecasting with Downscaling" icon="fa-solid fa-flask" href="/earth2studio/examples/03_downscaling/03_ensemble_downscaling">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Extending Diagnostic Models" icon="fa-solid fa-flask" href="/earth2studio/examples/08_extend/02_custom_diagnostic">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Extending Prognostic Models" icon="fa-solid fa-flask" href="/earth2studio/examples/08_extend/01_custom_prognostic">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="IO Backend Performance" icon="fa-solid fa-flask" href="/earth2studio/examples/07_misc/03_io_performance">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running Deterministic Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/01_getting_started/01_deterministic_workflow">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running Diagnostic Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/01_getting_started/02_diagnostic_workflow">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running Ensemble Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/01_getting_started/03_ensemble_workflow">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Single Variable Perturbation Method" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/01_ensemble_workflow_extend">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

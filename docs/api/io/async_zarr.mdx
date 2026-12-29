@@ -1,0 +1,591 @@
+---
+layout: overview
+title: earth2studio.io.async_zarr
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`AsyncZarrBackend`](#earth2studio-io-async_zarr-AsyncZarrBackend) | Async Zarr v3 IO Backend |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordSystem":"../utils/type.mdx#earth2studio-utils-type-CoordSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.io.async_zarr.AsyncZarrBackend(
+    file_name: str | None,
+    parallel_dims: collections.abc.Sequence[str] | earth2studio.utils.type.CoordSystem | typing.Literal['auto'] = 'auto',
+    fs_factory: collections.abc.Callable[..., fsspec.spec.AbstractFileSystem] | None = None,
+    blocking: bool = True,
+    pool_size: int = 8,
+    async_timeout: int = 600,
+    zarr_kwargs: dict[str, typing.Any] = {'mode': 'a'},
+    zarr_codecs: zarr.core.array.CompressorsLike = None,
+    chunked_coords: dict[str, int] = {},
+    shard_coords: dict[str, int] = {},
+    max_inflight_shards: int = 4,
+    store: str | zarr.abc.store.Store | obstore.store.ObjectStore | None = None,
+    store_kwargs: dict[str, typing.Any] = {},
+    parallel_coords: earth2studio.utils.type.CoordSystem | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Async Zarr v3 IO Backend
+
+An asynchronous Zarr backend for inference pipelines that produce
+data faster than a store can absorb it synchronously. Iteratively generated dimensions
+(ensemble, time, lead_time) are named in `parallel_dims`, `add_array` takes their
+complete labels from its template, each inference step writes one slice along them,
+and `close()` is called at the end
+to drain pending writes and write out any incomplete shard. Remote stores are supported
+through `store`, and Zarr v3 sharding via `shard_coords` keeps the file count of
+large campaigns low.
+
+**Parameters:**
+
+<ParamField path="file_name" type="str | None">
+Path location to place zarr store. Required unless `store` is provided,
+in which case it is ignored (the store then defines the output location)
+and may be None.
+</ParamField>
+
+<ParamField path="parallel_dims" type="Sequence[str] | Literal['auto']" default="'auto'">
+Dimensions written one slice at a time, possibly concurrently, typically the
+iteratively generated ones. Each is chunked with a size of 1, and a write may
+hold any subset of its labels; every other dimension is written in full. Their
+labels come from the `add_array` template like any other coordinate. Names an
+array lacks are ignored. "auto" names ("ensemble", "time", "lead_time"),
+by default "auto"
+</ParamField>
+
+<ParamField path="fs_factory" type="Callable[..., fsspec.spec.AbstractFileSystem] | None" default="None">
+Deprecated, use `store` instead. FSSpec file system factory method: a
+callable that returns an instance of the filesystem to write with.
+When ``None`` (default) the fsspec machinery is skipped entirely — output
+goes to the `store` if provided, otherwise straight to a local zarr
+store at `file_name`. Ignored (and not validated) when `store` is
+provided, by default None
+</ParamField>
+
+<ParamField path="blocking" type="bool" default="True">
+Blocking write calls in the synchronous API. When set to false, the IO backend
+will execute write calls in separate threads. Users should call the `close()`
+API to ensure all threads have finished / cleaned up, by default True
+</ParamField>
+
+<ParamField path="pool_size" type="int" default="8">
+The thread / async loop pool used with the synchronous write API in non-blocking
+mode, by default 8
+</ParamField>
+
+<ParamField path="async_timeout" type="int" default="600">
+Async operation timeout for a given write operation, by default 600. When
+sharding, the write that completes a shard carries the entire flush plus any
+wait for a concurrency slot, so this should be scaled with shard size and
+expected store throughput.
+</ParamField>
+
+<ParamField path="zarr_kwargs" type="dict[str, Any]" default="&#123;'mode': 'a'&#125;">
+Additional keyword arguments to provide to the
+`zarr.api.asynchronous.open` function, by default &#123;"mode": "a"&#125;
+</ParamField>
+
+<ParamField path="zarr_codecs" type="CompressorsLike" default="None">
+Compression codec to use when creating any new arrays. If None, will use no
+compressor, by default None
+</ParamField>
+
+<ParamField path="chunked_coords" type="dict[str, int]" default="&#123;&#125;">
+Chunk sizes for coordinates that are not in `parallel_dims`. By default any
+such coordinate is stored as a single chunk spanning its full length. Keys not
+present in a given array are ignored. A coordinate in `parallel_dims` is
+always chunked with a size of 1 and raises a ValueError here unless the
+requested size is 1; use `shard_coords` to group such coordinates into larger
+shards, by default &#123;&#125;
+</ParamField>
+
+<ParamField path="shard_coords" type="dict[str, int]" default="&#123;&#125;">
+Number of elements per shard along the given coordinates, enabling Zarr v3
+sharding. Each value must be a multiple of that coordinate's chunk size, and any
+coordinate not listed uses a shard size equal to its chunk size. See the
+Sharding notes below. By default, &#123;&#125; (unsharded).
+</ParamField>
+
+<ParamField path="max_inflight_shards" type="int" default="4">
+Maximum number of shard flushes allowed to run at once. Concurrent flushes are
+what keep sharded write throughput up, at the cost of holding that many shards
+in memory. Lower it if memory is tight, raise it if writes are the bottleneck
+and the store has bandwidth to spare, by default 4
+</ParamField>
+
+<ParamField path="store" type="str | zarr.abc.store.Store | obstore store" default="None">
+Output store, bypassing fsspec entirely so cloud writes use obstore's
+native put / multipart upload. Accepts a plain local path
+(``out/forecast.zarr``), a store URL resolved with
+``obstore.store.from_url`` (e.g. ``s3://bucket/forecast.zarr``,
+``gs://bucket/out.zarr``, ``file:///tmp/out.zarr``), an obstore store
+instance, or an already constructed zarr store. Credentials are resolved
+from the environment by obstore unless passed via `store_kwargs`. When set,
+`file_name` and `fs_factory` are ignored, by default None
+</ParamField>
+
+<ParamField path="store_kwargs" type="dict[str, Any]" default="&#123;&#125;">
+Additional configuration forwarded to ``obstore.store.from_url`` when
+`store` is a URL string (e.g. ``region``, ``skip_signature``, credentials),
+by default &#123;&#125;
+</ParamField>
+
+<ParamField path="parallel_coords" type="CoordSystem | None" default="None">
+[`CoordSystem`](../utils/type.mdx#earth2studio-utils-type-CoordSystem) `| None` — Deprecated, use `parallel_dims`. Only its keys are used; the labels come from
+the `add_array` template, by default None
+</ParamField>
+
+**Raises:**
+
+- `ImportError`: If Zarr 2.0 is installed. This io backend only supports Zarr 3.0
+- `TypeError`: If a provided fs_factory is not a callable when no `store` is given, or
+`parallel_dims` is not a sequence of dimension names
+- `ValueError`: If a `shard_coords` value is not positive, if neither `file_name` nor
+`store` is provided, if `store_kwargs` is passed with a non-URL store, or if
+both `parallel_dims` and `parallel_coords` are given
+
+**Examples:**
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+Write a forecast one lead time at a time, hiding the IO behind the model steps:
+```
+
+</CodeBlock>
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+>>> import numpy as np
+>>> import xarray as xr
+>>> from earth2studio.utils.coords import coord_array
+>>> times = np.array([np.datetime64("2024-01-01")])
+>>> lead_times = np.array([np.timedelta64(6 * i, "h") for i in range(4)])
+>>> io = AsyncZarrBackend(
+...     "forecast.zarr",
+...     parallel_dims=("time", "lead_time"),
+...     blocking=False,
+...     shard_coords={"lead_time": 4},  # optional: 4 chunks per storage object
+... )
+>>> template = coord_array(
+...     ("time", "lead_time", "variable", "lat", "lon"),
+...     {
+...         "time": times,
+...         "lead_time": lead_times,
+...         "variable": ["t2m", "z500"],
+...         "lat": np.linspace(-90, 90, 721),
+...         "lon": np.linspace(0, 360, 1440, endpoint=False),
+...     },
+... )
+>>> io.add_array(template)
+>>> for i in range(len(lead_times)):
+...     x = xr.DataArray(  # model output for this lead time
+...         np.random.randn(1, 1, 721, 1440).astype("float32"),
+...         dims=("time", "lead_time", "lat", "lon"),
+...         coords={
+...             "time": times,
+...             "lead_time": lead_times[i : i + 1],
+...         },
+...     )
+...     io.write(x.expand_dims("variable").assign_coords(variable=["t2m"]))
+>>> io.close()  # drain pending writes, write out any incomplete shard
+```
+
+</CodeBlock>
+
+<Note>
+
+Relation to ZarrBackend
+
+Exposes the same surface as `ZarrBackend` and can be used as a drop-in
+replacement, with a few behavioral differences:
+
+- `add_array` accepts an `xarray.DataArray` template instead of a
+  coordinate system and tensor, and creates data arrays for each variable
+  label (or a single array named by the template). It is idempotent, so it
+  is safe to call from every rank of a distributed job.
+- In non-blocking mode a failed write raises at a later `write`, `flush` or
+  `close` rather than at the failing call, and inputs are copied so callers
+  may freely reuse their buffers.
+- `coords` is read back from the store, and `__getitem__` flushes pending
+  writes first; intended for inspection, not reads in a write loop.
+- Consolidated metadata is not maintained; consolidate at the end of a
+  pipeline if desired, e.g. ``zarr.consolidate_metadata(io.store)``.
+
+Sharding
+
+Because every dimension in `parallel_dims` is chunked with a size of 1, a large
+inference campaign can produce an enormous number of small files, which is a common
+way to exhaust an inode quota on a parallel filesystem. Sharding packs many chunks
+into a single storage object to avoid that. The chunk layout is unchanged, so
+readers still fetch one chunk at a time and only the file count changes.
+
+A shard is one object, so writing part of one would force Zarr to read, modify and
+rewrite all of it. To keep every shard to a single write, this backend accumulates
+a shard's chunks in host memory and writes it once complete, hence the memory and
+throughput tradeoffs in the warnings above.
+
+Shard sizes need not divide evenly into a coordinate. `close()` writes out any shard
+that never filled, using the array fill value where nothing was supplied, which
+reads back exactly as an unwritten chunk would. Writing into a shard already present
+in the store still works but falls back to a read-modify-write of the whole shard
+and logs a warning. That happens when `close()` or `flush()` is called mid run and
+the same shards are written again, or when restarting into a store left with
+incomplete shards, so aligning restart boundaries with the shard size keeps writes
+on the fast path.
+
+Sharding composes with `zarr_codecs`, which compresses the inner chunks within a
+shard, and with `chunked_coords`, which sets the chunk size of coordinates outside
+`parallel_dims`.
+
+</Note>
+
+<Warning>
+
+Write restriction: a field may hold any subset of the store's labels
+along a dimension of `parallel_dims`, but every other dimension must be written
+in full. Those dimensions are a single chunk, so a partial write would make two
+writes share a chunk and race. A narrower write raises `ValueError`. The
+`variable` dimension is exempt: each label is a separate array, so any subset of
+variables may be written.
+This IO backend presently does not support overwritting existing Zarr stores. Only
+creation of new arrays or writing to existing.
+Enabling sharding via `shard_coords` buffers chunks in host memory until a shard is
+complete, trading host memory for a smaller file count. Budget roughly
+
+    max_inflight_shards * 4 * prod(shard_shape) * itemsize + pool_size * write_bytes
+
+per process, since a flushing shard costs several times its own size once Zarr's
+encoded copy is counted. Sharded writes are also slower than unsharded ones, which
+is hidden as long as the model takes longer to produce a step than the store takes
+to absorb it. This latency hiding only applies in non-blocking mode; with
+``blocking=True`` each shard flush runs synchronously.
+When sharding, a shard must not contain data owned by more than one process. This
+backend keeps every shard object to a single write by buffering its chunks, but that
+only holds within a process, separate ranks have separate buffers. If two ranks each
+hold part of the same shard they will both write it in full and the later write
+wins, silently discarding the other's data. Shard along a coordinate that each rank
+owns entirely (typically `lead_time`, since a rank runs a whole forecast), not along
+the coordinate the work is distributed over.
+[&lt;griffe._internal.docstrings.models.DocstringWarn object at 0x73e3cff191f0&gt;, &lt;griffe._internal.docstrings.models.DocstringWarn object at 0x73e3cff181d0&gt;]
+
+</Warning>
+
+<ParamField path="coords" type="CoordSystem">
+Coordinate arrays of the store, read back from it.
+
+`ZarrBackend` accumulates this as arrays are added; here the store is the
+single source of truth, which also keeps it correct when the store was
+created by another process.
+</ParamField>
+
+<ParamField path="store" type="Any">
+Underlying Zarr store, e.g. for `zarr.consolidate_metadata(io.store)`
+</ParamField>
+
+<ParamField path="write_blocks" type="dict[str, int]">
+Largest chunk or shard extent per dimension over the stored data arrays
+
+A shard is written as a whole, so it is the smallest unit two writers can
+update independently, and distributed writers must not share one.
+</ParamField>
+
+<Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend-__contains__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.async_zarr.AsyncZarrBackend.__contains__(
+    item: str
+) -> bool
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Checks if item in Zarr Group.
+
+**Parameters:**
+
+<ParamField path="item" type="str">
+
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend-__getitem__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.async_zarr.AsyncZarrBackend.__getitem__(
+    item: str
+) -> typing.Any
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Gets item in Zarr Group, flushing pending writes first.
+
+`self.root` is an AsyncGroup whose arrays cannot be indexed from
+synchronous code, so a separate synchronous handle is opened. Without the
+flush that handle would not see writes still in flight on a pool thread,
+nor chunks still buffered in an incomplete shard. Note flushing writes out
+incomplete shards, so later writes into those shards fall back to a read
+modify write. Intended for inspection, not for reads in a hot write loop.
+
+**Parameters:**
+
+<ParamField path="item" type="str">
+
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend-__iter__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.async_zarr.AsyncZarrBackend.__iter__() -> collections.abc.Iterator
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return an iterator over Zarr Group member names.
+
+</Indent>
+<Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend-__len__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.async_zarr.AsyncZarrBackend.__len__() -> int
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Gets length of Zarr Group.
+
+</Indent>
+<Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend-add_array">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.async_zarr.AsyncZarrBackend.add_array(
+    template: xarray.DataArray
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Create storage for the arrays a template describes
+
+Creates the dimension and auxiliary coordinate arrays, then one data array
+per ``variable`` label (or one named after the template when it has no
+``variable`` dimension). Writes never create arrays: several processes
+writing the same array for the first time would all see it as absent and
+race on creation, so the schema is created up front, from one process.
+Re-adding an identical array is a no-op, so resumed runs and every rank of
+a distributed job can call this unconditionally.
+
+**Parameters:**
+
+<ParamField path="template" type="xr.DataArray">
+Concrete coordinate signature; field values are never read. It holds
+the complete labels of every dimension, including those in
+`parallel_dims`, since they size the stored arrays.
+</ParamField>
+
+**Raises:**
+
+- `ValueError`: If the template is not concrete, names no array, collides with a
+coordinate, or disagrees with a stored coordinate or dimension
+
+</Indent>
+<Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend-async_flush">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.async_zarr.AsyncZarrBackend.async_flush() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>async</Badge>
+
+Writes out every shard buffer that is still incomplete
+
+Shards that never filled are written with the array fill value in the positions
+that were never supplied, which reads back identically to an unwritten chunk.
+
+</Indent>
+<Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend-async_write">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.async_zarr.AsyncZarrBackend.async_write(
+    x: xarray.DataArray
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>async</Badge>
+
+Async write of a field, the coroutine behind `write`
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Field to write, see `write`
+</ParamField>
+
+<Warning>
+
+Unlike the non-blocking ``write``, no copy of the data is made here.
+The payload must not be mutated or re-allocated until this coroutine
+completes — scheduling it as a task while stepping a state tensor in
+place will silently store the mutated values.
+
+</Warning>
+
+</Indent>
+<Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend-close">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.async_zarr.AsyncZarrBackend.close() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Flush pending writes and reject later ones
+
+Cleans up any remaining io processes that are currently running. Should be
+called explicitly at the end of an inference workflow to ensure all data has
+been written. Repeated calls are no-ops and the store stays readable.
+
+When sharding is enabled this also writes out any shard that never filled. Note
+that calling `flush()` mid run and then writing into the same shards again
+forces a read-modify-write of those shards.
+
+</Indent>
+<Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend-flush">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.async_zarr.AsyncZarrBackend.flush() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Drains in flight writes and writes out every incomplete shard buffer
+
+Draining first ensures no write is still accumulating into a buffer that is
+about to be flushed. All in flight writes are waited on even when one of
+them failed — a raise on the first error would abandon the rest mid write —
+and the first error is raised after the drain.
+
+</Indent>
+<Anchor id="earth2studio-io-async_zarr-AsyncZarrBackend-write">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.async_zarr.AsyncZarrBackend.write(
+    x: xarray.DataArray
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Write a field at the positions its coordinate labels identify
+
+Along a dimension of `parallel_dims` the field may hold any subset of the
+store's labels; every other dimension must be written in full (see the write
+restriction in the class docstring). Writes are chunk aligned, so parallel
+steps never share a chunk.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+NumPy-, CuPy- or Torch-backed field holding the dimensions of its target
+arrays in store order. It is never modified; in non-blocking mode the
+payload is copied before returning so callers may reuse their buffers.
+</ParamField>
+
+**Raises:**
+
+- `ValueError`: If an array was not created by `add_array`, the dimensions differ, a
+label is unknown or duplicated, or a non-parallel dimension is written
+in part
+- `RuntimeError`: If the backend is closed
+
+</Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="IO Backend Performance" icon="fa-solid fa-flask" href="/earth2studio/examples/07_misc/03_io_performance">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

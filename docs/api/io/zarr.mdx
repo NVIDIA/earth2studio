@@ -1,0 +1,363 @@
+---
+layout: overview
+title: earth2studio.io.zarr
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`ZarrBackend`](#earth2studio-io-zarr-ZarrBackend) | A backend that supports the zarr format. |
+
+### API
+
+<Anchor id="earth2studio-io-zarr-ZarrBackend">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.io.zarr.ZarrBackend(
+    file_name: str = None,
+    chunks: dict[str, int] = {'ensemble': 1, 'time': 1, ...,
+    backend_kwargs: dict[str, typing.Any] = {'overwrite': False},
+    zarr_codecs: zarr.core.array.CompressorsLike = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+A backend that supports the zarr format.
+
+One array is created per ``variable`` label of an `add_array` template,
+with the dimension and auxiliary coordinates stored alongside them so the group
+opens directly with `xarray.open_zarr` (see `to_xarray`).
+
+**Parameters:**
+
+<ParamField path="file_name" type="str" default="None">
+Optional name to provide to the zarr store, if provided then this function
+will create a directory store with this file name. If none, will create a
+in-memory store., by default None
+</ParamField>
+
+<ParamField path="chunks" type="dict[str, int]" default="&#123;'ensemble': 1, 'time': 1, 'lead_time': 1&#125;">
+An ordered dict of chunk sizes keyed by dimension. Dimensions that are not
+present in a stored array are ignored and dimensions without an entry are
+stored in a single chunk, by default &#123;"ensemble": 1, "time": 1,
+"lead_time": 1&#125;
+</ParamField>
+
+<ParamField path="backend_kwargs" type="dict[str, Any]" default="&#123;'overwrite': False&#125;">
+Key word arguments for zarr.Group root object, by default &#123;"overwrite": False&#125;
+</ParamField>
+
+<ParamField path="zarr_codecs" type="CompressorsLike" default="None">
+Compression codec to use when creating any new arrays. Only effects Zarr 3.0.
+If None, will use no compressor, by default None
+</ParamField>
+
+<Note>
+
+For keyword argument options see: https://zarr.readthedocs.io/en/latest/api/zarr/index.html#zarr.group
+Variable labels name arrays verbatim, including statistic qualifiers such as
+``tp:sum:6h``. A local store creates one directory per array, so such labels
+require a file system that permits ``:`` in names.
+
+</Note>
+
+<ParamField path="write_blocks" type="dict[str, int]">
+Largest chunk or shard extent per dimension over the stored data arrays.
+
+A block is the smallest unit two writers can update independently, so
+distributed writers must not share one.
+</ParamField>
+<Anchor id="earth2studio-io-zarr-ZarrBackend-__contains__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.zarr.ZarrBackend.__contains__(
+    item: str
+) -> bool
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Checks if item in Zarr Group.
+
+**Parameters:**
+
+<ParamField path="item" type="str">
+
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-io-zarr-ZarrBackend-__getitem__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.zarr.ZarrBackend.__getitem__(
+    item: str
+) -> zarr.core.array.Array
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Gets item in Zarr Group.
+
+**Parameters:**
+
+<ParamField path="item" type="str">
+
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-io-zarr-ZarrBackend-__iter__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.zarr.ZarrBackend.__iter__() -> collections.abc.Iterator
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return an iterator over Zarr Group member names.
+
+</Indent>
+<Anchor id="earth2studio-io-zarr-ZarrBackend-__len__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.zarr.ZarrBackend.__len__() -> int
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Gets length of Zarr Group.
+
+</Indent>
+<Anchor id="earth2studio-io-zarr-ZarrBackend-add_array">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.zarr.ZarrBackend.add_array(
+    template: xarray.DataArray
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Create the arrays a template describes in the zarr group.
+
+Coordinates are written once, here, together with their attributes. Each
+stored array lists its auxiliary coordinates in a CF ``coordinates``
+attribute and carries the template's attributes.
+
+**Parameters:**
+
+<ParamField path="template" type="xr.DataArray">
+Concrete coordinate signature; field values are never read.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-io-zarr-ZarrBackend-close">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.zarr.ZarrBackend.close() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Reject later writes. The store remains readable.
+
+</Indent>
+<Anchor id="earth2studio-io-zarr-ZarrBackend-flush">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.zarr.ZarrBackend.flush() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Writes are synchronous; nothing to flush.
+
+</Indent>
+<Anchor id="earth2studio-io-zarr-ZarrBackend-read">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.zarr.ZarrBackend.read(
+    selection: xarray.DataArray | collections.abc.Mapping[collections.abc.Hashable, numpy.typing.ArrayLike],
+    device: torch.device | str = 'cpu',
+    dtype: numpy.typing.DTypeLike | None = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Read a field by coordinate label, the inverse of `write`.
+
+**Parameters:**
+
+<ParamField path="selection" type="xr.DataArray | Mapping[Hashable, ArrayLike]">
+Template or field, or an ordered mapping from every dimension to its
+labels. ``variable`` labels select arrays; without a ``variable``
+dimension, a DataArray's name does. Labels may be any subset, in any
+order; field values are never read.
+</ParamField>
+
+<ParamField path="device" type="torch.device | str" default="'cpu'">
+Destination: NumPy-backed on CPU, CuPy-backed on CUDA, by default "cpu"
+</ParamField>
+
+<ParamField path="dtype" type="DTypeLike" default="None">
+Output dtype, by default the stored dtype
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Field with the selection's dimensions and label order, stored
+coordinates and the attributes shared by the selected arrays.
+
+</Indent>
+<Anchor id="earth2studio-io-zarr-ZarrBackend-to_xarray">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.zarr.ZarrBackend.to_xarray(
+    xr_kwargs: typing.Any = {}
+) -> xarray.Dataset
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Open the store as an Xarray dataset, flushing pending writes first.
+
+**Parameters:**
+
+<ParamField path="xr_kwargs" type="Any" default="&#123;&#125;">
+Optional keyword arguments passed to `xarray.open_zarr`.
+</ParamField>
+
+**Returns:** `xr.Dataset`
+
+Lazily loaded dataset of the stored arrays and their coordinates.
+
+</Indent>
+<Anchor id="earth2studio-io-zarr-ZarrBackend-write">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.io.zarr.ZarrBackend.write(
+    x: xarray.DataArray
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Write a field at the positions its coordinate labels identify.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+NumPy-, CuPy- or Torch-backed field. It is never modified.
+</ParamField>
+
+</Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Ensemble Forecasting with Downscaling" icon="fa-solid fa-flask" href="/earth2studio/examples/03_downscaling/03_ensemble_downscaling">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Extending Data Sources" icon="fa-solid fa-flask" href="/earth2studio/examples/08_extend/03_custom_datasource">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Extending Diagnostic Models" icon="fa-solid fa-flask" href="/earth2studio/examples/08_extend/02_custom_diagnostic">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Extending Prognostic Models" icon="fa-solid fa-flask" href="/earth2studio/examples/08_extend/01_custom_prognostic">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Generative Downscaling" icon="fa-solid fa-flask" href="/earth2studio/examples/03_downscaling/01_corrdiff_inference">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="IO Backend Performance" icon="fa-solid fa-flask" href="/earth2studio/examples/07_misc/03_io_performance">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Model Hook Injection: Perturbation" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/02_model_perturbation_hook">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running Atlas-CRPS Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/06_atlas_inference">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running Deterministic Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/01_getting_started/01_deterministic_workflow">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running Diagnostic Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/01_getting_started/02_diagnostic_workflow">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running Ensemble Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/01_getting_started/03_ensemble_workflow">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running StormCast Ensemble Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/04_nowcasting/02_stormcast_ensemble_example">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Single Variable Perturbation Method" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/01_ensemble_workflow_extend">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="WeatherMesh5CDA and WeatherMesh-5c" icon="fa-solid fa-flask" href="/earth2studio/examples/05_data_assimilation/05_weathermesh5c_da">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

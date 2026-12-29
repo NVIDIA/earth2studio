@@ -1,0 +1,600 @@
+---
+layout: overview
+title: earth2studio.models.px.ucast
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`AttentionOp`](#earth2studio-models-px-ucast-AttentionOp) | Attention weight computation used by the U-CAST U-Net. |
+| [`Conv2d`](#earth2studio-models-px-ucast-Conv2d) | U-CAST convolution layer with longitude-circular padding. |
+| [`DhariwalUNet`](#earth2studio-models-px-ucast-DhariwalUNet) | ADM U-Net architecture used by U-CAST checkpoints. |
+| [`GroupNorm`](#earth2studio-models-px-ucast-GroupNorm) | Group norm using the same parameter names as the U-CAST checkpoint. |
+| [`UCast`](#earth2studio-models-px-ucast-UCast) | U-CAST 1.5 degree global probabilistic weather model. |
+| [`UNetBlock`](#earth2studio-models-px-ucast-UNetBlock) | Residual U-Net block used by U-CAST. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-models-px-ucast-AttentionOp">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.ucast.AttentionOp()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Function`
+
+Attention weight computation used by the U-CAST U-Net.
+
+<Anchor id="earth2studio-models-px-ucast-AttentionOp-forward">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.AttentionOp.forward(
+    ctx: torch.autograd.function.FunctionCtx,
+    q: torch.Tensor,
+    k: torch.Tensor
+) -> torch.Tensor
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>staticmethod</Badge>
+
+Compute scaled dot-product attention weights.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-models-px-ucast-Conv2d">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.ucast.Conv2d(
+    in_channels: int,
+    out_channels: int,
+    kernel: int,
+    up: bool = False,
+    down: bool = False,
+    init_weight: float = 1.0,
+    init_bias: float = 0.0
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`
+
+U-CAST convolution layer with longitude-circular padding.
+
+<Anchor id="earth2studio-models-px-ucast-Conv2d-forward">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.Conv2d.forward(
+    x: torch.Tensor
+) -> torch.Tensor
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Apply the configured convolution and resampling.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-models-px-ucast-DhariwalUNet">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.ucast.DhariwalUNet(
+    in_channels: int,
+    out_channels: int,
+    model_channels: int = 320,
+    channel_mult: tuple[int, ...] = (1, 2, 3, 4),
+    num_blocks: int = 4,
+    attn_levels: tuple[int, ...] = (2, 3),
+    channels_per_head: int = 64,
+    dropout: float = 0.1
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`
+
+ADM U-Net architecture used by U-CAST checkpoints.
+
+<Anchor id="earth2studio-models-px-ucast-DhariwalUNet-forward">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.DhariwalUNet.forward(
+    inputs: torch.Tensor,
+    dynamical_condition: torch.Tensor | None = None,
+    static_condition: torch.Tensor | None = None
+) -> torch.Tensor
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Predict residuals from state, dynamical and static conditioning.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-models-px-ucast-GroupNorm">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.ucast.GroupNorm(
+    num_channels: int,
+    eps: float = 1e-05,
+    min_channels_per_group: int = 4
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`
+
+Group norm using the same parameter names as the U-CAST checkpoint.
+
+<Anchor id="earth2studio-models-px-ucast-GroupNorm-forward">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.GroupNorm.forward(
+    x: torch.Tensor
+) -> torch.Tensor
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Normalize channel groups using checkpoint parameters.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-models-px-ucast-UCast">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.ucast.UCast(
+    model: torch.nn.Module,
+    center: torch.Tensor,
+    scale: torch.Tensor,
+    residual_scale: torch.Tensor,
+    static_condition: torch.Tensor,
+    sst_fill_value: float,
+    stochastic: bool = True,
+    preload_static_fields: bool = True
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin), [PrognosticMixin](./utils.mdx#earth2studio-models-px-utils-PrognosticMixin)
+
+U-CAST 1.5 degree global probabilistic weather model.
+
+U-CAST is a 12-hour autoregressive U-Net forecaster trained on WeatherBench2
+ERA5. The model uses two history steps, 83 dynamic variables, four time/solar
+progress forcing channels, and two static fields. Ensemble members can be
+generated by adding an ensemble dimension ahead of ``time``; dropout remains
+active by default during inference so members diverge autoregressively.
+
+**Badges:** `region:global` `class:medium-range` `product:wind` `product:temp` `product:atmos` `product:ocean` `year:2026` `gpu:40gb` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="model" type="torch.nn.Module">
+U-CAST Dhariwal U-Net core.
+</ParamField>
+
+<ParamField path="center" type="torch.Tensor">
+Per-variable ERA5 means in ``VARIABLES`` order.
+</ParamField>
+
+<ParamField path="scale" type="torch.Tensor">
+Per-variable ERA5 standard deviations in ``VARIABLES`` order.
+</ParamField>
+
+<ParamField path="residual_scale" type="torch.Tensor">
+Per-variable residual standard deviations in ``VARIABLES`` order.
+</ParamField>
+
+<ParamField path="static_condition" type="torch.Tensor">
+Static fields in ``(field, lat, lon)`` order. Empty if
+``preload_static_fields=False``.
+</ParamField>
+
+<ParamField path="sst_fill_value" type="float">
+Fill value used for SST NaNs over land before normalization.
+</ParamField>
+
+<ParamField path="stochastic" type="bool" default="True">
+Keep dropout layers active during inference, by default True.
+</ParamField>
+
+<ParamField path="preload_static_fields" type="bool" default="True">
+If True, static fields are fetched from WeatherBench2 at load time and
+cached. If False, these fields must be provided as input variables
+(``lsm`` and ``z``), allowing use of static fields from alternative
+sources for exact reproducibility, by default True.
+</ParamField>
+
+<Note>
+
+For additional information see the following resources:
+
+- https://arxiv.org/abs/2604.09041
+- https://github.com/Rose-STL-Lab/u-cast
+- https://huggingface.co/salv47/u-cast
+
+</Note>
+
+<Anchor id="earth2studio-models-px-ucast-UCast-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.UCast.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Predict twelve hours ahead without iterator hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history and any input static fields declared by
+``input_coords()``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+First forecast matching ``output_coords(x)``. Use ``initialize``
+to retain native recurrence and the SST mask for continuation.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ucast-UCast-create_iterator">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.UCast.create_iterator(
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield twelve-hour forecasts beginning with the first prediction.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-ucast-UCast-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.UCast.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend ARCO ERA5 initial conditions.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+Raw ARCO ERA5 source for the input slot.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ucast-UCast-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.UCast.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, dict[str, typing.Any]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first forecast and retain native normalized recurrence.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history and any required static fields matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict[str, Any]]`
+
+First twelve-hour forecast and native normalized fields, SST mask,
+static conditioning, published reference and RNG state. No hooks run.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ucast-UCast-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.UCast.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ucast-UCast-load_default_package">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.UCast.load_default_package() -> earth2studio.models.auto.Package
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load the default package for the U-CAST model.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ucast-UCast-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.UCast.load_model(
+    package: earth2studio.models.auto.Package,
+    preload_static_fields: bool = True
+) -> earth2studio.models.px.base.PrognosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load U-CAST from a package.
+
+**Parameters:**
+
+<ParamField path="package" type="Package">
+[`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — Model package to load from.
+</ParamField>
+
+<ParamField path="preload_static_fields" type="bool" default="True">
+If True, static fields (lsm and z) are fetched from WeatherBench2 at
+load time and cached. If False, these fields must be provided as
+input variables, allowing use of static fields from alternative
+sources for exact reproducibility with reference implementations,
+by default True.
+</ParamField>
+
+**Returns:** [`PrognosticModel`](./base.mdx#earth2studio-models-px-base-PrognosticModel)
+
+Loaded U-CAST model.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ucast-UCast-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.UCast.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the prognostic model.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray output signature.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ucast-UCast-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.UCast.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed U-CAST's inference dropout state.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for dropout masks.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset existing dropout state, by default True.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-ucast-UCast-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.UCast.step(
+    y: xarray.DataArray,
+    state: dict[str, typing.Any]
+) -> tuple[xarray.DataArray, dict[str, typing.Any]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance native recurrence, reconciling explicit forecast edits.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="state" type="dict[str, Any]">
+Native fields, mask, conditioning, reference and RNG state returned by
+``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, dict[str, Any]]`
+
+Next twelve-hour forecast and updated state, without iterator hooks.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-models-px-ucast-UNetBlock">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.ucast.UNetBlock(
+    in_channels: int,
+    out_channels: int,
+    up: bool = False,
+    down: bool = False,
+    attention: bool = False,
+    num_heads: int | None = None,
+    channels_per_head: int = 64,
+    dropout: float = 0.1,
+    eps: float = 1e-05
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`
+
+Residual U-Net block used by U-CAST.
+
+<Anchor id="earth2studio-models-px-ucast-UNetBlock-forward">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ucast.UNetBlock.forward(
+    x: torch.Tensor
+) -> torch.Tensor
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Apply the residual convolution and optional attention block.
+
+</Indent>
+</Indent>

@@ -1,0 +1,200 @@
+---
+title: Earth2Studio
+description: Next-generation AI weather modeling in one Python package.
+layout: overview
+---
+
+import { InstallSelector } from "../components/InstallSelector";
+
+<p style={{ fontSize: "clamp(1.5rem, 4vw, 1.875rem)", fontWeight: 800, lineHeight: 1.1, letterSpacing: "-0.02em", margin: "0 0 1rem 0" }}>
+  Next-generation AI weather modeling.
+</p>
+
+Access a leading collection of weather and climate AI models, production-ready data
+sources, composable inference APIs, and GPU-accelerated workflows in one Python package.
+
+<div style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center", gap: "8px" }}>
+  <a href="https://pypi.org/project/earth2studio/" style={{ display: "inline-block" }}>
+    <img src="https://img.shields.io/pypi/v/earth2studio?style=flat-square&color=76b900&label=release" alt="Latest release" style={{ margin: 0 }} />
+  </a>
+  <a href="https://github.com/NVIDIA/earth2studio/blob/main/LICENSE" style={{ display: "inline-block" }}>
+    <img src="https://img.shields.io/pypi/l/earth2studio?style=flat-square&color=76b900" alt="License" style={{ margin: 0 }} />
+  </a>
+</div>
+
+<CardGroup cols={2}>
+  <Card title="Get Started" icon="fa-solid fa-arrow-right" href="/earth2studio/install">
+    Install Earth2Studio and its optional model and data dependencies.
+  </Card>
+  <Card title="User Guide" icon="fa-solid fa-book" href="/earth2studio/userguide">
+    Learn the package design, core components, and advanced usage.
+  </Card>
+</CardGroup>
+
+## Choose Your Installation
+
+Select a model or workflow to generate a current installation command.
+
+<InstallSelector compact />
+
+## Run an AI Forecast in a Few Lines of Code
+
+After installing the FourCastNet dependencies, run a deterministic forecast:
+
+```python
+from earth2studio import run
+from earth2studio.data import GFS
+from earth2studio.io import ZarrBackend
+from earth2studio.models.px import FCN
+
+model = FCN.load_model(FCN.load_default_package())
+run.deterministic(["2024-01-01"], 10, model, GFS(), ZarrBackend("fcn.zarr"))
+```
+
+## AI Weather and Climate Tooling for Every Sector
+
+Earth2Studio gives research groups, agencies, enterprises, developers, and classrooms a
+shared Python surface for models, data, verification, and operational workflows.
+
+<CardGroup cols={3}>
+  <Card title="Scientists and Researchers" icon="fa-solid fa-flask">
+    Benchmark models on identical data through one API, design ensemble experiments, and verify outputs with built-in deterministic and probabilistic metrics.
+  </Card>
+  <Card title="Met Services and Agencies" icon="fa-solid fa-satellite-dish">
+    Run, fine-tune, and deploy forecasting capability on infrastructure you control, from medium-range global guidance to rapid regional workflows.
+  </Card>
+  <Card title="Enterprise" icon="fa-solid fa-briefcase">
+    Build ensemble risk workflows for energy, insurance, logistics, agriculture, and climate resilience with reproducible AI forecasts.
+  </Card>
+  <Card title="Developers" icon="fa-solid fa-code">
+    Build weather-aware APIs, dashboards, agents, and decision products on a composable SDK that keeps models, data, IO, and workflows separate.
+  </Card>
+  <Card title="Educators and Students" icon="fa-solid fa-graduation-cap">
+    Teach Earth system AI with an open on-ramp that can fetch data, load models, run forecasts, and store outputs using familiar scientific Python tools.
+  </Card>
+</CardGroup>
+
+## Built on the Scientific Python Ecosystem
+
+AI for weather and climate does not need to feel unfamiliar. If you already work with the
+scientific Python and PyData ecosystem, Earth2Studio gives you familiar building blocks for
+running modern AI weather models.
+
+[Zarr](https://zarr.dev) · [Xarray](https://xarray.dev) · [CuPy](https://cupy.dev) · [PyArrow](https://arrow.apache.org/docs/python/) · [RAPIDS](https://rapids.ai) · [PyTorch](https://pytorch.org) · [Obstore](https://developmentseed.org/obstore/) · [fsspec](https://filesystem-spec.readthedocs.io)
+
+## Forecast with the Largest Collection of AI Models in the Community
+
+<CardGroup cols={3}>
+  <Card title="FourCastNet 3" icon="fa-solid fa-wind" href="/earth2studio/api/models_px/fcn3">
+    AFNO-based medium-range forecasting.
+  </Card>
+  <Card title="AIFS 2.0" icon="fa-solid fa-earth-europe" href="/earth2studio/api/models_px/aifs">
+    ECMWF AI forecast model workflows.
+  </Card>
+  <Card title="StormScope" icon="fa-solid fa-cloud-bolt" href="/earth2studio/api/models_px/stormscope">
+    Satellite- and radar-conditioned forecasts.
+  </Card>
+  <Card title="HEAL-DA" icon="fa-solid fa-arrows-to-circle" href="/earth2studio/api/models_da/healda">
+    Data assimilation and analysis correction.
+  </Card>
+  <Card title="Pangu-Weather" icon="fa-solid fa-globe" href="/earth2studio/api/models_px/pangu">
+    Operational-style global forecast rollouts.
+  </Card>
+  <Card title="Aurora" icon="fa-solid fa-sun" href="/earth2studio/api/models_px/aurora">
+    Foundation-model forecasting and analysis.
+  </Card>
+  <Card title="StormCast-CONUS" icon="fa-solid fa-map-location-dot" href="/earth2studio/api/models_px/stormcast">
+    Regional forecasting for the continental United States.
+  </Card>
+  <Card title="CorrDiff" icon="fa-solid fa-magnifying-glass-chart" href="/earth2studio/api/models_dx/corrdiff">
+    Generative diffusion downscaling.
+  </Card>
+  <Card title="GraphCast" icon="fa-solid fa-diagram-project" href="/earth2studio/api/models_px/graphcast_operational">
+    Global graph neural weather forecasts.
+  </Card>
+</CardGroup>
+
+<Card title="Browse All Models" icon="fa-solid fa-arrow-right" href="/earth2studio/catalog">
+  Explore medium-range, nowcasting, downscaling, assimilation, and climate models.
+</Card>
+
+## Connect to Weather and Climate Data from around the Globe
+
+<CardGroup cols={3}>
+  <Card title="Weather agencies" icon="fa-solid fa-building-columns" href="/earth2studio/api/datasources_forecast">
+    NOAA, ECMWF, NCEP, NCAR, and other operational providers.
+  </Card>
+  <Card title="Earth observations" icon="fa-solid fa-satellite" href="/earth2studio/api/datasources_dataframe">
+    NASA, EUMETSAT, and conventional, radar, and satellite observations.
+  </Card>
+  <Card title="Cloud data" icon="fa-solid fa-cloud" href="/earth2studio/api/datasources_analysis">
+    EarthMover, Dynamical, Planetary Computer, Copernicus CDS, and AWS Open Data.
+  </Card>
+</CardGroup>
+
+<Card title="Browse All Data Sources" icon="fa-solid fa-arrow-right" href="/earth2studio/catalog">
+  Find analysis, forecast, observation, and cloud-native data sources.
+</Card>
+
+## Modular Components for Your Use Case
+
+<CardGroup cols={2}>
+  <Card title="Medium-Range Models" icon="fa-solid fa-earth-americas" href="/earth2studio/api/models_px">
+    **Prognostic.** Global forecast rollouts and ensemble workflows.
+  </Card>
+  <Card title="Nowcasting Models" icon="fa-solid fa-cloud-bolt" href="/earth2studio/api/models_dx">
+    **Prognostic.** Rapid-update precipitation, satellite, and radar workflows.
+  </Card>
+  <Card title="Climate Models" icon="fa-solid fa-temperature-half" href="/earth2studio/api/models_px">
+    **Prognostic.** Seasonal, climate, and coupled Earth-system models.
+  </Card>
+  <Card title="Downscaling Models" icon="fa-solid fa-magnifying-glass-chart" href="/earth2studio/api/models_dx">
+    **Diagnostic.** Super-resolution, correction, and diagnostic downscaling tools.
+  </Card>
+  <Card title="Data Assimilation Models" icon="fa-solid fa-arrows-to-circle" href="/earth2studio/api/models_da">
+    **Assimilation.** Observation-informed analysis and correction workflows.
+  </Card>
+  <Card title="Analysis Data" icon="fa-solid fa-database" href="/earth2studio/api/datasources_analysis">
+    **Reanalysis.** ERA5, HRRR, IFS, and analysis-ready sources.
+  </Card>
+  <Card title="Forecast Data" icon="fa-solid fa-chart-line" href="/earth2studio/api/datasources_forecast">
+    **Numerical.** Operational forecasts for initialization and conditioning.
+  </Card>
+  <Card title="Observation Data" icon="fa-solid fa-satellite" href="/earth2studio/api/datasources_dataframe">
+    **DataFrames.** Conventional, satellite, radar, and station datasets.
+  </Card>
+</CardGroup>
+
+## Automate Setup, Discovery, and First Forecasts
+
+Install Earth2Studio skills, then ask your coding agent to recommend a model, configure an
+environment, fetch data, or launch a deterministic forecast.
+
+```bash
+npx skills add NVIDIA/earth2studio --skill earth2studio-install
+npx skills add NVIDIA/earth2studio --skill earth2studio-discover
+npx skills add NVIDIA/earth2studio --skill earth2studio-data-fetch
+npx skills add NVIDIA/earth2studio --skill earth2studio-deterministic-forecast
+```
+
+- **Discover:** Recommend data, models, IO, and docs for a workflow.
+- **Install:** Set up Earth2Studio and model-specific dependencies.
+- **Run:** Create a forecast with GFS, FourCastNet3, and Zarr output.
+
+## Run a Forecast, Then Make It Your Own
+
+Earth2Studio keeps the pieces separate: data sources fetch initial states and observations,
+models transform state, IO stores results, and workflows compose them. Easy to get started,
+easy to extend.
+
+<CardGroup cols={3}>
+  <Card title="Tutorial" icon="fa-brands fa-youtube" href="https://www.youtube.com/watch?v=Sog6aCapZeA">
+    Watch a walkthrough on YouTube.
+  </Card>
+  <Card title="Examples" icon="fa-solid fa-flask" href="/earth2studio/examples">
+    Executable examples for forecasts, diagnostics, and extension patterns.
+  </Card>
+  <Card title="API Reference" icon="fa-solid fa-code" href="/earth2studio/api/overview">
+    Browse the full API documentation.
+  </Card>
+</CardGroup>

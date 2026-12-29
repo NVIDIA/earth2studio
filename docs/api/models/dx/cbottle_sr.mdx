@@ -1,0 +1,368 @@
+---
+layout: overview
+title: earth2studio.models.dx.cbottle_sr
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`CBottleSR`](#earth2studio-models-dx-cbottle_sr-CBottleSR) | Climate in a Bottle Super-Resolution (CBottleSR) model. |
+
+### API
+
+<Anchor id="earth2studio-models-dx-cbottle_sr-CBottleSR">
+
+<CodeBlock links={{"earth2studio.grids.Region":"../../grids/region.mdx#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.dx.cbottle_sr.CBottleSR(
+    sr_model: torch.nn.Module,
+    lat_lon: bool = True,
+    output_resolution: tuple[int, int] = (2161, 4320),
+    region: earth2studio.grids.Region | None = None,
+    sampler_steps: int = 18,
+    sigma_max: int = 800
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin)
+
+Climate in a Bottle Super-Resolution (CBottleSR) model.
+
+CBottleSR is a diffusion-based super-resolution model that learns mappings between
+low- and high-resolution climate data with high fidelity. This model generates
+results at 5km resolution on a healpix grid with 10 levels of resolution (1024x1024).
+The results can be output in either HEALPix format or regridded to a lat/lon grid.
+If lat/lon is used for output, the results will be regridded to the specified output resolution.
+Suggested output resolutions are (2161, 4320) for ~10km equatorial resolution and (4321, 8640) for ~5km equatorial resolution.
+The model can also be used to generate results for a smaller region of the globe,
+which is often desirable as full global results are computationally expensive.
+`with_region` returns a view restricted to a
+`box` or `band`
+(the model is `DomainAdaptable`).
+
+**Badges:** `region:global` `class:downscaling` `product:wind` `product:precip` `product:temp` `product:atmos` `year:2025` `gpu:80gb` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="sr_model" type="torch.nn.Module">
+Core cBottle super-resolution helper module implementing the diffusion process
+</ParamField>
+
+<ParamField path="lat_lon" type="bool, optional, by default True" default="True">
+Lat/lon toggle, if true the model will expect a lat/lon grid as input and output a lat/lon
+grid. If false, the native nested HealPix grid will be used for input and output.
+Input HEALPix is level 6 and output HEALPix is level 10 with NEST pixel ordering
+</ParamField>
+
+<ParamField path="output_resolution" type="Tuple[int, int]" default="(2161, 4320)">
+High-resolution output dimensions for lat/lon output. Only used when
+lat_lon=True, by default (2161, 4320)
+</ParamField>
+
+<ParamField path="region" type="Region | None" default="None">
+[`Region`](../../grids/region.mdx#earth2studio-grids-region-Region) `| None` — Region to super-resolve, a `box` or
+`band` as accepted by `with_region`.
+If None, super-resolution is done on the entire globe, by default None
+</ParamField>
+
+<ParamField path="sampler_steps" type="int" default="18">
+Number of diffusion steps, by default 18
+</ParamField>
+
+<ParamField path="sigma_max" type="int" default="800">
+Maximum noise level for diffusion process, by default 800
+</ParamField>
+
+<Note>
+
+For more information see the following references:
+
+- https://arxiv.org/abs/2505.06474v1
+- https://github.com/NVlabs/cBottle
+- https://catalog.ngc.nvidia.com/orgs/nvidia/teams/earth-2/models/cbottle
+- HEALPix: https://healpix.sourceforge.io/
+- https://huggingface.co/nvidia/cbottle
+
+</Note>
+
+<ParamField path="device" type="device">
+Current device for model buffers
+</ParamField>
+
+<Anchor id="earth2studio-models-dx-cbottle_sr-CBottleSR-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.cbottle_sr.CBottleSR.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Super-resolve a labelled field on the configured output domain.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Coarse conditioning fields matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Super-resolved fields matching ``output_coords(x)``, including the
+configured high-resolution spatial coordinates.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-cbottle_sr-CBottleSR-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.cbottle_sr.CBottleSR.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the CBottle3D data source.
+
+This recommendation loads the data generator's checkpoint on CPU.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+Loaded CBottle3D generator using this model's grid representation.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-cbottle_sr-CBottleSR-input_coords">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.cbottle_sr.CBottleSR.input_coords() -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the diagnostic model.
+
+**Returns:** `xr.DataArray`
+
+Allocation-free DataArray input signature.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-cbottle_sr-CBottleSR-load_default_package">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.cbottle_sr.CBottleSR.load_default_package() -> earth2studio.models.auto.Package
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Default pre-trained cBottle model package from Nvidia model registry
+
+</Indent>
+<Anchor id="earth2studio-models-dx-cbottle_sr-CBottleSR-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.grids.Region":"../../grids/region.mdx#earth2studio-grids-region-Region","earth2studio.models.dx.base.DiagnosticModel":"./base.mdx#earth2studio-models-dx-base-DiagnosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.cbottle_sr.CBottleSR.load_model(
+    package: earth2studio.models.auto.Package,
+    lat_lon: bool = True,
+    output_resolution: tuple[int, int] = (2161, 4320),
+    region: earth2studio.grids.Region | None = None,
+    sampler_steps: int = 18,
+    sigma_max: int = 800,
+    distilled_model: bool = False
+) -> earth2studio.models.dx.base.DiagnosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load diagnostic model from package
+
+**Parameters:**
+
+<ParamField path="package" type="Package">
+[`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — CBottle AI model package
+</ParamField>
+
+<ParamField path="lat_lon" type="bool, optional, by default True" default="True">
+Lat/lon toggle, if true the model will expect a lat/lon grid as input and output a lat/lon
+grid. If false, the native nested HEALPix grid will be used for input and output
+Input HEALPix is level 6 and output HEALPix is level 10 with NEST pixel ordering
+</ParamField>
+
+<ParamField path="output_resolution" type="tuple[int, int]" default="(2161, 4320)">
+High-resolution output dimensions for lat/lon output, by default (2161, 4320)
+</ParamField>
+
+<ParamField path="region" type="Region | None" default="None">
+[`Region`](../../grids/region.mdx#earth2studio-grids-region-Region) `| None` — Region to super-resolve, a box or band as accepted by
+`with_region`; None super-resolves the globe, by default None
+</ParamField>
+
+<ParamField path="sampler_steps" type="int" default="18">
+Number of diffusion steps, by default 18
+</ParamField>
+
+<ParamField path="sigma_max" type="float" default="800">
+Noise amplitude used to generate latent variables, by default 800
+</ParamField>
+
+<ParamField path="distilled_model" type="bool" default="False">
+Whether to use the distilled model, If True, the distilled helper is used,
+enabling generation with fewer sampler steps, by default False
+</ParamField>
+
+**Returns:** [`DiagnosticModel`](./base.mdx#earth2studio-models-dx-base-DiagnosticModel)
+
+Diagnostic model
+
+</Indent>
+<Anchor id="earth2studio-models-dx-cbottle_sr-CBottleSR-output_coords">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.cbottle_sr.CBottleSR.output_coords(
+    input_coords: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the diagnostic model.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="xr.DataArray">
+Input coordinate signature or DataArray to validate and transform.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Allocation-free DataArray output signature.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-cbottle_sr-CBottleSR-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.cbottle_sr.CBottleSR.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed cBottle super-resolution latent and sampler noise.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for super-resolution sampling.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset existing sampling state, by default True.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-dx-cbottle_sr-CBottleSR-with_region">
+
+<CodeBlock links={{"earth2studio.grids.Region":"../../grids/region.mdx#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.cbottle_sr.CBottleSR.with_region(
+    region: earth2studio.grids.Region
+) -> typing.Self
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return a view of this model super-resolving a geographic region.
+
+The view shares the loaded super-resolution network and super-resolves
+only the HEALPix patches touching the region. With lat/lon output, its
+output grid spans the region with this model's ``output_resolution``
+points per axis, edges included, so the cell centers on the grid edges
+lie on the region boundary. With HEALPix output, the output grid stays the
+full level-10 grid, of which only the region's patches are
+super-resolved. ``band(-90, 90)`` is the whole globe. Neither this model
+nor other views change, and a view can select any region of the globe.
+Views share the network, so run them in sequence, not concurrently.
+Moving one view moves the shared network; the others follow on their
+next call.
+
+**Parameters:**
+
+<ParamField path="region" type="Region">
+[`Region`](../../grids/region.mdx#earth2studio-grids-region-Region) — `box` (which may cross the
+antimeridian) or `band`.
+</ParamField>
+
+**Returns:** `Self`
+
+View whose coordinate signatures describe the selected grid, with a
+copy of this model's `set_rng` stream.
+
+**Raises:**
+
+- `ValueError`: If the region is not a box or band, or has zero extent.
+
+</Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="CBottle Super Resolution" icon="fa-solid fa-flask" href="/earth2studio/examples/03_downscaling/02_cbottle_super_resolution">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

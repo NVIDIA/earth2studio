@@ -1,0 +1,370 @@
+---
+layout: overview
+title: earth2studio.models.da.sda_stormcastconus
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`StormCastConusSDA`](#earth2studio-models-da-sda_stormcastconus-StormCastConusSDA) | StormCast-CONUS with score-based observation guidance and explicit state. |
+
+### API
+
+<Anchor id="earth2studio-models-da-sda_stormcastconus-StormCastConusSDA">
+
+<CodeBlock links={{"earth2studio.models.px.stormcastconus.StormCastCONUS":"../px/stormcastconus.mdx#earth2studio-models-px-stormcastconus-StormCastCONUS"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.da.sda_stormcastconus.StormCastConusSDA(
+    model: earth2studio.models.px.stormcastconus.StormCastCONUS
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin)
+
+StormCast-CONUS with score-based observation guidance and explicit state.
+
+Wraps the CONUS diffusion model, retaining its cropped projected grid, sampler,
+normalization, and observation mapping. Conditioning and observations both
+describe the output valid time, one hour after the input. Observations use
+physical units and the wrapped model's ``time_tolerance`` window (unfiltered
+when unset). Pass ``None`` for an unguided forecast.
+
+Install the ``stormcast-conus`` extra. Configure domain and SDA settings through
+`load_model` or the wrapped `StormCastCONUS` constructor.
+
+**Badges:** `region:na` `class:data-assimilation` `class:nowcasting` `product:atmos` `product:insitu` `year:2026` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="model" type="StormCastCONUS">
+[`StormCastCONUS`](../px/stormcastconus.mdx#earth2studio-models-px-stormcastconus-StormCastCONUS) — Configured CONUS model, including its observation noise and sampler settings.
+</ParamField>
+
+<ParamField path="device" type="device">
+Device of the wrapped model's normalization buffers.
+</ParamField>
+<Anchor id="earth2studio-models-da-sda_stormcastconus-StormCastConusSDA-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.sda_stormcastconus.StormCastConusSDA.__call__(
+    x: xarray.DataArray,
+    conditioning: xarray.DataArray,
+    obs: pandas.DataFrame | None = None
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute one analysis without hooks; see `initialize` for slots.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+Gridded conditioning at the output valid time (+1 hour).
+</ParamField>
+
+<ParamField path="obs" type="pd.DataFrame or None" default="None">
+Physical-unit observations; None disables guidance.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+One-hour-ahead analysis.
+
+</Indent>
+<Anchor id="earth2studio-models-da-sda_stormcastconus-StormCastConusSDA-create_iterator">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.sda_stormcastconus.StormCastConusSDA.create_iterator(
+    x: xarray.DataArray,
+    conditioning: xarray.DataArray,
+    obs: pandas.DataFrame | None = None
+) -> collections.abc.Generator[xarray.DataArray, tuple[xarray.DataArray, pandas.DataFrame | None], None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield the first computed analysis, then send ``(conditioning, obs)``.
+
+Each forcing pair describes the next output time. The wrapped model's rear
+hook runs before every yield, and its front hook before subsequent steps.
+Hook results feed continuation; required conditioning is never reused.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+Conditioning for the first output valid time.
+</ParamField>
+
+<ParamField path="obs" type="pd.DataFrame or None" default="None">
+Observations for the first output, or no guidance.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-da-sda_stormcastconus-StormCastConusSDA-default_sources">
+
+<CodeBlock links={{"earth2studio.data.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.sda_stormcastconus.StormCastConusSDA.default_sources() -> tuple[earth2studio.data.DataSource, earth2studio.data.DataSource | earth2studio.data.ForecastSource, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend HRRR and global conditioning; leave observations caller-chosen.
+
+</Indent>
+<Anchor id="earth2studio-models-da-sda_stormcastconus-StormCastConusSDA-forcing_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem","earth2studio.utils.type.FrameSchema":"../../utils/type.mdx#earth2studio-utils-type-FrameSchema"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.sda_stormcastconus.StormCastConusSDA.forcing_coords() -> tuple[earth2studio.utils.type.CoordinateSystem, earth2studio.utils.type.FrameSchema]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return output-time conditioning and optional observation declarations.
+
+Observations require time, latitude, longitude, variable, and physical-unit
+observation columns. The wrapped model filters its configured time window.
+
+</Indent>
+<Anchor id="earth2studio-models-da-sda_stormcastconus-StormCastConusSDA-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.sda_stormcastconus.StormCastConusSDA.initialize(
+    x: xarray.DataArray,
+    conditioning: xarray.DataArray,
+    obs: pandas.DataFrame | None = None
+) -> tuple[xarray.DataArray, tuple[int, dict[str, torch.Tensor]]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first analysis and return serializable seed/RNG state.
+
+Inputs follow the declared background, conditioning, observation order.
+Required conditioning is already on the model grid at output valid time.
+Neither inputs nor observations are modified; hooks are iterator-only.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+Conditioning on the model grid at the next output valid time.
+</ParamField>
+
+<ParamField path="obs" type="pd.DataFrame or None" default="None">
+Observations matching ``forcing_coords()[1]``, or no guidance.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[int, dict[str, torch.Tensor]]]`
+
+First analysis and serializable sampler seed/RNG snapshots.
+
+</Indent>
+<Anchor id="earth2studio-models-da-sda_stormcastconus-StormCastConusSDA-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.sda_stormcastconus.StormCastConusSDA.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the initial HRRR field signature on the configured CONUS grid.
+
+</Indent>
+<Anchor id="earth2studio-models-da-sda_stormcastconus-StormCastConusSDA-load_default_package">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.sda_stormcastconus.StormCastConusSDA.load_default_package() -> earth2studio.models.auto.Package
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Return the pinned StormCast-CONUS checkpoint package.
+
+</Indent>
+<Anchor id="earth2studio-models-da-sda_stormcastconus-StormCastConusSDA-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.da.sda_stormcastconus.StormCastConusSDA":"#earth2studio-models-da-sda_stormcastconus-StormCastConusSDA"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.sda_stormcastconus.StormCastConusSDA.load_model(
+    package: earth2studio.models.auto.Package,
+    model_kwargs: typing.Any = {}
+) -> earth2studio.models.da.sda_stormcastconus.StormCastConusSDA
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load CONUS weights and configure observation-guided sampling.
+
+**Parameters:**
+
+<ParamField path="package" type="Package">
+[`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — StormCast-CONUS checkpoint package.
+</ParamField>
+
+<ParamField path="**model_kwargs" type="Any" default="&#123;&#125;">
+Domain, sampler, and SDA settings forwarded to ``StormCastCONUS``.
+</ParamField>
+
+**Returns:** [`StormCastConusSDA`](#earth2studio-models-da-sda_stormcastconus-StormCastConusSDA)
+
+Configured assimilation model.
+
+</Indent>
+<Anchor id="earth2studio-models-da-sda_stormcastconus-StormCastConusSDA-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.sda_stormcastconus.StormCastConusSDA.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Validate input coordinates and return the one-hour-ahead signature.
+
+</Indent>
+<Anchor id="earth2studio-models-da-sda_stormcastconus-StormCastConusSDA-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.sda_stormcastconus.StormCastConusSDA.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed new analyses without changing explicit continuation state.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for latent and sampler noise; global RNG is unaffected.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Restart the stream, or initialize only if absent when False.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-da-sda_stormcastconus-StormCastConusSDA-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.sda_stormcastconus.StormCastConusSDA.step(
+    y: xarray.DataArray,
+    conditioning: xarray.DataArray,
+    obs: pandas.DataFrame | None,
+    state: tuple[int, dict[str, torch.Tensor]]
+) -> tuple[xarray.DataArray, tuple[int, dict[str, torch.Tensor]]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance the prior analysis with fresh output-time forcing and RNG state.
+
+State is the seed and RNG snapshots returned by initialization or stepping.
+Replaying the same arguments reproduces the output without changing inputs,
+state, or the stream used to initialize other trajectories. No hooks run.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous analysis.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+Conditioning at the next output valid time on the model grid.
+</ParamField>
+
+<ParamField path="obs" type="pd.DataFrame or None">
+Fresh observations, or no guidance.
+</ParamField>
+
+<ParamField path="state" type="tuple[int, dict[str, torch.Tensor]]">
+Sampler seed and RNG snapshots from the preceding computation.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[int, dict[str, torch.Tensor]]]`
+
+Next analysis and updated state; arguments remain unchanged.
+
+</Indent>
+</Indent>

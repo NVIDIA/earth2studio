@@ -1,0 +1,373 @@
+---
+layout: overview
+title: earth2studio.models.px.ace2
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`ACE2ERA5`](#earth2studio-models-px-ace2-ACE2ERA5) | ACE2-ERA5 prognostic model wrapper. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-models-px-ace2-ACE2ERA5">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.ace2.ACE2ERA5(
+    stepper: fme.ace.stepper.single_module.Stepper,
+    dt: numpy.timedelta64 = np.timedelta64(6, 'h')
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin), [PrognosticMixin](./utils.mdx#earth2studio-models-px-utils-PrognosticMixin)
+
+ACE2-ERA5 prognostic model wrapper.
+
+ACE2 (Ai2 Climate Emulator v2) is a 450M-parameter autoregressive emulator
+with 6-hour time steps, 1-degree horizontal resolution, and eight vertical
+layers that exactly conserves global dry air mass and moisture and can be
+stepped stably for arbitrarily many steps. ACE2-ERA5 was trained on the ERA5
+dataset and requires forcing data during rollout, which the caller supplies
+explicitly to ``initialize`` and ``step`` (see ``default_sources`` for the
+recommended source). This wrapper makes use of the ``fme`` package to run model
+forward passes.
+
+**References**
+
+- ACE2-ERA5 paper: https://arxiv.org/abs/2411.11268v1
+- ACE2 code: https://github.com/ai2cm/ace
+- Huggingface: https://huggingface.co/allenai/ACE2-ERA5
+
+**Badges:** `region:global` `class:climate` `product:wind` `product:precip` `product:temp` `product:atmos` `product:ocean` `product:land` `year:2024` `gpu:40gb` `provider:ai2` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="stepper" type="Stepper">
+ACE2-ERA5 fme.ace.stepper.single_module.Stepper instance loaded from a checkpoint.
+</ParamField>
+
+<ParamField path="dt" type="numpy.timedelta64" default="np.timedelta64(6, 'h')">
+Model timestep used to advance lead time coordinates, by default 6 hours.
+</ParamField>
+
+<Note>
+
+For throughput-sensitive GPU inference, enabling TensorFloat-32 matmul kernels
+before importing PyTorch can improve performance on supported NVIDIA GPUs:
+
+    export TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=1
+
+For in-process control, this can also be enabled with:
+
+    torch.set_float32_matmul_precision("high")
+
+Both settings trade some float32 matmul precision for faster matrix operations;
+the environment variable is a process-wide cuBLAS override.
+
+</Note>
+
+<Warning>
+
+This model may only be used with input data on the GPU device that the model was
+loaded on. Specifically, the data must be on the same device as whatever
+``torch.cuda.current_device()`` was set to when the model package was loaded.
+
+</Warning>
+
+<Anchor id="earth2studio-models-px-ace2-ACE2ERA5-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ace2.ACE2ERA5.__call__(
+    x: xarray.DataArray,
+    forcing: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first forecast using caller-provided forcing, without hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+<ParamField path="forcing" type="xr.DataArray">
+Complete initial window matching ``forcing_coords()``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+First forecast matching ``output_coords(x)``.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ace2-ACE2ERA5-create_iterator">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ace2.ACE2ERA5.create_iterator(
+    x: xarray.DataArray,
+    forcing: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, xarray.DataArray | tuple[xarray.DataArray, ...] | None, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Creates an iterator to perform time-integration of ACE2ERA5.
+
+Yields forecasts only. Send the next forcing frame to advance.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial prognostic state.
+</ParamField>
+
+<ParamField path="forcing" type="xr.DataArray">
+Initial forcing window on the declared grid.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-ace2-ACE2ERA5-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ace2.ACE2ERA5.default_sources() -> tuple[earth2studio.data.base.DataSource, earth2studio.data.base.DataSource]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend ACE2 ERA5 initial conditions and forcing sources.
+
+**Returns:** `tuple[` [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `,` [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `]`
+
+Initial-condition source followed by the forcing source, which provides
+all forcing variables described in the ACE2-ERA5 paper.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ace2-ACE2ERA5-forcing_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ace2.ACE2ERA5.forcing_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Describe external forcing at the input and forecast times.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free initial forcing signature with both boundary
+frames. Subsequent steps consume only the new forecast-time frame.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ace2-ACE2ERA5-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ace2.ACE2ERA5.initialize(
+    x: xarray.DataArray,
+    forcing: xarray.DataArray
+) -> tuple[xarray.DataArray, tuple[xarray.DataArray, xarray.DataArray]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Predict and retain only missing prognostics and the forcing boundary.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial prognostic fields matching ``input_coords()``.
+</ParamField>
+
+<ParamField path="forcing" type="xr.DataArray">
+Full forcing window matching ``forcing_coords()`` at the input and
+forecast times. The caller supplies these fields on the model grid.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[xr.DataArray, xr.DataArray]]`
+
+First forecast and state containing unpublished input fields and the
+final forcing frame. Iterator hooks are not applied.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ace2-ACE2ERA5-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ace2.ACE2ERA5.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ace2-ACE2ERA5-load_default_package">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ace2.ACE2ERA5.load_default_package() -> earth2studio.models.auto.Package
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load default ACE2-ERA5 package from HuggingFace.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ace2-ACE2ERA5-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ace2.ACE2ERA5.load_model(
+    package: earth2studio.models.auto.Package,
+    dt: numpy.timedelta64 = np.timedelta64(6, 'h')
+) -> earth2studio.models.px.base.PrognosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load ACE2-ERA5 prognostic model from a package.
+
+**Parameters:**
+
+<ParamField path="package" type="Package">
+[`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — Package to load the model checkpoint from.
+</ParamField>
+
+<ParamField path="dt" type="numpy.timedelta64" default="np.timedelta64(6, 'h')">
+Timestep for advancing lead time coordinates, by default 6 hours.
+</ParamField>
+
+**Returns:** [`PrognosticModel`](./base.mdx#earth2studio-models-px-base-PrognosticModel)
+
+ACE2-ERA5 prognostic model
+
+</Indent>
+<Anchor id="earth2studio-models-px-ace2-ACE2ERA5-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ace2.ACE2ERA5.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the prognostic model.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray output signature.
+
+</Indent>
+<Anchor id="earth2studio-models-px-ace2-ACE2ERA5-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.ace2.ACE2ERA5.step(
+    y: xarray.DataArray,
+    forcing: xarray.DataArray,
+    state: tuple[xarray.DataArray, xarray.DataArray]
+) -> tuple[xarray.DataArray, tuple[xarray.DataArray, xarray.DataArray]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance from the forecast, new forcing, and missing-field state.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="forcing" type="xr.DataArray">
+New forcing frame at the next forecast time; the preceding frame is
+retained in ``state``.
+</ParamField>
+
+<ParamField path="state" type="tuple[xr.DataArray, xr.DataArray]">
+Missing prognostic fields and forcing boundary from ``initialize``
+or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[xr.DataArray, xr.DataArray]]`
+
+Next forecast and updated state, without iterator hooks.
+
+</Indent>
+</Indent>

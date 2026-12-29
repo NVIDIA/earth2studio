@@ -1,0 +1,116 @@
+---
+title: "FCN Scorecard"
+description: "FourCastNet is NVIDIA's original Adaptive Fourier Neural Operator weather model."
+layout: overview
+---
+
+FourCastNet (FCN) is NVIDIA's original data-driven global weather model. It
+uses the Adaptive Fourier Neural Operator, a vision-transformer backbone whose
+token mixing runs in Fourier space, which made 0.25° global forecasting
+tractable at the time. The version scored here is the deterministic
+26-variable configuration with a 6-hour step, initialized from a single ERA5
+analysis frame. It runs on a 720 by 1440 grid that the pipeline maps onto ERA5's
+721 by 1440 for verification. Its two relative-humidity levels have no
+counterpart in the verification store, so the scorecard skips them.
+
+<CardGroup cols={3}>
+  <Card title="Forecast Type" icon="fa-solid fa-layer-group">
+    Deterministic forecast
+  </Card>
+  <Card title="Evaluation Campaign" icon="fa-solid fa-calendar-days">
+    48 initial conditions from 2025
+  </Card>
+  <Card title="Forecast Horizon" icon="fa-solid fa-clock">
+    14 days
+  </Card>
+</CardGroup>
+
+## Representative Skill Curve
+
+![FCN RMSE for z500](./assets/fcn.svg)
+
+<Note>
+
+This static fallback shows RMSE for `z500`. Use the
+[interactive FCN scorecard](https://nvidia.github.io/earth2studio/main/scorecard/generated/fcn/) to select other metrics,
+variables, regions, initialization times, events, and baselines.
+
+</Note>
+
+## Evaluation
+
+| Field | Value |
+| --- | --- |
+| Type | Deterministic forecast |
+| Initial Conditions | 48 (2025) |
+| Initial Condition Source | ERA5 (NCAR) |
+| Verification | ERA5 (NCAR) |
+| Lead Times | 6 hours to 14 days |
+| Variables Scored | 24 |
+| Metrics | RMSE, MAE, Log spectral distance |
+
+## Data and Reproducibility
+
+The [published FCN score data](https://huggingface.co/datasets/nvidia/earth2studio-assets/tree/main/scorecard/fcn) includes the primary JSON export
+and available regional, seasonal, hourly, event, and initial-condition splits.
+The [scorecard recipe](https://github.com/NVIDIA/earth2studio/tree/main/recipes/eval/scorecard)
+documents how to reproduce the evaluation.
+
+<Accordion title="Run and Environment Details">
+
+| Field | Value |
+| --- | --- |
+| Date scored | 2026-09-13 |
+| Scores written | 2026-09-13 |
+| GPUs | 8 x NVIDIA H100 80GB HBM3 (single node) |
+| PyTorch | 2.12.0a0+0291f960b6.nv26.04.48445190 |
+| CUDA | 13.2 |
+| Python | 3.12.3 |
+| Repo commit | [`6a641cf5184b`](https://github.com/NVIDIA/earth2studio/tree/6a641cf5184b065060cb9704e93ccadf502dbbfa) |
+| Provenance source | run |
+| Exported | 2026-09-13 |
+| Locked dependencies | [`uv.lock` @ `6a641cf5184b`](https://github.com/NVIDIA/earth2studio/blob/6a641cf5184b065060cb9704e93ccadf502dbbfa/uv.lock) |
+
+</Accordion>
+
+## Scored Variables
+
+<Accordion title="24 Output Variables">
+
+| Name | Description | Unit | Group |
+|---|---|---|---|
+| `msl` | Mean sea level pressure | Pa | Surface |
+| `sp` | Surface pressure | Pa | Surface |
+| `t2m` | Temperature at 2m | K | Surface |
+| `tcwv` | Total column water vapor / precipitable water | kg m⁻² | Surface |
+| `u100m` | U-component of wind at 100 m | m s⁻¹ | Surface |
+| `u10m` | U-component (eastward, zonal) of wind at 10 m | m s⁻¹ | Surface |
+| `v100m` | V-component of wind at 100 m | m s⁻¹ | Surface |
+| `v10m` | V-component (northward, meridional) of wind at 10 m | m s⁻¹ | Surface |
+| `z50` | Geopotential at 50 hPa | m² s⁻² | Geopotential |
+| `z250` | Geopotential at 250 hPa | m² s⁻² | Geopotential |
+| `z500` | Geopotential at 500 hPa | m² s⁻² | Geopotential |
+| `z850` | Geopotential at 850 hPa | m² s⁻² | Geopotential |
+| `z1000` | Geopotential at 1000 hPa | m² s⁻² | Geopotential |
+| `t250` | Temperature at 250 hPa | K | Temperature |
+| `t500` | Temperature at 500 hPa | K | Temperature |
+| `t850` | Temperature at 850 hPa | K | Temperature |
+| `u250` | U-component of wind at 250 hPa | m s⁻¹ | U wind |
+| `u500` | U-component of wind at 500 hPa | m s⁻¹ | U wind |
+| `u850` | U-component of wind at 850 hPa | m s⁻¹ | U wind |
+| `u1000` | U-component of wind at 1000 hPa | m s⁻¹ | U wind |
+| `v250` | V-component of wind at 250 hPa | m s⁻¹ | V wind |
+| `v500` | V-component of wind at 500 hPa | m s⁻¹ | V wind |
+| `v850` | V-component of wind at 850 hPa | m s⁻¹ | V wind |
+| `v1000` | V-component of wind at 1000 hPa | m s⁻¹ | V wind |
+
+</Accordion>
+
+## Reference
+
+Kurth, T., Subramanian, S., Harrington, P., Pathak, J., Mardani, M., Hall,
+D., Miele, A., Kashinath, K., and Anandkumar, A. (2023). FourCastNet:
+accelerating global high-resolution weather forecasting using adaptive
+Fourier neural operators. In Proceedings of the Platform for Advanced
+Scientific Computing Conference (PASC '23), 1-11.
+[arxiv.org/abs/2202.11214](https://arxiv.org/abs/2202.11214).

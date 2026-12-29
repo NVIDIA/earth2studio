@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 360" role="img" aria-labelledby="title desc">
+  <title id="title">FengWu RMSE for z500</title>
+  <desc id="desc">RMSE for z500 from 6 to 336 forecast hours.</desc>
+  <style>
+    .axis { stroke: #777; stroke-width: 1; }
+    .grid { stroke: #d6d6d6; stroke-width: 1; }
+    .tick, .label { fill: #555; font: 14px system-ui, sans-serif; }
+    .chart-title { fill: #222; font: 600 17px system-ui, sans-serif; }
+    .curve { fill: none; stroke: #76b900; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+    @media (prefers-color-scheme: dark) {
+      .axis { stroke: #aaa; } .grid { stroke: #444; }
+      .tick, .label { fill: #ccc; } .chart-title { fill: #f5f5f5; }
+    }
+  </style>
+  <text class="chart-title" x="78" y="24">FengWu RMSE for z500</text>
+  <line class="grid" x1="78" y1="42.0" x2="816" y2="42.0"/><text class="tick" x="68" y="46.0" text-anchor="end">824</text><line class="grid" x1="78" y1="106.0" x2="816" y2="106.0"/><text class="tick" x="68" y="110.0" text-anchor="end">618</text><line class="grid" x1="78" y1="170.0" x2="816" y2="170.0"/><text class="tick" x="68" y="174.0" text-anchor="end">412</text><line class="grid" x1="78" y1="234.0" x2="816" y2="234.0"/><text class="tick" x="68" y="238.0" text-anchor="end">206</text><line class="grid" x1="78" y1="298.0" x2="816" y2="298.0"/><text class="tick" x="68" y="302.0" text-anchor="end">0</text><text class="tick" x="78.0" y="322" text-anchor="middle">6</text><text class="tick" x="262.5" y="322" text-anchor="middle">88</text><text class="tick" x="447.0" y="322" text-anchor="middle">171</text><text class="tick" x="631.5" y="322" text-anchor="middle">254</text><text class="tick" x="816.0" y="322" text-anchor="middle">336</text>
+  <line class="axis" x1="78" y1="298" x2="816" y2="298"/>
+  <line class="axis" x1="78" y1="42" x2="78" y2="298"/>
+  <polyline class="curve" points="78.0,290.9 91.4,288.9 104.8,286.9 118.3,284.8 131.7,282.1 145.1,279.4 158.5,276.4 171.9,273.1 185.3,269.3 198.8,265.6 212.2,261.4 225.6,256.9 239.0,252.1 252.4,246.8 265.9,241.5 279.3,236.0 292.7,230.4 306.1,224.7 319.5,218.9 332.9,212.9 346.4,206.8 359.8,200.6 373.2,194.2 386.6,187.8 400.0,181.3 413.5,175.0 426.9,168.6 440.3,162.3 453.7,156.1 467.1,150.3 480.5,144.5 494.0,138.9 507.4,133.4 520.8,128.0 534.2,122.7 547.6,117.8 561.1,113.4 574.5,109.0 587.9,104.9 601.3,101.2 614.7,97.5 628.1,94.1 641.6,90.7 655.0,87.6 668.4,84.4 681.8,81.3 695.2,78.1 708.7,75.4 722.1,73.1 735.5,71.3 748.9,69.6 762.3,67.9 775.7,66.2 789.2,64.3 802.6,62.5 816.0,60.4"/>
+  <text class="label" x="447.0" y="346" text-anchor="middle">Lead Time (Hours)</text>
+  <text class="label" transform="translate(18 170.0) rotate(-90)" text-anchor="middle">RMSE (m² s⁻²)</text>
+</svg>

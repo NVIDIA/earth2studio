@@ -1,0 +1,132 @@
+---
+layout: overview
+title: earth2studio.models.dx.identity
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`Identity`](#earth2studio-models-dx-identity-Identity) | Identity diagnostic that is coordinate insensitive. Typically used for testing. |
+
+### API
+
+<Anchor id="earth2studio-models-dx-identity-Identity">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.dx.identity.Identity()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`
+
+Identity diagnostic that is coordinate insensitive. Typically used for testing.
+
+**Badges:** `region:global` `provider:nvidia` `backend:pytorch`
+
+<Anchor id="earth2studio-models-dx-identity-Identity-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.identity.Identity.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the labelled field, preserving its device and metadata.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Input field with arbitrary labelled dimensions.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+The input field, with unchanged values, coordinates and metadata.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-identity-Identity-default_sources">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.identity.Identity.default_sources() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return no recommended data source for the input slot.
+
+**Returns:** `None`
+
+No recommended data source.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-identity-Identity-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.identity.Identity.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the diagnostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature accepting arbitrary
+dimensions.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-identity-Identity-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.identity.Identity.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the diagnostic model.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to transform.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray output signature preserving the input
+coordinates.
+
+</Indent>
+</Indent>

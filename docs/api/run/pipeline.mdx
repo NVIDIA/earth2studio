@@ -1,0 +1,484 @@
+---
+layout: overview
+title: earth2studio.run.pipeline
+---
+Pipeline: supervise work items across ranks, resume, scoring, and IO.
+
+`Pipeline` drives any `Runner`: it
+distributes work items over ranks, filters, reduces and regrids each yielded
+stream, hands it to an optional `Scorer`, writes it to that stream's
+store, and records finished items so a run can resume.
+
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`Pipeline`](#earth2studio-run-pipeline-Pipeline) | Run work items through a runner on every rank, writing one store per stream. |
+| [`Scorer`](#earth2studio-run-pipeline-Scorer) | Online scoring hook, called with every field before it is written. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+| [`stored_coords`](#earth2studio-run-pipeline-stored_coords) | Plan what `Pipeline` stores per stream, without running anything. |
+
+### API
+
+<Anchor id="earth2studio-run-pipeline-Pipeline">
+
+<CodeBlock links={{"earth2studio.run.runner.Runner":"./runner.mdx#earth2studio-run-runner-Runner","earth2studio.io.base.IOBackend":"../io/base.mdx#earth2studio-io-base-IOBackend","earth2studio.io.base.FrameIOBackend":"../io/base.mdx#earth2studio-io-base-FrameIOBackend","earth2studio.run.pipeline.Scorer":"#earth2studio-run-pipeline-Scorer","earth2studio.run.reduce.LeadReduction":"./reduce.mdx#earth2studio-run-reduce-LeadReduction","earth2studio.grids.base.Regridder":"../grids/base.mdx#earth2studio-grids-base-Regridder","earth2studio.run.work.ProgressStore":"./work.mdx#earth2studio-run-work-ProgressStore"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.run.Pipeline(
+    runner: earth2studio.run.runner.Runner,
+    output: collections.abc.Mapping[str, earth2studio.io.base.IOBackend | earth2studio.io.base.FrameIOBackend] | None = None,
+    scorer: earth2studio.run.pipeline.Scorer | None = None,
+    output_variables: collections.abc.Mapping[str, collections.abc.Sequence[str]] | None = None,
+    reduction: collections.abc.Mapping[str, earth2studio.run.reduce.LeadReduction] | None = None,
+    regridder: collections.abc.Mapping[str, earth2studio.grids.base.Regridder] | None = None,
+    progress: earth2studio.run.work.ProgressStore | None = None,
+    device: torch.device | str = 'auto',
+    sync: collections.abc.Callable[[WorkItem | None], None] | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Run work items through a runner on every rank, writing one store per stream.
+
+``Pipeline`` owns everything above a single work item: validating the item
+list, planning stores from every item, splitting items over ranks, filtering,
+reducing and regridding outputs, scoring, writing, and resume. The runner owns what
+happens inside an item. Launch distributed runs with ``torchrun`` and
+initialize a process group first; without one, ``run`` is single-process.
+
+**Parameters:**
+
+<ParamField path="runner" type="Runner">
+[`Runner`](./runner.mdx#earth2studio-run-runner-Runner) — Executes one work item at a time, yielding outputs keyed by stream.
+</ParamField>
+
+<ParamField path="output" type="Mapping[str, IOBackend | FrameIOBackend] | None" default="None">
+`Mapping[str,` [`IOBackend`](../io/base.mdx#earth2studio-io-base-IOBackend) `|` [`FrameIOBackend`](../io/base.mdx#earth2studio-io-base-FrameIOBackend) `] | None` — Backend per stream: a `FrameIOBackend` for
+streams yielding DataFrames, an `IOBackend`
+for the rest. Streams left out are not written. ``None`` writes
+nothing, for scorer-only runs, by default None
+</ParamField>
+
+<ParamField path="scorer" type="Scorer | None" default="None">
+[`Scorer`](#earth2studio-run-pipeline-Scorer) `| None` — Online scoring hook, by default None. At least one of ``output`` and
+``scorer`` is required; both may be given.
+</ParamField>
+
+<ParamField path="output_variables" type="Mapping[str, Sequence[str]] | None" default="None">
+Variables kept per stream, in this order. Streams left out keep every
+variable. Each output keeps the selected variables it holds; an output
+holding none of them, such as a lead-0 initial condition when only
+output-only variables like ``tp06`` are selected, is skipped and the
+store keeps NaN there, by default None
+</ParamField>
+
+<ParamField path="reduction" type="Mapping[str, LeadReduction] | None" default="None">
+`Mapping[str,` [`LeadReduction`](./reduce.mdx#earth2studio-run-reduce-LeadReduction) `] | None` — Lead-time reduction per stream, such as
+`LeadWindow`, applied after variable
+filtering and before regridding. The scorer and the store receive the
+reduced outputs, planned on the reduction's lead axis and labels. Each
+stream gets its own copy of its reduction, so one instance may serve
+several streams, by default None
+</ParamField>
+
+<ParamField path="regridder" type="Mapping[str, Regridder] | None" default="None">
+`Mapping[str,` [`Regridder`](../grids/base.mdx#earth2studio-grids-base-Regridder) `] | None` — Regridder per stream, applied after variable filtering and any
+reduction. Its ``source_grid`` must match the stream's grid; the stream
+is stored on its ``target_grid``, by default None
+</ParamField>
+
+<ParamField path="progress" type="ProgressStore | None" default="None">
+[`ProgressStore`](./work.mdx#earth2studio-run-work-ProgressStore) `| None` — Records finished items, so a later run skips them, by default None
+</ParamField>
+
+<ParamField path="device" type="torch.device | str" default="'auto'">
+Device the runner runs on. ``"auto"`` picks ``cuda:&#123;LOCAL_RANK&#125;`` when
+CUDA is available, otherwise CPU, by default "auto"
+</ParamField>
+
+<ParamField path="sync" type="Callable[[WorkItem | None], None] | None" default="None">
+`Callable[[` [`WorkItem`](./work.mdx#earth2studio-run-work-WorkItem) `| None], None] | None` — Per-round hook every rank joins, by default None. When set, ranks run
+their items in lockstep rounds: each runs one item, then every rank
+calls ``sync`` with that item, or ``None`` once it has none left. It may
+run collectives over all ranks, such as reducing a scorer's
+accumulators. Items are marked done only after their round's ``sync``.
+</ParamField>
+
+**Raises:**
+
+- `ValueError`: If neither ``output`` nor ``scorer`` is given, or ``output_variables``
+names no variables for a stream.
+
+**Examples:**
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+>>> items = work_items(times, final_lead_time=np.timedelta64(240, "h"))
+>>> output = {"forecast": ZarrBackend("out/forecast.zarr")}
+>>> Pipeline.from_model(model, GFS(), output=output).run(items)
+```
+
+</CodeBlock>
+
+<Anchor id="earth2studio-run-pipeline-Pipeline-from_model">
+
+<CodeBlock links={{"earth2studio.models.px.PrognosticModel":"../models/px/base.mdx#earth2studio-models-px-base-PrognosticModel","earth2studio.data.DataSource":"../data/base.mdx#earth2studio-data-base-DataSource","earth2studio.models.dx.DiagnosticModel":"../models/dx/base.mdx#earth2studio-models-dx-base-DiagnosticModel","earth2studio.run.pipeline.Pipeline":"#earth2studio-run-pipeline-Pipeline"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.Pipeline.from_model(
+    prognostic: earth2studio.models.px.PrognosticModel,
+    source: earth2studio.data.DataSource | earth2studio.data.ForecastSource | None = None,
+    forcing: tuple[earth2studio.data.DataSource | earth2studio.data.ForecastSource, ...] | None = None,
+    diagnostics: collections.abc.Mapping[str, earth2studio.models.dx.DiagnosticModel] | None = None,
+    seed: int = 0,
+    kwargs: typing.Any = {}
+) -> earth2studio.run.pipeline.Pipeline
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Build a pipeline over a `PrognosticRunner`.
+
+**Parameters:**
+
+<ParamField path="prognostic" type="PrognosticModel">
+[`PrognosticModel`](../models/px/base.mdx#earth2studio-models-px-base-PrognosticModel) — Model to roll out; its stream is ``forecast``.
+</ParamField>
+
+<ParamField path="source" type="DataSource | ForecastSource" default="None">
+[`DataSource`](../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../data/base.mdx#earth2studio-data-base-ForecastSource) — Source of initial conditions, by default the model's recommendation
+</ParamField>
+
+<ParamField path="forcing" type="tuple[DataSource | ForecastSource, ...]" default="None">
+`tuple[` [`DataSource`](../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../data/base.mdx#earth2studio-data-base-ForecastSource) `, ...]` — One source per forcing slot, by default the model's recommendations
+</ParamField>
+
+<ParamField path="diagnostics" type="Mapping[str, DiagnosticModel]" default="None">
+`Mapping[str,` [`DiagnosticModel`](../models/dx/base.mdx#earth2studio-models-dx-base-DiagnosticModel) `]` — Diagnostics applied every step, each yielding the stream it is keyed
+by, by default none
+</ParamField>
+
+<ParamField path="seed" type="int" default="0">
+Base seed for per-member seeding of stochastic models, by default 0
+</ParamField>
+
+<ParamField path="**kwargs" type="Any" default="&#123;&#125;">
+Further `Pipeline` arguments, such as ``output``.
+</ParamField>
+
+**Returns:** [`Pipeline`](#earth2studio-run-pipeline-Pipeline)
+
+A pipeline driving the new runner.
+
+</Indent>
+<Anchor id="earth2studio-run-pipeline-Pipeline-run">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"./work.mdx#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.Pipeline.run(
+    items: collections.abc.Sequence[earth2studio.run.work.WorkItem]
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Run every item not yet done, each on one rank. Collective.
+
+Every rank must call ``run`` with identical items. Stores are planned
+from all items, so a resume at any world size reuses them. An item is
+marked done only after its outputs flush, its scorer finishes and, with
+a ``sync`` hook, its round's ``sync`` returns; an interrupted item reruns
+in full. A failure on any rank raises on every
+rank once all ranks have closed their outputs.
+
+**Parameters:**
+
+<ParamField path="items" type="Sequence[WorkItem]">
+`Sequence[` [`WorkItem`](./work.mdx#earth2studio-run-work-WorkItem) `]` — Full item list, including items already done, usually from
+`work_items`.
+</ParamField>
+
+**Raises:**
+
+- `ValueError`: If the items are inconsistent across ranks, repeat a
+``(time, member)``, mix deterministic and ensemble items, carry
+several members for a runner without member batching, or have a
+final lead time the runner cannot reach; if a per-stream setting names an
+unknown stream or variable, a reduction does not fit its stream or
+an item's final lead time, or a regridder does not match its
+stream's grid; or if the progress manifest does not match this run.
+- `RuntimeError`: On ranks that did not fail themselves, when another rank failed.
+
+</Indent>
+<Anchor id="earth2studio-run-pipeline-Pipeline-run_items">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"./work.mdx#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.Pipeline.run_items(
+    items: collections.abc.Iterable[earth2studio.run.work.WorkItem]
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Run this rank's items in order, marking each done once it finished.
+
+Called by `run` on every rank, also on ranks without items, with
+the rank's share of the items not yet done. Subclasses may override it,
+e.g. to run items that become known only during the run, by passing
+another iterable to ``super().run_items``. Not called with a ``sync``
+hook, whose lockstep rounds need every rank's items up front.
+
+**Parameters:**
+
+<ParamField path="items" type="Iterable[WorkItem]">
+`Iterable[` [`WorkItem`](./work.mdx#earth2studio-run-work-WorkItem) `]` — Items to run, each one of the items passed to `run`
+</ParamField>
+
+<Note>
+
+The pipeline otherwise assumes that every item runs once, on one rank,
+from a list fixed up front. An override that gives this up is
+responsible for the following:
+
+- **Repeated items.** An item run again overwrites the same positions
+  of the stores, calls the scorer and reduction hooks again, and is
+  marked done after every run, so a plain
+  `ProgressStore` records it as done even if
+  a further run is to follow. The override, its runner and its progress
+  store have to make repeats safe.
+- **One run of an item at a time.** An item must not run on two ranks
+  at once, and a repeat may start only after the earlier run was
+  written, i.e. after this method has moved on to the next item.
+  Backends that write in background threads, such as Zarr, would
+  otherwise mix the writes of both runs.
+- **Blocking and collectives.** Ranks may run different numbers of
+  items, so an override must not call collectives. If it waits for
+  other ranks, it has to release them when a rank fails, or the run
+  hangs before the failure is raised on every rank.
+
+</Note>
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-run-pipeline-Scorer">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.run.Scorer()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Protocol</Badge>
+
+Online scoring hook, called with every field before it is written.
+
+Metrics, verification data and any cross-rank communication stay in the
+scorer. It persists durable state in `finish_item`, which runs before
+the item is marked done, so a resumed run never skips an unscored item.
+
+Hooks run only on the rank that owns the item, and ranks own different
+numbers of items, so a hook must never run a collective over the pipeline's
+ranks: unmatched calls hang or fail. Reduce across ranks in a ``sync``
+hook passed to `Pipeline`, which every rank joins once per round, or
+after `Pipeline.run` returns.
+
+<Anchor id="earth2studio-run-pipeline-Scorer-begin_item">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"./work.mdx#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.Scorer.begin_item(
+    item: earth2studio.run.work.WorkItem
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Start scoring ``item``.
+
+</Indent>
+<Anchor id="earth2studio-run-pipeline-Scorer-finish_item">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"./work.mdx#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.Scorer.finish_item(
+    item: earth2studio.run.work.WorkItem
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Finish scoring ``item`` and persist its results.
+
+</Indent>
+<Anchor id="earth2studio-run-pipeline-Scorer-update">
+
+<CodeBlock links={{"earth2studio.run.work.WorkItem":"./work.mdx#earth2studio-run-work-WorkItem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.Scorer.update(
+    item: earth2studio.run.work.WorkItem,
+    stream: str,
+    x: xarray.DataArray | pandas.DataFrame | cudf.DataFrame
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Score one output as written, before ``ensemble`` is added.
+
+Fields are filtered, reduced and regridded; frames hold their stream's
+columns and ``time``.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-run-pipeline-stored_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem","earth2studio.utils.type.FrameSchema":"../utils/type.mdx#earth2studio-utils-type-FrameSchema","earth2studio.run.reduce.LeadReduction":"./reduce.mdx#earth2studio-run-reduce-LeadReduction","earth2studio.grids.base.Regridder":"../grids/base.mdx#earth2studio-grids-base-Regridder"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.run.stored_coords(
+    signatures: collections.abc.Mapping[str, earth2studio.utils.type.CoordinateSystem | earth2studio.utils.type.FrameSchema],
+    output_variables: collections.abc.Mapping[str, collections.abc.Sequence[str]] | None = None,
+    reduction: collections.abc.Mapping[str, earth2studio.run.reduce.LeadReduction] | None = None,
+    regridder: collections.abc.Mapping[str, earth2studio.grids.base.Regridder] | None = None
+) -> dict[str, earth2studio.utils.type.CoordinateSystem | earth2studio.utils.type.FrameSchema]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Plan what `Pipeline` stores per stream, without running anything.
+
+Applies the per-stream settings a `Pipeline` is built with to a
+runner's stream signatures, as ``Pipeline.run`` does before it prepares the
+stores: variable selection, then lead-time reduction, then regridding.
+Tabular streams pass through unchanged. Use it to size what must exist
+before the pipeline, such as a scorer's accumulators or a verification
+store, from the same settings.
+
+**Parameters:**
+
+<ParamField path="signatures" type="Mapping[str, CoordinateSystem | FrameSchema]">
+`Mapping[str,` [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) `|` [`FrameSchema`](../utils/type.mdx#earth2studio-utils-type-FrameSchema) `]` — Stream signatures, usually ``runner.output_coords(final_lead_time)``
+for the longest item.
+</ParamField>
+
+<ParamField path="output_variables" type="Mapping[str, Sequence[str]] | None" default="None">
+Variables kept per stream, as for `Pipeline`, by default None
+</ParamField>
+
+<ParamField path="reduction" type="Mapping[str, LeadReduction] | None" default="None">
+`Mapping[str,` [`LeadReduction`](./reduce.mdx#earth2studio-run-reduce-LeadReduction) `] | None` — Lead-time reduction per stream, as for `Pipeline`. Planning uses
+a copy of each, as `Pipeline` does, so the instances passed are
+left unchanged, by default None
+</ParamField>
+
+<ParamField path="regridder" type="Mapping[str, Regridder] | None" default="None">
+`Mapping[str,` [`Regridder`](../grids/base.mdx#earth2studio-grids-base-Regridder) `] | None` — Regridder per stream, as for `Pipeline`, by default None
+</ParamField>
+
+**Returns:** `dict[str,` [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) `|` [`FrameSchema`](../utils/type.mdx#earth2studio-utils-type-FrameSchema) `]`
+
+Stored signature per stream: the store's lead axis, variable labels
+(relabelled by a reduction) and grid. ``time`` and ``ensemble`` stay
+dynamic; the stores span every item's.
+
+**Raises:**
+
+- `ValueError`: If a setting names an unknown stream or variable, applies to a tabular
+stream, a tabular schema is malformed, a reduction does not fit its
+stream, or a regridder does not match its stream's grid.
+
+**Examples:**
+
+<CodeBlock showLineNumbers={false}>
+
+```python
+>>> stored = stored_coords(
+...     runner.output_coords(np.timedelta64(42, "D")),
+...     output_variables={"forecast": ["t2m"]},
+...     reduction={"forecast": LeadWindow("7d")},
+... )
+>>> list(stored["forecast"]["variable"].values)  # relabelled by the reduction
+['t2m:mean:168h']
+```
+
+</CodeBlock>
+
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Generative Downscaling" icon="fa-solid fa-flask" href="/earth2studio/examples/03_downscaling/01_corrdiff_inference">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Model Hook Injection: Perturbation" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/02_model_perturbation_hook">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running DLESyM Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/06_seasonal/02_dlesym_example">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running StormCast Ensemble Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/04_nowcasting/02_stormcast_ensemble_example">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Running StormCast-CONUS Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/04_nowcasting/01_stormcast_example">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="Statistical Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/06_seasonal/01_seasonal_statistics">
+    Open the runnable example and its source downloads.
+  </Card>
+  <Card title="WeatherMesh5CDA and WeatherMesh-5c" icon="fa-solid fa-flask" href="/earth2studio/examples/05_data_assimilation/05_weathermesh5c_da">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

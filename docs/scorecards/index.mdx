@@ -1,0 +1,67 @@
+---
+title: "Earth2Studio Scorecards"
+description: "Explore forecast-skill evaluations for Earth2Studio models."
+layout: overview
+---
+
+Scorecards report each model's forecast skill on a documented evaluation
+campaign. They do not rank models or provide direct cross-model comparisons.
+
+<Warning>
+
+The scorecards are in beta. Evaluation coverage and model availability continue
+to expand.
+
+</Warning>
+
+## Prognostic Model Scorecards
+
+<CardGroup cols={3}>
+  <Card title="Atlas CRPS" icon="fa-solid fa-chart-line" href="/earth2studio/scorecards/atlas_crps">
+    16-member ensemble · 75 variables · 14-day horizon
+  </Card>
+  <Card title="Aurora" icon="fa-solid fa-chart-line" href="/earth2studio/scorecards/aurora">
+    Deterministic forecast · 69 variables · 14-day horizon
+  </Card>
+  <Card title="Aurora 1.5 Ensemble" icon="fa-solid fa-chart-line" href="/earth2studio/scorecards/aurora1p5ens">
+    16-member ensemble · 83 variables · 14-day horizon
+  </Card>
+  <Card title="DLWP" icon="fa-solid fa-chart-line" href="/earth2studio/scorecards/dlwp">
+    Deterministic forecast · 7 variables · 14-day horizon
+  </Card>
+  <Card title="FCN" icon="fa-solid fa-chart-line" href="/earth2studio/scorecards/fcn">
+    Deterministic forecast · 24 variables · 14-day horizon
+  </Card>
+  <Card title="FCN3" icon="fa-solid fa-chart-line" href="/earth2studio/scorecards/fcn3">
+    16-member ensemble · 72 variables · 14-day horizon
+  </Card>
+  <Card title="FengWu" icon="fa-solid fa-chart-line" href="/earth2studio/scorecards/fengwu">
+    Deterministic forecast · 69 variables · 14-day horizon
+  </Card>
+  <Card title="FuXi" icon="fa-solid fa-chart-line" href="/earth2studio/scorecards/fuxi">
+    Deterministic forecast · 57 variables · 14-day horizon
+  </Card>
+  <Card title="GraphCast" icon="fa-solid fa-chart-line" href="/earth2studio/scorecards/graphcast">
+    Deterministic forecast · 83 variables · 14-day horizon
+  </Card>
+  <Card title="Pangu" icon="fa-solid fa-chart-line" href="/earth2studio/scorecards/pangu">
+    Deterministic forecast · 69 variables · 14-day horizon
+  </Card>
+  <Card title="SFNO" icon="fa-solid fa-chart-line" href="/earth2studio/scorecards/sfno">
+    Deterministic forecast · 73 variables · 14-day horizon
+  </Card>
+  <Card title="StormCast" icon="fa-solid fa-chart-line" href="/earth2studio/scorecards/stormcast">
+    8-member ensemble · 5 variables · 12-hour horizon
+  </Card>
+</CardGroup>
+
+## Evaluation Resources
+
+<CardGroup cols={2}>
+  <Card title="Scorecard Data" icon="fa-solid fa-database" href="https://huggingface.co/datasets/nvidia/earth2studio-assets/tree/main/scorecard">
+    Download the published score exports and campaign splits.
+  </Card>
+  <Card title="Evaluation Recipe" icon="fa-solid fa-flask" href="https://github.com/NVIDIA/earth2studio/tree/main/recipes/eval/scorecard">
+    Reproduce inference, scoring, export, and provenance capture.
+  </Card>
+</CardGroup>

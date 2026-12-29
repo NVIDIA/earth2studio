@@ -1,0 +1,242 @@
+---
+layout: overview
+title: earth2studio.grids.region
+---
+Geographic regions independent of model grids.
+
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`Region`](#earth2studio-grids-region-Region) | Geographic request independent of any model grid. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-grids-region-Region">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.grids.Region(
+    kind: typing.Literal['box', 'band', 'rectangle', 'circle'],
+    params: tuple[float, ...]
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Dataclass</Badge>
+
+Geographic request independent of any model grid.
+
+Build regions with `box`, `band`, `rectangle` or
+`circle`. Direct construction applies the same validation and
+normalization, so equal requests compare and hash equal. Longitudes are normalized to ``[-180, 180)`` and
+bearings to ``[0, 360)``; coordinates are never rounded.
+
+**Parameters:**
+
+<ParamField path="kind" type="('box', 'band', 'rectangle', 'circle')" default="'box'">
+Region shape.
+</ParamField>
+
+<ParamField path="params" type="tuple[float, ...]">
+``box``: ``(west, south, east, north)``. ``band``: ``(south, north)``.
+``rectangle``: ``(lat, lon, half_width_m, half_height_m, bearing_deg)``.
+``circle``: ``(lat, lon, radius_m)``.
+</ParamField>
+
+<ParamField path="kind" type="Literal['box', 'band', 'rectangle', 'circle']">
+</ParamField>
+
+<ParamField path="params" type="tuple[float, ...]">
+</ParamField>
+<Anchor id="earth2studio-grids-region-Region-band">
+
+<CodeBlock links={{"earth2studio.grids.region.Region":"#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.Region.band(
+    south: float,
+    north: float
+) -> earth2studio.grids.region.Region
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Band between two parallels spanning every longitude.
+
+Covers latitude rings such as the tropics, polar caps (``band(60, 90)``)
+and the whole globe (``band(-90, 90)``).
+
+**Parameters:**
+
+<ParamField path="south" type="float">
+Southern parallel in degrees.
+</ParamField>
+
+<ParamField path="north" type="float">
+Northern parallel in degrees.
+</ParamField>
+
+**Returns:** [`Region`](#earth2studio-grids-region-Region)
+
+Latitude band region.
+
+</Indent>
+<Anchor id="earth2studio-grids-region-Region-box">
+
+<CodeBlock links={{"earth2studio.grids.region.Region":"#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.Region.box(
+    west: float,
+    south: float,
+    east: float,
+    north: float
+) -> earth2studio.grids.region.Region
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Box bounded by meridians and parallels in CRS84 longitude/latitude.
+
+**Parameters:**
+
+<ParamField path="west" type="float">
+Western meridian in degrees; ``west &gt; east`` crosses the antimeridian.
+</ParamField>
+
+<ParamField path="south" type="float">
+Southern parallel in degrees.
+</ParamField>
+
+<ParamField path="east" type="float">
+Eastern meridian in degrees; ``west == east`` is a zero-width box.
+</ParamField>
+
+<ParamField path="north" type="float">
+Northern parallel in degrees.
+</ParamField>
+
+**Returns:** [`Region`](#earth2studio-grids-region-Region)
+
+Box region.
+
+</Indent>
+<Anchor id="earth2studio-grids-region-Region-circle">
+
+<CodeBlock links={{"earth2studio.grids.region.Region":"#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.Region.circle(
+    lat: float,
+    lon: float,
+    radius_m: float
+) -> earth2studio.grids.region.Region
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Points within a geodesic distance of a center point.
+
+Equivalent to a circle in the local azimuthal-equidistant plane centered on
+the point. At a pole the longitude is irrelevant and normalized to zero.
+
+**Parameters:**
+
+<ParamField path="lat" type="float">
+Center latitude in degrees.
+</ParamField>
+
+<ParamField path="lon" type="float">
+Center longitude in degrees.
+</ParamField>
+
+<ParamField path="radius_m" type="float">
+Geodesic radius in meters.
+</ParamField>
+
+**Returns:** [`Region`](#earth2studio-grids-region-Region)
+
+Circle region.
+
+</Indent>
+<Anchor id="earth2studio-grids-region-Region-rectangle">
+
+<CodeBlock links={{"earth2studio.grids.region.Region":"#earth2studio-grids-region-Region"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.Region.rectangle(
+    lat: float,
+    lon: float,
+    half_width_m: float,
+    half_height_m: float | None = None,
+    bearing_deg: float = 0.0
+) -> earth2studio.grids.region.Region
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Rectangle in the local azimuthal-equidistant plane centered on a point.
+
+**Parameters:**
+
+<ParamField path="lat" type="float">
+Center latitude in degrees.
+</ParamField>
+
+<ParamField path="lon" type="float">
+Center longitude in degrees; the reference meridian at a pole.
+</ParamField>
+
+<ParamField path="half_width_m" type="float">
+Half extent along the local x axis in meters.
+</ParamField>
+
+<ParamField path="half_height_m" type="float | None" default="None">
+Half extent along the local y axis in meters; ``None`` makes a square,
+by default None.
+</ParamField>
+
+<ParamField path="bearing_deg" type="float" default="0.0">
+Clockwise angle from true north to the local positive y axis, whose
+positive x axis is to its right, by default 0.0.
+</ParamField>
+
+**Returns:** [`Region`](#earth2studio-grids-region-Region)
+
+Oriented rectangle region.
+
+</Indent>
+</Indent>

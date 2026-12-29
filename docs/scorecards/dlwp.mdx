@@ -1,0 +1,98 @@
+---
+title: "DLWP Scorecard"
+description: "DLWP is a compact convolutional model on the cubed sphere from the University of Washington."
+layout: overview
+---
+
+Deep Learning Weather Prediction (DLWP) is a compact convolutional model from
+the University of Washington. It maps the globe onto a cubed sphere and
+applies a U-Net-style convolutional network on the cube faces, which avoids
+the polar distortion of a lat/lon grid. The version scored here consumes the
+two most recent ERA5 analysis frames, 6 hours apart. It forecasts seven
+variables with a 6-hour step: z at 1000, 700, 500, and 300 hPa,
+850 hPa temperature, 2 m temperature, and total column water vapour. The cube
+faces map back to the 0.25° grid for verification.
+
+<CardGroup cols={3}>
+  <Card title="Forecast Type" icon="fa-solid fa-layer-group">
+    Deterministic forecast
+  </Card>
+  <Card title="Evaluation Campaign" icon="fa-solid fa-calendar-days">
+    48 initial conditions from 2025
+  </Card>
+  <Card title="Forecast Horizon" icon="fa-solid fa-clock">
+    14 days
+  </Card>
+</CardGroup>
+
+## Representative Skill Curve
+
+![DLWP RMSE for z500](./assets/dlwp.svg)
+
+<Note>
+
+This static fallback shows RMSE for `z500`. Use the
+[interactive DLWP scorecard](https://nvidia.github.io/earth2studio/main/scorecard/generated/dlwp/) to select other metrics,
+variables, regions, initialization times, events, and baselines.
+
+</Note>
+
+## Evaluation
+
+| Field | Value |
+| --- | --- |
+| Type | Deterministic forecast |
+| Initial Conditions | 48 (2025) |
+| Initial Condition Source | ERA5 (ARCO) |
+| Verification | ERA5 (ARCO) |
+| Lead Times | 6 hours to 14 days |
+| Variables Scored | 7 |
+| Metrics | RMSE, MAE, Log spectral distance |
+
+## Data and Reproducibility
+
+The [published DLWP score data](https://huggingface.co/datasets/nvidia/earth2studio-assets/tree/main/scorecard/dlwp) includes the primary JSON export
+and available regional, seasonal, hourly, event, and initial-condition splits.
+The [scorecard recipe](https://github.com/NVIDIA/earth2studio/tree/main/recipes/eval/scorecard)
+documents how to reproduce the evaluation.
+
+<Accordion title="Run and Environment Details">
+
+| Field | Value |
+| --- | --- |
+| Date scored | 2026-09-14 |
+| Scores written | 2026-09-14 |
+| GPUs | 8 x NVIDIA H100 80GB HBM3 (single node) |
+| PyTorch | 2.12.0a0+0291f960b6.nv26.04.48445190 |
+| CUDA | 13.2 |
+| Python | 3.12.3 |
+| Repo commit | [`6a641cf5184b`](https://github.com/NVIDIA/earth2studio/tree/6a641cf5184b065060cb9704e93ccadf502dbbfa) |
+| Provenance source | run |
+| Exported | 2026-09-14 |
+| Locked dependencies | [`uv.lock` @ `6a641cf5184b`](https://github.com/NVIDIA/earth2studio/blob/6a641cf5184b065060cb9704e93ccadf502dbbfa/uv.lock) |
+
+</Accordion>
+
+## Scored Variables
+
+<Accordion title="7 Output Variables">
+
+| Name | Description | Unit | Group |
+|---|---|---|---|
+| `t2m` | Temperature at 2m | K | Surface |
+| `tcwv` | Total column water vapor / precipitable water | kg m⁻² | Surface |
+| `z300` | Geopotential at 300 hPa | m² s⁻² | Geopotential |
+| `z500` | Geopotential at 500 hPa | m² s⁻² | Geopotential |
+| `z700` | Geopotential at 700 hPa | m² s⁻² | Geopotential |
+| `z1000` | Geopotential at 1000 hPa | m² s⁻² | Geopotential |
+| `t850` | Temperature at 850 hPa | K | Temperature |
+
+</Accordion>
+
+## Reference
+
+Weyn, J. A., Durran, D. R., and Caruana, R. (2020). Improving data-driven
+global weather prediction using deep convolutional neural networks on a
+cubed sphere. Journal of Advances in Modeling Earth Systems, 12(9),
+e2020MS002109.
+[doi:10.1029/2020MS002109](https://doi.org/10.1029/2020MS002109).

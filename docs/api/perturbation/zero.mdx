@@ -1,0 +1,60 @@
+---
+layout: overview
+title: earth2studio.perturbation.zero
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`Zero`](#earth2studio-perturbation-zero-Zero) | No perturbation scheme |
+
+### API
+
+<Anchor id="earth2studio-perturbation-zero-Zero">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.perturbation.zero.Zero()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+No perturbation scheme
+
+Primarily used for deterministic runs in ensemble workflows
+
+<Anchor id="earth2studio-perturbation-zero-Zero-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.perturbation.zero.Zero.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Apply perturbation method
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+xarray DataArray intended to apply perturbation on
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Unmodified input DataArray
+
+</Indent>
+</Indent>

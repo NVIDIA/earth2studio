@@ -1,0 +1,351 @@
+---
+layout: overview
+title: earth2studio.models.px.interpmodafno
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`InterpModAFNO`](#earth2studio-models-px-interpmodafno-InterpModAFNO) | ModAFNO interpolation for global prognostic models. Interpolates a forecast model |
+
+### API
+
+<Anchor id="earth2studio-models-px-interpmodafno-InterpModAFNO">
+
+<CodeBlock links={{"earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.interpmodafno.InterpModAFNO(
+    interp_model: torch.nn.Module,
+    center: torch.Tensor,
+    scale: torch.Tensor,
+    geop: torch.Tensor,
+    lsm: torch.Tensor,
+    px_model: earth2studio.models.px.base.PrognosticModel | None = None,
+    num_interp_steps: int = 6,
+    prepare_endpoint: collections.abc.Callable[[xr.DataArray], xarray.DataArray] | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin), [PrognosticMixin](./utils.mdx#earth2studio-models-px-utils-PrognosticMixin)
+
+ModAFNO interpolation for global prognostic models. Interpolates a forecast model
+to a shorter time-step size (by default from 6 to 1 hour). Operates on 0.25 degree
+lat-lon equirectangular grid with 73 variables.
+
+**Badges:** `region:global` `class:medium-range` `product:wind` `product:temp` `product:atmos` `year:2024` `gpu:40gb` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="interp_model" type="torch.nn.Module">
+The interpolation model that performs the time interpolation
+</ParamField>
+
+<ParamField path="center" type="torch.Tensor">
+Model center normalization tensor
+</ParamField>
+
+<ParamField path="scale" type="torch.Tensor">
+Model scale normalization tensors
+</ParamField>
+
+<ParamField path="geop" type="torch.Tensor">
+Geopotential height data used as a static feature
+</ParamField>
+
+<ParamField path="lsm" type="torch.Tensor">
+Land-sea mask data used as a static feature
+</ParamField>
+
+<ParamField path="px_model" type="PrognosticModel" default="None">
+[`PrognosticModel`](./base.mdx#earth2studio-models-px-base-PrognosticModel) — The base forecast model that produces the coarse time resolution forecasts. If
+not provide, should be set by the user before executing the model, by default
+None.
+</ParamField>
+
+<ParamField path="num_interp_steps" type="int" default="6">
+Number of interpolation steps to perform between forecast steps, by default 6
+</ParamField>
+
+<ParamField path="prepare_endpoint" type="Callable[[xr.DataArray], xr.DataArray]" default="None">
+Prepare the left interpolation endpoint without advancing time, for example
+by computing diagnostics absent from the base input. Applied after front
+hooks, including restored history. The public initial yield is unchanged.
+</ParamField>
+
+<Note>
+
+For more information on the model, please refer to:
+
+- https://catalog.ngc.nvidia.com/orgs/nvidia/teams/earth-2/models/afno_dx_fi-v1-era5
+- https://arxiv.org/abs/2410.18904
+
+</Note>
+
+<Warning>
+
+The model requires a base forecast model to be set before execution. This can be
+done by setting the `px_model` attribute or using the `load_model` method.
+
+</Warning>
+
+<ParamField path="stochastic" type="bool">
+Whether the coarse forecast model samples a random trajectory.
+</ParamField>
+
+<Anchor id="earth2studio-models-px-interpmodafno-InterpModAFNO-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpmodafno.InterpModAFNO.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return the complete interpolated forecast chunk without hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching the coarse prognostic model's signature.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Interpolated forecasts and coarse endpoints on the output grid,
+matching ``output_coords(x)``.
+
+</Indent>
+<Anchor id="earth2studio-models-px-interpmodafno-InterpModAFNO-create_iterator">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpmodafno.InterpModAFNO.create_iterator(
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, None, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield interpolated chunks, beginning with initialization's prediction.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-interpmodafno-InterpModAFNO-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpmodafno.InterpModAFNO.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, tuple[xarray.DataArray, typing.Any]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Initialize the coarse forecast and interpolate its forecast interval.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history matching the nested model's ``input_coords()``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[xr.DataArray, Any]]`
+
+Complete interpolated forecast chunk and the coarse forecast and
+nested continuation state. Iterator hooks are not applied.
+
+</Indent>
+<Anchor id="earth2studio-models-px-interpmodafno-InterpModAFNO-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpmodafno.InterpModAFNO.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature.
+
+</Indent>
+<Anchor id="earth2studio-models-px-interpmodafno-InterpModAFNO-load_default_package">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpmodafno.InterpModAFNO.load_default_package() -> earth2studio.models.auto.Package
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load prognostic package
+
+</Indent>
+<Anchor id="earth2studio-models-px-interpmodafno-InterpModAFNO-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpmodafno.InterpModAFNO.load_model(
+    package: earth2studio.models.auto.Package,
+    px_model: earth2studio.models.px.base.PrognosticModel | None = None
+) -> earth2studio.models.px.base.PrognosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load prognostic from package
+
+**Parameters:**
+
+<ParamField path="package" type="Package">
+[`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — Package to load model from
+</ParamField>
+
+<ParamField path="px_model" type="PrognosticModel | None" default="None">
+[`PrognosticModel`](./base.mdx#earth2studio-models-px-base-PrognosticModel) `| None` — The base forecast model that produces the coarse time resolution forecasts.
+If None, should be set manually, by default None
+</ParamField>
+
+**Returns:** [`PrognosticModel`](./base.mdx#earth2studio-models-px-base-PrognosticModel)
+
+Prognostic model
+
+</Indent>
+<Anchor id="earth2studio-models-px-interpmodafno-InterpModAFNO-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpmodafno.InterpModAFNO.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the prognostic model.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray output signature.
+
+</Indent>
+<Anchor id="earth2studio-models-px-interpmodafno-InterpModAFNO-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpmodafno.InterpModAFNO.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed the coarse forecast model's isolated random stream.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed forwarded to the stochastic coarse model.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset an existing stream, by default True. Deterministic coarse
+models require no random stream.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-interpmodafno-InterpModAFNO-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.interpmodafno.InterpModAFNO.step(
+    y: xarray.DataArray,
+    state: tuple[xarray.DataArray, typing.Any]
+) -> tuple[xarray.DataArray, tuple[xarray.DataArray, typing.Any]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance the coarse model using edits to the published coarse endpoints.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous interpolated chunk. Edits at the coarse forecast's lead times
+are transferred to the nested model's retained fields.
+</ParamField>
+
+<ParamField path="state" type="tuple[xr.DataArray, Any]">
+Coarse forecast and nested state returned by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[xr.DataArray, Any]]`
+
+Next complete interpolated chunk and updated state, without hooks.
+
+</Indent>
+</Indent>

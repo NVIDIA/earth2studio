@@ -1,0 +1,421 @@
+---
+layout: overview
+title: earth2studio.models.px.dxwrapper
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`DiagnosticWrapper`](#earth2studio-models-px-dxwrapper-DiagnosticWrapper) | Compose a native DataArray prognostic with one or more diagnostics. |
+| [`PrepareDxInputCoords`](#earth2studio-models-px-dxwrapper-PrepareDxInputCoords) | Signature-only preparation of diagnostic input. |
+| [`PrepareDxInputTensor`](#earth2studio-models-px-dxwrapper-PrepareDxInputTensor) | Preparation of a diagnostic's labelled input field. |
+| [`PrepareInputCoordsDefault`](#earth2studio-models-px-dxwrapper-PrepareInputCoordsDefault) | Plan variable selection and geographic interpolation without field allocation. |
+| [`PrepareInputTensorDefault`](#earth2studio-models-px-dxwrapper-PrepareInputTensorDefault) | Select labelled variables and interpolate only when geographic grids differ. |
+| [`PrepareOutputCoords`](#earth2studio-models-px-dxwrapper-PrepareOutputCoords) | Signature-only preparation of composed output. |
+| [`PrepareOutputCoordsDefault`](#earth2studio-models-px-dxwrapper-PrepareOutputCoordsDefault) | Plan concatenation on the final diagnostic grid, with an optional base crop. |
+| [`PrepareOutputTensor`](#earth2studio-models-px-dxwrapper-PrepareOutputTensor) | Preparation of the composed labelled output field. |
+| [`PrepareOutputTensorDefault`](#earth2studio-models-px-dxwrapper-PrepareOutputTensorDefault) | Concatenate diagnostics and, where compatible, the base field or its crop. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-models-px-dxwrapper-DiagnosticWrapper">
+
+<CodeBlock links={{"earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel","earth2studio.models.dx.DiagnosticModel":"../dx/base.mdx#earth2studio-models-dx-base-DiagnosticModel","earth2studio.models.px.dxwrapper.PrepareDxInputCoords":"#earth2studio-models-px-dxwrapper-PrepareDxInputCoords","earth2studio.models.px.dxwrapper.PrepareDxInputTensor":"#earth2studio-models-px-dxwrapper-PrepareDxInputTensor","earth2studio.models.px.dxwrapper.PrepareOutputCoords":"#earth2studio-models-px-dxwrapper-PrepareOutputCoords","earth2studio.models.px.dxwrapper.PrepareOutputTensor":"#earth2studio-models-px-dxwrapper-PrepareOutputTensor"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.dxwrapper.DiagnosticWrapper(
+    px_model: earth2studio.models.px.base.PrognosticModel,
+    dx_model: earth2studio.models.dx.DiagnosticModel | list[earth2studio.models.dx.DiagnosticModel],
+    prepare_dx_input_coords: earth2studio.models.px.dxwrapper.PrepareDxInputCoords | list[earth2studio.models.px.dxwrapper.PrepareDxInputCoords] | None = None,
+    prepare_dx_input_tensor: earth2studio.models.px.dxwrapper.PrepareDxInputTensor | list[earth2studio.models.px.dxwrapper.PrepareDxInputTensor] | None = None,
+    prepare_output_coords: earth2studio.models.px.dxwrapper.PrepareOutputCoords | None = None,
+    prepare_output_tensor: earth2studio.models.px.dxwrapper.PrepareOutputTensor | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [PrognosticMixin](./utils.mdx#earth2studio-models-px-utils-PrognosticMixin)
+
+Compose a native DataArray prognostic with one or more diagnostics.
+
+Preparation callables customize signature planning, interpolation and output
+concatenation. Tensor-named preparation slots now consume labelled fields.
+The explicit state retains the nested prognostic continuation and any fields
+that are absent from the published diagnostic grid.
+
+<ParamField path="stochastic" type="bool">
+Whether any nested model is stochastic.
+</ParamField>
+<Anchor id="earth2studio-models-px-dxwrapper-DiagnosticWrapper-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.dxwrapper.DiagnosticWrapper.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance the nested model once and diagnose its output, without hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching the nested model's input signature.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Forecast transformed by the configured diagnostic pipeline and
+output preparation function.
+
+</Indent>
+<Anchor id="earth2studio-models-px-dxwrapper-DiagnosticWrapper-create_iterator">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.dxwrapper.DiagnosticWrapper.create_iterator(
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, None, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield diagnosed forecasts, beginning with initialization's prediction.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-dxwrapper-DiagnosticWrapper-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.dxwrapper.DiagnosticWrapper.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, typing.Any]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first diagnosed forecast and its explicit continuation.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history matching the nested prognostic model's input signature.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, Any]`
+
+First diagnosed forecast and nested continuation state, retained native
+fields when needed, variable labels and diagnostic sampling seed.
+Iterator hooks are not applied.
+
+</Indent>
+<Anchor id="earth2studio-models-px-dxwrapper-DiagnosticWrapper-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.dxwrapper.DiagnosticWrapper.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature of the nested
+prognostic model.
+
+</Indent>
+<Anchor id="earth2studio-models-px-dxwrapper-DiagnosticWrapper-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.dxwrapper.DiagnosticWrapper.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the prognostic model.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray output signature composed from the
+nested prognostic and diagnostic models.
+
+</Indent>
+<Anchor id="earth2studio-models-px-dxwrapper-DiagnosticWrapper-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.dxwrapper.DiagnosticWrapper.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Set each stochastic component's random stream.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Base seed; each component receives a distinct offset.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset initialized component streams, by default True.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-dxwrapper-DiagnosticWrapper-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.dxwrapper.DiagnosticWrapper.step(
+    y: xarray.DataArray,
+    state: typing.Any
+) -> tuple[xarray.DataArray, typing.Any]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance the nested continuation, applying edits to retained public fields.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous diagnosed forecast. Edits to overlapping prognostic fields
+are transferred to the nested model's input.
+</ParamField>
+
+<ParamField path="state" type="Any">
+Wrapper continuation state returned by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, Any]`
+
+Next diagnosed forecast and updated wrapper state, without hooks.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-models-px-dxwrapper-PrepareDxInputCoords">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.dxwrapper.PrepareDxInputCoords()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Protocol</Badge>
+
+Signature-only preparation of diagnostic input.
+
+</Indent>
+
+<Anchor id="earth2studio-models-px-dxwrapper-PrepareDxInputTensor">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.dxwrapper.PrepareDxInputTensor()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Protocol</Badge>
+
+Preparation of a diagnostic's labelled input field.
+
+</Indent>
+
+<Anchor id="earth2studio-models-px-dxwrapper-PrepareInputCoordsDefault">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.dxwrapper.PrepareInputCoordsDefault()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Plan variable selection and geographic interpolation without field allocation.
+
+</Indent>
+
+<Anchor id="earth2studio-models-px-dxwrapper-PrepareInputTensorDefault">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.dxwrapper.PrepareInputTensorDefault()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Select labelled variables and interpolate only when geographic grids differ.
+
+</Indent>
+
+<Anchor id="earth2studio-models-px-dxwrapper-PrepareOutputCoords">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.dxwrapper.PrepareOutputCoords()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Protocol</Badge>
+
+Signature-only preparation of composed output.
+
+</Indent>
+
+<Anchor id="earth2studio-models-px-dxwrapper-PrepareOutputCoordsDefault">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.dxwrapper.PrepareOutputCoordsDefault()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Plan concatenation on the final diagnostic grid, with an optional base crop.
+
+</Indent>
+
+<Anchor id="earth2studio-models-px-dxwrapper-PrepareOutputTensor">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.dxwrapper.PrepareOutputTensor()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Protocol</Badge>
+
+Preparation of the composed labelled output field.
+
+</Indent>
+
+<Anchor id="earth2studio-models-px-dxwrapper-PrepareOutputTensorDefault">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.dxwrapper.PrepareOutputTensorDefault()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`
+
+Concatenate diagnostics and, where compatible, the base field or its crop.
+
+<Anchor id="earth2studio-models-px-dxwrapper-PrepareOutputTensorDefault-forward">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.dxwrapper.PrepareOutputTensorDefault.forward(
+    px_x: xarray.DataArray,
+    dx_x: list[xarray.DataArray]
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Combine compatible fields on the final diagnostic's labelled grid.
+
+</Indent>
+</Indent>

@@ -1,0 +1,219 @@
+---
+layout: overview
+title: earth2studio.models.da.interp
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`InterpEquirectangular`](#earth2studio-models-da-interp-InterpEquirectangular) | Interpolation assimilation model that interpolates sparse observations to a |
+
+### API
+
+<Anchor id="earth2studio-models-da-interp-InterpEquirectangular">
+
+<CodeBlock links={{"earth2studio.utils.type.TimeTolerance":"../../utils/type.mdx#earth2studio-utils-type-TimeTolerance"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.da.interp.InterpEquirectangular(
+    lat: numpy.ndarray | None = None,
+    lon: numpy.ndarray | None = None,
+    interp_method: str = 'smolyak',
+    time_tolerance: earth2studio.utils.type.TimeTolerance = np.timedelta64(10, 'm')
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`
+
+Interpolation assimilation model that interpolates sparse observations to a
+lat-lon grid.
+
+This is a sample implementation of an AssimilationModel that:
+- Accepts DataFrames with observations (time, lat, lon, observation, variable)
+- Interpolates observations to a regular lat-lon grid using specified method
+- Validates input observations against schema constraints
+- Supports interpolation methods: 'nearest' or 'smolyak' (Smolyak sparse grid algorithm)
+
+**Badges:** `region:global` `region:na` `class:data-assimilation` `product:atmos` `product:insitu` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="lat" type="np.ndarray | None" default="None">
+Latitude coordinates for output grid, by default None (uses default grid over
+CONUS)
+</ParamField>
+
+<ParamField path="lon" type="np.ndarray | None" default="None">
+Longitude coordinates for output grid, by default None (uses default
+grid over CONUS)
+</ParamField>
+
+<ParamField path="interp_method" type="str" default="'smolyak'">
+Interpolation method to use: 'nearest' or 'smolyak', by default "smolyak"
+</ParamField>
+
+<ParamField path="time_tolerance" type="TimeTolerance" default="np.timedelta64(10, 'm')">
+[`TimeTolerance`](../../utils/type.mdx#earth2studio-utils-type-TimeTolerance) — Time tolerance for filtering observations. Observations within the tolerance
+window around each requested time will be used for interpolation, by default
+np.timedelta64(10, "m")
+</ParamField>
+
+**Raises:**
+
+- `ValueError`: If interp_method is not one of the supported methods
+
+<Anchor id="earth2studio-models-da-interp-InterpEquirectangular-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.interp.InterpEquirectangular.__call__(
+    obs: pandas.DataFrame
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Interpolate one independent observation batch onto the output grid.
+
+**Parameters:**
+
+<ParamField path="obs" type="pd.DataFrame">
+Observations matching ``input_coords()``, with analysis times in
+``attrs["request_time"]`` and optional output ``attrs["variable"]``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Analysis with dimensions ``(time, variable, lat, lon)``. Grid fields
+without observations in the time window contain NaNs.
+
+**Raises:**
+
+- `ValueError`: If request times or required observation columns are missing.
+
+</Indent>
+<Anchor id="earth2studio-models-da-interp-InterpEquirectangular-default_sources">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.interp.InterpEquirectangular.default_sources() -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return no recommended data sources.
+
+This is a sample model that accepts observations from any provider that
+reports the supported variables, so the choice is left to the caller.
+
+**Returns:** `None`
+
+Observation data sources are chosen by the caller.
+
+</Indent>
+<Anchor id="earth2studio-models-da-interp-InterpEquirectangular-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.FrameSchema":"../../utils/type.mdx#earth2studio-utils-type-FrameSchema"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.interp.InterpEquirectangular.input_coords() -> earth2studio.utils.type.FrameSchema
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Observation input schema of the assimilation model.
+
+**Returns:** [`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema)
+
+Required observation DataFrame fields.
+The variable field lists acceptable values; time, lat, lon, and
+observation fields have dynamic values.
+
+</Indent>
+<Anchor id="earth2studio-models-da-interp-InterpEquirectangular-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.FrameSchema":"../../utils/type.mdx#earth2studio-utils-type-FrameSchema","earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.interp.InterpEquirectangular.output_coords(
+    obs: earth2studio.utils.type.FrameSchema | None = None,
+    request_time: numpy.ndarray | None = None,
+    variable: numpy.ndarray | None = None
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the assimilation model.
+
+**Parameters:**
+
+<ParamField path="obs" type="FrameSchema | None" default="None">
+[`FrameSchema`](../../utils/type.mdx#earth2studio-utils-type-FrameSchema) `| None` — Observation schema; output geometry is configured at construction.
+</ParamField>
+
+<ParamField path="request_time" type="np.ndarray | None" default="None">
+Analysis valid times, by default None (an unspecified time).
+</ParamField>
+
+<ParamField path="variable" type="np.ndarray | None" default="None">
+Output variables, by default None (all supported variables)
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free analysis signature,
+using time, variable, lat, and lon dimensions.
+
+</Indent>
+<Anchor id="earth2studio-models-da-interp-InterpEquirectangular-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.da.interp.InterpEquirectangular.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+No-op: interpolation is deterministic.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Unused seed.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Unused reset flag, by default True.
+</ParamField>
+
+</Indent>
+</Indent>

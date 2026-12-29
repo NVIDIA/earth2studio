@@ -1,0 +1,483 @@
+---
+layout: overview
+title: earth2studio.statistics.rmse
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`mae`](#earth2studio-statistics-rmse-mae) | Statistic for calculating the mean absolute error of two arrays |
+| [`rmse`](#earth2studio-statistics-rmse-rmse) | Statistic for calculating the root mean squared error of two arrays |
+| [`skill_spread`](#earth2studio-statistics-rmse-skill_spread) | Metric for calculating the skill/spread ratio of an ensemble forecast. |
+| [`spread_skill_ratio`](#earth2studio-statistics-rmse-spread_skill_ratio) | Metric for calculating the spread/skill ratio of an ensemble forecast. |
+
+### API
+
+<Anchor id="earth2studio-statistics-rmse-mae">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.statistics.rmse.mae()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [rmse](#earth2studio-statistics-rmse-rmse)
+
+Statistic for calculating the mean absolute error of two arrays
+over a set of given dimensions.
+
+**Parameters:**
+
+<ParamField path="reduction_dimensions" type="List[str]">
+A list of names corresponding to dimensions to perform the
+statistical reduction over. Example: ['lat', 'lon']
+</ParamField>
+
+<ParamField path="weights" type="torch.Tensor | np.ndarray | None = None" default="None">
+An array containing weights to assign to the reduction dimensions.
+Note that these weights must have the same number of dimensions
+as passed in reduction_dimensions.
+Example: if reduction_dimensions = ['lat', 'lon'] then
+assert weights.ndim == 2.
+</ParamField>
+
+<ParamField path="batch_update" type="bool = False" default="False">
+Whether to apply batch updates to the rmse with each invocation of __call__.
+This is particularly useful when data is received in a stream of batches. Each
+invocation of __call__ will return the running rmse. In particular, it will apply
+the square root operation after calculating the running mean squared error.
+</ParamField>
+
+<ParamField path="ensemble_dimension" type="str | None = None" default="None">
+Compute ensemble mean over this dimension before computing MAE. If None (default),
+no reduction is performed.
+</ParamField>
+
+<Anchor id="earth2studio-statistics-rmse-mae-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.statistics.rmse.mae.__call__(
+    x: xarray.DataArray,
+    y: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Apply metric to data `x` and `y`, reducing over `reduction_dims`.
+`y` must have every dimension of `x` except the ensemble dimension, if the
+metric has one, with matching coordinate values; it is transposed to
+`x`'s order, not broadcast.
+
+If batch_update was passed True upon metric initialization then this method
+returns the running sample MAE over all seen batches.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Input array, typically the forecast or prediction array, but MAE is
+symmetric with respect to `x` and `y`.
+`reduction_dimensions` must be in the dimensions of x.
+</ParamField>
+
+<ParamField path="y" type="xr.DataArray">
+Input array #2 intended to be used as validation data, but MAE is symmetric
+with respect to `x` and `y`.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Returns mean absolute error array with appropriate reduced coordinates.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-statistics-rmse-rmse">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.statistics.rmse.rmse(
+    reduction_dimensions: list[str],
+    weights: torch.Tensor | numpy.ndarray | None = None,
+    batch_update: bool = False,
+    ensemble_dimension: str | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Statistic for calculating the root mean squared error of two arrays
+over a set of given dimensions.
+
+**Parameters:**
+
+<ParamField path="reduction_dimensions" type="List[str]">
+A list of names corresponding to dimensions to perform the
+statistical reduction over. Example: ['lat', 'lon']
+</ParamField>
+
+<ParamField path="weights" type="torch.Tensor | np.ndarray | None = None" default="None">
+An array containing weights to assign to the reduction dimensions.
+Note that these weights must have the same number of dimensions
+as passed in reduction_dimensions.
+Example: if reduction_dimensions = ['lat', 'lon'] then
+assert weights.ndim == 2.
+</ParamField>
+
+<ParamField path="batch_update" type="bool = False" default="False">
+Whether to apply batch updates to the rmse with each invocation of __call__.
+This is particularly useful when data is received in a stream of batches. Each
+invocation of __call__ will return the running rmse. In particular, it will apply
+the square root operation after calculating the running mean squared error.
+</ParamField>
+
+<ParamField path="ensemble_dimension" type="str | None = None" default="None">
+Compute ensemble mean over this dimension before computing RMSE. If None (default),
+no reduction is performed.
+</ParamField>
+
+<ParamField path="ensemble_mean" type="= mean([ensemble_dimension])">
+</ParamField>
+
+<ParamField path="mean">
+</ParamField>
+
+<ParamField path="reduction_dimensions" type="list[str]">
+</ParamField>
+<Anchor id="earth2studio-statistics-rmse-rmse-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.statistics.rmse.rmse.__call__(
+    x: xarray.DataArray,
+    y: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Apply metric to data `x` and `y`, reducing over `reduction_dims`.
+`y` must have every dimension of `x` except the ensemble dimension, if the
+metric has one, with matching coordinate values; it is transposed to
+`x`'s order, not broadcast.
+
+If batch_update was passed True upon metric initialization then this method
+returns the running sample RMSE over all seen batches.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Input array, typically the forecast or prediction array, but RMSE is
+symmetric with respect to `x` and `y`.
+`reduction_dimensions` must be in the dimensions of x.
+</ParamField>
+
+<ParamField path="y" type="xr.DataArray">
+Input array #2 intended to be used as validation data, but RMSE is symmetric
+with respect to `x` and `y`.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Returns root mean squared error array with appropriate reduced coordinates.
+
+</Indent>
+<Anchor id="earth2studio-statistics-rmse-rmse-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.statistics.rmse.rmse.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the computed statistic, corresponding to the given input coordinates
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate system to transform into output_coords
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Coordinate system of the statistic output
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-statistics-rmse-skill_spread">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.statistics.rmse.skill_spread()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** [spread_skill_ratio](#earth2studio-statistics-rmse-spread_skill_ratio)
+
+Metric for calculating the skill/spread ratio of an ensemble forecast.
+
+Specifically, the spread is defined as the standard deviation of the ensemble
+forecast. The skill is defined as the rmse of the ensemble mean prediction. The
+ratio of these two quantities is defined as the spread/skill ratio.
+
+This method, instead of returning the ratio, returns the individual components
+of the ratio, i.e. the spread and the skill.
+
+<Anchor id="earth2studio-statistics-rmse-skill_spread-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.statistics.rmse.skill_spread.__call__(
+    x: xarray.DataArray,
+    y: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Apply metric to data `x` and `y`, reducing over `reduction_dims`.
+`y` must have every dimension of `x` except the ensemble dimension, if the
+metric has one, with matching coordinate values; it is transposed to
+`x`'s order, not broadcast.
+
+If batch_update was passed True upon metric initialization then this method
+returns the running sample MSE and variance over all seen batches.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+The ensemble forecast input array. This is the array over which the
+ensemble mean and spread are calculated with respect to.
+`reduction_dimensions` must be in the dimensions of x.
+</ParamField>
+
+<ParamField path="y" type="xr.DataArray">
+The observation input array.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Returns an array containing MSE and variance, stacked along a leading
+`metric` dimension, with appropriate reduced coordinates.
+
+</Indent>
+<Anchor id="earth2studio-statistics-rmse-skill_spread-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.statistics.rmse.skill_spread.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the computed statistic, corresponding to the given input coordinates
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate system to transform into output_coords
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Coordinate system of the statistic output with a leading `metric`
+dimension
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-statistics-rmse-spread_skill_ratio">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.statistics.rmse.spread_skill_ratio(
+    ensemble_dimension: str,
+    reduction_dimensions: list[str],
+    ensemble_weights: torch.Tensor | numpy.ndarray | None = None,
+    reduction_weights: torch.Tensor | numpy.ndarray | None = None,
+    ensemble_batch_update: bool = False,
+    reduction_batch_update: bool = False
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Metric for calculating the spread/skill ratio of an ensemble forecast.
+
+ Specifically, the spread is defined as the standard deviation of the ensemble
+ forecast. The skill is defined as the rmse of the ensemble mean prediction. The
+ ratio of these two quantities is defined as the spread/skill ratio.
+
+**Parameters:**
+
+<ParamField path="ensemble_dimension" type="str">
+The dimension over which the spread and skill are calculated over.
+This should usually be "ensemble".
+</ParamField>
+
+<ParamField path="reduction_dimensions" type="list[str]">
+Dimensions to reduce (mean) the spread/skill ratio over. This is commonly done
+over time but can also be the globe or some region.
+Example: ['time', 'lat', 'lon']
+</ParamField>
+
+<ParamField path="ensemble_weights" type="torch.Tensor | np.ndarray | None" default="None">
+A one-dimensional array containing weights to assign to the ensemble_dimension,
+by default None.
+</ParamField>
+
+<ParamField path="reduction_weights" type="torch.Tensor | np.ndarray | None" default="None">
+An array containing weights to assign to the reduction dimensions.
+Note that these weights must have the same number of dimensions
+as passed in reduction_dimensions.
+Example: if reduction_dimensions = ['lat', 'lon'] then
+assert weights.ndim == 2. Ignored if None, by default None.
+</ParamField>
+
+<ParamField path="ensemble_batch_update" type="bool" default="False">
+Whether to apply batch updates to the ensemble mean and variance components
+of the spread and skill with each invocation of __call__. This is particularly
+useful when ensemble data is received in a stream of batches. Each invocation of
+__call__ will return the running spread/skill ratio., by default False.
+</ParamField>
+
+<ParamField path="reduction_batch_update" type="bool" default="False">
+Whether to apply batch updates to the reduction rmse and averaging components
+of the spread/skill with each invocation of __call__. This is particularly
+useful when time data is received in a stream of batches., by default False.
+</ParamField>
+
+<ParamField path="ensemble_dimension" type="= [ensemble_dimension]">
+</ParamField>
+
+<ParamField path="ensemble_mean">
+</ParamField>
+
+<ParamField path="ensemble_var">
+</ParamField>
+
+<ParamField path="reduced_mean">
+</ParamField>
+
+<ParamField path="reduced_rmse">
+</ParamField>
+
+<ParamField path="reduction_dimensions" type="list[str]">
+</ParamField>
+<Anchor id="earth2studio-statistics-rmse-spread_skill_ratio-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.statistics.rmse.spread_skill_ratio.__call__(
+    x: xarray.DataArray,
+    y: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Apply metric to data `x` and `y`, reducing over `reduction_dims`.
+`y` must have every dimension of `x` except the ensemble dimension, if the
+metric has one, with matching coordinate values; it is transposed to
+`x`'s order, not broadcast.
+
+If batch_update was passed True upon metric initialization then this method
+returns the running sample RMSE over all seen batches.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+The ensemble forecast input array. This is the array over which the
+ensemble mean and spread are calculated with respect to.
+`reduction_dimensions` must be in the dimensions of x.
+</ParamField>
+
+<ParamField path="y" type="xr.DataArray">
+The observation input array.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Returns spread/skill ratio array with appropriate reduced coordinates.
+
+</Indent>
+<Anchor id="earth2studio-statistics-rmse-spread_skill_ratio-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.statistics.rmse.spread_skill_ratio.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the computed statistic, corresponding to the given input coordinates
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate system to transform into output_coords
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Coordinate system of the statistic output
+
+</Indent>
+</Indent>

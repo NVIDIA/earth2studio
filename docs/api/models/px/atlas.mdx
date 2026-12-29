@@ -1,0 +1,412 @@
+---
+layout: overview
+title: earth2studio.models.px.atlas
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`Atlas`](#earth2studio-models-px-atlas-Atlas) | Atlas prognostic model for ERA5 variables on a 0.25° global lat-lon grid. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+| [`npdt64_to_naive_utc`](#earth2studio-models-px-atlas-npdt64_to_naive_utc) | - |
+
+### API
+
+<Anchor id="earth2studio-models-px-atlas-Atlas">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.atlas.Atlas(
+    autoencoders: torch.nn.ModuleList,
+    autoencoder_processors: torch.nn.ModuleList,
+    model: torch.nn.Module,
+    model_processor: torch.nn.Module,
+    sinterpolant: torch.nn.Module,
+    sinterpolant_sample_steps: int = 60
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin), [PrognosticMixin](./utils.mdx#earth2studio-models-px-utils-PrognosticMixin)
+
+Atlas prognostic model for ERA5 variables on a 0.25° global lat-lon grid.
+
+Atlas consumes two input lead times (t-6h and t) and predicts a single step at
+t+6h on a 721x1440 latitude-longitude grid.
+
+**Badges:** `region:global` `class:medium-range` `product:wind` `product:precip` `product:temp` `product:atmos` `year:2026` `gpu:80gb` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="autoencoders" type="nn.ModuleList">
+List of autoencoders for the full-resolution physical state.
+</ParamField>
+
+<ParamField path="autoencoder_processors" type="nn.ModuleList">
+List of autoencoder processors for the full-resolution physical state.
+</ParamField>
+
+<ParamField path="model" type="nn.Module">
+Model for the full-resolution physical state.
+</ParamField>
+
+<ParamField path="model_processor" type="nn.Module">
+Model processor for the full-resolution physical state.
+</ParamField>
+
+<ParamField path="sinterpolant" type="nn.Module">
+Stochastic interpolant for the low-resolution latent state.
+</ParamField>
+
+<ParamField path="sinterpolant_sample_steps" type="int" default="60">
+Number of steps to sample for the stochastic interpolant.
+</ParamField>
+
+<Note>
+
+For more information see the following references:
+
+- https://huggingface.co/nvidia/atlas-era5
+The model performs autoregressive timestepping using a full-resolution physical
+state and an internal low-resolution latent state. For rollouts longer than one
+step use ``create_iterator`` or ``initialize`` followed by repeated ``step`` calls,
+which carry the latent and random-stream state forward. Chaining ``__call__``
+does not carry this state and will not reproduce the model rollout.
+For best inference performance, set the environment variable `TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=1`.
+This is on by default in NGC containers, but other environments may need to set it manually.
+
+</Note>
+
+<Anchor id="earth2studio-models-px-atlas-Atlas-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.atlas.Atlas.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Sample a six-hour forecast from two input frames, without hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+First forecast matching ``output_coords(x)``. Use ``initialize``
+to retain latent state for continuation.
+
+</Indent>
+<Anchor id="earth2studio-models-px-atlas-Atlas-create_iterator">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.atlas.Atlas.create_iterator(
+    x: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, None, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield six-hour forecasts starting with the first prediction.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial history matching ``input_coords()``.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-atlas-Atlas-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.atlas.Atlas.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend ARCO ERA5 initial conditions.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+Raw ARCO ERA5 source for the input slot.
+
+</Indent>
+<Anchor id="earth2studio-models-px-atlas-Atlas-initialize">
+
+<CodeBlock links={{"earth2studio.models.px.atlas._AtlasState":"#earth2studio-models-px-atlas-_AtlasState"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.atlas.Atlas.initialize(
+    x: xarray.DataArray
+) -> tuple[xarray.DataArray, earth2studio.models.px.atlas._AtlasState]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Predict the first forecast and retain history, latent and sampling state.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Two-frame initial history matching ``input_coords()``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, _AtlasState]`
+
+First six-hour forecast and continuation history, latent fields and
+random-stream state. Iterator hooks are not applied.
+
+</Indent>
+<Anchor id="earth2studio-models-px-atlas-Atlas-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.atlas.Atlas.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature with lead times
+``[-6h, 0h]`` and the module-level ``VARIABLES`` on the 0.25 degree
+latitude/longitude grid (721 latitudes, 1440 longitudes).
+
+</Indent>
+<Anchor id="earth2studio-models-px-atlas-Atlas-load_default_package">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.atlas.Atlas.load_default_package() -> earth2studio.models.auto.Package
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load the default package for the Atlas model.
+
+</Indent>
+<Anchor id="earth2studio-models-px-atlas-Atlas-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.atlas.Atlas.load_model(
+    package: earth2studio.models.auto.Package
+) -> earth2studio.models.px.base.PrognosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Instantiate and load Atlas from a package.
+
+</Indent>
+<Anchor id="earth2studio-models-px-atlas-Atlas-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.atlas.Atlas.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the prognostic model.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray output signature six hours after the
+final input lead time, preserving input variables, grid, and
+leading dimensions.
+
+</Indent>
+<Anchor id="earth2studio-models-px-atlas-Atlas-prep_next_input">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.atlas.Atlas.prep_next_input(
+    x_pred: xarray.DataArray,
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Update the two-frame input history with the latest forecast.
+
+Atlas requires two lead times as input but predicts one, so the history is a
+sliding window. This is used internally by ``step``; callers should use
+``initialize`` and ``step`` (or ``create_iterator``) for rollouts.
+
+**Parameters:**
+
+<ParamField path="x_pred" type="xr.DataArray">
+Forecast from the previous step.
+</ParamField>
+
+<ParamField path="x" type="xr.DataArray">
+Previous two-frame history.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Updated two-frame history, carrying prediction metadata.
+
+</Indent>
+<Anchor id="earth2studio-models-px-atlas-Atlas-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.atlas.Atlas.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed Atlas's stochastic interpolant sampling state.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for latent sampling.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset existing sampling state, by default True.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-atlas-Atlas-step">
+
+<CodeBlock links={{"earth2studio.models.px.atlas._AtlasState":"#earth2studio-models-px-atlas-_AtlasState"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.atlas.Atlas.step(
+    y: xarray.DataArray,
+    state: earth2studio.models.px.atlas._AtlasState
+) -> tuple[xarray.DataArray, earth2studio.models.px.atlas._AtlasState]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance from explicit history, latent and RNG state without modifying them.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="state" type="_AtlasState">
+Continuation history, latent fields and random-stream state returned
+by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, _AtlasState]`
+
+Next six-hour forecast and updated state, without iterator hooks.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-models-px-atlas-npdt64_to_naive_utc">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.atlas.npdt64_to_naive_utc(
+    t: numpy.datetime64
+) -> datetime.datetime
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Running Atlas-CRPS Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/02_medium_range/06_atlas_inference">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

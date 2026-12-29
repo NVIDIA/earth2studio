@@ -1,0 +1,214 @@
+---
+layout: overview
+title: earth2studio.models.dx.precipitation_afno
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`PrecipitationAFNO`](#earth2studio-models-dx-precipitation_afno-PrecipitationAFNO) | Precipitation AFNO diagnsotic model. Predicts the total precipation parameter |
+
+### API
+
+<Anchor id="earth2studio-models-dx-precipitation_afno-PrecipitationAFNO">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.dx.PrecipitationAFNO(
+    core_model: torch.nn.Module,
+    center: torch.Tensor,
+    scale: torch.Tensor
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin)
+
+Precipitation AFNO diagnsotic model. Predicts the total precipation parameter
+which is the accumulated amount of liquid and frozen water (rain or snow) with
+units m. This model was trained on ERA5 data and predicts the 6-hourly accumulated
+total precipitation at the validity date and time. This model uses an 20 atmospheric
+inputs and outputs one on a 0.25 degree lat-lon grid (south-pole excluding)
+[720 x 1440].
+
+Note:
+    This checkpoint is from Parthik et al. 2022:
+
+    - https://arxiv.org/abs/2202.11214
+    - https://github.com/NVlabs/FourCastNet
+
+**Badges:** `region:global` `class:medium-range` `product:precip` `year:2022` `gpu:40gb` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="core_model" type="torch.nn.Module">
+Core pytorch model
+</ParamField>
+
+<ParamField path="center" type="torch.Tensor">
+Model center normalization tensor of size [20,1,1]
+</ParamField>
+
+<ParamField path="scale" type="torch.Tensor">
+Model scale normalization tensor of size [20,1,1]
+</ParamField>
+
+<ParamField path="eps" type="= 1e-05">
+</ParamField>
+<Anchor id="earth2studio-models-dx-precipitation_afno-PrecipitationAFNO-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.PrecipitationAFNO.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Predict six-hour accumulated precipitation from an atmospheric DataArray.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+NumPy- or CuPy-backed atmospheric input on the FCN grid.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Six-hour total precipitation with variable tp06 on the input device.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-precipitation_afno-PrecipitationAFNO-default_sources">
+
+<CodeBlock links={{"earth2studio.data.base.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.PrecipitationAFNO.default_sources() -> earth2studio.data.base.DataSource
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend the WeatherBench2 ERA5 data source.
+
+**Returns:** [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource)
+
+``WB2ERA5`` data source for the input slot, including relative humidity.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-precipitation_afno-PrecipitationAFNO-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.PrecipitationAFNO.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the diagnostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature for atmospheric fields
+on the FCN grid.
+
+</Indent>
+<Anchor id="earth2studio-models-dx-precipitation_afno-PrecipitationAFNO-load_default_package">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.PrecipitationAFNO.load_default_package() -> earth2studio.models.auto.Package
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Default pre-trained precipation model package from Nvidia model registry
+
+</Indent>
+<Anchor id="earth2studio-models-dx-precipitation_afno-PrecipitationAFNO-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.dx.base.DiagnosticModel":"./base.mdx#earth2studio-models-dx-base-DiagnosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.PrecipitationAFNO.load_model(
+    package: earth2studio.models.auto.Package
+) -> earth2studio.models.dx.base.DiagnosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load diagnostic from package
+
+</Indent>
+<Anchor id="earth2studio-models-dx-precipitation_afno-PrecipitationAFNO-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.dx.PrecipitationAFNO.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the diagnostic model.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray output signature for six-hour accumulated
+total precipitation, with variable ``tp06``, preserving leading
+dimensions and the FCN grid.
+
+</Indent>
+</Indent>
+
+{/* BEGIN GENERATED EXAMPLE BACKREFERENCES */}
+
+## Examples
+
+<CardGroup cols={2}>
+  <Card title="Running Diagnostic Inference" icon="fa-solid fa-flask" href="/earth2studio/examples/01_getting_started/02_diagnostic_workflow">
+    Open the runnable example and its source downloads.
+  </Card>
+</CardGroup>
+
+{/* END GENERATED EXAMPLE BACKREFERENCES */}

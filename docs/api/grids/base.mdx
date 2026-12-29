@@ -1,0 +1,220 @@
+---
+layout: overview
+title: earth2studio.grids.base
+---
+Grid and regridder protocols and Earth2Studio metadata keys.
+
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`GridDefinition`](#earth2studio-grids-base-GridDefinition) | Describe spatial geometry through a structural interface. |
+| [`Regridder`](#earth2studio-grids-base-Regridder) | Map fields from a source grid onto a target grid. |
+
+### API
+
+<Anchor id="earth2studio-grids-base-GridDefinition">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.grids.GridDefinition()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Protocol</Badge>
+
+Describe spatial geometry through a structural interface.
+
+<ParamField path="attrs" type="dict[str, Any]">
+Return serializable Xarray attributes.
+</ParamField>
+
+<ParamField path="crs" type="CRS | None">
+Return the native coordinate reference system, if defined.
+</ParamField>
+
+<ParamField path="dims" type="tuple[str, ...]">
+Return ordered spatial dimensions.
+</ParamField>
+
+<ParamField path="shape" type="tuple[int, ...]">
+Return the spatial shape.
+</ParamField>
+
+<ParamField path="topology" type="GridTopology">
+Return the grid topology.
+</ParamField>
+<Anchor id="earth2studio-grids-base-GridDefinition-cell_bounds">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.GridDefinition.cell_bounds(
+    indexes: collections.abc.Mapping[str, numpy.typing.NDArray[typing.Any]]
+) -> xarray.Coordinates | None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return geographic cell boundaries when available.
+
+</Indent>
+<Anchor id="earth2studio-grids-base-GridDefinition-coords">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.GridDefinition.coords(
+    indexes: collections.abc.Mapping[str, numpy.typing.NDArray[typing.Any]] | None = None,
+    only_index: bool = False
+) -> xarray.Coordinates
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return complete coordinates or only dimension indexes.
+
+</Indent>
+<Anchor id="earth2studio-grids-base-GridDefinition-fingerprint">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.GridDefinition.fingerprint() -> str
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Return a stable geometry fingerprint.
+
+</Indent>
+<Anchor id="earth2studio-grids-base-GridDefinition-subset_indexers">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.GridDefinition.subset_indexers(
+    coordinates: xarray.Coordinates,
+    bounds: tuple[float, float, float, float] | None = None,
+    bounds_crs: typing.Any | None = None
+) -> dict[str, typing.Any]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Translate a selection into positional dimension indexers.
+
+</Indent>
+</Indent>
+
+<Anchor id="earth2studio-grids-base-Regridder">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.grids.Regridder()
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>Protocol</Badge>
+
+Map fields from a source grid onto a target grid.
+
+A regridder is bound to one source and one target grid at construction, where
+it precomputes any indices or weights. Calls then only apply them, so one
+instance serves every variable and time fetched for a model input slot.
+
+<ParamField path="source_grid" type="GridDefinition">
+Return the grid the regridder accepts.
+</ParamField>
+
+<ParamField path="target_grid" type="GridDefinition">
+Return the grid the regridder produces.
+</ParamField>
+<Anchor id="earth2studio-grids-base-Regridder-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.Regridder.__call__(
+    x: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Regrid the spatial dimensions of a field.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+NumPy-backed CPU or CuPy-backed CUDA field whose spatial dimensions
+match ``source_grid``. Any other dimensions pass through.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+Field on ``target_grid`` with the same array backing and device as
+``x``: non-spatial dimensions in input order, followed by
+``target_grid.dims``.
+
+**Raises:**
+
+- `ValueError`: If the spatial dimensions of ``x`` do not match ``source_grid``.
+
+</Indent>
+<Anchor id="earth2studio-grids-base-Regridder-to">
+
+<CodeBlock links={{"earth2studio.grids.base.Regridder":"#earth2studio-grids-base-Regridder"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.grids.Regridder.to(
+    device: typing.Any
+) -> earth2studio.grids.base.Regridder
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Move precomputed indices or weights to a device.
+
+**Parameters:**
+
+<ParamField path="device" type="Any">
+Object representing the device, typically ``torch.device`` or str.
+</ParamField>
+
+**Returns:** [`Regridder`](#earth2studio-grids-base-Regridder)
+
+The regridder on the requested device.
+
+</Indent>
+</Indent>

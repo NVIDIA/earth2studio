@@ -1,0 +1,435 @@
+---
+layout: overview
+title: earth2studio.models.px.stormcast
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`StormCast`](#earth2studio-models-px-stormcast-StormCast) | StormCast generative convection-allowing model for regional forecasts consists of |
+
+### API
+
+<Anchor id="earth2studio-models-px-stormcast-StormCast">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.models.px.stormcast.StormCast(
+    regression_model: torch.nn.Module,
+    diffusion_model: torch.nn.Module,
+    means: torch.Tensor,
+    stds: torch.Tensor,
+    invariants: torch.Tensor,
+    hrrr_lat_lim: tuple[int, int] = (273, 785),
+    hrrr_lon_lim: tuple[int, int] = (579, 1219),
+    variables: numpy.array = np.array(VARIABLES),
+    conditioning_means: torch.Tensor | None = None,
+    conditioning_stds: torch.Tensor | None = None,
+    conditioning_variables: numpy.array = np.array(CONDITIONING_VARIA...,
+    sampler_steps: int = 18,
+    sampler_args: dict[str, float | int] | None = None
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+**Bases:** `Module`, [AutoModelMixin](../auto/mixin.mdx#earth2studio-models-auto-mixin-AutoModelMixin), [PrognosticMixin](./utils.mdx#earth2studio-models-px-utils-PrognosticMixin)
+
+StormCast generative convection-allowing model for regional forecasts consists of
+two core models: a regression and diffusion model. Model time step size is 1 hour,
+taking as input:
+
+- High-resolution (3km) HRRR state over the central United States (99 vars)
+- High-resolution land-sea mask and orography invariants
+- Coarse resolution (25km) global state (26 vars)
+
+The high-resolution grid is the HRRR Lambert conformal projection.
+Coarse-resolution conditioning must arrive on that grid; the source recommended
+by ``default_sources()`` regrids it there.
+
+**Badges:** `region:na` `class:nowcasting` `product:wind` `product:temp` `product:radar` `product:atmos` `year:2024` `gpu:40gb` `provider:nvidia` `backend:pytorch`
+
+**Parameters:**
+
+<ParamField path="regression_model" type="torch.nn.Module">
+Deterministic model used to make an initial prediction
+</ParamField>
+
+<ParamField path="diffusion_model" type="torch.nn.Module">
+Generative model correcting the deterministic prediciton
+</ParamField>
+
+<ParamField path="means" type="torch.Tensor">
+Mean value of each input high-resolution variable
+</ParamField>
+
+<ParamField path="stds" type="torch.Tensor">
+Standard deviation of each input high-resolution variable
+</ParamField>
+
+<ParamField path="invariants" type="torch.Tensor">
+Static invariant  quantities
+</ParamField>
+
+<ParamField path="hrrr_lat_lim" type="tuple[int, int]" default="(273, 785)">
+HRRR grid latitude limits, defaults to be the StormCastV1 region in central
+United States, by default (273, 785)
+</ParamField>
+
+<ParamField path="hrrr_lon_lim" type="tuple[int, int]" default="(579, 1219)">
+HRRR grid longitude limits, defaults to be the StormCastV1 region in central
+United States,, by default (579, 1219)
+</ParamField>
+
+<ParamField path="variables" type="np.array" default="np.array(VARIABLES)">
+High-resolution variables, by default np.array(VARIABLES)
+</ParamField>
+
+<ParamField path="conditioning_means" type="torch.Tensor | None" default="None">
+Means to normalize conditioning data, by default None
+</ParamField>
+
+<ParamField path="conditioning_stds" type="torch.Tensor | None" default="None">
+Standard deviations to normalize conditioning data, by default None
+</ParamField>
+
+<ParamField path="conditioning_variables" type="np.array" default="np.array(CONDITIONING_VARIABLES)">
+Global variables for conditioning, by default np.array(CONDITIONING_VARIABLES)
+</ParamField>
+
+<ParamField path="sampler_steps" type="int" default="18">
+Number of diffusion sampler steps, by default 36
+</ParamField>
+
+<ParamField path="sampler_args" type="dict[str, float | int]" default="None">
+Arguments to pass to the diffusion sampler, by default None
+</ParamField>
+
+<Note>
+
+For more information see the following references:
+
+- https://arxiv.org/abs/2408.10958
+- https://huggingface.co/nvidia/stormcast-v1-era5-hrrr
+
+</Note>
+
+<Anchor id="earth2studio-models-px-stormcast-StormCast-__call__">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcast.StormCast.__call__(
+    x: xarray.DataArray,
+    conditioning: xarray.DataArray
+) -> xarray.DataArray
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Predict one hour using caller-supplied conditioning, without hooks.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+Conditioning on the model grid at the input valid time.
+</ParamField>
+
+**Returns:** `xr.DataArray`
+
+First hourly forecast matching ``output_coords(x)``.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcast-StormCast-create_iterator">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcast.StormCast.create_iterator(
+    x: xarray.DataArray,
+    conditioning: xarray.DataArray
+) -> collections.abc.Generator[xarray.DataArray, xarray.DataArray | tuple[xarray.DataArray, ...] | None, None]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Yield hourly forecasts, receiving new conditioning through ``send``.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+Initial conditioning at the input valid time on the model grid.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcast-StormCast-default_sources">
+
+<CodeBlock links={{"earth2studio.data.DataSource":"../../data/base.mdx#earth2studio-data-base-DataSource"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcast.StormCast.default_sources() -> tuple[earth2studio.data.DataSource, earth2studio.data.DataSource | earth2studio.data.ForecastSource]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Recommend HRRR inputs and GFS conditioning on the model grid.
+
+**Returns:** `tuple[` [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `,` [`DataSource`](../../data/base.mdx#earth2studio-data-base-DataSource) `|` [`ForecastSource`](../../data/base.mdx#earth2studio-data-base-ForecastSource) `]`
+
+HRRR input source followed by GFS forecasts bilinearly regridded from
+the global 0.25 degree grid onto the model grid. To condition on
+another source, such as a global model's forecast, supply it to the
+runner on the model grid, for example as a
+`RegriddedSource`.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcast-StormCast-forcing_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcast.StormCast.forcing_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Declare conditioning on the forecast grid at the input valid time.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free conditioning signature at relative lead time zero.
+The caller supplies conditioning on the model grid at each step's
+valid time.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcast-StormCast-initialize">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcast.StormCast.initialize(
+    x: xarray.DataArray,
+    conditioning: xarray.DataArray
+) -> tuple[xarray.DataArray, tuple[int, dict[str, torch.Tensor]]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Compute the first forecast and capture its isolated sampling stream.
+
+**Parameters:**
+
+<ParamField path="x" type="xr.DataArray">
+Initial fields matching ``input_coords()``.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+Fields matching ``forcing_coords()`` on the model grid at the input
+valid time. No conditioning data are fetched internally.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[int, dict[str, torch.Tensor]]]`
+
+First hourly forecast and continuation seed and RNG state tensors.
+Iterator hooks are not applied.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcast-StormCast-input_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcast.StormCast.input_coords() -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Input coordinate system of the prognostic model.
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray input signature.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcast-StormCast-load_default_package">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcast.StormCast.load_default_package() -> earth2studio.models.auto.Package
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load prognostic package
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcast-StormCast-load_model">
+
+<CodeBlock links={{"earth2studio.models.auto.Package":"../auto/package.mdx#earth2studio-models-auto-package-Package","earth2studio.models.px.base.PrognosticModel":"./base.mdx#earth2studio-models-px-base-PrognosticModel"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcast.StormCast.load_model(
+    package: earth2studio.models.auto.Package,
+    sampler_steps: int = 18
+) -> earth2studio.models.px.base.PrognosticModel
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Load prognostic from package
+
+**Parameters:**
+
+<ParamField path="package" type="Package">
+[`Package`](../auto/package.mdx#earth2studio-models-auto-package-Package) — Package to load model from
+</ParamField>
+
+<ParamField path="sampler_steps" type="int" default="18">
+Number of diffusion sampler steps, by default 18
+</ParamField>
+
+**Returns:** [`PrognosticModel`](./base.mdx#earth2studio-models-px-base-PrognosticModel)
+
+Prognostic model
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcast-StormCast-output_coords">
+
+<CodeBlock links={{"earth2studio.utils.type.CoordinateSystem":"../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcast.StormCast.output_coords(
+    input_coords: earth2studio.utils.type.CoordinateSystem
+) -> earth2studio.utils.type.CoordinateSystem
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Output coordinate system of the prognostic model.
+
+**Parameters:**
+
+<ParamField path="input_coords" type="CoordinateSystem">
+[`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem) — Input coordinate signature or DataArray to validate and transform.
+</ParamField>
+
+**Returns:** [`CoordinateSystem`](../../utils/type.mdx#earth2studio-utils-type-CoordinateSystem)
+
+Allocation-free DataArray output signature for the next hourly
+forecast.
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcast-StormCast-set_rng">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcast.StormCast.set_rng(
+    seed: int,
+    reset: bool = True
+) -> None
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Seed StormCast's initial latent and stochastic solver noise.
+
+**Parameters:**
+
+<ParamField path="seed" type="int">
+Seed for diffusion sampling.
+</ParamField>
+
+<ParamField path="reset" type="bool" default="True">
+Reset existing sampling state, by default True.
+</ParamField>
+
+</Indent>
+<Anchor id="earth2studio-models-px-stormcast-StormCast-step">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.models.px.stormcast.StormCast.step(
+    y: xarray.DataArray,
+    conditioning: xarray.DataArray,
+    state: tuple[int, dict[str, torch.Tensor]]
+) -> tuple[xarray.DataArray, tuple[int, dict[str, torch.Tensor]]]
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Advance with new conditioning and the supplied random-stream state.
+
+**Parameters:**
+
+<ParamField path="y" type="xr.DataArray">
+Previous forecast, including any caller-applied edits.
+</ParamField>
+
+<ParamField path="conditioning" type="xr.DataArray">
+New conditioning fields at the valid time of ``y`` on the model grid.
+</ParamField>
+
+<ParamField path="state" type="tuple[int, dict[str, torch.Tensor]]">
+Seed and RNG state tensors returned by ``initialize`` or ``step``.
+</ParamField>
+
+**Returns:** `tuple[xr.DataArray, tuple[int, dict[str, torch.Tensor]]]`
+
+Next hourly forecast and updated sampling state, without hooks.
+
+</Indent>
+</Indent>

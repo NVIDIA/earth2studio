@@ -1,0 +1,267 @@
+---
+layout: overview
+title: earth2studio.data.dwd_synop
+---
+## Module Contents
+
+### Classes
+
+| Name | Description |
+|------|-------------|
+| [`DWDSynop`](#earth2studio-data-dwd_synop-DWDSynop) | DWD live SYNOP surface observations from the DWD Open Data server. |
+
+### Functions
+
+| Name | Description |
+|------|-------------|
+
+### API
+
+<Anchor id="earth2studio-data-dwd_synop-DWDSynop">
+
+<CodeBlock links={{"earth2studio.utils.type.TimeTolerance":"../utils/type.mdx#earth2studio-utils-type-TimeTolerance"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+class earth2studio.data.dwd_synop.DWDSynop(
+    feed: typing.Literal['germany', 'international'] = 'germany',
+    time_tolerance: earth2studio.utils.type.TimeTolerance = np.timedelta64(30, 'm'),
+    lat_lon_bbox: tuple[float, float, float, float] | None = None,
+    cache: bool = True,
+    verbose: bool = True,
+    async_timeout: int = 600,
+    async_workers: int = 16,
+    retries: int = 3
+)
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+DWD live SYNOP surface observations from the DWD Open Data server.
+
+Decodes BUFR bulletins from the German or international feed; non-BUFR (TAC)
+bulletins are skipped. Data is retained for approximately two days, and reports
+arriving over 90 minutes late may be omitted. Longitudes use ``[0, 360)``.
+
+**Badges:** `region:eu` `region:global` `dataclass:observation` `product:wind` `product:temp` `product:atmos` `product:insitu`
+
+**Parameters:**
+
+<ParamField path="feed" type="Literal['germany', 'international']" default="'germany'">
+Station coverage, by default ``"germany"``.
+</ParamField>
+
+<ParamField path="time_tolerance" type="TimeTolerance" default="np.timedelta64(30, 'm')">
+[`TimeTolerance`](../utils/type.mdx#earth2studio-utils-type-TimeTolerance) — Symmetric tolerance or asymmetric ``(lower, upper)`` window around each
+requested time, by default ``np.timedelta64(30, "m")``.
+</ParamField>
+
+<ParamField path="lat_lon_bbox" type="tuple[float, float, float, float] | None" default="None">
+Inclusive ``(lat_min, lon_min, lat_max, lon_max)`` bounds, by default None.
+A negative ``lon_min`` selects ``[-180, 180]``; otherwise ``[0, 360]``.
+Seam-crossing boxes are unsupported.
+</ParamField>
+
+<ParamField path="cache" type="bool" default="True">
+Cache downloaded bulletin files locally, by default True.
+</ParamField>
+
+<ParamField path="verbose" type="bool" default="True">
+Print download progress, by default True.
+</ParamField>
+
+<ParamField path="async_timeout" type="int" default="600">
+Fetch deadline in seconds, by default 600. Cancellation waits for an
+active decoder thread before removing its temporary files.
+</ParamField>
+
+<ParamField path="async_workers" type="int" default="16">
+Max concurrent async fetch tasks, by default 16.
+</ParamField>
+
+<ParamField path="retries" type="int" default="3">
+Retries per transient connection or I/O failure, by default 3.
+</ParamField>
+
+<Note>
+
+- https://opendata.dwd.de/weather/weather_reports/synoptic/
+- https://www.dwd.de/EN/service/legal_notice/legal_notice_node.html
+
+</Note>
+
+<ParamField path="cache" type="str">
+Local cache directory for downloaded data.
+</ParamField>
+<Anchor id="earth2studio-data-dwd_synop-DWDSynop-__call__">
+
+<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.dwd_synop.DWDSynop.__call__(
+    time: datetime.datetime | list[datetime.datetime] | earth2studio.utils.type.TimeArray,
+    variable: str | list[str] | earth2studio.utils.type.VariableArray,
+    fields: str | list[str] | pyarrow.Schema | None = None
+) -> pandas.DataFrame
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+Retrieve DWD SYNOP observations for the given times and variables.
+
+**Parameters:**
+
+<ParamField path="time" type="datetime | list[datetime] | TimeArray">
+`datetime | list[datetime] |` [`TimeArray`](../utils/type.mdx#earth2studio-utils-type-TimeArray) — Timestamps to return data for (UTC). Observations within
+``time_tolerance`` of any requested time are returned.
+</ParamField>
+
+<ParamField path="variable" type="str | list[str] | VariableArray">
+`str | list[str] |` [`VariableArray`](../utils/type.mdx#earth2studio-utils-type-VariableArray) — Variables to return. Must be in `DWDSynopLexicon`.
+</ParamField>
+
+<ParamField path="fields" type="str | list[str] | pa.Schema | None" default="None">
+Schema fields to include in output. None returns all fields.
+</ParamField>
+
+**Returns:** `pd.DataFrame`
+
+Long-format observation data frame following `SCHEMA`.
+
+**Raises:**
+
+- `KeyError`: If a requested variable is not in the DWD lexicon, or a requested
+``fields`` name is not in `SCHEMA`.
+- `TypeError`: If a provided ``fields`` schema has a type incompatible with
+`SCHEMA`.
+- `ValueError`: If a requested time is NaT, more than one hour in the future, or
+older than the feed retention window.
+- `RuntimeError`: If listing a feed directory fails, if every file download fails, if
+every fetched bulletin is unsupported (all TAC), or if no fetched
+bulletin could be decoded.
+- `TimeoutError`: If the fetch does not complete within ``async_timeout`` seconds.
+
+</Indent>
+<Anchor id="earth2studio-data-dwd_synop-DWDSynop-available">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.dwd_synop.DWDSynop.available(
+    time: datetime.datetime | numpy.datetime64
+) -> bool
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Check if the given date time is within the live retention window.
+
+**Parameters:**
+
+<ParamField path="time" type="datetime | np.datetime64">
+Date time to check.
+</ParamField>
+
+**Returns:** `bool`
+
+If the date time is fetchable.
+
+</Indent>
+<Anchor id="earth2studio-data-dwd_synop-DWDSynop-fetch">
+
+<CodeBlock links={{"earth2studio.utils.type.TimeArray":"../utils/type.mdx#earth2studio-utils-type-TimeArray","earth2studio.utils.type.VariableArray":"../utils/type.mdx#earth2studio-utils-type-VariableArray"}} showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.dwd_synop.DWDSynop.fetch(
+    time: datetime.datetime | list[datetime.datetime] | earth2studio.utils.type.TimeArray,
+    variable: str | list[str] | earth2studio.utils.type.VariableArray,
+    fields: str | list[str] | pyarrow.Schema | None = None
+) -> pandas.DataFrame
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>async</Badge>
+
+Async fetch of DWD SYNOP observations.
+
+**Parameters:**
+
+<ParamField path="time" type="datetime | list[datetime] | TimeArray">
+`datetime | list[datetime] |` [`TimeArray`](../utils/type.mdx#earth2studio-utils-type-TimeArray) — Timestamps to return data for (UTC).
+</ParamField>
+
+<ParamField path="variable" type="str | list[str] | VariableArray">
+`str | list[str] |` [`VariableArray`](../utils/type.mdx#earth2studio-utils-type-VariableArray) — Variables to return.
+</ParamField>
+
+<ParamField path="fields" type="str | list[str] | pa.Schema | None" default="None">
+Schema fields to include in output, by default None.
+</ParamField>
+
+**Returns:** `pd.DataFrame`
+
+Observation data.
+
+**Raises:**
+
+- `KeyError`: If a requested variable is not in the DWD lexicon, or a requested
+``fields`` name is not in `SCHEMA`.
+- `TypeError`: If a provided ``fields`` schema has a type incompatible with
+`SCHEMA`.
+- `ValueError`: If a requested time is NaT, more than one hour in the future, or
+older than the feed retention window.
+- `RuntimeError`: If listing a feed directory fails, if every file download fails, if
+every fetched bulletin is unsupported (all TAC), or if no fetched
+bulletin could be decoded.
+
+</Indent>
+<Anchor id="earth2studio-data-dwd_synop-DWDSynop-resolve_fields">
+
+<CodeBlock showLineNumbers={false} wordWrap={true}>
+
+```python
+earth2studio.data.dwd_synop.DWDSynop.resolve_fields(
+    fields: str | list[str] | pyarrow.Schema | None
+) -> pyarrow.Schema
+```
+
+</CodeBlock>
+</Anchor>
+
+<Indent>
+
+<Badge>classmethod</Badge>
+
+Convert a ``fields`` argument into a validated pyarrow schema.
+
+**Parameters:**
+
+<ParamField path="fields" type="str | list[str] | pa.Schema | None">
+None (full SCHEMA), a name, list of names, or a schema.
+</ParamField>
+
+**Returns:** `pa.Schema`
+
+Schema of the requested fields.
+
+**Raises:**
+
+- `KeyError`: If a requested field is not in the class SCHEMA.
+- `TypeError`: If a provided schema field type does not match the class SCHEMA.
+
+</Indent>
+</Indent>
