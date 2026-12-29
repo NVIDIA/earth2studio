@@ -355,6 +355,31 @@ def test_energy_score_perfect_ensemble(device: str, fair: bool) -> None:
     ), f"Perfect ensemble should have ES ~= 0, got {es.item()}"
 
 
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_energy_score_large_grid(device: str) -> None:
+    """Identical members have zero spread, leaving just the spatial norm."""
+    x = torch.full((2, 721, 1440), 0.1, dtype=torch.float32, device=device)
+    y = torch.zeros_like(x[0])
+    es = _energy_score_compute(
+        x, y, ["ensemble", "lat", "lon"], "ensemble", ["lat", "lon"]
+    )
+    torch.testing.assert_close(es, x.new_tensor(0.1 * y.numel() ** 0.5))
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_energy_score_gradient_at_exact_match(device: str) -> None:
+    """One matching member should not introduce NaNs into the gradient."""
+    x = torch.tensor([[0.0, 0.0], [0.0, 4.0]], device=device, requires_grad=True)
+    y = torch.zeros(2, device=device, requires_grad=True)
+    es = _energy_score_compute(x, y, ["ensemble", "variable"], "ensemble", ["variable"])
+    torch.testing.assert_close(es, x.new_tensor(1.0))
+
+    # The matching member only contributes through the pairwise spread.
+    dx, dy = torch.autograd.grad(es, (x, y))
+    torch.testing.assert_close(dx, x.new_tensor([[0.0, 0.25], [0.0, 0.25]]))
+    torch.testing.assert_close(dy, y.new_tensor([0.0, -0.5]))
+
+
 def test_energy_score_str() -> None:
     """Test string representation."""
     ES = energy_score(
