@@ -856,12 +856,25 @@
         "product:land",
         "provider:earthmover"
       ],
-      "signature": "EarthMoverBrightBandIFS(repo: str | None = None, branch: str = DEFAULT_BRANCH, client: arraylake.AsyncClient | None = None, cache: bool = True, verbose: bool = True)",
-      "source": "modules/generated/data/analysis/EarthMoverBrightBandIFS.md",
+      "signature": "EarthmoverBrightbandIFS(repo: str | None = None, branch: str = DEFAULT_BRANCH, client: arraylake.AsyncClient | None = None, cache: bool = True, verbose: bool = True)",
+      "source": "modules/generated/data/analysis/EarthmoverBrightbandIFS.md",
       "summary": "Brightband ECMWF IFS 0.25 degree initial-condition data source on Earthmover Arraylake.",
-      "symbol": "earth2studio.data.EarthMoverBrightBandIFS",
-      "title": "EarthMoverBrightBandIFS",
-      "url": "modules/generated/data/analysis/EarthMoverBrightBandIFS/"
+      "symbol": "earth2studio.data.EarthmoverBrightbandIFS",
+      "title": "EarthmoverBrightbandIFS",
+      "url": "modules/generated/data/analysis/EarthmoverBrightbandIFS/"
+    },
+    {
+      "classifiers": [
+        "region:global",
+        "dataclass:analysis",
+        "provider:earthmover"
+      ],
+      "signature": "EarthmoverCustomRepo(repo: str, group: str | list[str] | None = None, branch: str = 'main', preprocess: Callable[[xr.Dataset], xr.Dataset] | None = None, keep_extra_dims: bool = False, client: arraylake.AsyncClient | None = None, cache: bool = True, verbose: bool = True)",
+      "source": "modules/generated/data/analysis/EarthmoverCustomRepo.md",
+      "summary": "Analysis data source for a custom or private Earthmover Arraylake repository.",
+      "symbol": "earth2studio.data.EarthmoverCustomRepo",
+      "title": "EarthmoverCustomRepo",
+      "url": "modules/generated/data/analysis/EarthmoverCustomRepo/"
     },
     {
       "classifiers": [
@@ -875,12 +888,12 @@
         "product:solar",
         "provider:earthmover"
       ],
-      "signature": "EarthMoverERA5(repo: str | None = None, branch: str = DEFAULT_BRANCH, client: arraylake.AsyncClient | None = None, cache: bool = True, verbose: bool = True)",
-      "source": "modules/generated/data/analysis/EarthMoverERA5.md",
+      "signature": "EarthmoverERA5(repo: str | None = None, branch: str = DEFAULT_BRANCH, client: arraylake.AsyncClient | None = None, cache: bool = True, verbose: bool = True)",
+      "source": "modules/generated/data/analysis/EarthmoverERA5.md",
       "summary": "Earthmover ERA5 0.25 degree reanalysis data source.",
-      "symbol": "earth2studio.data.EarthMoverERA5",
-      "title": "EarthMoverERA5",
-      "url": "modules/generated/data/analysis/EarthMoverERA5/"
+      "symbol": "earth2studio.data.EarthmoverERA5",
+      "title": "EarthmoverERA5",
+      "url": "modules/generated/data/analysis/EarthmoverERA5/"
     },
     {
       "classifiers": [
@@ -1844,12 +1857,25 @@
         "product:atmos",
         "provider:earthmover"
       ],
-      "signature": "EarthMoverBrightBandIFS_FX(repo: str | None = None, branch: str = DEFAULT_BRANCH, client: arraylake.AsyncClient | None = None, cache: bool = True, verbose: bool = True)",
-      "source": "modules/generated/data/forecast/EarthMoverBrightBandIFS_FX.md",
+      "signature": "EarthmoverBrightbandIFS_FX(repo: str | None = None, branch: str = DEFAULT_BRANCH, client: arraylake.AsyncClient | None = None, cache: bool = True, verbose: bool = True)",
+      "source": "modules/generated/data/forecast/EarthmoverBrightbandIFS_FX.md",
       "summary": "Brightband ECMWF IFS 0.1 degree (10km) 15-day forecast data source on Earthmover Arraylake.",
-      "symbol": "earth2studio.data.EarthMoverBrightBandIFS_FX",
-      "title": "EarthMoverBrightBandIFS_FX",
-      "url": "modules/generated/data/forecast/EarthMoverBrightBandIFS_FX/"
+      "symbol": "earth2studio.data.EarthmoverBrightbandIFS_FX",
+      "title": "EarthmoverBrightbandIFS_FX",
+      "url": "modules/generated/data/forecast/EarthmoverBrightbandIFS_FX/"
+    },
+    {
+      "classifiers": [
+        "region:global",
+        "dataclass:simulation",
+        "provider:earthmover"
+      ],
+      "signature": "EarthmoverCustomRepo_FX(repo: str, group: str | list[str] | None = None, branch: str = 'main', preprocess: Callable[[xr.Dataset], xr.Dataset] | None = None, keep_extra_dims: bool = False, client: arraylake.AsyncClient | None = None, cache: bool = True, verbose: bool = True)",
+      "source": "modules/generated/data/forecast/EarthmoverCustomRepo_FX.md",
+      "summary": "Forecast data source for a custom or private Earthmover Arraylake repository.",
+      "symbol": "earth2studio.data.EarthmoverCustomRepo_FX",
+      "title": "EarthmoverCustomRepo_FX",
+      "url": "modules/generated/data/forecast/EarthmoverCustomRepo_FX/"
     },
     {
       "classifiers": [
@@ -5356,8 +5382,8 @@
         "filter"
       ],
       "icon": "",
-      "label": "EarthMover",
-      "name": "EarthMover",
+      "label": "Earthmover",
+      "name": "Earthmover",
       "text_color": "#fff",
       "tooltip": ""
     },

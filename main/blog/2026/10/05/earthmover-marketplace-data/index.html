@@ -4052,15 +4052,15 @@ for three listings:</p>
 </thead>
 <tbody>
 <tr>
-<td><a href="../../../../../modules/datasources_analysis/"><code>EarthMoverERA5</code></a></td>
+<td><a href="../../../../../modules/datasources_analysis/"><code>EarthmoverERA5</code></a></td>
 <td><a href="https://app.earthmover.io/marketplace/6a19bcfe9aa6e97720a2fad2">ERA5 0.25° reanalysis</a></td>
 </tr>
 <tr>
-<td><a href="../../../../../modules/datasources_analysis/"><code>EarthMoverBrightBandIFS</code></a></td>
+<td><a href="../../../../../modules/datasources_analysis/"><code>EarthmoverBrightbandIFS</code></a></td>
 <td><a href="https://app.earthmover.io/marketplace/697162921880507a6587c31b">Brightband ECMWF IFS 0.25° initial conditions</a></td>
 </tr>
 <tr>
-<td><a href="../../../../../modules/datasources_forecast/"><code>EarthMoverBrightBandIFS_FX</code></a></td>
+<td><a href="../../../../../modules/datasources_forecast/"><code>EarthmoverBrightbandIFS_FX</code></a></td>
 <td><a href="https://app.earthmover.io/marketplace/6971be98fc964a0d0fb66e04">Brightband ECMWF IFS 0.1° 15-day forecast</a></td>
 </tr>
 </tbody>
@@ -4098,13 +4098,13 @@ your organization name:</p>
 subscription repository; you can instead pass <code>repo="organization/repository"</code>
 explicitly.</p>
 <h3 id="3-read-era5-data">3. Read ERA5 data<a class="headerlink" href="#3-read-era5-data" title="Permanent link">&para;</a></h3>
-<p>With both environment variables configured, <code>EarthMoverERA5</code> can derive the repository
+<p>With both environment variables configured, <code>EarthmoverERA5</code> can derive the repository
 and authenticate automatically:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">datetime</span><span class="w"> </span><span class="kn">import</span> <span class="n">datetime</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">earth2studio.data</span><span class="w"> </span><span class="kn">import</span> <span class="n">EarthMoverERA5</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">earth2studio.data</span><span class="w"> </span><span class="kn">import</span> <span class="n">EarthmoverERA5</span>
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="n">source</span> <span class="o">=</span> <span class="n">EarthMoverERA5</span><span class="p">()</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="n">source</span> <span class="o">=</span> <span class="n">EarthmoverERA5</span><span class="p">()</span>
 <a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="n">data</span> <span class="o">=</span> <span class="n">source</span><span class="p">(</span>
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>    <span class="n">time</span><span class="o">=</span><span class="n">datetime</span><span class="p">(</span><span class="mi">2021</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span>
 <a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>    <span class="n">variable</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;t2m&quot;</span><span class="p">,</span> <span class="s2">&quot;u10m&quot;</span><span class="p">,</span> <span class="s2">&quot;z500&quot;</span><span class="p">],</span>
@@ -4117,7 +4117,7 @@ dimensions, ready for postprocessing or use as a model initial state.</p>
 cycle instead of a fixed historical timestamp:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">datetime</span><span class="w"> </span><span class="kn">import</span> <span class="n">UTC</span><span class="p">,</span> <span class="n">datetime</span><span class="p">,</span> <span class="n">timedelta</span>
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">earth2studio.data</span><span class="w"> </span><span class="kn">import</span> <span class="n">EarthMoverBrightBandIFS</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">earth2studio.data</span><span class="w"> </span><span class="kn">import</span> <span class="n">EarthmoverBrightbandIFS</span>
 <a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>
 <a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">recent_cycle</span> <span class="o">=</span> <span class="n">datetime</span><span class="o">.</span><span class="n">now</span><span class="p">(</span><span class="n">UTC</span><span class="p">)</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">tzinfo</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-</span> <span class="n">timedelta</span><span class="p">(</span><span class="n">days</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
 <a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="n">recent_cycle</span> <span class="o">=</span> <span class="n">recent_cycle</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span>
@@ -4127,7 +4127,7 @@ cycle instead of a fixed historical timestamp:</p>
 <a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>    <span class="n">microsecond</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
 <a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="p">)</span>
 <a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a>
-<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="n">source</span> <span class="o">=</span> <span class="n">EarthMoverBrightBandIFS</span><span class="p">(</span>
+<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="n">source</span> <span class="o">=</span> <span class="n">EarthmoverBrightbandIFS</span><span class="p">(</span>
 <a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a>    <span class="n">repo</span><span class="o">=</span><span class="s2">&quot;my-org/ecmwf-ifs-initial-conditions-open-subscription&quot;</span>
 <a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a><span class="p">)</span>
 <a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a><span class="n">data</span> <span class="o">=</span> <span class="n">source</span><span class="p">(</span>
@@ -4138,9 +4138,9 @@ cycle instead of a fixed historical timestamp:</p>
 <p>Forecast sources also accept lead times:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">earth2studio.data</span><span class="w"> </span><span class="kn">import</span> <span class="n">EarthMoverBrightBandIFS_FX</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">earth2studio.data</span><span class="w"> </span><span class="kn">import</span> <span class="n">EarthmoverBrightbandIFS_FX</span>
 <a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="n">source</span> <span class="o">=</span> <span class="n">EarthMoverBrightBandIFS_FX</span><span class="p">()</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="n">source</span> <span class="o">=</span> <span class="n">EarthmoverBrightbandIFS_FX</span><span class="p">()</span>
 <a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="n">forecast</span> <span class="o">=</span> <span class="n">source</span><span class="p">(</span>
 <a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>    <span class="n">time</span><span class="o">=</span><span class="n">recent_cycle</span><span class="p">,</span>
 <a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>    <span class="n">lead_time</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">np</span><span class="o">.</span><span class="n">timedelta64</span><span class="p">(</span><span class="n">hour</span><span class="p">,</span> <span class="s2">&quot;h&quot;</span><span class="p">)</span> <span class="k">for</span> <span class="n">hour</span> <span class="ow">in</span> <span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="mi">12</span><span class="p">]]),</span>
@@ -4156,10 +4156,10 @@ ISO strings.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
 <a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">arraylake</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">earth2studio.data</span><span class="w"> </span><span class="kn">import</span> <span class="n">EarthMoverERA5</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">earth2studio.data</span><span class="w"> </span><span class="kn">import</span> <span class="n">EarthmoverERA5</span>
 <a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>
 <a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="n">client</span> <span class="o">=</span> <span class="n">arraylake</span><span class="o">.</span><span class="n">AsyncClient</span><span class="p">(</span><span class="n">token</span><span class="o">=</span><span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="p">[</span><span class="s2">&quot;EARTHMOVER_API_KEY&quot;</span><span class="p">])</span>
-<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="n">source</span> <span class="o">=</span> <span class="n">EarthMoverERA5</span><span class="p">(</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="n">source</span> <span class="o">=</span> <span class="n">EarthmoverERA5</span><span class="p">(</span>
 <a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>    <span class="n">repo</span><span class="o">=</span><span class="s2">&quot;my-org/era5-subscription&quot;</span><span class="p">,</span>
 <a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>    <span class="n">client</span><span class="o">=</span><span class="n">client</span><span class="p">,</span>
 <a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="p">)</span>
@@ -4184,19 +4184,77 @@ Earth2Studio workflows then use the backend's normal <code>add_array</code>, <co
 <code>commit</code> operations. For direct Xarray writes outside an Earth2Studio workflow, see
 <a href="https://icechunk.io/en/stable/reference/xarray/#icechunk.xarray.to_icechunk"><code>icechunk.xarray.to_icechunk</code></a>.</p>
 <h2 id="use-custom-arraylake-repositories">Use custom Arraylake repositories<a class="headerlink" href="#use-custom-arraylake-repositories" title="Permanent link">&para;</a></h2>
-<p>The integrations can also open compatible private repositories through an explicit
-<code>repo</code> argument. The repository must use a regular one-dimensional latitude/longitude
-grid, recognizable time coordinates, compatible variable metadata, and the group
-layout expected by the selected class:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="c1"># Reads the single/spatial and pressure/spatial groups.</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="n">era5</span> <span class="o">=</span> <span class="n">EarthMoverERA5</span><span class="p">(</span><span class="n">repo</span><span class="o">=</span><span class="s2">&quot;my-org/my-era5-repo&quot;</span><span class="p">)</span>
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>
-<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="c1"># Reads the repository root.</span>
-<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="n">ifs</span> <span class="o">=</span> <span class="n">EarthMoverBrightBandIFS</span><span class="p">(</span><span class="n">repo</span><span class="o">=</span><span class="s2">&quot;my-org/my-ifs-repo&quot;</span><span class="p">)</span>
+<p>Private or custom repositories are opened with <code>EarthmoverCustomRepo</code> (analysis data)
+or <code>EarthmoverCustomRepo_FX</code> (forecast data with a lead-time dimension). The Marketplace
+classes above are presets for one listing each: they pin the group layout and apply
+dataset-specific checks, such as the ERA5 hourly time steps. The custom classes take
+the group layout explicitly and only check that the requested times exist in the
+repository:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">datetime</span><span class="w"> </span><span class="kn">import</span> <span class="n">datetime</span><span class="p">,</span> <span class="n">timedelta</span><span class="p">,</span> <span class="n">timezone</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">earth2studio.data</span><span class="w"> </span><span class="kn">import</span> <span class="n">EarthmoverCustomRepo</span><span class="p">,</span> <span class="n">EarthmoverCustomRepo_FX</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="c1"># One group, several groups, or the repository root (group=None, the default).</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="n">source</span> <span class="o">=</span> <span class="n">EarthmoverCustomRepo</span><span class="p">(</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>    <span class="n">repo</span><span class="o">=</span><span class="s2">&quot;my-org/my-analysis-repo&quot;</span><span class="p">,</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a>    <span class="n">group</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;surface&quot;</span><span class="p">,</span> <span class="s2">&quot;levels&quot;</span><span class="p">],</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="p">)</span>
+<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="n">data</span> <span class="o">=</span> <span class="n">source</span><span class="p">(</span><span class="n">datetime</span><span class="p">(</span><span class="mi">2024</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="p">[</span><span class="s2">&quot;t2m&quot;</span><span class="p">,</span> <span class="s2">&quot;msl&quot;</span><span class="p">,</span> <span class="s2">&quot;z500&quot;</span><span class="p">])</span>
 </code></pre></div>
-<p>Variable matching uses GRIB parameter identifiers, short names, CF variable names, and
-CF standard names. Earth2Studio raises an actionable <code>ValueError</code> if a requested
-variable cannot be resolved unambiguously.</p>
+<p>A Marketplace subscription is an Arraylake repository like any other, so the custom
+classes open it too. This reads the Brightband IFS forecast listing, which keeps its
+variables in the repository root, without the <code>EarthmoverBrightbandIFS_FX</code> preset:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="n">forecast</span> <span class="o">=</span> <span class="n">EarthmoverCustomRepo_FX</span><span class="p">(</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>    <span class="n">repo</span><span class="o">=</span><span class="s2">&quot;my-org/ecmwf-ifs-15-day-forecast-open-subscription&quot;</span><span class="p">,</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>    <span class="n">group</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="p">)</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="c1"># Yesterday&#39;s 00 UTC run.</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="n">init_time</span> <span class="o">=</span> <span class="n">datetime</span><span class="o">.</span><span class="n">now</span><span class="p">(</span><span class="n">timezone</span><span class="o">.</span><span class="n">utc</span><span class="p">)</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span>
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>    <span class="n">hour</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">minute</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">second</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">microsecond</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">tzinfo</span><span class="o">=</span><span class="kc">None</span>
+<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="p">)</span> <span class="o">-</span> <span class="n">timedelta</span><span class="p">(</span><span class="n">days</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="n">data</span> <span class="o">=</span> <span class="n">forecast</span><span class="p">(</span>
+<a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a>    <span class="n">init_time</span><span class="p">,</span>
+<a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a>    <span class="p">[</span><span class="n">timedelta</span><span class="p">(</span><span class="n">hours</span><span class="o">=</span><span class="mi">0</span><span class="p">),</span> <span class="n">timedelta</span><span class="p">(</span><span class="n">hours</span><span class="o">=</span><span class="mi">6</span><span class="p">)],</span>
+<a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a>    <span class="p">[</span><span class="s2">&quot;t2m&quot;</span><span class="p">,</span> <span class="s2">&quot;u10m&quot;</span><span class="p">,</span> <span class="s2">&quot;msl&quot;</span><span class="p">],</span>
+<a id="__codelineno-8-13" name="__codelineno-8-13" href="#__codelineno-8-13"></a><span class="p">)</span>
+<a id="__codelineno-8-14" name="__codelineno-8-14" href="#__codelineno-8-14"></a><span class="c1"># data.dims: (&quot;time&quot;, &quot;lead_time&quot;, &quot;variable&quot;, &quot;lat&quot;, &quot;lon&quot;)</span>
+</code></pre></div>
+<p>The repository must use a regular one-dimensional latitude/longitude grid and
+<code>datetime64</code> time coordinates; forecast repositories also need a lead-time dimension
+such as <code>lead_time</code> or <code>step</code>. All requested variables must be on one grid.</p>
+<p>Variables are resolved across all listed groups, in this order:</p>
+<ol>
+<li>A repository variable named exactly like the requested id.</li>
+<li>GRIB parameter identifiers, short names (<code>GRIB_shortName</code> or <code>short_name</code>), CF
+   variable names, and CF standard names.
+   A height in the id, such as the 10 m of <code>u10m</code>, is matched against a height
+   coordinate on the variable.</li>
+</ol>
+<p>Earth2Studio raises an actionable <code>ValueError</code> if a requested variable cannot be
+resolved unambiguously; it never guesses between levels or heights.</p>
+<p><code>preprocess</code> adapts repositories that do not fit these rules. It is a function applied
+lazily to each opened group, like <code>preprocess</code> in <code>xarray.open_mfdataset</code>. Use it to
+name or derive variables, pick an ensemble member, sort latitude, or convert a
+calendar. For example, regridded CMIP6 output with a <code>noleap</code> calendar, a <code>realization</code>
+dimension, and a wind field that carries no usable metadata:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="k">def</span><span class="w"> </span><span class="nf">preprocess</span><span class="p">(</span><span class="n">ds</span><span class="p">):</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>    <span class="n">ds</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">sel</span><span class="p">(</span><span class="n">realization</span><span class="o">=</span><span class="s2">&quot;r1i1p1f1&quot;</span><span class="p">)</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>    <span class="n">ds</span> <span class="o">=</span> <span class="n">ds</span><span class="o">.</span><span class="n">convert_calendar</span><span class="p">(</span><span class="s2">&quot;standard&quot;</span><span class="p">,</span> <span class="n">use_cftime</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>    <span class="c1"># Choose a variable explicitly by giving it the requested name.</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>    <span class="k">return</span> <span class="n">ds</span><span class="o">.</span><span class="n">assign</span><span class="p">(</span><span class="n">u100m</span><span class="o">=</span><span class="n">ds</span><span class="p">[</span><span class="s2">&quot;ua&quot;</span><span class="p">]</span><span class="o">.</span><span class="n">sel</span><span class="p">(</span><span class="n">height</span><span class="o">=</span><span class="mf">100.0</span><span class="p">))</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a>
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="n">cmip</span> <span class="o">=</span> <span class="n">EarthmoverCustomRepo</span><span class="p">(</span>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a>    <span class="n">repo</span><span class="o">=</span><span class="s2">&quot;my-org/cmip6-ssp585&quot;</span><span class="p">,</span>
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>    <span class="n">group</span><span class="o">=</span><span class="s2">&quot;daily&quot;</span><span class="p">,</span>
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>    <span class="n">preprocess</span><span class="o">=</span><span class="n">preprocess</span><span class="p">,</span>
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a><span class="p">)</span>
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a><span class="n">data</span> <span class="o">=</span> <span class="n">cmip</span><span class="p">(</span><span class="n">datetime</span><span class="p">(</span><span class="mi">2050</span><span class="p">,</span> <span class="mi">7</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">12</span><span class="p">),</span> <span class="p">[</span><span class="s2">&quot;t2m&quot;</span><span class="p">,</span> <span class="s2">&quot;u100m&quot;</span><span class="p">,</span> <span class="s2">&quot;msl&quot;</span><span class="p">])</span>
+</code></pre></div>
+<p>Dimensions such as <code>realization</code> raise an error by default, because the output would
+not follow the data source protocol shape. Select one member as above, or pass
+<code>keep_extra_dims=True</code> to get <code>[time, realization, variable, lat, lon]</code> for use outside
+Earth2Studio models and workflows.</p>
 <h2 id="learn-more">Learn more<a class="headerlink" href="#learn-more" title="Permanent link">&para;</a></h2>
 <ul>
 <li><a href="https://app.earthmover.io/marketplace">Earthmover Marketplace</a></li>
