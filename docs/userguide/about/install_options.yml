@@ -55,6 +55,9 @@ categories:
         label: Core package
         extra:
         summary: Core Earth2Studio APIs, workflows, coordinates, and IO interfaces.
+        api_refs:
+          - earth2studio.data.ACE2p5ERA5
+          - earth2studio.data.ACE2SXSHiELDData
         notes:
           - Most model and data backends are not included in the base install.
 

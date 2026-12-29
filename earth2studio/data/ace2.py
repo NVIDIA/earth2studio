@@ -75,6 +75,8 @@ class ACE2ERA5Data:
 
     _IC_ALLOWED_YEARS = [1940, 1950, 1979, 2001, 2020]
     _HF_REPO_ID = "allenai/ACE2-ERA5"
+    _LABEL = "ACE2ERA5"
+    _CACHE_NAME = "ace2era5_data"
 
     def __init__(
         self,
@@ -122,7 +124,7 @@ class ACE2ERA5Data:
         try:
             var_list_fme = [ACELexicon[v][0] for v in var_list_e2s]
         except KeyError as e:
-            raise KeyError(f"Unknown ACE2ERA5 variable id: {e}") from e
+            raise KeyError(f"Unknown {self._LABEL} variable id: {e}") from e
 
         # Determine years to fetch
         years = sorted({t.year for t in time_list})
@@ -133,7 +135,7 @@ class ACE2ERA5Data:
 
         for y in tqdm.tqdm(
             years,
-            desc=f"Fetching ACE2ERA5 {self._mode} data",
+            desc=f"Fetching {self._LABEL} {self._mode} data",
             disable=(not self._verbose),
         ):
             if self._mode == "forcing":
@@ -172,6 +174,7 @@ class ACE2ERA5Data:
             )
 
         # Subset time and variables; select exact requested timestamps and order
+        ds = self._with_datetime_time(ds)
         ds = ds.sel(time=time_list)
         ds = ds[var_list_fme]
 
@@ -233,6 +236,13 @@ class ACE2ERA5Data:
         """
         return self(time, variable)
 
+    def _with_datetime_time(self, ds: xr.Dataset) -> xr.Dataset:
+        """Return ``ds`` with its time coordinate as the requested dtype.
+
+        Subclasses whose files use a non-standard calendar override this.
+        """
+        return ds
+
     def _validate_ic_times(self, time_list: list[datetime]) -> None:
         for t in time_list:
             if t.year not in self._IC_ALLOWED_YEARS:
@@ -253,7 +263,7 @@ class ACE2ERA5Data:
     @property
     def cache(self) -> str:
         """Get the appropriate cache location."""
-        cache_location = os.path.join(datasource_cache_root(), "ace2era5_data")
+        cache_location = os.path.join(datasource_cache_root(), self._CACHE_NAME)
         if not self._cache:
-            cache_location = os.path.join(cache_location, "tmp_ace2era5_data")
+            cache_location = os.path.join(cache_location, f"tmp_{self._CACHE_NAME}")
         return cache_location
