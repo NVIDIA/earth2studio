@@ -582,7 +582,7 @@ def test_derived_vpd(levels, shape, device):
     # https://en.wikipedia.org/wiki/Vapour-pressure_deficit
     expected_vpd = 12.5
     assert torch.allclose(
-        torch.mean(out), torch.tensor(expected_vpd, device=device), rtol=0.2
+        torch.mean(out), torch.tensor(expected_vpd, device=device), rtol=0.05
     )
 
     # Test with saturated conditions (RH = 100%)
@@ -629,7 +629,7 @@ def test_derived_vpd_invalid_coords(invalid_coords):
 
 
 def _vpd_reference(t, r):
-    es = 6.11 * np.exp((2.26e6 / 461) * ((1.0 / 273.16) - (1.0 / t)))
+    es = 6.11 * np.exp((2.5e6 / 461) * ((1.0 / 273.16) - (1.0 / t)))
     return es * ((100.0 - r) / 100.0)
 
 

@@ -33,7 +33,7 @@ from earth2studio.utils.type import CoordinateSystem, CoordSystem
 
 
 def _vapor_pressure_deficit(t: torch.Tensor, r: torch.Tensor) -> torch.Tensor:
-    L = 2.26e6
+    L = 2.5e6
     Rv = 461
     es = 6.11 * torch.exp((L / Rv) * ((1.0 / 273.16) - (1.0 / t)))
     return es * ((100.0 - r) / 100.0)
@@ -288,8 +288,8 @@ class DerivedVPD(_DerivedDiagnostic):
 
     es = 6.11 * exp((L / Rv) * ((1 / 273) - (1 / T)))
 
-    where L is the latent heat of vaporization (2.26e6 J/kg), Rv is the gas constant for
-    water vapor (461 J/kg/K).
+    where L is the latent heat of vaporization at 0°C (2.5e6 J/kg), Rv is the gas
+    constant for water vapor (461 J/kg/K).
 
     Note
     ----
