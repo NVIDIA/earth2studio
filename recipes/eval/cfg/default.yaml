@@ -305,6 +305,10 @@ scoring:
         # several threads; GFS (cache=False) and ECMWF open data refuse it.
         # A failed read on one rank fails every rank of the group.
         verification_shard: family      # off | variable | family
+        # Route all scored fields at forecast precision, regardless of CRPS settings.
+        # Requires float64 moments and matching nonempty verification shares.
+        # Ranks always check exchange layouts, even with validate_coords=false.
+        partition_by_variable: false
         verification_prefetch: 1        # slow remote sources such as ARCO ERA5 need ~4
         validate_coords: true          # cross-check lead steps within a group
         nccl_timeout_s: 1800           # a dead rank hangs its whole group

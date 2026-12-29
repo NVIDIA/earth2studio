@@ -67,8 +67,9 @@ import re
 import shutil
 import zlib
 from collections import OrderedDict
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -186,7 +187,9 @@ class OnlineSettings:
         variable), ``"variable"`` (equal counts of variables) or ``"family"``
         (whole variable families, ``u50`` .. ``u1000`` together, for sources
         that store a variable's levels in one chunk).  The group all-gathers
-        the shares into the full field.
+        the shares into the full field unless scoring by variable.
+    partition_by_variable : bool
+        Score full ensembles on the ranks that read their verification fields.
     verification_prefetch : int
         Read-ahead depth: how many future leads' verification shares are read
         on background threads while the model steps; ``0`` reads on demand.
@@ -252,6 +255,7 @@ class OnlineSettings:
     pairwise_variables: list[str] | None
     pairwise_member_tile: int
     regions: dict[str, list[dict] | None] | None
+    partition_by_variable: bool = False
 
 
 def online_enabled(cfg: DictConfig) -> bool:
@@ -311,7 +315,7 @@ def parse_online_settings(cfg: DictConfig) -> OnlineSettings:
     if "pairwise_exchange" in block:
         raise ValueError(
             "scoring.online.pairwise_exchange has been removed; the member "
-            "exchange is always an all-gather bounded by variable_chunk."
+            "exchange is determined by partition_by_variable."
         )
 
     crps_kernel = str(block.get("crps_kernel", "auto")).lower()
@@ -388,6 +392,7 @@ def parse_online_settings(cfg: DictConfig) -> OnlineSettings:
         climatology=block.get("climatology", None),
         verification_cache_size=int(block.get("verification_cache_size", 4)),
         verification_shard=_shard_mode(block.get("verification_shard", "family")),
+        partition_by_variable=bool(block.get("partition_by_variable", False)),
         verification_prefetch=_prefetch_depth(block.get("verification_prefetch", 1)),
         validate_coords=bool(block.get("validate_coords", True)),
         nccl_timeout_s=int(block.get("nccl_timeout_s", 1800)),
@@ -678,6 +683,42 @@ class GroupComm:
             return torch.device("cuda", torch.cuda.current_device())
         return torch.device("cpu")
 
+    @contextmanager
+    def checked(self, phase: str) -> Iterator[None]:
+        """Require successful completion of the same phase on every rank."""
+        failure = None
+        try:
+            yield
+        except Exception as error:  # noqa: BLE001
+            failure = error
+        marker = zlib.crc32(phase.encode()) if failure is None else -1
+        agreed = self.all_agree(marker, self._collective_device())
+        if failure is not None:
+            raise failure
+        if not agreed:
+            raise RuntimeError(
+                f"Variable scoring at {phase}: another rank failed or entered a different phase."
+            )
+
+    def exchange_variables(
+        self, forecast: torch.Tensor, positions: list[list[int]]
+    ) -> torch.Tensor:
+        """Transpose member ownership into variable ownership."""
+        k, n, *grid = forecast.shape
+        widths = [k * len(part) for part in positions]
+        width = widths[self.group.group_rank]
+        with self.checked("pack"):
+            order = torch.tensor(
+                [m * n + i for part in positions for m in range(k) for i in part],
+                device=forecast.device,
+            )
+            send = forecast.flatten(0, 1).index_select(0, order)
+            recv = send.new_empty(width * self.group.group_size, *grid)
+        dist.all_to_all_single(
+            recv, send, [width] * self.group.group_size, widths, group=self._pg
+        )
+        return recv.view(self.group.ensemble_size, width // k, *grid)
+
     def share(self, compute: Callable[[], xr.DataArray]) -> xr.DataArray:
         """Run ``compute`` on the group root and return its field on every rank.
 
@@ -945,6 +986,17 @@ def _no_concurrent_calls(source: Any) -> str | None:
     return None
 
 
+def _read_shares(
+    source: Any, variables: list[str], size: int, mode: str
+) -> list[list[int]]:
+    """Use source read units in preference to inferred variable families."""
+    hint = getattr(source, "read_units", None)
+    units = hint(list(variables)) if callable(hint) else None
+    if units is not None:
+        _check_read_units(units, variables)
+    return split_read_units(variables, size, mode, units)
+
+
 class FieldCache:
     """Valid-time keyed LRU cache over a gridded data source.
 
@@ -998,6 +1050,8 @@ class FieldCache:
         read-ahead calls it from several threads at once, which slow remote
         sources such as ARCO ERA5 support; ``GFS`` with ``cache=False`` and
         the ECMWF open-data sources do not and are refused
+    local_indices : Sequence[int], optional
+        Preassigned rows to read locally without another split or gather.
     Raises
     ------
     ValueError
@@ -1021,6 +1075,7 @@ class FieldCache:
         comm: GroupComm | None = None,
         prefetch: int = 0,
         split: str = "family",
+        local_indices: Sequence[int] | None = None,
     ) -> None:
         self._source = source
         self._variables = [str(v) for v in variables]
@@ -1040,13 +1095,13 @@ class FieldCache:
         self._group = comm if comm is not None and comm.active else None
         self._comm = self._group if split != "off" else None
         n_shares = 1 if self._comm is None else self._comm.group.group_size
-        # A source may declare which variables it reads together, through an
-        # optional read_units(variables) -> list of name groups.
-        hint = getattr(source, "read_units", None)
-        units = hint(list(self._variables)) if callable(hint) else None
-        if units is not None:
-            _check_read_units(units, self._variables)
-        self._shares = split_read_units(self._variables, n_shares, split, units)
+        if local_indices is None:
+            self._shares = _read_shares(source, self._variables, n_shares, split)
+        else:
+            if self._group is not None:
+                raise ValueError("Local fields require a single-rank cache.")
+            self._variables = [self._variables[i] for i in local_indices]
+            self._shares = [list(range(len(self._variables)))]
         if self._comm is not None:
             # Rows are matched to variables by these shares on every rank.
             shares = [[int(i) for i in part] for part in self._shares]
@@ -3005,6 +3060,17 @@ class OnlineScorer:
             axes and an optional ``ensemble`` axis labelled by the item's
             members.  The scorer skips variables outside ``scoring.variables``.
         """
+        for step in self._steps(item, stream, x):
+            self._step(*step)
+
+    def _steps(
+        self,
+        item: WorkItem,
+        stream: str,
+        x: xr.DataArray,
+        source_group: EnsembleGroup | None = None,
+    ) -> Iterator[tuple[torch.Tensor, np.timedelta64, tuple[str, ...], list[int]]]:
+        """Normalize a stream into member-major lead steps."""
         if self._item is None:
             raise RuntimeError("OnlineScorer.update called before begin_item.")
         names = [str(v) for v in np.asarray(x.coords["variable"].values)]
@@ -3050,7 +3116,7 @@ class OnlineScorer:
             )
         else:
             members = tuple(int(m) for m in item.member_ids) or (0,)
-        expected = self._comm.group.member_ids
+        expected = (source_group or self._comm.group).member_ids
         if members != expected:
             raise ValueError(
                 f"Stream {stream!r} carries members {members}, but this rank owns "
@@ -3071,15 +3137,16 @@ class OnlineScorer:
         if not has_members:
             tensor = tensor.unsqueeze(1)
         tensor = tensor.to(self._device)
-        local = torch.tensor(
-            [k for k, _ in mine], device=tensor.device, dtype=torch.long
-        )
-        tensor = tensor.index_select(2, local).contiguous()
+        if source_group is None or len(mine) != len(names):
+            local = torch.tensor(
+                [k for k, _ in mine], device=tensor.device, dtype=torch.long
+            )
+            tensor = tensor.index_select(2, local).contiguous()
         variables = tuple(v for _, v in mine)
         var_index = [self._var_pos[v] for v in variables]
         leads = np.asarray(x.coords["lead_time"].values).astype("timedelta64[ns]")
         for i, lead in enumerate(leads):
-            self._step(tensor[i], lead, variables, var_index)
+            yield tensor[i], lead, variables, var_index
 
     def close(self) -> None:
         """Stop the background verification reads.  Idempotent."""
@@ -3093,6 +3160,11 @@ class OnlineScorer:
         Collective over the group: the flush drains the deferred CRPS
         exchange on every rank before the root writes.
         """
+        self._flush(item)
+        if self._comm.is_root:
+            self._publish(item)
+
+    def _flush(self, item: WorkItem) -> None:
         missing = set(range(len(self._lead_times))) - self._seen_leads
         if missing:
             logger.warning(
@@ -3104,10 +3176,11 @@ class OnlineScorer:
             flush = getattr(stat, "flush", None)
             if flush is not None:
                 flush(ctx)
-        if self._comm.is_root:
-            self._write_slab(item.time)
-            self._store.flush()
         self._item = None
+
+    def _publish(self, item: WorkItem) -> None:
+        self._write_slab(item.time)
+        self._store.flush()
 
     # -- internals -----------------------------------------------------------
 
@@ -3144,6 +3217,7 @@ class OnlineScorer:
         lead: np.timedelta64,
         variables: tuple[str, ...],
         var_index: list[int],
+        read_index: list[int] | None = None,
     ) -> None:
         """Accumulate one (IC, lead step, variable subset) across the group."""
         assert self._item is not None  # noqa: S101 - checked by update()
@@ -3165,7 +3239,11 @@ class OnlineScorer:
         self._seen_leads.add(lead_index)
 
         valid_time = np.datetime64(self._item.time, "ns") + lead
-        index = torch.tensor(var_index, device=self._device, dtype=torch.long)
+        index = torch.tensor(
+            var_index if read_index is None else read_index,
+            device=self._device,
+            dtype=torch.long,
+        )
         y = self._verification.get(valid_time).index_select(0, index)
         self._prefetch_from(np.datetime64(self._item.time, "ns"), lead_index + 1)
         clim = (
@@ -3314,6 +3392,121 @@ class MultiRefScorer:
         """Stop every reference's background verification reads."""
         for scorer in self._scorers.values():
             scorer.close()
+
+
+class VariableScorer(MultiRefScorer):
+    """Exchange forecasts once per step and merge field columns once per item."""
+
+    @staticmethod
+    def plan(
+        settings: OnlineSettings,
+        comm: GroupComm,
+        variables: list[str],
+        sources: Mapping[str | None, Any],
+    ) -> list[list[int]] | None:
+        """Require a common, nonempty verification share on every rank."""
+        mode = settings.verification_shard
+        if not settings.partition_by_variable or not comm.active or mode == "off":
+            return None
+        if settings.moment_comm_dtype != torch.float64:
+            return None
+        with comm.checked("plan"):
+            plans = [
+                _read_shares(source, variables, comm.group.group_size, mode)
+                for source in sources.values()
+            ]
+            shares = (
+                plans[0]
+                if all(plans[0]) and all(p == plans[0] for p in plans)
+                else None
+            )
+        signature = (variables, list(sources), shares)
+        if not comm.all_agree(
+            zlib.crc32(str(signature).encode()), comm._collective_device()
+        ):
+            raise ValueError("Ranks disagree on verification field ownership.")
+        return shares
+
+    def __init__(
+        self,
+        scorers: Mapping[str | None, OnlineScorer],
+        comm: GroupComm,
+        shares: list[list[int]],
+    ) -> None:
+        super().__init__(scorers)
+        self._comm = comm
+        self._shares = shares
+        self._first = next(iter(scorers.values()))
+        self._local = {v: i for i, v in enumerate(shares[comm.group.group_rank])}
+
+    def begin_item(self, item: WorkItem) -> None:
+        """Start local reads and reset the statistics on all owners."""
+        with self._comm.checked("begin"):
+            super().begin_item(item)
+
+    def update(self, item: WorkItem, stream: str, x: xr.DataArray) -> None:
+        """Route all members of each field to its verification owner."""
+        first = self._first
+        group = self._comm.group
+        if (
+            first._streams is not None
+            and not first._var_pos.keys() & first._streams.get(stream, frozenset())
+        ):
+            return
+        with self._comm.checked("update"):
+            steps = list(first._steps(item, stream, x, group))
+            layout = [
+                (int(lead.astype("int64")), names, tuple(f.shape), f.dtype)
+                for f, lead, names, _ in steps
+            ]
+            signature = (item.time, stream, layout)
+        if not self._comm.all_agree(zlib.crc32(str(signature).encode()), first._device):
+            raise ValueError(
+                "Ranks disagree on the forecast step for variable scoring."
+            )
+        for f, lead, names, indices in steps:
+            position = {v: i for i, v in enumerate(indices)}
+            parts = [
+                [position[v] for v in share if v in position] for share in self._shares
+            ]
+            local = self._comm.exchange_variables(f, parts)
+            mine = parts[group.group_rank]
+            variables = tuple(names[i] for i in mine)
+            columns = [indices[i] for i in mine]
+            rows = [self._local[v] for v in columns]
+            with self._comm.checked("score"):
+                for child in self._scorers.values():
+                    if mine:
+                        child._step(local, lead, variables, columns, rows)
+                    else:
+                        child._seen_leads.add(
+                            child._lead_index[int(lead.astype("int64"))]
+                        )
+
+    def finish_item(self, item: WorkItem) -> None:
+        """Keep missing values on the owner and zero only non-owner columns."""
+        slabs: list[torch.Tensor] = []
+        with self._comm.checked("finish"):
+            for child in self._scorers.values():
+                child._flush(item)
+                for stat in child.statistics:
+                    names = statistic_variables(stat, child._variables)
+                    other = torch.tensor(
+                        [child._var_pos[v] not in self._local for v in names],
+                        device=child._device,
+                        dtype=torch.bool,
+                    )
+                    slabs.extend(
+                        buf.masked_fill_(other, 0)
+                        for buf in stat.state().values()
+                        if buf.numel()
+                    )
+        for slab in slabs:
+            self._comm.reduce(slab)
+        with self._comm.checked("publish"):
+            if self._comm.is_root:
+                for child in self._scorers.values():
+                    child._publish(item)
 
 
 # ---------------------------------------------------------------------------
@@ -3892,6 +4085,26 @@ class OnlineRun:
         if analysis is not None and comm.active:
             analysis.share = comm.share
         sources = resolve_verification_sources(cfg)
+        shares = VariableScorer.plan(settings, comm, scored, sources)
+        local_indices = None
+        metric_comm = comm
+        if shares is not None:
+            local_indices = shares[comm.group.group_rank]
+            metric_comm = GroupComm(group_for_rank(0, 1, 1, ensemble_size))
+            counts = [len(share) for share in shares]
+            logger.info(f"Scoring complete ensembles for {counts} fields per rank.")
+            if max(counts) - min(counts) > 1:
+                logger.warning(
+                    "Uneven verification families can increase peak memory; "
+                    "use scoring.online.verification_shard=variable to balance fields."
+                )
+        elif (
+            settings.partition_by_variable
+            and settings.moment_comm_dtype == torch.float32
+        ):
+            logger.info("Scoring by member to preserve float32 partial moment sums.")
+        elif settings.partition_by_variable:
+            logger.info("No common nonempty verification split; scoring by member.")
         nan_policy = str(cfg.scoring.get("nan_policy", "propagate")).lower()
         valid_ranges_cfg = cfg.scoring.get("valid_ranges", None)
         valid_ranges = (
@@ -3923,6 +4136,7 @@ class OnlineRun:
                 grid,
                 spatial_coords,
                 device,
+                local_indices=local_indices,
                 max_size=settings.verification_cache_size,
                 nan_policy=nan_policy,
                 label="Climatology",
@@ -3938,20 +4152,30 @@ class OnlineRun:
             "stats_store": settings.stats_store,
             "nan_policy": nan_policy,
         }
-        if any(isinstance(stat, FairCRPS) for stat in statistics):
-            # The kernel and wire dtype change the CRPS sums in the last bits;
-            # a resume must not mix them in one store.
+        if shares is not None:
+            manifest_tags["partition_by_variable"] = True
+        # Absent precision and coverage tags denote float64 and all scored fields.
+        if shares is not None or settings.moment_comm_dtype != torch.float64:
+            manifest_tags["moment_comm_dtype"] = str(
+                settings.moment_comm_dtype
+            ).removeprefix("torch.")
+        crps = next((stat for stat in statistics if isinstance(stat, FairCRPS)), None)
+        if crps is not None:
             manifest_tags["crps_pairwise"] = {
                 "kernel": crps_kernel_for(settings.crps_kernel, ensemble_size),
                 "wire_dtype": str(settings.pairwise_comm_dtype).replace("torch.", ""),
             }
+            if shares is not None or crps.variables() != scored:
+                manifest_tags["crps_pairwise"]["variables"] = crps.variables()
         # Items this run's progress store records as done, after order_items
         # dropped the partly recorded initial times: prepare_store refuses a
         # resume whose statistics store has gone missing while records remain.
-        # Records under other tags belong to another run; the pipeline's
-        # manifest check refuses that resume with the reason.
         tags = {**progress_tags(cfg, online=True), **manifest_tags}
-        recorded = recorded_items(progress_path(cfg), ordered, tags) if resume else 0
+        recorded = (
+            recorded_items(progress_path(cfg), ordered, tags, strict_tags=True)
+            if resume
+            else 0
+        )
         stores: dict[str | None, ZarrBackend] = {}
         scorers: dict[str | None, OnlineScorer] = {}
         store_names: list[str] = []
@@ -3970,18 +4194,19 @@ class OnlineRun:
             )
             scorers[name] = OnlineScorer(
                 settings=settings,
-                comm=comm,
+                comm=metric_comm,
                 verification=FieldCache(
                     source,
                     scored,
                     grid,
                     spatial_coords,
                     device,
+                    local_indices=local_indices,
                     max_size=settings.verification_cache_size,
                     nan_policy=nan_policy,
                     valid_ranges=valid_ranges,  # type: ignore[arg-type]
                     regrid=output_regridder(cfg),
-                    comm=comm,
+                    comm=metric_comm,
                     prefetch=settings.verification_prefetch,
                     split=settings.verification_shard,
                 ),
@@ -3996,9 +4221,13 @@ class OnlineRun:
                 valid_ranges=valid_ranges,  # type: ignore[arg-type]
                 streams=variables,
             )
-        scorer: OnlineScorer | MultiRefScorer = (
-            scorers[None] if list(scorers) == [None] else MultiRefScorer(scorers)
-        )
+        scorer: OnlineScorer | MultiRefScorer
+        if shares is not None:
+            scorer = VariableScorer(scorers, comm, shares)
+        else:
+            scorer = (
+                scorers[None] if list(scorers) == [None] else MultiRefScorer(scorers)
+            )
         logger.info(
             f"Online scoring: {len(scored)} variables on streams {streams}, "
             f"{len(lead_times)} lead times, {len(times)} initial conditions, "

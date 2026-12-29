@@ -56,6 +56,7 @@ from src.online import (  # noqa: E402
     OnlineRun,
     OnlineScorer,
     PairwiseExchange,
+    VariableScorer,
     _abs_diff_weighted_sum,
     _ParallelZarrBackend,
     _sorted_pair_sum,
@@ -77,7 +78,12 @@ from src.online import (  # noqa: E402
     variable_family,
     verification_source_names,
 )
-from src.output import build_regridders, progress_path, stream_variables  # noqa: E402
+from src.output import (  # noqa: E402
+    build_regridders,
+    progress_path,
+    progress_tags,
+    stream_variables,
+)
 from src.regions import build_spatial_weights  # noqa: E402
 from src.runners import build_runner  # noqa: E402
 
@@ -288,6 +294,7 @@ def _make_scorer(
     lat_weights: bool = True,
     streams: dict[str, list[str]] | None = None,
     nan_policy: str = "propagate",
+    local_indices: list[int] | None = None,
 ) -> tuple[OnlineScorer, str]:
     comm = _single_comm(ensemble_size)
     stats = build_statistics(ensemble_size, False, settings, VARIABLES)
@@ -301,7 +308,13 @@ def _make_scorer(
         settings=settings,
         comm=comm,
         verification=FieldCache(
-            source, VARIABLES, GRID, SPATIAL, torch.device("cpu"), nan_policy=nan_policy
+            source,
+            VARIABLES,
+            GRID,
+            SPATIAL,
+            torch.device("cpu"),
+            nan_policy=nan_policy,
+            local_indices=local_indices,
         ),
         climatology=None,
         variables=VARIABLES,
@@ -363,6 +376,7 @@ class TestSettings:
         assert online_enabled(cfg)
         assert settings.members_per_rank == 1
         assert settings.ensemble_group_size is None
+        assert not settings.partition_by_variable
         assert settings.stats_store == "stats.zarr"
         assert settings.stats_write_workers == 16
         assert settings.scores_store is None
@@ -1584,7 +1598,8 @@ def run_online(cfg: DictConfig) -> OnlineRun:
         cfg, settings, runner, items, schemas, regridders, variables, "cpu"
     )
     resume = bool(cfg.get("resume", False))
-    progress = ProgressStore(progress_path(cfg), overwrite=not resume)
+    tags = {**progress_tags(cfg, online=True), **run.manifest_tags}
+    progress = ProgressStore(progress_path(cfg), tags=tags, overwrite=not resume)
     Pipeline(
         runner,
         output=None,
@@ -1648,6 +1663,19 @@ class TestEndToEnd:
         after = xr.open_zarr(stats_path, consolidated=False).load()
         for name in before.data_vars:
             np.testing.assert_array_equal(before[name].values, after[name].values)
+
+    def test_resume_checks_crps_coverage_and_moment_dtype(self, tmp_path) -> None:
+        cfg = _online_cfg(tmp_path, 2, ["scoring.online.pairwise_variables=[t2m]"])
+        run_online(cfg).close()
+        cfg.resume = True
+        cfg.scoring.online.pairwise_variables = ["z500"]
+        with pytest.raises(ValueError, match="crps_pairwise"):
+            run_online(cfg)
+        assert not (Path(cfg.output.path) / "stats.zarr" / "crps_t1__z500").exists()
+        cfg.scoring.online.pairwise_variables = ["t2m"]
+        cfg.scoring.online.moment_comm_dtype = "float32"
+        with pytest.raises(ValueError, match="moment_comm_dtype"):
+            run_online(cfg)
 
     def test_deterministic_campaign(self, tmp_path) -> None:
         cfg = _online_cfg(tmp_path, members_per_rank=1, extra=["ensemble_size=1"])
@@ -1822,6 +1850,182 @@ def _run_two_ranks(*args: str, env_extra: dict | None = None, nproc: int = 2) ->
         timeout=600,
     )
     assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
+
+
+@pytest.mark.skipif(
+    os.environ.get("E2S_EVAL_SKIP_MULTIRANK") == "1", reason="multi-rank test disabled"
+)
+def test_two_rank_partition_by_variable_matches_stock(tmp_path) -> None:
+    """Uneven variable owners produce the same labelled stores as member owners."""
+    _run_two_ranks("--variable-check", str(tmp_path))
+    for shard, ref in (("variable", None), ("family", "trend"), ("family", "index")):
+        for store in ("stats", "scores"):
+            name = named_store_filename(f"{store}.zarr", ref)
+            stock, partitioned = (
+                xr.load_dataset(
+                    tmp_path / shard / mode / name,
+                    engine="zarr",
+                    consolidated=store == "scores",
+                )
+                for mode in ("stock", "partitioned")
+            )
+            xr.testing.assert_identical(
+                partitioned.coords.to_dataset(), stock.coords.to_dataset()
+            )
+            xr.testing.assert_allclose(partitioned, stock, rtol=1e-5, atol=1e-6)
+            if store == "scores":
+                assert (partitioned["ensemble_variance__z850"].values > 0).all()
+            if shard == "variable":
+                assert not any(key.startswith("crps") for key in partitioned)
+            elif store == "stats":
+                assert (partitioned["crps_t2__t2m"].values > 0).all()
+            else:
+                assert list(partitioned.region.values) == ["global", "north"]
+                assert {k for k in partitioned if k.startswith("crps")} == {"crps__t2m"}
+
+
+def _check_variable_streams(out: Path, rank: int) -> None:
+    """Check zero-width receives and a missing trailing stream on one rank."""
+    import torch.distributed as dist
+
+    cfg = _online_cfg(out, 1, ["scoring.online.partition_by_variable=true"])
+    streams = {"surface": ["t2m"], "upper": ["z500"], "output": ["z850"]}
+    child, _ = _make_scorer(
+        out,
+        cfg,
+        parse_online_settings(cfg),
+        2,
+        FixedSource(),
+        streams=streams,
+        local_indices=[rank],
+    )
+    comm = GroupComm(group_for_rank(rank, 2, 2, 1), dist.group.WORLD)
+    scorer = VariableScorer({None: child}, comm, [[0], [1]])
+    item = WorkItem(time=T0, final_lead_time=LEADS[-1], member_ids=(rank,))
+    try:
+        scorer.begin_item(item)
+        for stream, names in streams.items():
+            if stream == "output" and rank:
+                continue
+            field = analytic_field(T0, names)[None] + rank
+            scorer.update(item, stream, _field(field, LEADS[0], names, (rank,)))
+        scorer.finish_item(item)
+        if not rank:
+            state = {k: v for stat in child.statistics for k, v in stat.state().items()}
+            assert torch.isfinite(state["crps_t2"][0]).all()
+            assert torch.isnan(state["crps_t2"][1:]).all()
+        scorer.begin_item(item)
+        with pytest.raises(RuntimeError, match="different phase"):
+            if rank:
+                scorer.finish_item(item)
+            else:
+                field = analytic_field(T0, ["t2m"])[None]
+                scorer.update(
+                    item, "surface", _field(field, LEADS[0], ["t2m"], (rank,))
+                )
+    finally:
+        scorer.close()
+        child._store.close()
+
+
+def _torchrun_variable_check(out: Path) -> int:
+    """Exercise both partitions, ineligible groups and a rank-local read failure."""
+    import torch.distributed as dist
+
+    dist.init_process_group("gloo", timeout=timedelta(seconds=120))
+    try:
+        rank = dist.get_rank()
+        _check_variable_streams(out / "streams", rank)
+        names = ["z500", "t2m", "z850"]
+        for shard, owners in (
+            ("variable", (["z500", "t2m"], ["z850"])),
+            ("family", (["z500", "z850"], ["t2m"])),
+        ):
+            cfg = _online_cfg(
+                out / shard,
+                members_per_rank=2,
+                extra=["ensemble_size=4", f"scoring.online.verification_shard={shard}"],
+            )
+            with open_dict(cfg):
+                cfg.model.variable = names
+                cfg.output.variables = names
+                cfg.perturbation = {
+                    "_target_": "earth2studio.perturbation.Gaussian",
+                    "noise_amplitude": 0.5,
+                }
+                if shard == "family":
+                    cfg.scoring.regions = {"global": None, "north": {"lat": [0, 90]}}
+                    cfg.scoring.online.pairwise_variables = ["t2m"]
+                    cfg.scoring.online.verification_sources = {
+                        "trend": None,
+                        "index": {
+                            "_target_": "test.test_online.IndexSource",
+                            "names": names,
+                            "units": [["z500", "z850"], ["t2m"]],
+                        },
+                    }
+                else:
+                    cfg.scoring.online.crps = False
+                    cfg.scoring.online.mae = True
+                    cfg.scoring.online.lsd = True
+                    cfg.scoring.online.climatology = {
+                        "_target_": "test.test_online.IndexSource",
+                        "names": names,
+                    }
+            for mode in ("stock", "partitioned"):
+                cfg.output.path = str(out / shard / mode)
+                cfg.scoring.online.partition_by_variable = mode == "partitioned"
+                run = run_online(cfg)
+                run.close()
+                assert isinstance(run.scorer, VariableScorer) == (mode == "partitioned")
+                assert ("partition_by_variable" in run.manifest_tags) == (
+                    mode == "partitioned"
+                )
+                if isinstance(run.scorer, VariableScorer):
+                    for child in run.scorer.scorers.values():
+                        assert child._verification.variables == owners[rank]
+            if shard == "family":
+                cfg.resume = True
+                run_online(cfg).close()
+                cfg.scoring.online.pairwise_variables = ["z500"]
+                with pytest.raises(ValueError, match="crps_pairwise"):
+                    run_online(cfg)
+                cfg.scoring.online.pairwise_variables = ["t2m"]
+                cfg.resume = False
+                cfg.output.path = str(out / "incompatible")
+                cfg.scoring.online.verification_sources.index.units = [names]
+                run = run_online(cfg)
+                run.close()
+                assert not isinstance(run.scorer, VariableScorer)
+
+        enabled = [
+            "scoring.online.partition_by_variable=true",
+            "scoring.online.nccl_timeout_s=30",
+        ]
+        for case, batch, extra in (
+            ("single", 2, []),
+            ("off", 1, ["scoring.online.verification_shard=off"]),
+            ("float32", 1, ["scoring.online.moment_comm_dtype=float32"]),
+            ("empty", 1, ["scoring.variables=[z500]"]),
+        ):
+            run = run_online(_online_cfg(out / case, batch, enabled + extra))
+            run.close()
+            assert isinstance(run.scorer, OnlineScorer), case
+            assert "partition_by_variable" not in run.manifest_tags
+
+        cfg = _online_cfg(out / "failure", 1, enabled)
+        with open_dict(cfg):
+            cfg.verification_source = {
+                "_target_": "test.test_online.IndexSource",
+                "names": VARIABLES,
+                "fail": str(T0) if rank == 1 else None,
+            }
+        expected = "cannot read" if rank == 1 else "another rank"
+        with pytest.raises((OSError, RuntimeError), match=expected):
+            run_online(cfg)
+    finally:
+        dist.destroy_process_group()
+    return 0
 
 
 @pytest.mark.skipif(
@@ -2159,6 +2363,8 @@ def _torchrun_main() -> int:
         return _torchrun_read_check()
     if "latlon-small" not in list_grids():
         register_grid("latlon-small", GRID)
+    if sys.argv[1] == "--variable-check":
+        return _torchrun_variable_check(Path(sys.argv[2]))
     if sys.argv[1] == "--da-share":
         return _torchrun_da_share(Path(sys.argv[2]))
     out = Path(sys.argv[1])
