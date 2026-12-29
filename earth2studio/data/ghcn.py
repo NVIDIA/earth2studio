@@ -324,7 +324,7 @@ class _GHCNBase:
         lat_lon_bbox : tuple[float, float, float, float]
             Bounding box [lat_min, lon_min, lat_max, lon_max].
             Accepts both [-180, 180) and [0, 360) longitude conventions;
-            [0, 360) is auto-detected when ``lon_max >= 180``.
+            [0, 360) is assumed when ``lon_min >= 0``.
 
         Returns
         -------
@@ -338,7 +338,7 @@ class _GHCNBase:
         df["LON"] = pd.to_numeric(df["LON"], errors="coerce")
         df = df.dropna(subset=["LAT", "LON"])
 
-        if lon_max >= 180:
+        if lon_min >= 0:
             df["LON"] = (df["LON"] + 360) % 360
         df = df[(df["LAT"] >= lat_min) & (df["LAT"] <= lat_max)]
         df = df[(df["LON"] >= lon_min) & (df["LON"] <= lon_max)]

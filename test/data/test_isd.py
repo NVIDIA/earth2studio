@@ -185,6 +185,29 @@ def test_isd_station_bbox():
         assert bool((lat_ok & lon_ok).any())
 
 
+@pytest.mark.parametrize(
+    "bbox,expected",
+    [
+        ((-90.0, -180.0, 90.0, 180.0), ["47662099999", "72219013874", "70273026451"]),
+        ((-90.0, 0.0, 90.0, 360.0), ["47662099999", "72219013874", "70273026451"]),
+        ((30.0, -90.0, 40.0, -80.0), ["72219013874"]),
+        ((30.0, 270.0, 40.0, 280.0), ["72219013874"]),
+        ((30.0, 130.0, 40.0, 150.0), ["47662099999"]),
+    ],
+)
+def test_isd_station_bbox_longitude_convention(bbox, expected):
+    history = pd.DataFrame(
+        {
+            "USAF": ["476620", "722190", "702730"],
+            "WBAN": [99999, 13874, 26451],
+            "LAT": [35.69, 33.63, 61.17],
+            "LON": [139.76, -84.44, -150.03],
+        }
+    )
+    with patch.object(ISD, "get_station_history", return_value=history):
+        assert ISD.get_stations_bbox(bbox) == expected
+
+
 @pytest.fixture(scope="class")
 def _shared_isd(request):
     # shared datasource (its internal methods operate on the passed DataFrame)

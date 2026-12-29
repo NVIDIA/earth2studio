@@ -537,7 +537,7 @@ class ISD:
         df[lat_col] = pd.to_numeric(df[lat_col], errors="coerce")
         df[lon_col] = pd.to_numeric(df[lon_col], errors="coerce")
         # Normalize longitudes from [-180, 180) to [0, 360) if needed
-        if lon_max >= 180:
+        if lon_min >= 0:
             df[lon_col] = (df[lon_col] + 360) % 360
         df = df[(df[lat_col] >= lat_min) & (df[lat_col] <= lat_max)]
         df = df[(df[lon_col] >= lon_min) & (df[lon_col] <= lon_max)]

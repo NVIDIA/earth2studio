@@ -176,6 +176,28 @@ def test_ghcn_station_bbox():
         assert bool((lat_ok & lon_ok).any())
 
 
+@pytest.mark.parametrize(
+    "bbox,expected",
+    [
+        ((-90.0, -180.0, 90.0, 180.0), ["JA000047662", "USW00013874", "USW00026451"]),
+        ((-90.0, 0.0, 90.0, 360.0), ["JA000047662", "USW00013874", "USW00026451"]),
+        ((30.0, -90.0, 40.0, -80.0), ["USW00013874"]),
+        ((30.0, 270.0, 40.0, 280.0), ["USW00013874"]),
+        ((30.0, 130.0, 40.0, 150.0), ["JA000047662"]),
+    ],
+)
+def test_ghcn_station_bbox_longitude_convention(bbox, expected):
+    meta = pd.DataFrame(
+        {
+            "ID": ["JA000047662", "USW00013874", "USW00026451"],
+            "LAT": [35.69, 33.63, 61.17],
+            "LON": [139.76, -84.44, -150.03],
+        }
+    )
+    with patch.object(GHCNDaily, "get_station_metadata", return_value=meta):
+        assert GHCNDaily.get_stations_bbox(bbox) == expected
+
+
 def test_ghcn_schema_structure():
     assert "time" in GHCNDaily.SCHEMA.names
     assert "lat" in GHCNDaily.SCHEMA.names
