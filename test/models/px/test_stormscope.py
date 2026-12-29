@@ -14,8 +14,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
+import sys
 from collections import OrderedDict
 from collections.abc import Iterable
+from copy import copy
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -40,6 +44,7 @@ from earth2studio.grids import (
     register_grid,
     same_geometry,
 )
+from earth2studio.models.auto import Package
 from earth2studio.models.conformance import check_prognostic_contract
 from earth2studio.models.px.stormscope import (
     StormScopeBase,
@@ -1369,3 +1374,421 @@ def test_stormscope_default_coverage(device):
     values = out.e2s.as_numpy().values
     assert np.isfinite(values[..., valid]).all()
     assert np.isnan(values[..., ~valid]).all()
+
+
+_DEFAULT_COORD_NORM = {
+    "central_lat": 38.5,
+    "lat_scale": 15.0,
+    "central_lon": 262.5,
+    "lon_scale": 36.0,
+}
+
+_KOREA_COORD_NORM = {
+    "central_lat": 36.0,
+    "lat_scale": 15.0,
+    "central_lon": 127.5,
+    "lon_scale": 36.0,
+}
+
+
+def _make_coord_norm_model(
+    model_cls,
+    lat: torch.Tensor,
+    lon: torch.Tensor,
+    coord_norm=None,
+):
+    nvar = 1 if model_cls is StormScopeMRMS else 2
+    ncond = 1 if model_cls in (StormScopeMRMS, StormScopeGOESConditioned) else 0
+    kwargs = dict(
+        model_spec=[
+            {
+                "model": PhooStormScopeDiffusionModel(nvar=nvar),
+                "sigma_min": 0.001,
+                "sigma_max": 88.0,
+            }
+        ],
+        means=torch.zeros(1, nvar, 1, 1),
+        stds=torch.ones(1, nvar, 1, 1),
+        variables=np.array([f"var{i:02d}" for i in range(nvar)]),
+        latitudes=lat,
+        longitudes=lon,
+        sampler_args={"num_steps": 2},
+    )
+    if ncond:
+        kwargs["conditioning_variables"] = np.array(
+            [f"cond{i:02d}" for i in range(ncond)]
+        )
+        kwargs["conditioning_means"] = torch.zeros(1, ncond, 1, 1)
+        kwargs["conditioning_stds"] = torch.ones(1, ncond, 1, 1)
+    if coord_norm is not None:
+        kwargs["coord_norm"] = coord_norm
+    return model_cls(**kwargs)
+
+
+def _latlon_channels_from_condition(model, nvar: int, ncond: int) -> torch.Tensor:
+    h, w = model.latitudes.shape
+    x = torch.zeros(1, 1, 1, nvar, h, w)
+    coords = OrderedDict(
+        time=np.array([np.datetime64("2025-01-15T00:00")]),
+        lead_time=np.array([np.timedelta64(0, "h")]),
+        variable=model.variables,
+        y=model.y,
+        x=model.x,
+    )
+    cond = torch.zeros(1, 1, 1, ncond, h, w) if ncond else None
+    cond_coords = (
+        OrderedDict(
+            time=coords["time"],
+            lead_time=coords["lead_time"],
+            variable=model.conditioning_variables,
+            y=model.y,
+            x=model.x,
+        )
+        if ncond
+        else None
+    )
+    full = model.build_condition(
+        x, coords, conditioning=cond, conditioning_coords=cond_coords
+    )
+    # Channels before the 2 cos-zenith channels are [normed_lat, normed_lon].
+    return full[:, -4:-2]
+
+
+@pytest.mark.parametrize(
+    "model_cls",
+    [StormScopeGOES, StormScopeGOESConditioned, StormScopeMRMS],
+)
+def test_stormscope_coord_norm_defaults_and_custom(model_cls):
+    """Default, explicit-default, partial, regional, and copied coord_norm values."""
+    conus_lat = torch.tensor([[38.5, 43.5], [33.5, 38.5]], dtype=torch.float32)
+    conus_lon = torch.tensor([[262.5, -97.5], [240.0, -80.0]], dtype=torch.float32)
+    nvar = 1 if model_cls is StormScopeMRMS else 2
+    ncond = 1 if model_cls in (StormScopeMRMS, StormScopeGOESConditioned) else 0
+
+    default_model = _make_coord_norm_model(model_cls, conus_lat, conus_lon)
+    explicit_model = _make_coord_norm_model(
+        model_cls, conus_lat, conus_lon, coord_norm=_DEFAULT_COORD_NORM
+    )
+    assert default_model.coord_norm == _DEFAULT_COORD_NORM
+    assert explicit_model.coord_norm == _DEFAULT_COORD_NORM
+
+    # Mutating the returned dict must not mutate model state.
+    returned = default_model.coord_norm
+    returned["central_lat"] = 0.0
+    assert default_model.coord_norm == _DEFAULT_COORD_NORM
+
+    # Bit-identical backward compatibility for default CONUS constants.
+    default_latlon = _latlon_channels_from_condition(default_model, nvar, ncond)
+    explicit_latlon = _latlon_channels_from_condition(explicit_model, nvar, ncond)
+    assert torch.equal(default_latlon, explicit_latlon)
+    # Wrap-then-subtract: 262.5 wraps to -97.5, so (-97.5 - 262.5) / 36.0 == -10.0.
+    assert default_latlon[0, 0, 0, 0].item() == pytest.approx(0.0, abs=1e-6)
+    assert default_latlon[0, 1, 0, 0].item() == pytest.approx(-10.0, abs=1e-6)
+    assert torch.equal(default_latlon[0, 1, 0, 0], default_latlon[0, 1, 0, 1])
+
+    # Regional Korean Peninsula constants (including equivalent wrapped longitude -232.5).
+    kr_lat = torch.tensor([[36.0, 38.5], [33.5, 40.0]], dtype=torch.float32)
+    kr_lon = torch.tensor([[127.5, -232.5], [124.0, 131.0]], dtype=torch.float32)
+    kr_model = _make_coord_norm_model(
+        model_cls, kr_lat, kr_lon, coord_norm=_KOREA_COORD_NORM
+    )
+    assert kr_model.coord_norm == _KOREA_COORD_NORM
+    kr_latlon = _latlon_channels_from_condition(kr_model, nvar, ncond)
+    expected_lat = (kr_lat - 36.0) / 15.0
+    expected_lon = (((kr_lon + 180.0) % 360.0 - 180.0) - 127.5) / 36.0
+    assert kr_latlon[0, 0, 0, 0].item() == pytest.approx(0.0, abs=1e-6)
+    assert kr_latlon[0, 1, 0, 0].item() == pytest.approx(0.0, abs=1e-6)
+    assert kr_latlon[0, 1, 0, 1].item() == pytest.approx(0.0, abs=1e-6)
+    assert torch.equal(kr_latlon[0, 0], expected_lat)
+    assert torch.equal(kr_latlon[0, 1], expected_lon)
+
+    # Partial override preserves default scales.
+    partial_model = _make_coord_norm_model(
+        model_cls,
+        kr_lat,
+        kr_lon,
+        coord_norm={"central_lat": 36.0, "central_lon": 127.5},
+    )
+    assert partial_model.coord_norm == _KOREA_COORD_NORM
+
+    # NumPy scalar inputs are converted to Python float.
+    np_model = _make_coord_norm_model(
+        model_cls,
+        kr_lat,
+        kr_lon,
+        coord_norm={
+            "central_lat": np.float32(36.0),
+            "lat_scale": np.int64(15),
+            "central_lon": np.float64(127.5),
+            "lon_scale": np.int32(36),
+        },
+    )
+    assert np_model.coord_norm == _KOREA_COORD_NORM
+    assert all(type(v) is float for v in np_model.coord_norm.values())
+
+    # copy(model) preserves custom coord_norm (as used by _view).
+    copied = copy(kr_model)
+    assert copied.coord_norm == _KOREA_COORD_NORM
+
+
+@pytest.mark.parametrize(
+    ("bad_coord_norm", "exc_type"),
+    [
+        ({"central_latitude": 36.0}, ValueError),
+        ({"lat_center": 36.0, "lon_center": 127.5}, ValueError),
+        ({123: 1.0}, ValueError),
+        ({"lat_scale": 0}, ValueError),
+        ({"lat_scale": -15.0}, ValueError),
+        ({"lon_scale": 0.0}, ValueError),
+        ({"lon_scale": -36}, ValueError),
+        ({"central_lat": float("nan")}, ValueError),
+        ({"central_lon": float("inf")}, ValueError),
+        ({"lat_scale": float("-inf")}, ValueError),
+        ({"lon_scale": 10**400}, ValueError),
+        ({"central_lat": 10**400}, ValueError),
+        ([36.0, 15.0, 127.5, 36.0], TypeError),
+        ("36.0", TypeError),
+        (123, TypeError),
+        ({"central_lat": True}, TypeError),
+        ({"lat_scale": False}, TypeError),
+        ({"central_lon": np.bool_(True)}, TypeError),
+        ({"lon_scale": None}, TypeError),
+        ({"central_lat": "36.0"}, TypeError),
+    ],
+)
+def test_stormscope_coord_norm_validation(bad_coord_norm, exc_type):
+    """Invalid coord_norm keys, types, non-finite values, and non-positive scales raise."""
+    lat = torch.zeros(2, 2, dtype=torch.float32)
+    lon = torch.zeros(2, 2, dtype=torch.float32)
+    with pytest.raises(exc_type):
+        _make_coord_norm_model(StormScopeGOES, lat, lon, coord_norm=bad_coord_norm)
+
+
+@pytest.mark.parametrize(
+    "model_cls",
+    [StormScopeGOES, StormScopeGOESConditioned, StormScopeMRMS],
+)
+def test_stormscope_load_model_coord_norm(tmp_path, monkeypatch, model_cls):
+    """load_model reads per-model coord_norm from registry.json and applies overrides."""
+    goes_regional = {
+        "central_lat": 36.0,
+        "lat_scale": 15.0,
+        "central_lon": 127.5,
+        "lon_scale": 36.0,
+    }
+    mrms_regional = {
+        "central_lat": 35.5,
+        "lat_scale": 12.0,
+        "central_lon": 128.0,
+        "lon_scale": 30.0,
+    }
+    registry = {
+        "normalization": {},
+        "goes": {
+            "models": {
+                "default_variant": {
+                    "variables": ["abi07c", "abi13c"],
+                    "conditioning_vars": (
+                        ["z500"] if model_cls is StormScopeGOESConditioned else []
+                    ),
+                },
+                "regional_variant": {
+                    "variables": ["abi07c", "abi13c"],
+                    "conditioning_vars": (
+                        ["z500"] if model_cls is StormScopeGOESConditioned else []
+                    ),
+                    "coord_norm": goes_regional,
+                },
+                "bad_key_variant": {
+                    "variables": ["abi07c", "abi13c"],
+                    "conditioning_vars": (
+                        ["z500"] if model_cls is StormScopeGOESConditioned else []
+                    ),
+                    "coord_norm": {"bad_key": 1.0},
+                },
+                "bad_scale_variant": {
+                    "variables": ["abi07c", "abi13c"],
+                    "conditioning_vars": (
+                        ["z500"] if model_cls is StormScopeGOESConditioned else []
+                    ),
+                    "coord_norm": {"lat_scale": 0},
+                },
+            }
+        },
+        "mrms": {
+            "models": {
+                "default_variant": {
+                    "variables": ["refc"],
+                    "conditioning_vars": ["abi07c"],
+                },
+                "regional_variant": {
+                    "variables": ["refc"],
+                    "conditioning_vars": ["abi07c"],
+                    "coord_norm": mrms_regional,
+                },
+                "bad_key_variant": {
+                    "variables": ["refc"],
+                    "conditioning_vars": ["abi07c"],
+                    "coord_norm": {"bad_key": 1.0},
+                },
+                "bad_scale_variant": {
+                    "variables": ["refc"],
+                    "conditioning_vars": ["abi07c"],
+                    "coord_norm": {"lat_scale": 0},
+                },
+            }
+        },
+    }
+    (tmp_path / "registry.json").write_text(json.dumps(registry), encoding="utf-8")
+    package = Package(str(tmp_path))
+
+    load_checkpoints_mock = Mock(
+        side_effect=lambda _pkg, entry: [
+            {
+                "model": PhooStormScopeDiffusionModel(nvar=len(entry["variables"])),
+                "sigma_min": 0.001,
+                "sigma_max": 88.0,
+            }
+        ]
+    )
+
+    monkeypatch.setitem(sys.modules, "natten", Mock(HAS_LIBNATTEN=True))
+    monkeypatch.setattr(model_cls, "_load_checkpoints", load_checkpoints_mock)
+    monkeypatch.setattr(
+        model_cls,
+        "_build_grid_and_times",
+        Mock(
+            return_value=(
+                torch.zeros(4, 4, dtype=torch.float32),
+                torch.zeros(4, 4, dtype=torch.float32),
+                np.arange(4),
+                np.arange(4),
+                np.array([np.timedelta64(0, "m")]),
+                np.array([np.timedelta64(10, "m")]),
+                1,
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        model_cls,
+        "_build_normalization",
+        Mock(
+            side_effect=lambda _pkg, _reg, names: (
+                torch.zeros(1, len(names), 1, 1, dtype=torch.float32),
+                torch.ones(1, len(names), 1, 1, dtype=torch.float32),
+                torch.zeros(len(names), dtype=torch.bool),
+            )
+        ),
+    )
+    monkeypatch.setattr(model_cls, "_set_default_coverage", Mock())
+
+    expected_regional = mrms_regional if model_cls is StormScopeMRMS else goes_regional
+
+    # (a) Omitted coord_norm keeps CONUS defaults.
+    default_model = model_cls.load_model(package, model_name="default_variant")
+    assert default_model.coord_norm == _DEFAULT_COORD_NORM
+
+    # (b) Per-model coord_norm in registry.json is loaded accurately.
+    regional_model = model_cls.load_model(package, model_name="regional_variant")
+    assert regional_model.coord_norm == expected_regional
+
+    # (c) Full load_model override replaces registry.json values.
+    full_override = {
+        "central_lat": 40.0,
+        "lat_scale": 10.0,
+        "central_lon": -95.0,
+        "lon_scale": 25.0,
+    }
+    overridden_model = model_cls.load_model(
+        package, model_name="regional_variant", coord_norm=full_override
+    )
+    assert overridden_model.coord_norm == full_override
+
+    # (d) Partial load_model override preserves unspecified keys from registry.json.
+    partial_model = model_cls.load_model(
+        package, model_name="regional_variant", coord_norm={"central_lat": 37.0}
+    )
+    assert partial_model.coord_norm == {**expected_regional, "central_lat": 37.0}
+
+    # (e) Invalid coord_norm in registry.json raises ValueError before _load_checkpoints.
+    load_checkpoints_mock.reset_mock()
+    with pytest.raises(ValueError, match="Unknown coord_norm key"):
+        model_cls.load_model(package, model_name="bad_key_variant")
+    load_checkpoints_mock.assert_not_called()
+
+    with pytest.raises(ValueError, match="strictly positive"):
+        model_cls.load_model(package, model_name="bad_scale_variant")
+    load_checkpoints_mock.assert_not_called()
+
+    # (f) Invalid coord_norm passed to load_model raises ValueError before _load_checkpoints.
+    with pytest.raises(ValueError, match="Unknown coord_norm key"):
+        model_cls.load_model(
+            package, model_name="regional_variant", coord_norm={"unknown": 1.0}
+        )
+    load_checkpoints_mock.assert_not_called()
+
+
+def test_stormscope_goes_load_model_dispatches_conditioned_with_coord_norm(
+    tmp_path, monkeypatch
+):
+    """StormScopeGOES.load_model forwards registry coord_norm when dispatching conditioned."""
+    registry = {
+        "normalization": {},
+        "goes": {
+            "models": {
+                "regional_cond": {
+                    "variables": ["abi07c", "abi13c"],
+                    "conditioning_vars": ["z500"],
+                    "coord_norm": _KOREA_COORD_NORM,
+                }
+            }
+        },
+    }
+    (tmp_path / "registry.json").write_text(json.dumps(registry), encoding="utf-8")
+    package = Package(str(tmp_path))
+
+    monkeypatch.setitem(sys.modules, "natten", Mock(HAS_LIBNATTEN=True))
+    monkeypatch.setattr(
+        StormScopeGOES,
+        "_load_checkpoints",
+        Mock(
+            return_value=[
+                {
+                    "model": PhooStormScopeDiffusionModel(nvar=2),
+                    "sigma_min": 0.001,
+                    "sigma_max": 88.0,
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        StormScopeGOES,
+        "_build_grid_and_times",
+        Mock(
+            return_value=(
+                torch.zeros(4, 4, dtype=torch.float32),
+                torch.zeros(4, 4, dtype=torch.float32),
+                np.arange(4),
+                np.arange(4),
+                np.array([np.timedelta64(0, "m")]),
+                np.array([np.timedelta64(60, "m")]),
+                1,
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        StormScopeGOES,
+        "_build_normalization",
+        Mock(
+            side_effect=lambda _pkg, _reg, names: (
+                torch.zeros(1, len(names), 1, 1, dtype=torch.float32),
+                torch.ones(1, len(names), 1, 1, dtype=torch.float32),
+                torch.zeros(len(names), dtype=torch.bool),
+            )
+        ),
+    )
+    monkeypatch.setattr(StormScopeGOESConditioned, "_set_default_coverage", Mock())
+
+    model = StormScopeGOES.load_model(package, model_name="regional_cond")
+    assert isinstance(model, StormScopeGOESConditioned)
+    assert model.coord_norm == _KOREA_COORD_NORM

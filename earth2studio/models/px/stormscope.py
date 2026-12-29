@@ -15,6 +15,8 @@
 # limitations under the License.
 
 import json
+import math
+import numbers
 from collections import OrderedDict
 from collections.abc import Callable, Generator, Mapping
 from copy import copy, deepcopy
@@ -217,6 +219,22 @@ class StormScopeBase(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         Compile each staged denoising expert with ``torch.compile`` (using the
         ``"reduce-overhead"`` mode) for faster repeated sampling. Can also be
         invoked after construction via :meth:`compile_experts`. Default is False.
+    coord_norm : Mapping[str, float] | None, optional
+        Optional mapping overriding the latitude/longitude feature normalization
+        constants. Accepted keys are ``"central_lat"``, ``"lat_scale"``,
+        ``"central_lon"``, and ``"lon_scale"`` (CONUS defaults: ``38.5``,
+        ``15.0``, ``262.5``, and ``36.0``). Partial mappings are merged onto the
+        defaults. Unknown keys, non-positive scales, or non-finite values raise
+        ``ValueError``; non-mapping containers or non-real/boolean values raise
+        ``TypeError``.
+
+        Longitudes are wrapped to ``[-180, 180)`` via
+        ``(longitudes + 180.0) % 360.0 - 180.0`` *before* subtracting
+        ``central_lon`` and dividing by ``lon_scale``. The default
+        ``central_lon=262.5`` therefore maps CONUS longitudes (roughly
+        ``[-130, -60]``) to around ``-10`` and is retained for backward
+        compatibility with released checkpoints. Regional fine-tuned models
+        typically supply ``central_lon`` in ``[-180, 180)``.
 
     Note
     ----
@@ -236,11 +254,17 @@ class StormScopeBase(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     # Nearest-neighbor distance for the conditioning source, if not max_dist_km.
     _CONDITIONING_MAX_DIST_KM: float | None = None
 
-    # Constants used to normalize lat/lon input features
-    _CENTRAL_LAT_CONSTANT = 38.5
-    _LAT_SCALE = 15
-    _CENTRAL_LON_CONSTANT = 262.5
-    _LON_SCALE = 36
+    # Default constants used to normalize lat/lon input features (CONUS).
+    # Longitudes are wrapped to [-180, 180) before subtracting
+    # _CENTRAL_LON_CONSTANT, so the default 262.5 maps CONUS (~[-130, -60])
+    # to roughly -10 (kept for backward compatibility with released checkpoints).
+    _CENTRAL_LAT_CONSTANT: float = 38.5
+    _LAT_SCALE: float = 15.0
+    _CENTRAL_LON_CONSTANT: float = 262.5
+    _LON_SCALE: float = 36.0
+    _COORD_NORM_KEYS: frozenset[str] = frozenset(
+        {"central_lat", "lat_scale", "central_lon", "lon_scale"}
+    )
 
     # Whether to place the state first in the conditioning input
     _STATE_FIRST = True
@@ -278,8 +302,16 @@ class StormScopeBase(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         max_dist_km: float = 6.0,
         amp: bool = True,
         compile: bool = False,
+        coord_norm: Mapping[str, float] | None = None,
     ):
         super().__init__()
+        # Validate and resolve lat/lon feature normalization constants early.
+        resolved_coord_norm = self._resolve_coord_norm(coord_norm)
+        self._CENTRAL_LAT_CONSTANT = resolved_coord_norm["central_lat"]
+        self._LAT_SCALE = resolved_coord_norm["lat_scale"]
+        self._CENTRAL_LON_CONSTANT = resolved_coord_norm["central_lon"]
+        self._LON_SCALE = resolved_coord_norm["lon_scale"]
+
         # Validate and store staged models
         if not isinstance(model_spec, list) or len(model_spec) == 0:
             raise ValueError("model_spec must be a non-empty list of stage dicts.")
@@ -374,6 +406,91 @@ class StormScopeBase(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         if compile:
             self.compile_experts()
 
+    @classmethod
+    def _resolve_coord_norm(
+        cls, *overrides: Mapping[str, Any] | None
+    ) -> dict[str, float]:
+        """Validate and merge lat/lon coordinate normalization overrides onto defaults.
+
+        Parameters
+        ----------
+        *overrides : Mapping[str, Any] | None
+            Optional mappings applied in order over the class defaults. Later
+            mappings take precedence (e.g., ``load_model(..., coord_norm=...)``
+            overrides a variant's ``registry.json`` ``coord_norm`` entry).
+
+        Returns
+        -------
+        dict[str, float]
+            Resolved dictionary containing ``"central_lat"``, ``"lat_scale"``,
+            ``"central_lon"``, and ``"lon_scale"`` as finite Python floats, with
+            strictly positive scales.
+
+        Raises
+        ------
+        TypeError
+            If an override is not a mapping, or any value is a boolean or not a
+            real number.
+        ValueError
+            If an override contains unknown keys, non-finite/overflowing values,
+            or non-positive ``lat_scale`` / ``lon_scale`` values.
+        """
+        resolved: dict[str, float] = {
+            "central_lat": float(cls._CENTRAL_LAT_CONSTANT),
+            "lat_scale": float(cls._LAT_SCALE),
+            "central_lon": float(cls._CENTRAL_LON_CONSTANT),
+            "lon_scale": float(cls._LON_SCALE),
+        }
+        for override in overrides:
+            if override is None:
+                continue
+            if not isinstance(override, Mapping):
+                raise TypeError(
+                    f"coord_norm must be a mapping, got {type(override).__name__}."
+                )
+            unknown = sorted(set(override.keys()) - cls._COORD_NORM_KEYS, key=str)
+            if unknown:
+                expected = ", ".join(sorted(cls._COORD_NORM_KEYS))
+                raise ValueError(
+                    f"Unknown coord_norm key(s): {unknown}. "
+                    f"Expected a subset of: {expected}."
+                )
+            for key, value in override.items():
+                if isinstance(value, (bool, np.bool_)) or not isinstance(
+                    value, numbers.Real
+                ):
+                    raise TypeError(
+                        f"coord_norm['{key}'] must be a real number, "
+                        f"got {type(value).__name__}."
+                    )
+                try:
+                    numeric = float(value)
+                except OverflowError as exc:
+                    raise ValueError(
+                        f"coord_norm['{key}'] must be finite, got {value!r}."
+                    ) from exc
+                if not math.isfinite(numeric):
+                    raise ValueError(
+                        f"coord_norm['{key}'] must be finite, got {value!r}."
+                    )
+                if key in ("lat_scale", "lon_scale") and numeric <= 0.0:
+                    raise ValueError(
+                        f"coord_norm['{key}'] must be strictly positive, "
+                        f"got {numeric!r}."
+                    )
+                resolved[key] = numeric
+        return resolved
+
+    @property
+    def coord_norm(self) -> dict[str, float]:
+        """Return a copy of the active lat/lon feature normalization constants."""
+        return {
+            "central_lat": float(self._CENTRAL_LAT_CONSTANT),
+            "lat_scale": float(self._LAT_SCALE),
+            "central_lon": float(self._CENTRAL_LON_CONSTANT),
+            "lon_scale": float(self._LON_SCALE),
+        }
+
     # Top-level key in registry.json that holds this model's variants. Set by
     # subclasses (e.g. "goes", "mrms") so a single shared registry can describe
     # every StormScope model without name collisions.
@@ -414,7 +531,9 @@ class StormScopeBase(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             }
 
         where ``<source>`` is the subclass's ``_REGISTRY_KEY``. Aliases (including
-        legacy training names) are resolved to their canonical entry.
+        legacy training names) are resolved to their canonical entry. A variant
+        spec may optionally include a ``"coord_norm"`` mapping with any subset of
+        ``"central_lat"``, ``"lat_scale"``, ``"central_lon"``, and ``"lon_scale"``.
 
         Parameters
         ----------
@@ -913,9 +1032,11 @@ class StormScopeBase(torch.nn.Module, AutoModelMixin, PrognosticMixin):
 
         if self.latitudes is not None and self.longitudes is not None:
             normed_lat = (self.latitudes - self._CENTRAL_LAT_CONSTANT) / self._LAT_SCALE
-            normed_lon = (
-                self.longitudes + 180.0
-            ) % 360.0 - 180.0  # trained models expect [-180, 180] longitudes
+            # Wrap longitudes to [-180, 180) before subtracting central_lon.
+            # With the CONUS default (262.5), CONUS longitudes (~[-130, -60])
+            # map to around -10; regional fine-tuned models typically supply
+            # central_lon in [-180, 180).
+            normed_lon = (self.longitudes + 180.0) % 360.0 - 180.0
             normed_lon = (normed_lon - self._CENTRAL_LON_CONSTANT) / self._LON_SCALE
             latlon_input = torch.cat(
                 (normed_lat[None, None, :, :], normed_lon[None, None, :, :]), dim=1
@@ -1875,6 +1996,7 @@ class StormScopeGOES(StormScopeBase):
         max_dist_km: float = 6.0,
         amp: bool = True,
         compile: bool = False,
+        coord_norm: Mapping[str, float] | None = None,
     ):
 
         conditioned = conditioning_variables is not None and bool(
@@ -1909,6 +2031,7 @@ class StormScopeGOES(StormScopeBase):
             max_dist_km=max_dist_km,
             amp=amp,
             compile=compile,
+            coord_norm=coord_norm,
         )
 
     def default_sources(self) -> DataSource:
@@ -2004,6 +2127,7 @@ class StormScopeGOES(StormScopeBase):
         model_name: Literal["3km_10min", "6km_1hr", "3km_10min_flash"] = "3km_10min",
         amp: bool = True,
         compile: bool = False,
+        coord_norm: Mapping[str, float] | None = None,
     ) -> Self:
         """Load model from package.
 
@@ -2028,6 +2152,14 @@ class StormScopeGOES(StormScopeBase):
         compile : bool, optional
             Compile each staged expert with ``torch.compile`` ("reduce-overhead").
             Default is False.
+        coord_norm : Mapping[str, float] | None, optional
+            Optional override for the lat/lon normalization constants
+            (``central_lat``, ``lat_scale``, ``central_lon``, ``lon_scale``).
+            Merged over any per-model ``"coord_norm"`` entry in ``registry.json``
+            and the CONUS defaults. Unknown keys, non-positive scales, or
+            non-finite values raise ``ValueError`` before loading checkpoints.
+            Note that longitudes are wrapped to ``[-180, 180)`` before
+            subtracting ``central_lon`` (see :class:`StormScopeBase`).
 
         Returns
         -------
@@ -2057,6 +2189,7 @@ class StormScopeGOES(StormScopeBase):
 
         registry = cls._load_registry(package)
         _, pkg = cls._resolve_model_entry(package, model_name)
+        resolved_coord_norm = cls._resolve_coord_norm(pkg.get("coord_norm"), coord_norm)
         model_spec = cls._load_checkpoints(package, pkg)
         (
             latitudes,
@@ -2117,6 +2250,7 @@ class StormScopeGOES(StormScopeBase):
             max_dist_km=6.0 * spatial_downsample,
             amp=amp,
             compile=False,
+            coord_norm=resolved_coord_norm,
         )
         model._configure_variant(pkg, compile)
         model._set_default_coverage()
@@ -2262,6 +2396,7 @@ class StormScopeGOESConditioned(StormScopeGOES):
         model_name: Literal["6km_1hr"] = "6km_1hr",
         amp: bool = True,
         compile: bool = False,
+        coord_norm: Mapping[str, float] | None = None,
     ) -> Self:
         """Load a conditioned GOES variant from a package.
 
@@ -2277,6 +2412,10 @@ class StormScopeGOESConditioned(StormScopeGOES):
         compile : bool, optional
             Compile each staged expert with ``torch.compile`` ("reduce-overhead").
             Default is False.
+        coord_norm : Mapping[str, float] | None, optional
+            Optional override for the lat/lon normalization constants, merged
+            over any per-model ``"coord_norm"`` entry in ``registry.json`` and
+            the CONUS defaults (see :class:`StormScopeBase`).
 
         Returns
         -------
@@ -2284,7 +2423,11 @@ class StormScopeGOESConditioned(StormScopeGOES):
             Instantiated StormScopeGOESConditioned model.
         """
         return super().load_model(
-            package, model_name=model_name, amp=amp, compile=compile
+            package,
+            model_name=model_name,
+            amp=amp,
+            compile=compile,
+            coord_norm=coord_norm,
         )
 
 
@@ -2442,6 +2585,7 @@ class StormScopeMRMS(StormScopeBase):
         max_dist_km: float = 6.0,
         amp: bool = True,
         compile: bool = False,
+        coord_norm: Mapping[str, float] | None = None,
     ):
 
         super().__init__(
@@ -2466,6 +2610,7 @@ class StormScopeMRMS(StormScopeBase):
             max_dist_km=max_dist_km,
             amp=amp,
             compile=compile,
+            coord_norm=coord_norm,
         )
         # NEXRAD circular coverage mask. When set, it defines which pixels are
         # valid MRMS observations (matching training-time infilling boundaries).
@@ -2643,6 +2788,7 @@ class StormScopeMRMS(StormScopeBase):
         model_name: Literal["3km_10min", "6km_1hr", "3km_10min_flash"] = "3km_10min",
         amp: bool = True,
         compile: bool = False,
+        coord_norm: Mapping[str, float] | None = None,
     ) -> Self:
         """Load model from package.
 
@@ -2666,6 +2812,14 @@ class StormScopeMRMS(StormScopeBase):
         compile : bool, optional
             Compile each staged expert with ``torch.compile`` ("reduce-overhead").
             Default is False.
+        coord_norm : Mapping[str, float] | None, optional
+            Optional override for the lat/lon normalization constants
+            (``central_lat``, ``lat_scale``, ``central_lon``, ``lon_scale``).
+            Merged over any per-model ``"coord_norm"`` entry in ``registry.json``
+            and the CONUS defaults. Unknown keys, non-positive scales, or
+            non-finite values raise ``ValueError`` before loading checkpoints.
+            Note that longitudes are wrapped to ``[-180, 180)`` before
+            subtracting ``central_lon`` (see :class:`StormScopeBase`).
 
         Returns
         -------
@@ -2694,6 +2848,7 @@ class StormScopeMRMS(StormScopeBase):
 
         registry = cls._load_registry(package)
         _, pkg = cls._resolve_model_entry(package, model_name)
+        resolved_coord_norm = cls._resolve_coord_norm(pkg.get("coord_norm"), coord_norm)
         model_spec = cls._load_checkpoints(package, pkg)
         (
             latitudes,
@@ -2767,6 +2922,7 @@ class StormScopeMRMS(StormScopeBase):
             max_dist_km=6.0 * spatial_downsample,
             amp=amp,
             compile=False,
+            coord_norm=resolved_coord_norm,
         )
         model._configure_variant(pkg, compile)
         model._set_default_coverage()
