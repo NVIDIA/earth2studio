@@ -310,7 +310,8 @@ class _TCTrackerBase:
         Returns
         -------
         torch.Tensor
-            Updated history buffer of size [batch, path_id(+1), step+1, variable]
+            Updated history buffer of size [batch, path_id(+n), step+1, variable], where
+            n is the largest number of new paths in any batch
         """
         if path_buffer.nelement() == 0:
             return frame.unsqueeze(2).clone()
@@ -326,14 +327,16 @@ class _TCTrackerBase:
                 f"Error with updating TC tracker history buffer, input and history buffer need the same batch size. Got {frame.shape[0]} and {path_buffer.shape[0]}"
             )
 
-        next_frame = torch.full_like(
-            path_buffer[:, :, 0, :], cls.PATH_FILL_VALUE, dtype=frame.dtype
-        ).unsqueeze(2)
-        # Expand by one path for over flow / new paths
-        # I.e. we have [batch, path id + 1, 1, variable]
-        next_frame = torch.cat(
-            [next_frame, torch.full_like(next_frame[:, :1], cls.PATH_FILL_VALUE)], dim=1
+        # Expand by one path per point in the frame, since each can start a new path
+        # I.e. we have [batch, path id + point id, 1, variable]
+        num_paths = path_buffer.shape[1]
+        next_frame = torch.full(
+            (frame.shape[0], num_paths + frame.shape[1], 1, path_buffer.shape[-1]),
+            cls.PATH_FILL_VALUE,
+            dtype=frame.dtype,
+            device=path_buffer.device,
         )
+        max_new_paths = 0
 
         for i in range(frame.shape[0]):
             # Stack all lat/lon features for window size into a [n,2] feature list
@@ -362,6 +365,7 @@ class _TCTrackerBase:
                 tree = KDTree(tree_features.cpu())
                 dist, idx = tree.query(input_features.cpu(), k=1)
 
+            num_new_paths = 0
             for p in range(dist.shape[0]):
                 # If all variables are 0, its a filler from rnn.pad_sequence
                 if torch.all(frame[i, p] == cls.PATH_FILL_VALUE):
@@ -377,17 +381,21 @@ class _TCTrackerBase:
                     next_frame[i, path_id] = frame[i, p]
                 # No match so looks like we need a new path
                 else:
-                    next_frame[i, -1] = frame[i, p]
+                    next_frame[i, num_paths + num_new_paths] = frame[i, p]
+                    num_new_paths += 1
+            max_new_paths = max(max_new_paths, num_new_paths)
 
-        # if theres nothing in the extra path row, get rid of it
-        if torch.all(next_frame[:, -1] == cls.PATH_FILL_VALUE):
-            next_frame = next_frame[:, :-1]
-        else:
-            # Expand the path_id dim by 1 for concat
+        # Get rid of the extra path rows that no batch needed
+        next_frame = next_frame[:, : num_paths + max_new_paths]
+        if max_new_paths > 0:
+            # Expand the path_id dim by the number of new paths for concat
             import torch.nn.functional as F
 
             path_buffer = F.pad(
-                path_buffer, (0, 0, 0, 0, 0, 1, 0, 0), "constant", cls.PATH_FILL_VALUE
+                path_buffer,
+                (0, 0, 0, 0, 0, max_new_paths, 0, 0),
+                "constant",
+                cls.PATH_FILL_VALUE,
             )
         return torch.cat([path_buffer, next_frame], axis=2)
 

@@ -225,8 +225,46 @@ def test_multiple_tracks(device):
             frame, path_buffer, path_search_distance=100.0
         )
 
-    assert path_buffer.shape == (2, 3, 3, 4)
+    # Both storms of the second batch move too far, so each of them starts a new path
+    assert path_buffer.shape == (2, 4, 3, 4)
     assert torch.abs(path_buffer[0, 0, :, 0] - path_buffer[0, 1, :, 0]).mean() > 4.0
+    assert torch.equal(path_buffer[1, 2:, -1], frames[1][1])
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+@pytest.mark.parametrize("num_new", [1, 2, 3])
+def test_new_tracks_in_same_step(device, num_new):
+    # Both batches start with one storm, then more appear together in the first batch
+    storms = torch.tensor(
+        [
+            [15.0, 280.0, 1.0, 1.0],
+            [15.0, 140.0, 2.0, 2.0],
+            [-15.0, 60.0, 3.0, 3.0],
+            [20.0, 200.0, 4.0, 4.0],
+        ],
+        device=device,
+    )
+    movement = torch.tensor([0.5, -0.5, 0.0, 0.0], device=device)
+    # [step, batch, point, variable]
+    frames = torch.full(
+        (3, 2, num_new + 1, 4),
+        TCTrackerVitart.PATH_FILL_VALUE,
+        dtype=torch.float32,
+        device=device,
+    )
+    for step in range(3):
+        frames[step, :, 0] = storms[0] + step * movement
+        if step > 0:
+            frames[step, 0, 1:] = storms[1 : num_new + 1] + step * movement
+
+    path_buffer = frames[0, :, :1].unsqueeze(2)
+    for frame in frames[1:]:
+        path_buffer = TCTrackerVitart.append_paths(
+            frame, path_buffer, path_search_distance=300.0
+        )
+
+    # Every storm has its own path from the step it appears in
+    assert torch.equal(path_buffer, frames.permute(1, 2, 0, 3))
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda:0"])
