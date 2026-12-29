@@ -215,3 +215,24 @@ def test_rank_histogram_accuracy(
         reduction_dimension**2 / number_of_bins * torch.ones_like(z_t[1, :]),
         rtol=2.0 * number_of_bins / reduction_dimension,
     )
+
+
+@pytest.mark.parametrize("randomize_ties", [True, False])
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_rank_histogram_nan_propagates(randomize_ties: bool, device: str) -> None:
+    coords = OrderedDict(
+        {"ensemble": np.arange(4), "lat": np.arange(8), "lon": np.arange(3)}
+    )
+    x_t = torch.randn((4, 8, 3), device=device)
+    y_t = torch.randn((8, 3), device=device)
+    # Per lon point: a NaN observation, a NaN member, and no missing value
+    y_t[2, 0] = torch.nan
+    x_t[1, 2, 1] = torch.nan
+    x = from_torch(x_t, coords)
+    y = from_torch(y_t, OrderedDict({"lat": coords["lat"], "lon": coords["lon"]}))
+
+    z = rank_histogram("ensemble", ["lat"], randomize_ties=randomize_ties)(x, y)
+    centers, counts = z.e2s.to_torch()[0]
+    assert torch.isfinite(centers).all()
+    assert torch.isnan(counts[:, :2]).all()
+    assert counts[:, 2].sum() == 8

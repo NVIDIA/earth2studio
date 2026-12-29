@@ -181,6 +181,9 @@ class fss:
 
         # mask input points that exceed each threshold
         binary_prob = (x >= thresholds[None, :, None, None]).to(dtype=x.dtype)
+        # NaN compares False with every threshold, which would score a missing value as
+        # a non-event. Propagate NaN, as the CRPS does.
+        binary_prob = torch.where(torch.isnan(x), x, binary_prob)
 
         # compute neighborhood probability for each threshold using convolution
         # TODO: for large windows FFT convolution would be better

@@ -237,3 +237,42 @@ def test_fss_spatial_dims(ensemble_dimension: str | None, device: str) -> None:
         expected_dims = ("ensemble",) + expected_dims
     assert z.dims == expected_dims
     _check_output(FSS, x, z)
+
+
+@pytest.mark.parametrize("missing", ["forecast", "observation"])
+@pytest.mark.parametrize("ensemble_dimension", ["ensemble", None])
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_fss_nan_propagates(
+    missing: str, ensemble_dimension: str | None, device: str
+) -> None:
+    coords = OrderedDict(
+        {
+            "ensemble": np.arange(2),
+            "variable": np.array(["refc", "tp"]),
+            "lat": np.arange(16),
+            "lon": np.arange(16),
+        }
+    )
+    x_t = torch.rand((2, 2, 16, 16), device=device)
+    if ensemble_dimension is None:
+        coords.pop("ensemble")
+        x_t = x_t[0]
+    y_t = torch.rand((2, 16, 16), device=device)
+    # Only the first variable has a missing value
+    if missing == "forecast":
+        x_t[..., 0, 8, 8] = torch.nan
+    else:
+        y_t[0, 8, 8] = torch.nan
+    x = from_torch(x_t, coords)
+    y_coords = OrderedDict((k, v) for k, v in coords.items() if k != "ensemble")
+    y = from_torch(y_t, y_coords)
+
+    z = fss(
+        reduction_dimensions=["lat", "lon"],
+        thresholds=[0.25, 0.75],
+        window_sizes=[1, 4, 5],
+        ensemble_dimension=ensemble_dimension,
+    )(x, y)
+    z_t = z.e2s.to_torch()[0]
+    assert torch.isnan(z_t[0]).all()
+    assert torch.isfinite(z_t[1]).all()
