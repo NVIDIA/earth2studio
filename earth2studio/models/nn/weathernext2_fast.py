@@ -21,6 +21,7 @@ Targets ``weathernext`` revision 9c034db, including its private helpers.
 """
 
 import abc
+import dataclasses
 import functools
 import hashlib
 import os
@@ -46,6 +47,7 @@ try:
     from jax import lax
     from weathernext.utils import (
         dense,
+        gather_scatter_ops,
         mesh_transformer,
         points_mesh_gnn,
         sparse_transformer,
@@ -64,7 +66,7 @@ except ImportError:
     OptionalDependencyFailure("weathernext")
     hk = jax = jnp = scipy = xarray_jax = lax = None  # type: ignore[assignment]
     dense = mesh_transformer = sparse_transformer = update_blocks = None
-    points_mesh_gnn = typed_graph = None
+    gather_scatter_ops = points_mesh_gnn = typed_graph = None
     feature_utils = transformer_utils = None
     _Block = _Transformer = _MeshSparseTransformer = _PointsMeshGNN = object
 
@@ -1193,6 +1195,33 @@ def use_fast_mesh_transformer(
         FastMeshSparseTransformer,
         attention=attention,
     )
+
+
+def batched_points_mesh(constructor: Callable, *args: Any, **kwargs: Any) -> Any:
+    """Omit XLA's sorted scatter hint for batched GPU receiver sums."""
+    model = constructor(*args, **kwargs)
+    gnn = model._typed_graph_gnn
+    aggregation = gnn._aggregate_edges_for_nodes_constructor
+    sharding = model._deep_gnn_kwargs.get("gather_scatter_kwargs") or {}
+
+    def receivers(indices: Any, num_output_rows: int) -> Callable:
+        # The original constructor validates the static receiver order.
+        original = aggregation.receivers(indices, num_output_rows)
+
+        def reduce_edges(edges: Any, *args: Any, **kwargs: Any) -> Any:
+            if edges.shape[1] == 1:
+                return original(edges, *args, **kwargs)
+            reduce = gather_scatter_ops.create_static_segment_sum(
+                indices, num_output_rows, **sharding
+            )
+            return reduce(edges, *args, **kwargs)
+
+        return reduce_edges
+
+    gnn._aggregate_edges_for_nodes_constructor = dataclasses.replace(
+        aggregation, receivers=receivers
+    )
+    return model
 
 
 def use_blocked_points_mesh(

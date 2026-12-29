@@ -34,12 +34,14 @@ from earth2studio.models.nn.weathernext2_fast import (
     BlockSparseAttention,
     FusedTileAttention,
     KernelProducts,
+    batched_points_mesh,
     draw_noise_in_float32,
     use_blocked_points_mesh,
     use_fast_mesh_transformer,
 )
 from earth2studio.models.px.base import PrognosticModel
 from earth2studio.models.px.graphcast_operational import (
+    _jax_forward,
     _jax_initialize,
     _jax_inputs,
     _jax_output_coords,
@@ -123,6 +125,9 @@ KNOTS_TO_METERS_PER_SECOND = 0.514444
 class FastSettings:
     """GPU fast-path settings, passed as ``fast=FastSettings(...)``.
 
+    Compiled float32 inference on CUDA keeps forecast fields on the device
+    even with ``fast=False``. Tracking copies cyclone diagnostics to the host.
+
     Parameters
     ----------
     direct_step : bool, optional
@@ -138,10 +143,10 @@ class FastSettings:
         Fused product precision: "float16" (default) or "tf32".
         Both accumulate in float32; float16 rounds the factors.
     decoder_block : int, optional
-        Grid points per decoder block, by default 65536; 0 keeps upstream.
+        Grid points per decoder block, by default 65536; 0 disables blocking.
         Smaller blocks reduce memory use.
     encoder_block : int, optional
-        Mesh nodes per encoder block; 0 (default) keeps upstream.
+        Mesh nodes per encoder block; 0 (default) disables blocking.
     sender_block : int, optional
         Sending nodes per encoder/decoder block, by default 65536.
     """
@@ -216,6 +221,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     _cyclone_tracks_cache: "tuple[tuple[xr.Dataset, ...], pd.DataFrame] | None"
     ATTENTION_BLOCK: int = 512
     fast: bool = False
+    _jit_compile: bool = False
     reduced_precision: bool = False
     _input_coords_cache: xr.DataArray | None = None
 
@@ -265,6 +271,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         self.run_forward = self._load_run_forward_from_checkpoint(
             jit_compile=jit_compile
         )
+        self._checkpoint_forward = self.run_forward
 
         self.register_buffer("device_buffer", torch.empty(0))
 
@@ -511,7 +518,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             Accumulate tropical cyclone tracks in the ``cyclone_tracks`` property,
             by default False.
         fast : bool | FastSettings, optional
-            Enable GPU-resident inference or supply tuning settings, by default False.
+            Enable optimized kernels or supply tuning settings, by default False.
         reduced_precision : bool, optional
             Use bfloat16 activations with ``fast``, by default False (float32).
             Normalization remains float32; forecasts may differ slightly.
@@ -641,6 +648,10 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
                 network[constructor] = use_blocked_points_mesh(
                     network[constructor], block, settings.sender_block
                 )
+            if on_gpu:
+                network[constructor] = functools.partial(
+                    batched_points_mesh, network[constructor]
+                )
         if not self.reduced_precision:
             return []
         config.predictor_kwargs["noise_generator_constructor"] = draw_noise_in_float32(
@@ -674,7 +685,7 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
     def _fast_step(self, on_gpu: bool) -> Callable:
         """Cache a CPU/GPU step returning fields, cyclone diagnostics, and next key."""
         if on_gpu not in self._fast_steps:
-            apply = self._transform(on_gpu).apply
+            apply = self._transform(on_gpu if self.fast else None).apply
 
             def step(
                 params: Any,
@@ -935,17 +946,24 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         self, history: xr.DataArray | None, direct: dict | None, keys: list[Any]
     ) -> dict[str, Any]:
         """Build continuation state; direct steps rebuild history when needed."""
-        return {
+        state = {
             "history": history,
-            "direct": direct,
             "keys": keys,
             "cyclone_fields": self._cyclone_fields,
         }
+        if self.fast:
+            state["direct"] = direct
+        return state
 
     def _fast_forward(
         self, x: xr.DataArray, keys: list[Any]
     ) -> tuple[xr.DataArray, dict[str, Any]]:
         """Counterpart of the shared JAX forward that keeps fields on the device."""
+        if not self.fast:
+            # Rebuilding history can promote the caller's forecast.
+            if x.dtype != np.float32:
+                return _jax_forward(self, x, keys, 6, jax, data_utils)
+            self.output_coords(x)
         handshake_time(x)
         packed, restore = batch_func()._compress_array(self, x)
         signature = self.output_coords(packed)
@@ -962,7 +980,8 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         y.encoding = copy.deepcopy(x.encoding)
         direct = None
         if (
-            self.fast_settings.direct_step
+            self.fast
+            and self.fast_settings.direct_step
             and not self.track_cyclones
             and x.dims == _FAST_DIMS
         ):
@@ -1185,6 +1204,17 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         """
         return self.initialize(x)[0]
 
+    def _device_forward(self, x: xr.DataArray) -> Callable | None:
+        """The default GPU predictor shares device I/O without fast kernels."""
+        if self.fast or (
+            self._jit_compile
+            and self.device_buffer.is_cuda
+            and self.run_forward is self._checkpoint_forward
+            and isinstance(x, xr.DataArray)
+        ):
+            return self._fast_forward
+        return None
+
     def initialize(self, x: xr.DataArray) -> tuple[xr.DataArray, dict]:
         """Predict the first forecast and retain history, PRNG keys, and tracks.
 
@@ -1199,8 +1229,9 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
             First six-hour forecast and preceding history, per-time PRNG keys and
             cyclone tracking state. Iterator hooks are not applied.
         """
-        forward = self._fast_forward if self.fast else None
-        return _jax_initialize(self, x, 6, jax, data_utils, forward=forward)
+        return _jax_initialize(
+            self, x, 6, jax, data_utils, forward=self._device_forward(x)
+        )
 
     def step(self, y: xr.DataArray, state: dict) -> tuple[xr.DataArray, dict]:
         """Advance the forecast from explicit history, PRNG keys, and tracks.
@@ -1217,13 +1248,14 @@ class _WeatherNext2Base(torch.nn.Module, AutoModelMixin, PrognosticMixin):
         tuple[xr.DataArray, dict]
             Next six-hour forecast and updated state, without iterator hooks.
         """
-        if not self.fast:
-            return _jax_step(self, y, state, 6, jax, data_utils)
-        result = self._fast_direct_step(y, state)
-        if result is not None:
-            return result
-        state = {**state, "history": self._fast_history(state)}
-        return _jax_step(self, y, state, 6, jax, data_utils, forward=self._fast_forward)
+        if self.fast:
+            result = self._fast_direct_step(y, state)
+            if result is not None:
+                return result
+            state = {**state, "history": self._fast_history(state)}
+        return _jax_step(
+            self, y, state, 6, jax, data_utils, forward=self._device_forward(y)
+        )
 
     def create_iterator(self, x: xr.DataArray) -> Iterator[xr.DataArray]:
         """Yield six-hour forecasts, starting with initialization's prediction.
@@ -1288,7 +1320,7 @@ class WeatherNext2CyclonesMini(_WeatherNext2Base):
         Accumulate tropical cyclone tracks in the ``cyclone_tracks`` property,
         by default False.
     fast : bool | FastSettings, optional
-        Enable GPU-resident inference or supply tuning settings, by default False.
+        Enable optimized attention and graph kernels, by default False.
     reduced_precision : bool, optional
         Use bfloat16 activations with ``fast``, by default False (float32).
         Normalization remains float32; forecasts may differ slightly.
@@ -1313,7 +1345,7 @@ class WeatherNext2CyclonesMini(_WeatherNext2Base):
     duration threshold is set by
     `model._cyclone_tracker.cyclogenesis_minimum_duration`.
 
-    Run the GPU-resident path, and trade some of its speed for memory:
+    Enable optimized kernels and tune their memory use:
 
     >>> from earth2studio.models.px.weathernext2_cyclones import FastSettings
     >>> package = WeatherNext2CyclonesMini.load_default_package()
@@ -1396,7 +1428,7 @@ class WeatherNext2Cyclones(_WeatherNext2Base):
         Accumulate tropical cyclone tracks in the ``cyclone_tracks`` property,
         by default False.
     fast : bool | FastSettings, optional
-        Enable GPU-resident inference or supply tuning settings, by default False.
+        Enable optimized attention and graph kernels, by default False.
     reduced_precision : bool, optional
         Use bfloat16 activations with ``fast``, by default False (float32).
         Normalization remains float32; forecasts may differ slightly.
@@ -1421,7 +1453,7 @@ class WeatherNext2Cyclones(_WeatherNext2Base):
     duration threshold is set by
     `model._cyclone_tracker.cyclogenesis_minimum_duration`.
 
-    Run the GPU-resident path, and trade some of its speed for memory:
+    Enable optimized kernels and tune their memory use:
 
     >>> from earth2studio.models.px.weathernext2_cyclones import FastSettings
     >>> package = WeatherNext2Cyclones.load_default_package()
@@ -1474,7 +1506,7 @@ class WeatherNext2Cyclones(_WeatherNext2Base):
         checkpoint_member : int, optional
             Operational checkpoint member from 1 through 4, by default 1.
         fast : bool | FastSettings, optional
-            Enable GPU-resident inference or supply tuning settings, by default False.
+            Enable optimized attention and graph kernels, by default False.
         reduced_precision : bool, optional
             Use bfloat16 activations with ``fast``, by default False (float32).
             Normalization remains float32; forecasts may differ slightly.
@@ -1549,7 +1581,7 @@ class WeatherNext2(WeatherNext2Cyclones):
         Accumulate tropical cyclone tracks in the ``cyclone_tracks`` property,
         by default False.
     fast : bool | FastSettings, optional
-        Enable GPU-resident inference or supply tuning settings, by default False.
+        Enable optimized attention and graph kernels, by default False.
     reduced_precision : bool, optional
         Use bfloat16 activations with ``fast``, by default False (float32).
         Normalization remains float32; forecasts may differ slightly.
@@ -1563,7 +1595,7 @@ class WeatherNext2(WeatherNext2Cyclones):
     ... )
     >>> x = model(x)
 
-    Run the GPU-resident path, and trade some of its speed for memory:
+    Enable optimized kernels and tune their memory use:
 
     >>> from earth2studio.models.px.weathernext2_cyclones import FastSettings
     >>> package = WeatherNext2.load_default_package()
