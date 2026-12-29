@@ -167,6 +167,8 @@ class OnlineSettings:
         Ensemble members per rank ``K``; every item carries this many members.
     stats_store : str
         Filename of the statistics store under ``output.path``.
+    packed : bool
+        Store one array per statistic or score with a labelled field axis.
     stats_write_workers : int
         Threads writing each initial condition's statistics slab, one small
         chunk per array; ``1`` writes them one after another on the root.
@@ -252,6 +254,7 @@ class OnlineSettings:
     pairwise_variables: list[str] | None
     pairwise_member_tile: int
     regions: dict[str, list[dict] | None] | None
+    packed: bool = False
 
 
 def online_enabled(cfg: DictConfig) -> bool:
@@ -378,6 +381,7 @@ def parse_online_settings(cfg: DictConfig) -> OnlineSettings:
         ensemble_group_size=None if group_size is None else int(group_size),
         members_per_rank=members_per_rank,
         stats_store=str(block.get("stats_store", "stats.zarr")),
+        packed=bool(block.get("packed", False)),
         stats_write_workers=stats_write_workers,
         scores_store=(
             None
@@ -2553,6 +2557,11 @@ def build_statistics(
 # ---------------------------------------------------------------------------
 
 
+def _field_axis(selected: Sequence[str], variables: Sequence[str]) -> str:
+    """Only CRPS can cover a subset of the scored fields."""
+    return "field" if len(selected) == len(variables) else "crps_field"
+
+
 def stats_array_groups(
     statistics: Sequence[OnlineStatistic],
     variables: Sequence[str],
@@ -2560,12 +2569,12 @@ def stats_array_groups(
     lead_times: np.ndarray,
     ensemble_size: int,
     region_names: Sequence[str] | None = None,
+    packed: bool = False,
 ) -> list[tuple[CoordSystem, list[str]]]:
     """Build the ``stats.zarr`` array groups for the configured statistics.
 
     Arrays with the same dimension structure share a group, so each group is one
-    :meth:`~earth2studio.io.ZarrBackend.add_array` call.  Array names follow
-    the ``{field}__{variable}`` convention of ``scores.zarr``.
+    :meth:`~earth2studio.io.ZarrBackend.add_array` call.
 
     Parameters
     ----------
@@ -2582,6 +2591,8 @@ def stats_array_groups(
     region_names : Sequence[str] | None, optional
         Regional split names; every array gains a ``region`` axis of integer
         indices, by default None
+    packed : bool, optional
+        Use a field axis instead of ``{statistic}__{variable}`` names.
 
     Returns
     -------
@@ -2596,21 +2607,28 @@ def stats_array_groups(
         "rank_bin": np.arange(ensemble_size + 1),
         "lead_time": np.asarray(lead_times).astype("timedelta64[ns]"),
     }
-    used_layouts: dict[str, list[str]] = {}
+    used_layouts: dict[tuple[str, str], list[str]] = {}
     for stat in statistics:
         stat_variables = statistic_variables(stat, variables)
-        for field_name, layout in stat.fields().items():
-            used_layouts.setdefault(layout, []).extend(
-                f"{field_name}__{v}" for v in stat_variables
-            )
-    groups: list[tuple[CoordSystem, list[str]]] = []
-    for layout in (_LAYOUT_SCALAR, _LAYOUT_MEMBER, _LAYOUT_RANK):
-        names = used_layouts.get(layout)
-        if not names:
+        if not stat_variables:
             continue
+        axis = _field_axis(stat_variables, variables) if packed else ""
+        if axis and axis not in axes:
+            dtype = "T" if hasattr(np.dtypes, "StringDType") else str
+            axes[axis] = np.asarray(stat_variables, dtype=dtype)
+        for field_name, layout in stat.fields().items():
+            names = used_layouts.setdefault((layout, axis), [])
+            if packed:
+                names.append(field_name)
+            else:
+                names.extend(f"{field_name}__{v}" for v in stat_variables)
+    groups: list[tuple[CoordSystem, list[str]]] = []
+    for (layout, axis), names in used_layouts.items():
         coords: CoordSystem = OrderedDict(
             (dim, axes[dim]) for dim in _layout_dims(layout, n_regions)
         )
+        if axis:
+            coords[axis] = axes[axis]
         groups.append((coords, names))
     return groups
 
@@ -2641,6 +2659,14 @@ def add_stats_arrays(
         template and leaves a matching one alone, so a resume into a store
         laid out for another campaign fails here instead of at its first write.
     """
+    packed = any("field" in coords for coords, _ in array_groups)
+    # A retry may find only the first few coordinates from interrupted setup.
+    if (
+        backend.coords
+        and packed != ("field" in backend.coords)
+        and (not packed or backend.write_blocks)
+    ):
+        raise ValueError("Cannot change scoring.online.packed when resuming a store.")
     if region_names is not None:
         existing = backend.root.attrs.get("regions")
         if existing is not None and list(existing) != list(region_names):
@@ -3245,32 +3271,39 @@ class OnlineScorer:
     def _write_slab(self, time: np.datetime64) -> None:
         """Append this IC's statistics to the store (root only).
 
-        Fields sharing a layout and a variable set go out in one write,
-        concatenated along the trailing variable axis.
+        Fields sharing a layout and a variable set go out in one write.
         """
         batches: dict[tuple[str, tuple[str, ...]], list[tuple[str, torch.Tensor]]] = {}
         for stat in self._statistics:
             layouts = stat.fields()
             stat_variables = tuple(statistic_variables(stat, self._variables))
+            if not stat_variables:
+                continue
             for name, tensor in stat.state().items():
                 batches.setdefault((layouts[name], stat_variables), []).append(
                     (name, tensor)
                 )
         for (layout, stat_variables), fields in batches.items():
-            names: list[str] = []
-            parts: list[torch.Tensor] = []
-            for field_name, tensor in fields:
-                names.extend(f"{field_name}__{v}" for v in stat_variables)
-                parts.append(tensor)
-            data = torch.cat(parts, dim=-1).unsqueeze(0).cpu().numpy()
-            dims = (*_layout_dims(layout, self._n_regions), "variable")
-            coords: dict[str, np.ndarray] = {
-                "time": np.array([time], dtype="datetime64[ns]"),
-                "variable": np.array(names),
-            }
-            for dim in dims[1:-1]:
+            dims = _layout_dims(layout, self._n_regions)
+            coords = {"time": np.array([time], dtype="datetime64[ns]")}
+            for dim in dims[1:]:
                 coords[dim] = self._axis_values(dim)
-            self._store.write(xr.DataArray(data, dims=dims, coords=coords))
+            names, parts = zip(*fields)
+            if self._settings.packed:
+                axis = _field_axis(stat_variables, self._variables)
+                coords[axis] = np.asarray(stat_variables)
+                coords["variable"] = np.asarray(names)
+                data = torch.stack(parts, dim=-1)
+            else:
+                coords["variable"] = np.array(
+                    [f"{n}__{v}" for n in names for v in stat_variables]
+                )
+                data = torch.cat(parts, dim=-1)
+            self._store.write(
+                xr.DataArray(
+                    data.unsqueeze(0).cpu().numpy(), dims=tuple(coords), coords=coords
+                )
+            )
 
 
 class MultiRefScorer:
@@ -3321,58 +3354,57 @@ class MultiRefScorer:
 # ---------------------------------------------------------------------------
 
 
-def _finalize_variable(
-    ds: xr.Dataset, var: str, ensemble_size: int
+def _finalize_metrics(
+    ds: Mapping[str, xr.DataArray], ensemble_size: int
 ) -> dict[str, xr.DataArray]:
-    """Derive one variable's score arrays from its mergeable statistics."""
+    """Derive scores over all dimensions except rank bins."""
     out: dict[str, xr.DataArray] = {}
-    w = ds[f"w_sum__{var}"]
-
-    member_key = f"sse_member__{var}"
-    if member_key in ds:
-        out[f"mse__{var}"] = ds[member_key] / w
-        out[f"ensemble_mean_mse__{var}"] = ds[f"sse_ensmean__{var}"] / w
+    w = ds["w_sum"]
+    if "sse_member" in ds:
+        out["mse"] = ds["sse_member"] / w
+        out["ensemble_mean_mse"] = ds["sse_ensmean"] / w
     else:
-        out[f"mse__{var}"] = ds[f"sse_ensmean__{var}"] / w
-    if f"var_ens__{var}" in ds:
-        out[f"ensemble_variance__{var}"] = ds[f"var_ens__{var}"] / w
-    if f"sae_member__{var}" in ds:
-        out[f"mae__{var}"] = ds[f"sae_member__{var}"] / w
-    if f"lsd__{var}" in ds:
-        out[f"lsd__{var}"] = ds[f"lsd__{var}"]
+        out["mse"] = ds["sse_ensmean"] / w
+    if "var_ens" in ds:
+        out["ensemble_variance"] = ds["var_ens"] / w
+    if "sae_member" in ds:
+        out["mae"] = ds["sae_member"] / w
+    if "lsd" in ds:
+        out["lsd"] = ds["lsd"]
 
     # Fair CRPS: the (M-1) denominator makes the estimator unbiased for the
     # infinite-ensemble CRPS.
-    if f"crps_t1__{var}" in ds and ensemble_size > 1:
+    if "crps_t1" in ds and ensemble_size > 1:
         m = ensemble_size
-        out[f"crps__{var}"] = ds[f"crps_t1__{var}"] / (m * w) - ds[
-            f"crps_t2__{var}"
-        ] / (m * (m - 1) * w)
+        cw = w
+        if "crps_field" in ds["crps_t1"].dims:
+            cw = w.rename(field="crps_field").sel(crps_field=ds["crps_t1"].crps_field)
+        out["crps"] = ds["crps_t1"] / (m * cw) - ds["crps_t2"] / (m * (m - 1) * cw)
 
-    if f"rank_counts__{var}" in ds:
-        counts = ds[f"rank_counts__{var}"]
+    if "rank_counts" in ds:
+        counts = ds["rank_counts"]
         total = counts.sum(dim="rank_bin")
         uniform = 1.0 / (ensemble_size + 1)
         # skipna=False keeps a fully masked (lead, variable) NaN rather than
         # reading as perfectly calibrated.
-        out[f"rank_reliability__{var}"] = np.abs(counts / total - uniform).sum(
+        out["rank_reliability"] = np.abs(counts / total - uniform).sum(
             dim="rank_bin", skipna=False
         )
 
-    anomaly = f"sum_wa__{var}" in ds
+    anomaly = "sum_wa" in ds
     f_key, y_key = ("a", "b") if anomaly else ("f", "y")
-    sum_f = ds[f"sum_w{f_key}__{var}"]
-    sum_y = ds[f"sum_w{y_key}__{var}"]
-    sum_f2 = ds[f"sum_w{f_key}2__{var}"]
-    sum_y2 = ds[f"sum_w{y_key}2__{var}"]
-    sum_fy = ds[f"sum_w{f_key}{y_key}__{var}"]
-    out[f"bias__{var}"] = (sum_f - sum_y) / w
+    sum_f = ds[f"sum_w{f_key}"]
+    sum_y = ds[f"sum_w{y_key}"]
+    sum_f2 = ds[f"sum_w{f_key}2"]
+    sum_y2 = ds[f"sum_w{y_key}2"]
+    sum_fy = ds[f"sum_w{f_key}{y_key}"]
+    out["bias"] = (sum_f - sum_y) / w
     cov = sum_fy - sum_f * sum_y / w
     var_f = sum_f2 - sum_f**2 / w
     var_y = sum_y2 - sum_y**2 / w
-    out[f"corr__{var}"] = cov / np.sqrt(var_f * var_y)
+    out["corr"] = cov / np.sqrt(var_f * var_y)
     if anomaly:
-        out[f"acc__{var}"] = sum_fy / np.sqrt(sum_f2 * sum_y2)
+        out["acc"] = sum_fy / np.sqrt(sum_f2 * sum_y2)
     return out
 
 
@@ -3397,8 +3429,8 @@ def finalize_stats(
 
     Single-process, cheap and idempotent: it runs at the end of an online
     inference job and can be re-run at any time, including after merging
-    statistics from more than one job.  The emitted arrays use the offline
-    scorer's ``{metric}__{variable}`` naming:
+    statistics from more than one job. Packed statistics produce one array
+    per metric; otherwise the names follow the offline scorer:
 
     ==========================  =========================================
     Array                       Definition
@@ -3454,13 +3486,21 @@ def finalize_stats(
     region_names = ds.attrs.get("regions")
     if region_names is not None and "region" in ds.dims:
         ds = ds.assign_coords(region=np.array([str(r) for r in region_names]))
-    variables = sorted(
-        {str(name).split("__", 1)[1] for name in ds.data_vars if "__" in str(name)}
-    )
-
-    arrays: dict[str, xr.DataArray] = {}
-    for var in variables:
-        arrays.update(_finalize_variable(ds, var, ensemble_size))
+    if "field" in ds.dims:
+        n_variables = ds.sizes["field"]
+        arrays = _finalize_metrics(ds.data_vars, ensemble_size)
+    else:
+        by_variable: dict[str, dict[str, xr.DataArray]] = {}
+        for name, data in ds.data_vars.items():
+            metric, sep, var = str(name).partition("__")
+            if sep:
+                by_variable.setdefault(var, {})[metric] = data
+        n_variables = len(by_variable)
+        arrays = {
+            f"{metric}__{var}": data
+            for var, stats in sorted(by_variable.items())
+            for metric, data in _finalize_metrics(stats, ensemble_size).items()
+        }
 
     scores = xr.Dataset(arrays).compute()
     for name in scores.data_vars:
@@ -3476,7 +3516,7 @@ def finalize_stats(
         shutil.rmtree(scores_path)
     scores.to_zarr(scores_path, mode="w", consolidated=True)
     logger.success(
-        f"Finalized {len(arrays)} score arrays for {len(variables)} variables -> {scores_path}"
+        f"Finalized {len(arrays)} score arrays for {n_variables} variables -> {scores_path}"
     )
     return scores_path
 
@@ -3909,7 +3949,13 @@ class OnlineRun:
             ensemble_size, settings.climatology is not None, settings, scored
         )
         groups = stats_array_groups(
-            statistics, scored, times, lead_times, ensemble_size, region_names
+            statistics,
+            scored,
+            times,
+            lead_times,
+            ensemble_size,
+            region_names,
+            packed=settings.packed,
         )
         resume = bool(cfg.get("resume", False))
         overwrite = bool(cfg.output.get("overwrite", False))
@@ -3938,7 +3984,12 @@ class OnlineRun:
             "stats_store": settings.stats_store,
             "nan_policy": nan_policy,
         }
-        if any(isinstance(stat, FairCRPS) for stat in statistics):
+        if settings.packed:
+            manifest_tags["packed"] = True
+        crps = next((stat for stat in statistics if isinstance(stat, FairCRPS)), None)
+        if crps is not None:
+            if settings.packed:
+                manifest_tags["pairwise_variables"] = crps.variables()
             # The kernel and wire dtype change the CRPS sums in the last bits;
             # a resume must not mix them in one store.
             manifest_tags["crps_pairwise"] = {
@@ -3948,8 +3999,6 @@ class OnlineRun:
         # Items this run's progress store records as done, after order_items
         # dropped the partly recorded initial times: prepare_store refuses a
         # resume whose statistics store has gone missing while records remain.
-        # Records under other tags belong to another run; the pipeline's
-        # manifest check refuses that resume with the reason.
         tags = {**progress_tags(cfg, online=True), **manifest_tags}
         recorded = recorded_items(progress_path(cfg), ordered, tags) if resume else 0
         stores: dict[str | None, ZarrBackend] = {}

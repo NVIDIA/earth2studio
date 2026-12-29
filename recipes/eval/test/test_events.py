@@ -395,7 +395,9 @@ LEADS = np.array([0, 6, 12, 18, 24], dtype="timedelta64[h]").astype("timedelta64
 REGIONS = ["global", "storm"]
 
 
-def _write_scores(run: Path, events: dict | None, region_offset: float = 10.0):
+def _write_scores(
+    run: Path, events: dict | None, region_offset: float = 10.0, packed=False
+):
     """A store whose per-IC MSE is ``ic_index + 1`` on the whole grid and
     ``ic_index + 1 + region_offset`` on the event box, constant over lead
     time, so windowed means have closed forms."""
@@ -418,6 +420,10 @@ def _write_scores(run: Path, events: dict | None, region_offset: float = 10.0):
     )
     if events is not None:
         ds.attrs["events"] = events_to_attrs(events)
+    if packed:
+        ds = ds.rename(mse__t2m="mse", crps__t2m="crps").expand_dims(
+            field=["t2m"], axis=-1
+        )
     (run).mkdir(parents=True, exist_ok=True)
     ds.to_zarr(run / "scores.zarr", mode="w", consolidated=True)
 
@@ -531,14 +537,16 @@ class TestExportEvents:
         )
         assert run.name in ev["runs"]
 
-    def test_export_merges_events_run(self, export_mod, tmp_path):
+    @pytest.mark.parametrize("packed", [False, True])
+    def test_export_merges_events_run(self, export_mod, tmp_path, packed):
         main_run = tmp_path / "toy_2025_scorecard"
         events_run = tmp_path / "toy_2025_events"
-        _write_scores(main_run, None)
+        _write_scores(main_run, None, packed=packed)
         _write_scores(
             events_run,
             parse_events({"storm": _valid_event()}),
             region_offset=20.0,
+            packed=packed,
         )
         doc, splits = export_mod.export("toy", main_run, events_run=events_run)
         assert doc["has_events"] is True

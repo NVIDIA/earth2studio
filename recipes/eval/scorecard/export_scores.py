@@ -71,7 +71,7 @@ from src.regions import (  # noqa: E402
     events_from_attrs,
     parse_events,
 )
-from src.report.aggregation import aggregate_over_time  # noqa: E402
+from src.report.aggregation import aggregate_over_time, unpack_scores  # noqa: E402
 
 # An event's time window: (start, end, kind) with kind "valid" or "init".
 Window = tuple[np.datetime64, np.datetime64, str]
@@ -603,6 +603,14 @@ def build_events(
     return out
 
 
+def _read_scores(run: Path) -> xr.Dataset:
+    """Read packed chunks once for all curves and splits."""
+    ds = xr.open_zarr(run / "scores.zarr")
+    if "field" in ds.dims:
+        ds = unpack_scores(ds.load())
+    return drop_unscored_times(ds)
+
+
 def export(
     model: str, run: Path, events_run: Path | None = None
 ) -> tuple[dict, dict[str, dict]]:
@@ -616,7 +624,7 @@ def export(
     the scorecard README).  Its events join the run's own and, on a name
     clash, replace them.
     """
-    ds = drop_unscored_times(xr.open_zarr(run / "scores.zarr"))
+    ds = _read_scores(run)
     variables = sorted(
         {k.split("__", 1)[1] for k in ds.data_vars if "__" in k}, key=sort_key
     )
@@ -716,13 +724,7 @@ def export(
     for src_run, src_ds, src_events in (
         (run, ds, events),
         *(
-            [
-                (
-                    events_run,
-                    drop_unscored_times(xr.open_zarr(events_run / "scores.zarr")),
-                    None,
-                )
-            ]
+            [(events_run, _read_scores(events_run), None)]
             if events_run is not None
             else []
         ),
