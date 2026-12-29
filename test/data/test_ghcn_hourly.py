@@ -489,6 +489,13 @@ class TestGHCNHourlyVariables:
         assert pd.isna(result["u10m"].iloc[0])
         assert pd.isna(result["v10m"].iloc[0])
 
+    def test_calm_wind_gives_zero_uv(self):
+        ds = self._ds()
+        df = self._base_df(wind_speed=[0.0], wind_direction=["999"])
+        result = ds._add_variables(df)
+        assert result["u10m"].iloc[0] == 0.0
+        assert result["v10m"].iloc[0] == 0.0
+
     def test_uv_eastward_wind(self):
         # wind FROM east (090°) → u < 0 (wind moving westward)
         ds = self._ds()

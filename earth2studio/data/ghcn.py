@@ -1293,6 +1293,8 @@ class GHCNHourly(_GHCNBase):
             lambda s: s != 999, np.nan
         )
         ws = df.get("ws10m", pd.Series(np.nan, index=df.index))
+        # Calm is reported as zero speed with direction 999
+        wind_dir = wind_dir.mask(ws == 0, 0.0)
         rad = np.radians(wind_dir)
         valid = wind_dir.notna() & ws.notna()
         df["u10m"] = (-np.sin(rad) * ws).where(valid, np.nan)
