@@ -934,13 +934,15 @@ class CMIP6MultiRealm:
         xr.DataArray
             Regridded data array on regular grid
         """
-        # Get source curvilinear coordinates
-        source_lons = da_curvilinear["_lon"].values.flatten()
+        # Get source curvilinear coordinates. Ocean grids store longitudes in
+        # different ranges (e.g. [-180, 180] or [-280, 80]), so map source and
+        # target to [0, 360) before the nearest-neighbour lookup.
+        source_lons = da_curvilinear["_lon"].values.flatten() % 360
         source_lats = da_curvilinear["_lat"].values.flatten()
         points = np.column_stack((source_lats, source_lons))
 
         # Create target grid (note: meshgrid returns lon first, lat second)
-        target_lon_grid, target_lat_grid = np.meshgrid(target_lons, target_lats)
+        target_lon_grid, target_lat_grid = np.meshgrid(target_lons % 360, target_lats)
 
         # Prepare output array
         n_time, n_var = da_curvilinear.shape[:2]
