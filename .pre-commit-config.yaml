@@ -46,7 +46,8 @@ repos:
       exclude: |
             (?x)^(
                 ^test\/_license\/.*\.py$ |
-                ^test\/_ci\/.*\.py$
+                ^test\/_ci\/.*\.py$ |
+                ^test\/_lint\/.*\.py$
             )$
 
 -   repo: https://github.com/asottile/pyupgrade
