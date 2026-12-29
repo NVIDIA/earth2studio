@@ -110,7 +110,11 @@ class rmse:
         y_t, _ = y.e2s.to_torch()
         # The residual can wrap or overflow, and its square can underflow,
         # before the mean promotes the result. Widen narrow inputs first.
-        if torch.promote_types(x_t.dtype, y_t.dtype) in (
+        dtype = torch.promote_types(x_t.dtype, y_t.dtype)
+        if dtype == torch.int32:
+            # float32 can round adjacent large int32 values to the same number.
+            x_t, y_t = x_t.double(), y_t.double()
+        elif dtype in (
             torch.float16,
             torch.bfloat16,
             torch.uint8,
