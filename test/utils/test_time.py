@@ -44,6 +44,28 @@ def test_to_datetime(time):
     assert all(t1 == t2 for t1, t2 in zip(time, time_np))
 
 
+def test_to_datetime_preserves_microseconds():
+    times = np.array(
+        ["0151-01-06T00:00:00.123457", "2261-12-31T23:59:59.999999"],
+        dtype="datetime64[us]",
+    )
+    assert timearray_to_datetime(times) == [
+        datetime(151, 1, 6, microsecond=123457),
+        datetime(2261, 12, 31, 23, 59, 59, 999999),
+    ]
+
+
+def test_to_datetime_near_lower_ns_bound():
+    times = np.array(["1677-09-21T00:12:43.145224193"], dtype="datetime64[ns]")
+    assert timearray_to_datetime(times) == [datetime(1677, 9, 21, 0, 12, 43, 145224)]
+
+
+@pytest.mark.parametrize("date", ["NaT", "0000", "10000"])
+def test_to_datetime_invalid(date):
+    with pytest.raises(ValueError):
+        timearray_to_datetime(np.array([date], dtype="datetime64[s]"))
+
+
 @pytest.mark.parametrize(
     "timedelta",
     [
