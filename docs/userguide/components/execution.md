@@ -217,6 +217,24 @@ coupled_items = work_items(times, final_lead_time=final_lead_time)
 Pipeline(runner, output={"atmos": atmos_io, "ocean": ocean_io}).run(coupled_items)
 ```
 
+`init_offsets` starts a component before or after the work item's time, as an
+operational regional model is driven by the latest global run available. For
+example, StormCast-CONUS at 06 UTC conditioned by a global model started from the
+00 UTC analysis:
+
+```python
+runner = CoupledRunner(
+    {"global": global_model, "stormcast": stormcast},
+    [Connector("global", "stormcast", regridder=to_stormcast)],
+    init_offsets={"global": np.timedelta64(-6, "h")},
+)
+```
+
+The global model runs as if initialized at 00 UTC, and its forecast sources read
+that cycle. Its frames keep their valid times, so StormCast's +1 h conditioning is
+the global 7 h forecast. Frames before 06 UTC feed StormCast but are not written,
+so the global stream starts with its 6 h forecast.
+
 See [E2S-12: Coupling](../../specs/E2S-12_COUPLING_SPEC.md) for connector and
 scheduling requirements, and the DLESyM seasonal example for a complete coupled
 run.

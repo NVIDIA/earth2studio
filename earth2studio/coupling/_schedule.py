@@ -163,12 +163,43 @@ class _Scheduler:
                 if not nodes[dst].stateful and connector.time == "exact":
                     if dst not in self.triggered[connector.src]:
                         self.triggered[connector.src].append(dst)
+        self.start = self._starts()
+
+    def _starts(self) -> dict[str, int]:
+        """Lead time of each component's initial condition on the item's clock.
+
+        A producer never publishes a frame before its start, so only those come
+        from a consumer's source. A diagnostic starts once every producer feeding
+        it through an exact connector has.
+        """
+        start = {
+            name: node.ic_lead + node.offset
+            for name, node in self.nodes.items()
+            if node.stateful
+        }
+        for _ in self.nodes:  # resolve diagnostic chains
+            for name in self.nodes:
+                sources = [
+                    c.src
+                    for (dst, _), feeding in self.connectors.items()
+                    for c in feeding
+                    if dst == name and c.time == "exact"
+                ]
+                if name not in start and all(src in start for src in sources):
+                    start[name] = max(start[src] for src in sources)
+        return start
 
     def ticks(self, final: int) -> list[int]:
-        """Lead times at which some stateful component's chunk is due."""
+        """Lead times at which some stateful component's chunk is due or starts.
+
+        Components initialized before the item time have ticks at or before zero;
+        one initialized after it publishes its initial condition on its own tick.
+        """
         ticks: set[int] = set()
-        for node in self.nodes.values():
+        for name, node in self.nodes.items():
             if node.stateful:
+                if 0 < self.start[name] <= final:
+                    ticks.add(self.start[name])
                 k = 0
                 while node.due(k) <= final:
                     ticks.add(node.due(k))
@@ -225,6 +256,9 @@ class _Run:
             name: [] for name, node in scheduler.nodes.items() if not node.stateful
         }
         self.queued: dict[str, set[int]] = {name: set() for name in self.pending}
+        # Inputs of components initialized after the item time, published on
+        # their start tick so that no frame appears before its valid time.
+        self.later: dict[str, tuple[Any, ...] | None] = {}
 
     # -- publication -------------------------------------------------------
 
@@ -261,29 +295,44 @@ class _Run:
     # -- initialization ----------------------------------------------------
 
     def initialize(self) -> Iterator[_Event]:
-        """Fetch every stateful component's inputs and publish initial conditions."""
+        """Fetch every stateful component's inputs and publish initial conditions.
+
+        A component initialized after the final lead time has nothing to do in
+        this item: it fetches and publishes nothing.
+        """
         for node in self.s.nodes.values():
             if not node.stateful:
                 continue
+            if self.s.start[node.name] > self.final:
+                continue
             arrays = self.executor.initial(node)
-            buffer = self.buffers[node.name]
-            # Input history is published only where it matches an output slot's
-            # variables and grid, as initial conditions are.
-            for i, slot in enumerate(node.inputs):
-                if i not in node.ic_slots:
-                    continue
-                for j, lead in enumerate(slot.leads):
-                    frame = None if arrays is None else arrays[i].isel(lead_time=[j])
-                    buffer.add(int(lead), frozenset(slot.labels), 0, frame)
-            leads = np.array([node.ic_lead], dtype=np.int64)
-            event = _Event(0, 0, node, "initial condition", 0, leads, node.ic_slots)
-            if arrays is not None:
-                event.frames = tuple(
-                    arrays[i].isel(lead_time=[-1]) for i in node.ic_slots
-                )
-            if node.ic_slots:
-                self._trigger(node.name, leads)
-            yield event
+            if self.s.start[node.name] > 0:
+                self.later[node.name] = arrays
+                continue
+            yield self._initial_condition(node, arrays, 0, 0)
+
+    def _initial_condition(
+        self, node: _Node, arrays: tuple[Any, ...] | None, ordinal: int, tick: int
+    ) -> _Event:
+        """Publish ``node``'s input history and initial condition at ``ordinal``."""
+        buffer = self.buffers[node.name]
+        # Input history is published only where it matches an output slot's
+        # variables and grid, as initial conditions are.
+        for i, slot in enumerate(node.inputs):
+            if i not in node.ic_slots:
+                continue
+            for j, lead in enumerate(node.initial_leads(slot)):
+                frame = None if arrays is None else arrays[i].isel(lead_time=[j])
+                buffer.add(int(lead), frozenset(slot.labels), ordinal, frame)
+        leads = np.array([node.ic_lead + node.offset], dtype=np.int64)
+        event = _Event(
+            ordinal, tick, node, "initial condition", 0, leads, node.ic_slots
+        )
+        if arrays is not None:
+            event.frames = tuple(arrays[i].isel(lead_time=[-1]) for i in node.ic_slots)
+        if node.ic_slots:
+            self._trigger(node.name, leads)
+        return event
 
     # -- planning ----------------------------------------------------------
 
@@ -297,12 +346,14 @@ class _Run:
     ) -> tuple[_Read, ...] | None:
         """Plan reads of ``labels`` at ``leads``, or ``None`` if one must wait.
 
-        Frames valid at or before the item time that the producer does not hold
-        fall back to the slot's source when ``fallback`` is set: a whole read at
-        or before it, or the missing early frames of a window ending after it.
-        Frames after the item time always come from the producer.
+        Frames valid at or before the producer's start (the item time, unless it
+        is offset) that it does not hold fall back to the slot's source when
+        ``fallback`` is set: a whole read at or before it, or the missing early
+        frames of a window ending after it. Later frames always come from the
+        producer, so a consumer waits for them whatever the declaration order.
         """
         buffer = self.buffers[connector.src]
+        start = self.s.start[connector.src]
         reads = []
         for lead in leads:
             lead = int(lead)
@@ -316,7 +367,7 @@ class _Run:
                     missing = tuple(f for f in window if not buffer.has(variable, f))
                     if not missing:
                         frames = window
-                    elif fallback and lead > 0 and max(missing) <= 0:
+                    elif fallback and lead > start and max(missing) <= start:
                         frames = tuple(f for f in window if f not in missing)
                         backfill = missing
                 elif connector.time == "exact":
@@ -327,7 +378,7 @@ class _Run:
                     if held is not None:
                         frames = (held,)
                 if frames is None:
-                    if not (fallback and lead <= 0):
+                    if not (fallback and lead <= start):
                         return None
                     frames = ()
                 reads.append(
@@ -396,12 +447,21 @@ class _Run:
 
     def drain(self, ordinal: int, tick: int) -> Iterator[_Event]:
         """Run everything that can run at ``tick`` until nothing more can."""
+        for name in [n for n in self.later if self.s.start[n] <= tick]:
+            yield self._initial_condition(
+                self.s.nodes[name], self.later.pop(name), ordinal, tick
+            )
         progress = True
         while progress:
             progress = False
             for name, node in self.s.nodes.items():
                 if node.stateful:
-                    while node.due(self.next_chunk[name]) <= min(tick, self.final):
+                    # Initialization (ordinal 0) runs no chunks, so each chunk,
+                    # even one due before the item time, runs on a tick after
+                    # the initial conditions, and hold edges can read them.
+                    while ordinal and node.due(self.next_chunk[name]) <= min(
+                        tick, self.final
+                    ):
                         k = self.next_chunk[name]
                         plans = self._plans(node, node.slots_for(k), k, ordinal)
                         states = self._state_plans(node, k, ordinal)
