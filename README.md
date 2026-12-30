@@ -5,8 +5,7 @@
 
 ### Operational Tropospheric Phase Screen (APS) Compensation, Flood Backscatter Attribution, and Autonomous OGC STAC v1.0.0 Tasking on Verified NOAA GFS $0.25^\circ$ Analyses
 
-[![Live 3D Mission Twin](https://img.shields.io/badge/Live_3D_Mission_Twin-earth2--sar--insar.vercel.app-0284c7?style=for-the-badge&logo=vercel)](https://earth2-sar-insar.vercel.app)
-[![Viewer Mirror](https://img.shields.io/badge/Production_Mirror-viewerapp.vercel.app-0ea5e9?style=for-the-badge&logo=vercel)](https://viewerapp.vercel.app)
+[![Live 3D Mission Twin](https://img.shields.io/badge/EO--Obscura_Demo-eo--obscura--demo.origindatum.space-FF9900?style=for-the-badge&logo=amazonaws)](https://eo-obscura-demo.origindatum.space)
 [![Engineering Report PDF](https://img.shields.io/badge/Engineering_Report_PDF-Read_Full_Paper-e11d48?style=for-the-badge&logo=adobeacrobatreader)](./docs/engineering_reports/EARTH2_X_BAND_SAR_INSAR_ENGINEERING_REPORT.pdf)
 [![Career Dossier](https://img.shields.io/badge/Geospatial_Career_Dossier-Target_Companies_%26_Pitches-8b5cf6?style=for-the-badge&logo=target)](./docs/engineering_reports/GEOSPATIAL_JOB_PROSPECTING_DOSSIER.md)
 [![STAC v1.0.0 Tasking Orders](https://img.shields.io/badge/OGC_STAC_v1.0.0-SAR_Tasking_GeoJSON-10b981?style=for-the-badge&logo=json)](./docs/engineering_reports/stac_tasking_orders.geojson)
@@ -15,7 +14,7 @@
 [![LinkedIn](https://img.shields.io/badge/Zhane_Daye-SAR_%26_Earth_System_Engineering-0a66c2?style=for-the-badge&logo=linkedin)](https://www.linkedin.com/in/zhane-umattr)
 
 **Author:** **Zhane Daye** — *SAR & Earth System Engineering | Edmonton, AB, Canada*  
-📧 [`zhanedaye@umattr.ca`](mailto:zhanedaye@umattr.ca) · 🔗 [`linkedin.com/in/zhane-umattr`](https://www.linkedin.com/in/zhane-umattr) · 💻 [`github.com/zrt219/earth2studio`](https://github.com/zrt219/earth2studio) · 🌐 [**Live 3D Mission Twin (`earth2-sar-insar.vercel.app`)**](https://earth2-sar-insar.vercel.app)
+📧 [`zhanedaye@umattr.ca`](mailto:zhanedaye@umattr.ca) · 🔗 [`linkedin.com/in/zhane-umattr`](https://www.linkedin.com/in/zhane-umattr) · 💻 [`github.com/zrt219/earth2studio`](https://github.com/zrt219/earth2studio) · 🌐 [**EO-Obscura Demo (`eo-obscura-demo.origindatum.space`)**](https://eo-obscura-demo.origindatum.space)
 
 </div>
 
@@ -25,7 +24,7 @@
 
 The centerpiece of this repository is the **Earth-2 X-Band SAR & InSAR Mission Twin Web Application**, deployed in production at:
 
-### 🚀 **[https://earth2-sar-insar.vercel.app](https://earth2-sar-insar.vercel.app)** *(Mirror: [https://viewerapp.vercel.app](https://viewerapp.vercel.app))*
+### 🚀 **[https://eo-obscura-demo.origindatum.space](https://eo-obscura-demo.origindatum.space)**
 
 This high-performance WebGL digital twin bridges numerical weather prediction (NWP) with commercial spaceborne radar operations. It couples global atmospheric fields from NVIDIA Earth2Studio and NOAA GFS analyses directly with physical radar propagation models and constellation ground segments.
 
@@ -179,7 +178,7 @@ flowchart TD
   - **Node.js E2E Test Suite (105/105 passing)**: Validates 3D scene-graph contracts, GLSL shader uniforms, raycast picking, and boundary conditions.
   - **GEOINT SAR E2E Suite (25/25 passing)**: Validates orbital geometry, look-cone intersections, STAC export, and APS toggles.
   - **Automated Headless Chrome CDP Verifier**: Scripted browser testing via Chrome DevTools Protocol across Desktop ($1920\times 1080$), Mobile ($390\times 844$ iPhone 14/15, asserting $\text{HUD height} \le 40\text{vh}$), and Ultra-Narrow ($320\times 568$, asserting zero horizontal overflow).
-- **Deployment**: Continuously deployed to Vercel production edge infrastructure ([`earth2-sar-insar.vercel.app`](https://earth2-sar-insar.vercel.app)).
+- **Deployment**: Deployed to AWS CloudFront + S3 ([`eo-obscura-demo.origindatum.space`](https://eo-obscura-demo.origindatum.space)).
 
 ---
 
@@ -342,7 +341,7 @@ This operational SAR/InSAR mission twin architecture, WebGL digital twin, and em
 *SAR & Earth System Engineering | Edmonton, AB, Canada*  
 📧 Email: [`zhanedaye@umattr.ca`](mailto:zhanedaye@umattr.ca)  
 🔗 LinkedIn: [`https://www.linkedin.com/in/zhane-umattr`](https://www.linkedin.com/in/zhane-umattr)  
-🌐 Production Twin: [`https://earth2-sar-insar.vercel.app`](https://earth2-sar-insar.vercel.app)  
+🌐 Production Twin: [`https://eo-obscura-demo.origindatum.space`](https://eo-obscura-demo.origindatum.space)  
 🏛️ Repository: [`https://github.com/zrt219/earth2studio`](https://github.com/zrt219/earth2studio)
 
 ```bibtex
@@ -350,7 +349,7 @@ This operational SAR/InSAR mission twin architecture, WebGL digital twin, and em
   author       = {Daye, Zhane},
   title        = {{Earth-2 X-Band SAR & InSAR Mission Twin: Operational Tropospheric Phase Screen Compensation, Flood Backscatter Attribution, and Autonomous OGC STAC v1.0.0 Tasking}},
   year         = {2026},
-  url          = {https://earth2-sar-insar.vercel.app},
+  url          = {https://eo-obscura-demo.origindatum.space},
   publisher    = {GitHub},
   address      = {Edmonton, AB, Canada}
 }
