@@ -222,6 +222,24 @@ def test_data_array_sources(time, file_variable, variable, data_source_type):
     )
 
 
+def test_data_array_path_list_variable_first(tmp_path):
+    da = xr.DataArray(
+        data=np.arange(3 * 2 * 4 * 8).reshape(3, 2, 4, 8),
+        dims=["time", "variable", "lat", "lon"],
+        coords={
+            "time": np.array(["2018-01-01", "2018-01-02", "2018-01-03"], "M8[ns]"),
+            "variable": ["u10m", "v10m"],
+        },
+    )
+    file_path = tmp_path / "variable_first.nc"
+    da.transpose("variable", "time", "lat", "lon").to_netcdf(file_path)
+
+    data = DataArrayPathList(file_path)(da.time.values[:2], ["u10m", "v10m"])
+
+    assert data.dims == ("time", "variable", "lat", "lon")
+    np.testing.assert_array_equal(data.values, da.values[:2])
+
+
 def test_data_array_path_list_exceptions(tmp_path):
     # Test 1: Missing dimensions
     time = [datetime.datetime(year=2018, month=1, day=1)]
