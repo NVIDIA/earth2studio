@@ -14,6 +14,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import inspect
+
 import pytest
 
 from earth2studio.utils.imports import (
@@ -25,6 +27,26 @@ from earth2studio.utils.imports import (
     check_optional_dependencies,
     pytest_require,
 )
+
+
+@pytest.mark.parametrize("key", [None, "custom"])
+def test_optional_dependency_key(monkeypatch, key):
+    monkeypatch.setattr(OptionalDependencyFailure, "failures", {})
+    monkeypatch.setattr(inspect, "stack", lambda: pytest.fail("Full stack walk"))
+    try:
+        raise ImportError("missing dependency")
+    except ImportError:
+        OptionalDependencyFailure("test-group", key=key)
+
+    assert set(OptionalDependencyFailure.failures) == {__file__ if key is None else key}
+
+    def func():
+        return 1993
+
+    guarded = check_optional_dependencies(key=key)(func)
+    with pytest.raises(OptionalDependencyError):
+        guarded()
+    assert check_optional_dependencies(key="other")(func)() == 1993
 
 
 @pytest.mark.parametrize(
