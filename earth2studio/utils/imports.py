@@ -108,9 +108,7 @@ class OptionalDependencyFailure:
         doc_url: str | None = None,
     ):
         if key is None:
-            stack = inspect.stack()
-            caller_frame = stack[1]
-            key = caller_frame.filename
+            key = inspect.getframeinfo(sys._getframe(1), context=0).filename
 
         if key in self.failures:
             # Raising error here actually causes problems when theres two imports from
@@ -144,9 +142,7 @@ def check_optional_dependencies(
         default None
     """
     if key is None:
-        stack = inspect.stack()
-        caller_frame = stack[1]
-        key = caller_frame.filename
+        key = inspect.getframeinfo(sys._getframe(1), context=0).filename
 
     def _check_deps(obj_name: str) -> None:
         # No error in singleton = no import issues
