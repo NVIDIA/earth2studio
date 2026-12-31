@@ -264,7 +264,7 @@ corrdiff-era5-hrrr = [
     "nvtx>=0.2.11",
 ]
 cyclone = [
-    "cucim-cu13>=25.4.0",
+    "cucim-cu13>=26.4.0",
     "cupy-cuda13x",
     "scikit-image>=0.25.2",
 ]
