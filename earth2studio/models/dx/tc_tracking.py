@@ -529,7 +529,7 @@ class TCTrackerWuDuan(torch.nn.Module, _TCTrackerBase):
         x_label = label(x_)
 
         # Remove labels that are not of the the needed size (less than 18 pixels)
-        x_label = remove_small_objects(x_label, min_size=18, connectivity=1)
+        x_label = remove_small_objects(x_label, max_size=17, connectivity=1)
         # Get region props (bounding box / axis)
         props = regionprops(x_label, intensity_image=v_)
         centers = []
