@@ -315,7 +315,7 @@ export function init() {
 
   // Latvia is a separate recorded-evidence view, not a simulated mission layer.
   initLatviaEvidence({
-    globe, flyToLatLon, setSpinState,
+    globe, flyToLatLon: (lat, lon, distance) => flyToLatLon(lat, lon, distance, true), setSpinState,
     cleanView: () => uiController.applyLayerPreset('clean_globe'),
     latLonToVector3: layers3D.latLonToVector3
   });
@@ -1002,8 +1002,19 @@ function setupAtmosphereLayerButtons() {
 // 5. CAMERA NAVIGATION & BORESIGHT ROTATION
 // =============================================================================
 
-export function flyToLatLon(lat, lon, distance = 8.5) {
+export function flyToLatLon(lat, lon, distance = 8.5, instant = false) {
   const { rotX, rotY } = layers3D.boresightRotation(lat, lon);
+  if (instant && globe && camera) {
+    isFlying = false;
+    targetCameraPos = null;
+    targetGlobeRot = null;
+    targetCameraTarget = null;
+    cameraTarget.set(0, 0, 0);
+    globe.rotation.set(rotX, rotY, 0);
+    camera.position.set(0, 0, distance);
+    camera.lookAt(cameraTarget);
+    return;
+  }
   targetGlobeRot = { x: rotX, y: rotY };
   targetCameraPos = { x: 0, y: 0, z: distance };
   targetCameraTarget = new THREE.Vector3(0, 0, 0);

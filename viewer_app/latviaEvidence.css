@@ -38,3 +38,5 @@
 body.latvia-evidence-open .hud-panel,body.latvia-evidence-open .timeline-bar,body.latvia-evidence-open .camera-widget,body.latvia-evidence-open #btn-mobile-cam-toggle{display:none!important}
 #latvia-evidence .latvia-header{position:sticky;top:-18px;z-index:2;background:#070b18;padding:9px 0;border-bottom:1px solid #354055;margin-bottom:5px}
 @media(max-width:760px){#latvia-evidence .latvia-header{top:-14px}}
+
+@media(max-width:768px){#quick-toolbar{left:10px;right:10px;transform:none;max-width:calc(100vw - 20px);width:auto;overflow-x:auto}}
