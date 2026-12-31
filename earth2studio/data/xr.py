@@ -433,6 +433,6 @@ class DataArrayPathList:
             [variable] if not isinstance(variable, (list, ndarray)) else variable
         )
 
-        # Process each timestamp
+        # Files may store "variable" ahead of "time", data sources return time first
         arrays = self.da.sel(time=times, variable=variables)
-        return xr.concat(arrays, dim="time")
+        return arrays.transpose("time", "variable", ...)
