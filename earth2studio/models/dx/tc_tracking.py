@@ -42,11 +42,8 @@ try:
     from cucim.skimage.feature import peak_local_max as cucim_peak_local_max
     from cucim.skimage.measure import label, regionprops
     from cucim.skimage.morphology import binary_erosion, remove_small_objects
-    from scipy.spatial import KDTree
     from skimage.feature import peak_local_max as skimage_peak_local_max
     from skimage.morphology import convex_hull_image
-
-    # from cupyx.scipy.spatial import KDTree as CuKDTree
 except ImportError:
     OptionalDependencyFailure("cyclone")
     cp = None
@@ -57,8 +54,6 @@ except ImportError:
     remove_small_objects = None
     skimage_peak_local_max = None
     convex_hull_image = None
-    KDTree = None
-    # CuKDTree = None
 
 VARIABLES_TCV = [
     "u10m",
@@ -177,45 +172,12 @@ class _TCTrackerBase:
         dlon = lon2 - lon1
         dlat = lat2 - lat1
         unit = 6371
-        return (
-            2
-            * unit
-            * torch.arcsin(
-                torch.sqrt(
-                    torch.sin(dlat / 2) ** 2
-                    + torch.cos(lat1) * torch.cos(lat2) * torch.sin(dlon / 2) ** 2
-                )
-            )
+        a = (
+            torch.sin(dlat / 2) ** 2
+            + torch.cos(lat1) * torch.cos(lat2) * torch.sin(dlon / 2) ** 2
         )
-
-    @staticmethod
-    def latlon_to_equirectangular(
-        lat: torch.Tensor, lon: torch.Tensor, R: float = 6371.0
-    ) -> torch.Tensor:
-        """Convert latitude/longitude to equirectangular projection coordinates.
-
-        Parameters
-        ----------
-        lat : torch.Tensor
-            Latitude in degrees
-        lon : torch.Tensor
-            Longitude in degrees
-        R : float, optional
-            Earth radius in km, by default 6371.0
-
-        Returns
-        -------
-        torch.Tensor
-            Stacked x, y coordinates in km
-        """
-        lat_rad = torch.deg2rad(lat)
-        lon_rad = torch.deg2rad(lon)
-
-        # Project to equirectangular coordinates
-        x = R * lon_rad * torch.cos(torch.deg2rad(torch.tensor(0.0)))
-        y = R * lat_rad
-
-        return torch.stack([x, y], dim=-1)
+        # Rounding can push opposite points just above 1, where arcsin gives NaN
+        return 2 * unit * torch.arcsin(torch.sqrt(a.clamp(max=1)))
 
     @classmethod
     def get_local_max(
@@ -340,27 +302,19 @@ class _TCTrackerBase:
             path_search_window_size = min(
                 [path_search_window_size, path_buffer.shape[2]]
             )
-            tree_features = (
+            past_points = (
                 path_buffer[i, :, -path_search_window_size:, :2].flip(-2).reshape(-1, 2)
             )
-
-            tree_features = cls.latlon_to_equirectangular(
-                tree_features[:, 0], tree_features[:, 1]
+            # Great-circle distance from every new center to every past point
+            dist = cls.haversine_torch(
+                frame[i, :, None, 0],
+                frame[i, :, None, 1],
+                past_points[:, 0],
+                past_points[:, 1],
             )
-            input_features = cls.latlon_to_equirectangular(
-                frame[i, :, 0], frame[i, :, 1]
-            )
-
-            if tree_features.is_cuda and False:
-                # Make need to edit below, not worth it at the moment
-                # /.venv/lib/python3.12/site-packages/cupy/_environment.py
-                # Liune 350 to min_pypi_version = config[lib]['version']
-                # tree = CuKDTree(cp.from_dlpack(tree_features))
-                # dist, idx = tree.query(cp.from_dlpack(input_features), k=1)
-                pass
-            else:
-                tree = KDTree(tree_features.cpu())
-                dist, idx = tree.query(input_features.cpu(), k=1)
+            # Filler points have no location, so they can never be the closest one
+            dist[:, past_points[:, 0] == cls.PATH_FILL_VALUE] = torch.inf
+            dist, idx = (x.cpu() for x in dist.min(dim=1))
 
             for p in range(dist.shape[0]):
                 # If all variables are 0, its a filler from rnn.pad_sequence

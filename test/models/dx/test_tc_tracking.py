@@ -40,7 +40,7 @@ def optional_backend(request, monkeypatch):
         and not torch.cuda.is_available()
     ):
         pytest.skip("CUDA unavailable")
-    if tracking.KDTree is None:
+    if tracking.skimage_peak_local_max is None:
         if request.node.name.startswith(
             "test_cyclone_tracking"
         ) or request.node.name.startswith("test_get_local_max"):
@@ -48,9 +48,6 @@ def optional_backend(request, monkeypatch):
         monkeypatch.delitem(
             OptionalDependencyFailure.failures, tracking.__file__, raising=False
         )
-        from scipy.spatial import KDTree
-
-        monkeypatch.setattr(tracking, "KDTree", KDTree)
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda:0"])
@@ -110,28 +107,14 @@ def test_haversine_torch(device):
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda:0"])
-def test_latlon_to_equirectangular(device):
-    lats = torch.tensor(
-        [[0.0, 45.0, -45.0], [90.0, -90.0, 0.0]],  # Equator and mid-latitudes
-        device=device,
-    )  # Poles and equator
-    lons = torch.tensor(
-        [[0.0, 90.0, -90.0], [180.0, -180.0, 45.0]],  # Prime meridian and +/- 90°
-        device=device,
-    )  # Date line and 45°
-    result = TCTrackerVitart.latlon_to_equirectangular(lats, lons)
+def test_haversine_torch_opposite_points(device):
+    lat = torch.arange(-60, 60, 0.01, device=device)
+    lon = torch.zeros_like(lat)
+    dist = TCTrackerVitart.haversine_torch(lat, lon, 1e-3 - lat, lon + 180)
 
-    # Expected values (approximate)
-    R = 6371.0
-    expected_x = R * torch.deg2rad(lons)  # x = R * λ * cos(0°)
-    expected_y = R * torch.deg2rad(lats)  # y = R * φ
-    expected = torch.stack([expected_x, expected_y], dim=-1)
-
-    assert result.shape == (2, 3, 2)
-    assert torch.allclose(result, expected, rtol=1e-5)
-    assert torch.allclose(result[0, 0, 0], torch.tensor(0.0), atol=1e-6)  # x at 0° lon
-    assert torch.allclose(result[1, 0, 0], -result[1, 1, 0], atol=1e-6)  # 180° vs -180°
-    assert torch.allclose(result[0, 0, 1], result[1, 2, 1], atol=1e-6)  # Both at 0° lat
+    # Half of the way around the Earth
+    expected_distance = torch.full_like(dist, 6371 * np.pi)
+    torch.testing.assert_close(dist, expected_distance, rtol=1e-3, atol=0)
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda:0"])
@@ -250,6 +233,40 @@ def test_track_with_gap(device):
     assert torch.allclose(path_buffer[0, 0, 0], frames[0][0, 0])
     assert torch.allclose(path_buffer[0, 0, -1], frames[-1][0, 0])
     assert torch.all(path_buffer[0, 0, 1] == TCTrackerVitart.PATH_FILL_VALUE)
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+@pytest.mark.parametrize(
+    "lat,lons,num_paths",
+    [
+        (45.0, [300.0, 303.5, 307.0], 1),  # 275 km per step
+        (-45.0, [300.0, 303.5, 307.0], 1),
+        (10.0, [300.0, 303.5, 307.0], 3),  # 383 km per step
+        (50.0, [358.0, 359.5, 1.0], 1),  # 107 km per step, across 0 degrees
+        (50.0, [2.0, 0.5, 359.0], 1),
+    ],
+)
+def test_track_distance(device, lat, lons, num_paths):
+    path_buffer = torch.empty(0, device=device)
+    for lon in lons:
+        frame = torch.tensor([[[lat, lon, 1.0, 1.0]]], device=device)
+        path_buffer = TCTrackerVitart.append_paths(
+            frame, path_buffer, path_search_distance=300.0, path_search_window_size=2
+        )
+
+    assert path_buffer.shape == (1, num_paths, 3, 4)
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_track_ignores_filler(device):
+    fill = TCTrackerVitart.PATH_FILL_VALUE
+    path_buffer = torch.full((1, 1, 1, 4), fill, dtype=torch.float32, device=device)
+    # The same point on the sphere as the filler
+    frame = torch.tensor([[[fill % 360.0, fill % 360.0, 1.0, 1.0]]], device=device)
+    path_buffer = TCTrackerVitart.append_paths(frame, path_buffer)
+
+    assert path_buffer.shape == (1, 2, 2, 4)
+    assert torch.equal(path_buffer[0, 1, 1], frame[0, 0])
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda:0"])
