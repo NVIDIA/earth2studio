@@ -989,14 +989,14 @@ class TCTrackerVitart(torch.nn.Module, _TCTrackerBase):
 
             w10m_max = torch.max(
                 w10m[
-                    idx_lat - min_distance : idx_lat + min_distance,
-                    idx_lon - min_distance : idx_lon + min_distance,
+                    max(idx_lat - min_distance, 0) : idx_lat + min_distance,
+                    max(idx_lon - min_distance, 0) : idx_lon + min_distance,
                 ]
             )
             centers.append(
-                torch.tensor([center0[0], center0[1], msl[ti[0], ti[1]], w10m_max]).to(
-                    msl.device
-                )
+                torch.tensor(
+                    [center0[0], center0[1], msl[idx_lat, idx_lon], w10m_max]
+                ).to(msl.device)
             )
 
         if len(centers) > 0:
