@@ -638,6 +638,45 @@ def test_cyclone_tracking_vitart(num_timesteps, tc_included, device):
     assert y.device == torch.device(device)
 
 
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+@pytest.mark.parametrize(
+    "center,warm_core,exclude_border",
+    [
+        ((40, 40), (41, 41), True),  # Warm core 38 km away from the lowest pressure
+        ((40, 5), (40, 5), False),  # Closer to a border than the wind search window
+        ((5, 40), (5, 40), False),
+    ],
+)
+def test_cyclone_tracking_vitart_center_values(
+    device, center, warm_core, exclude_border
+):
+    lat = torch.linspace(34, 14, 81, device=device)
+    lon = torch.linspace(270, 290, 81, device=device)
+    lon_grid, lat_grid = torch.meshgrid(lon, lat, indexing="xy")
+
+    def bump(index, radius_km):
+        distance = TCTrackerVitart.haversine_torch(
+            lat_grid, lon_grid, lat[index[0]], lon[index[1]]
+        )
+        return torch.exp(-(distance**2) / (2 * radius_km**2))
+
+    msl = 101300.0 - 6000.0 * bump(center, 60.0)
+    w10m = 40.0 * bump(center, 60.0)
+    centers = TCTrackerVitart()._find_centers(
+        lat_grid,
+        lon_grid,
+        msl,
+        w10m,
+        vort850=1e-3 * bump(center, 60.0),
+        t_200_500_mean=260.0 + 10.0 * bump(warm_core, 100.0),
+        dz_200_850=1e4 * bump(center, 100.0),
+        exclude_border=exclude_border,
+    )
+
+    expected = torch.stack([lat[center[0]], lon[center[1]], msl.min(), w10m.max()])
+    torch.testing.assert_close(centers, expected.unsqueeze(0))
+
+
 def test_tc_tracker_vitart_conformance(monkeypatch):
     model = TCTrackerVitart()
     signature = model.input_coords()
