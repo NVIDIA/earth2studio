@@ -47,10 +47,11 @@ from test_coupling_toys import (
 
 from earth2studio.coupling import Connector, CoupledRunner, CouplingError
 from earth2studio.grids import NearestRegridder
+from earth2studio.models.batch import batch_func
 from earth2studio.models.px.utils import PrognosticMixin
 from earth2studio.perturbation import BredVector, Gaussian
 from earth2studio.run import PrognosticRunner, Runner, WorkItem
-from earth2studio.utils import coord_array_like
+from earth2studio.utils import coord_array, coord_array_like
 from earth2studio.utils.type import CoordinateSystem
 
 # -- the #1229 toy -------------------------------------------------------------
@@ -173,6 +174,46 @@ def test_diagnostics_run_when_inputs_arrive(ic_sources: Mapping[str, Fill]) -> N
     assert double.calls == 5
     leads = runner.output_coords(np.timedelta64(24, "h"))["double"]["lead_time"]
     assert [int(v // H) for v in leads.values] == [0, 6, 12, 18, 24]
+
+
+@pytest.mark.parametrize("members", [(), (2, 5)])
+def test_diagnostic_receives_valid_time(
+    ic_sources: Mapping[str, Fill], members: tuple[int, ...]
+) -> None:
+    seen = []
+
+    class _TimedDouble(Double):
+        """Same input layout as CorrDiffCosmoEra5."""
+
+        def input_coords(self) -> CoordinateSystem:
+            return coord_array(
+                ("batch", "time", "variable", "lat", "lon"),
+                {"variable": ["z1000"]},
+                dynamic=("batch", "time"),
+                grid=self.grid,
+            )
+
+        @batch_func()
+        def __call__(self, x: xr.DataArray) -> xr.DataArray:
+            seen.append(x["time"].values[0])
+            return super().__call__(x)
+
+    runner = CoupledRunner(
+        {"atmos": atmosphere(), "double": _TimedDouble()},
+        [Connector("atmos", "double")],
+        sources={"atmos": (ic_sources["atmos"], Fill(ATMOS_GRID, {"sst": 2.0}))},
+    )
+    start = T0 + 21 * H
+    item = WorkItem(start, 12 * H, members)
+    frames = [step["double"] for step in runner.run_item(item) if "double" in step]
+    leads = np.array([0, 6, 12]) * H
+    np.testing.assert_array_equal(seen, start + leads)
+    for frame, lead in zip(frames, leads, strict=True):
+        np.testing.assert_array_equal(frame["time"], [start])
+        np.testing.assert_array_equal(frame["lead_time"], [lead])
+        if members:
+            np.testing.assert_array_equal(frame["ensemble"], members)
+    assert series(frames) == pytest.approx({0: 0.0, 6: 2.4, 12: 4.8})
 
 
 def test_diagnostic_output_feeds_a_consumer(ic_sources: Mapping[str, Fill]) -> None:
@@ -625,6 +666,30 @@ class _Pair:
 
     def __call__(self, z: xr.DataArray, sst: xr.DataArray) -> xr.DataArray:
         return (z + sst.values).assign_coords(variable=["zs"])
+
+
+def test_diagnostic_time_layout_is_per_slot(ic_sources: Mapping[str, Fill]) -> None:
+    class _MixedTimes(_Pair):
+        def input_coords(self) -> tuple[CoordinateSystem, CoordinateSystem]:
+            return signature(["z1000"], ATMOS_GRID), signature(
+                ["sst"], ATMOS_GRID, None
+            )
+
+        def __call__(self, z: xr.DataArray, sst: xr.DataArray) -> xr.DataArray:
+            assert "lead_time" not in sst.dims
+            np.testing.assert_array_equal(z["time"], [T0])
+            np.testing.assert_array_equal(sst["time"], T0 + z["lead_time"].values)
+            return super().__call__(z, sst)
+
+    runner = CoupledRunner(
+        {"atmos": atmosphere(), "pair": _MixedTimes()},
+        [Connector("atmos", "pair", slot=0)],
+        sources={
+            "atmos": (ic_sources["atmos"], Fill(ATMOS_GRID, {"sst": 2.0})),
+            "pair": (None, Fill(ATMOS_GRID, {"sst": 3.0})),
+        },
+    )
+    assert series(run(runner, 6)["pair"]) == pytest.approx({0: 3.0, 6: 4.2})
 
 
 @pytest.mark.parametrize("reverse", [False, True])
