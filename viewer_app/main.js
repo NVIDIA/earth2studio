@@ -41,6 +41,7 @@ import sarTasking from './sarTasking.js';
 import tutorialTour from './tutorialTour.js';
 import tiledEarth from './tiledEarth.js';
 import citySelector from './citySelector.js';
+import { initLatviaEvidence, openLatviaEvidence } from './latviaEvidence.js';
 import explainerToolbar from './explainerToolbar.js';
 
 // =============================================================================
@@ -131,6 +132,7 @@ export function applyUrlHash() {
   if (params.preset) {
     uiController.applyLayerPreset(params.preset);
   }
+  if (params.region === 'latvia') openLatviaEvidence();
   if (params.city && globalCityNavCallbacks) {
     setTimeout(() => {
       citySelector.focusCity(params.city, globalCityNavCallbacks);
@@ -309,6 +311,13 @@ export function init() {
     startTour: tutorialTour.startTour,
     focusCity: (cityId) => citySelector.focusCity(cityId, cityNavCallbacks),
     getActiveCityId: citySelector.getActiveCityId
+  });
+
+  // Latvia is a separate recorded-evidence view, not a simulated mission layer.
+  initLatviaEvidence({
+    globe, flyToLatLon, setSpinState,
+    cleanView: () => uiController.applyLayerPreset('clean_globe'),
+    latLonToVector3: layers3D.latLonToVector3
   });
 
   // 10. Wire DOM Event Listeners

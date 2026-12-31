@@ -1,0 +1,85 @@
+{
+  "data_source": "LVĢMC, Latvian Open Data Portal, CC0-1.0; captured 30 Dec 2026",
+  "station_metadata_sha256": "62a1b658e7baeb08db4567e3619f52f5ee4e97d1c1a5d18d4299dd9a907aaa16",
+  "parameter_dictionary_sha256": "5eb49eb4b3fa17fa8529fdde5b78daea82b529d9f5aa1f6ecaff663bf6707ee1",
+  "source_clock": "DATETIME unzoned; no UTC/local basis assumed",
+  "parameter": {
+    "_id": 1,
+    "ABBREVIATION": "LIMEN",
+    "EN_DESCRIPTION": "Water level, real, hourly average",
+    "LV_DESCRIPTION": "Ūdens līmenis, faktiskais, stundas vidējais",
+    "SCALE": 1,
+    "LOWER_LIMIT": -300,
+    "UPPER_LIMIT": 2000,
+    "MEASUREMENT_UNIT": "cm"
+  },
+  "results": [
+    {
+      "station": "HD073151",
+      "name": "Jēkabpils",
+      "longitude": 25.8914,
+      "latitude": 56.4978,
+      "records": 48,
+      "first_source_timestamp": "2026-12-29T00:00:00",
+      "last_source_timestamp": "2026-12-30T23:00:00",
+      "min_cm": 369,
+      "max_cm": 370,
+      "duplicate_timestamps": 0,
+      "missing_values": 0,
+      "nonhourly_intervals": 0,
+      "out_of_dictionary_range": 0,
+      "sha256": "17351d63ad1ab23d9e2843aca9f93d0b8064d3dffe0ac47173b4256ea779901f",
+      "retrospective_persistence": {
+        "cutoff_source_clock": "2026-12-29T23:00:00",
+        "frozen_value_cm": 369,
+        "n_training_hours": 24,
+        "n_evaluation_hours": 24,
+        "mae_cm": 0.3333333333333333,
+        "rmse_cm": 0.5773502691896257,
+        "bias_forecast_minus_record_cm": -0.3333333333333333,
+        "holdout_min_cm": 369,
+        "holdout_max_cm": 370
+      },
+      "negative_controls": {
+        "missing": "rejected",
+        "duplicate": "rejected",
+        "null": "rejected",
+        "wrong_parameter": "rejected"
+      }
+    },
+    {
+      "station": "HD073904",
+      "name": "Pļaviņas",
+      "longitude": 25.7297,
+      "latitude": 56.6164,
+      "records": 48,
+      "first_source_timestamp": "2026-12-29T00:00:00",
+      "last_source_timestamp": "2026-12-30T23:00:00",
+      "min_cm": 792,
+      "max_cm": 861,
+      "duplicate_timestamps": 0,
+      "missing_values": 0,
+      "nonhourly_intervals": 0,
+      "out_of_dictionary_range": 0,
+      "sha256": "9b0b889917460a78c2c37097c507beafcc34c9ceb2f4b592e850a78828ab129a",
+      "retrospective_persistence": {
+        "cutoff_source_clock": "2026-12-29T23:00:00",
+        "frozen_value_cm": 809,
+        "n_training_hours": 24,
+        "n_evaluation_hours": 24,
+        "mae_cm": 31.416666666666668,
+        "rmse_cm": 35.46947044055399,
+        "bias_forecast_minus_record_cm": -27.666666666666668,
+        "holdout_min_cm": 792,
+        "holdout_max_cm": 861
+      },
+      "negative_controls": {
+        "missing": "rejected",
+        "duplicate": "rejected",
+        "null": "rejected",
+        "wrong_parameter": "rejected"
+      }
+    }
+  ],
+  "qualification": "Retrospective 24-hour constant persistence illustrative baseline, not operational forecast or flood validation; source observations not independently calibrated."
+}

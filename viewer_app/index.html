@@ -1097,6 +1097,7 @@
 
   <!-- Floating Quick-Action Toolbar -->
   <div id="quick-toolbar" class="glass-card" role="toolbar" aria-label="Mission Quick Toolbar">
+    <button id="btn-toolbar-latvia" class="toolbar-btn" aria-label="Latvia evidence" aria-expanded="false" aria-controls="latvia-evidence" data-tooltip="Archived LVĢMC gauges and documented Latvian historical events.">🇱🇻 Latvia</button>
     <button id="btn-toolbar-cities" class="toolbar-btn" aria-label="Target Cities" aria-pressed="false" data-tooltip="Focus Italy/Japan target cities inside the 131K Sentinel-2 regional crops.">📍 Cities</button>
     <button id="btn-toolbar-tour" class="toolbar-btn" aria-label="Launch 6-Step Executive Tour" data-tooltip="Start the 6-step guided tour of flood masks, slope risk, and CATALYST APS noise removal.">🎓 Tour</button>
     <button id="btn-toolbar-sar" class="toolbar-btn" aria-label="Toggle SAR Orbits & Swaths" aria-pressed="false" data-tooltip="Show or hide ICEYE-X38 & Synspective StriX-3 X-band orbits, look-cones, and ground swaths.">🛰 SAR</button>
@@ -1106,6 +1107,36 @@
     <button id="btn-toolbar-shortcuts" class="toolbar-btn" aria-label="Keyboard Shortcuts" data-tooltip="View fast keyboard hotkeys (1-3, C, S, W, A, X, Space, R).">⌨️ Keys</button>
     <button id="btn-toolbar-help" class="toolbar-btn" aria-label="Open Mission Explainer" data-tooltip="Open plain-English mission architecture, metrics, and governance explainer.">❓ Help</button>
   </div>
+
+  <!-- Latvia: isolated real-data review, not an operational warning layer -->
+  <aside id="latvia-evidence" class="glass-card" aria-labelledby="latvia-title" hidden>
+    <div class="latvia-header">
+      <div><div class="latvia-kicker">Origin Datum · EO-OBSCURA / Latvia</div><h2 id="latvia-title">Latvia evidence review</h2></div>
+      <button id="latvia-close" type="button" aria-label="Close Latvia evidence">✕</button>
+    </div>
+    <p class="latvia-alert"><strong>Research demonstrator only.</strong> Real archived observations and historical public event records. No real-time warning, operational forecast, satellite tasking or measured flood extent by this app. Globe is contextual imagery, not event-date imagery.</p>
+    <h3>Observed gauge records · 29–30 Dec 2026</h3>
+    <div id="latvia-status" class="latvia-status" role="status" aria-live="polite">Archived snapshot, not a live feed.</div>
+    <button id="latvia-retry" type="button" hidden>Retry archived data</button>
+    <div id="latvia-gauges" hidden>
+      <div class="latvia-control"><label for="latvia-station">Station</label><select id="latvia-station" disabled></select><button id="latvia-focus-station" type="button">Focus</button></div>
+      <p><strong id="latvia-station-title"></strong><br><span id="latvia-coordinate" class="latvia-note"></span></p>
+      <div class="latvia-metrics">
+        <div class="latvia-metric"><span>Recorded range</span><strong id="latvia-observed"></strong></div>
+        <div class="latvia-metric"><span>Baseline MAE</span><strong id="latvia-mae"></strong></div>
+        <div class="latvia-metric"><span>Baseline RMSE</span><strong id="latvia-rmse"></strong></div>
+      </div>
+      <svg id="latvia-chart" role="img" viewBox="0 0 320 135"></svg>
+      <div class="latvia-chart-legend"><b>━━ Actual gauge level</b><b>┄┄ Retrospective persistence</b></div>
+      <p class="latvia-note">Frozen constant: <span id="latvia-baseline"></span>. First 24 observations initialize the comparator; next 24 score it. Clock is unzoned as supplied. Different gauge datums are not comparable; no hazard thresholds inferred.</p>
+      <details><summary>Inspect all 48 values for this station</summary><div class="latvia-table-wrap"><table><thead><tr><th>Source timestamp</th><th>cm</th><th>Role</th></tr></thead><tbody id="latvia-rows"></tbody></table></div></details>
+      <div class="latvia-actions"><a href="/latvia/normalized.csv" download>Download 96 rows (CSV)</a><a href="/latvia/README.txt" target="_blank" rel="noopener noreferrer">Source provenance</a></div>
+    </div>
+    <p class="latvia-note"><a href="https://data.gov.lv/dati/dataset/hidrometeorologiskie-noverojumi" target="_blank" rel="noopener noreferrer">LVĢMC · Latvian Open Data Portal (CC0-1.0)</a>. Snapshot retrieved 30 Dec 2026; not independently calibrated or event-matched.</p>
+    <h3>Documented historical events</h3>
+    <p class="latvia-note">Separate from the December 2026 observations. These are official event and mapping records; no past flood model or responder-receipt reconstruction is implied.</p>
+    <div id="latvia-events"></div>
+  </aside>
 
   <!-- Glassmorphic HUD Panel -->
   <div class="hud-panel glass-card">
@@ -1205,6 +1236,7 @@
     <div class="btn-group">
       <button id="fly-global" aria-label="Fly to Global View" data-tooltip="Reset camera to full planetary overview (0°N, 0°E).">🌍 Global</button>
       <button id="fly-italy" aria-label="Fly to Italy Domain" data-tooltip="Center boresight over Italy & Po Valley ICEYE-X38 flood corridor.">🇮🇹 Italy (Med.)</button>
+      <button id="fly-latvia" aria-label="Fly to Latvia evidence" data-tooltip="Open real Latvian station records and documented historical events.">🇱🇻 Latvia (Daugava)</button>
       <button id="fly-japan" aria-label="Fly to Japan Domain" data-tooltip="Center boresight over Japan & Honshu StriX-3 typhoon corridor.">🇯🇵 Japan (Pac.)</button>
       <button id="fly-americas" aria-label="Fly to Americas" data-tooltip="Center boresight over North America synoptic domain.">🌎 Americas</button>
       <button id="fly-arctic" aria-label="Fly to Arctic" data-tooltip="Inspect North Polar atmospheric circulation.">❄️ Arctic</button>

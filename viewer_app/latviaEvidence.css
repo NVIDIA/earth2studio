@@ -1,0 +1,40 @@
+#latvia-evidence[hidden],#latvia-evidence [hidden]{display:none!important}
+#latvia-evidence{position:fixed;z-index:40;right:18px;top:64px;width:min(450px,calc(100vw - 36px));max-height:calc(100dvh - 88px);overflow:auto;padding:18px;color:#edf4ff;box-sizing:border-box;background:rgba(7,11,24,.96);border:1px solid #9c8252;overscroll-behavior:contain;user-select:text}
+#latvia-evidence h2{font-size:1.25rem;margin:5px 0 6px;line-height:1.2;color:#f7f9ff}
+#latvia-evidence h3{font-size:.94rem;margin:14px 0 7px;color:#edf4ff}
+#latvia-evidence p{font-size:.76rem;line-height:1.42;margin:6px 0;color:#dce6f5}
+#latvia-evidence a{color:#8ce1e9;text-decoration:underline;font-size:.75rem}
+#latvia-evidence button{font-size:.72rem;padding:5px 8px}
+#latvia-evidence .latvia-header{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+#latvia-evidence .latvia-kicker{font-size:.65rem;letter-spacing:.08em;color:#e4bd6a;text-transform:uppercase;font-weight:700;margin-top:6px}
+#latvia-evidence .latvia-status{font-size:.76rem;padding:8px;border:1px solid #5d6d82;border-radius:7px;margin:8px 0}
+#latvia-evidence .latvia-good{color:#a4eddc;border-color:#3f8e83}
+#latvia-evidence .latvia-note{color:#aebdd0;font-size:.7rem}
+#latvia-evidence .latvia-alert{background:#152337;border-left:3px solid #c5a869;padding:8px;margin:8px 0}
+#latvia-evidence .latvia-control{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin:6px 0}
+#latvia-evidence select{flex:1;min-width:0;background:#152337;color:#fff;border:1px solid #52657a;border-radius:5px;padding:8px;font-size:.76rem}
+#latvia-evidence .latvia-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0}
+#latvia-evidence .latvia-metric{background:#101e31;border:1px solid #314055;padding:8px 6px;border-radius:6px}
+#latvia-evidence .latvia-metric span{font-size:.64rem;color:#aebdd0;display:block}
+#latvia-evidence .latvia-metric strong{font-size:.86rem;color:#f5f9ff;display:block;margin-top:3px}
+#latvia-evidence svg{display:block;width:100%;height:auto;border:1px solid #314055;border-radius:6px;background:#101e31}
+#latvia-evidence .latvia-chart-legend{font-size:.68rem;display:flex;gap:12px;flex-wrap:wrap;color:#cbd5e1;margin:6px 0}
+#latvia-evidence .latvia-chart-legend b:first-child{color:#55d6dd}
+#latvia-evidence .latvia-chart-legend b:last-child{color:#e4bd6a}
+#latvia-evidence .latvia-event{border:1px solid #40506a;border-radius:8px;padding:8px;margin:7px 0}
+#latvia-evidence summary{font-size:.78rem;color:#eff5ff;cursor:pointer;font-weight:650;line-height:1.35}
+#latvia-evidence .latvia-timeline{list-style:none;margin:7px 0;padding:0 0 0 9px;border-left:2px solid #b29a63}
+#latvia-evidence .latvia-timeline li{margin:0 0 8px 6px;font-size:.7rem}
+#latvia-evidence .latvia-timeline li strong{display:block;color:#e4bd6a;font-size:.68rem}
+#latvia-evidence .latvia-timeline li span{display:block;color:#e0eafa;margin-top:2px}
+#latvia-evidence .latvia-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:7px 0}
+#latvia-evidence .latvia-table-wrap{overflow:auto;max-height:200px;margin:6px 0}
+#latvia-evidence table{width:100%;font-size:.65rem;border-collapse:collapse}
+#latvia-evidence th,#latvia-evidence td{padding:4px;border-bottom:1px solid #344150;text-align:left;white-space:nowrap}
+#latvia-evidence th{background:#142237;color:#e4bd6a;position:sticky;top:0}
+@media(max-width:760px){#latvia-evidence{top:52px;right:9px;left:9px;width:auto;max-height:calc(100dvh - 64px);padding:14px}}
+
+/* Keep the observed-data review visually separate from the simulated mission HUD. */
+body.latvia-evidence-open .hud-panel,body.latvia-evidence-open .timeline-bar,body.latvia-evidence-open .camera-widget,body.latvia-evidence-open #btn-mobile-cam-toggle{display:none!important}
+#latvia-evidence .latvia-header{position:sticky;top:-18px;z-index:2;background:#070b18;padding:9px 0;border-bottom:1px solid #354055;margin-bottom:5px}
+@media(max-width:760px){#latvia-evidence .latvia-header{top:-14px}}
