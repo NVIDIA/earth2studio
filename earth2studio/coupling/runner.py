@@ -48,6 +48,7 @@ from earth2studio.data import (
     fetch_dataframe,
 )
 from earth2studio.data.base import DataFrameSource, ForecastFrameSource
+from earth2studio.data.utils import _offset_times
 from earth2studio.grids import infer_grid, same_geometry
 from earth2studio.models.px.utils import PrognosticMixin
 from earth2studio.models.utils import recommended_sources
@@ -93,7 +94,9 @@ class CoupledRunner:
     component publishes each output slot's initial condition, when that slot
     declares the same-position input slot's variables on its grid, and every
     output chunk;
-    a diagnostic publishes every call.
+    a diagnostic publishes every call. A diagnostic input without a
+    ``lead_time`` dimension receives the valid time as ``time``. Its stream
+    still carries the item's reference time and the forecast lead.
 
     A work item's final lead time must be a lead time at which some stateful
     component's output is due. Components' ``front_hook`` and ``rear_hook`` are
@@ -691,9 +694,29 @@ class _Execution:
             ys = y if isinstance(y, tuple) else (y,)
             self.y[node.name], self.state[node.name] = ys, state
             return ys
+        # Diagnostics run once per valid time. A slot without a lead axis
+        # expects that time directly, even when another slot keeps the lead.
+        lead = event.leads.astype("timedelta64[ns]")
+        uses_valid_time = any("lead_time" not in s.field.dims for s in node.inputs)
+        if uses_valid_time:
+            reference = np.array([self.item.time])
+            valid = _offset_times(reference, lead[0])
+            args = tuple(
+                (
+                    x
+                    if "lead_time" in slot.field.dims
+                    else x.squeeze("lead_time", drop=True).assign_coords(time=valid)
+                )
+                for slot, x in zip(node.inputs, args, strict=True)
+            )
         outputs = node.model(*args)
-        lead = np.array([event.index], dtype=np.int64).astype("timedelta64[ns]")
         outputs = outputs if isinstance(outputs, tuple) else (outputs,)
+        if uses_valid_time:
+            # Restore the reference time so downstream consumers count the lead once.
+            outputs = tuple(
+                x.assign_coords(time=reference) if "time" in x.dims else x
+                for x in outputs
+            )
         return tuple(_with_lead_time(x, lead) for x in outputs)
 
     def _held(
