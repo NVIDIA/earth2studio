@@ -228,6 +228,55 @@ def test_mixed_components_present_forecast_interface():
     np.testing.assert_array_equal(array["lead_time"], lead_time)
 
 
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_mixed_components_preserve_duplicate_initializations(asynchronous):
+    class PositionalAnalysis(_Source):
+        def __call__(self, time, variable):
+            field = super().__call__(time, variable)
+            return field + xr.DataArray(np.arange(len(time)), dims="time")
+
+    analysis = PositionalAnalysis({"x": 1.0})
+    forecast = _ForecastSource({"y": 10.0})
+    source = CompositeForecastSource(
+        {"a": analysis, "b": forecast}, {"a": ["x"], "b": ["y"]}
+    )
+    times = np.repeat(TIME, 2)
+    leads = np.array([0, 6], dtype="timedelta64[h]")
+    if asynchronous:
+        field = asyncio.run(source.fetch(times, leads, ["y", "x"]))
+    else:
+        field = source(times, leads, ["y", "x"])
+
+    assert field.dims == ("time", "lead_time", "variable", "lat", "lon")
+    np.testing.assert_array_equal(field["time"], times)
+    np.testing.assert_array_equal(field["lead_time"], leads)
+    np.testing.assert_array_equal(field["variable"], ["y", "x"])
+    np.testing.assert_allclose(
+        field.isel(lat=0, lon=0),
+        [[[10.0, 1.0], [10.0, 1.0]], [[10.0, 2.0], [10.0, 2.0]]],
+    )
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_mixed_components_reject_mismatched_duplicate_labels(asynchronous):
+    class WrongLabels(_Source):
+        def __call__(self, time, variable):
+            field = super().__call__(time, variable)
+            return field.assign_coords(time=field.time + np.timedelta64(1, "h"))
+
+    source = CompositeForecastSource(
+        {"a": WrongLabels({"x": 1.0}), "b": _ForecastSource({"y": 2.0})},
+        {"a": ["x"], "b": ["y"]},
+    )
+    times = np.repeat(TIME, 2)
+    leads = np.array([0, 6], dtype="timedelta64[h]")
+    with pytest.raises(ValueError, match="returned time labels that do not match"):
+        if asynchronous:
+            asyncio.run(source.fetch(times, leads, ["x", "y"]))
+        else:
+            source(times, leads, ["x", "y"])
+
+
 def test_fetch_awaits_components_concurrently():
     async def run():
         barrier = asyncio.Barrier(2)
