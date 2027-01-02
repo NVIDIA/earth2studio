@@ -67,6 +67,12 @@ class ZarrBackend:
     Variable labels name arrays verbatim, including statistic qualifiers such as
     ``tp:sum:6h``. A local store creates one directory per array, so such labels
     require a file system that permits ``:`` in names.
+
+    Note
+    ----
+    Time coordinates are stored in the unit ``EARTH2STUDIO_TIME_UNIT`` selects,
+    recorded in the array data type. A reopened store keeps that unit. See Time
+    Units in Stored Outputs in the coordinates user guide.
     """
 
     # --8<-- [start:zarr-backend-read]

@@ -67,6 +67,43 @@ target time. Coordinate constructors derive `earth2studio_statistics` metadata f
 qualified labels. See [E2S-03: Time Statistics][time-spec] for window syntax,
 source support, and calendar-day semantics.
 
+### Time Units in Stored Outputs { #time_unit_userguide }
+
+IO backends store `datetime64` and `timedelta64` coordinates, such as `time`,
+`lead_time` and `valid_time`, in one unit set by the `EARTH2STUDIO_TIME_UNIT`
+environment variable. The default is `ns`. Finer units are more precise; coarser
+units hold a wider range of dates and durations:
+
+| Unit | Precision | Dates it holds | Durations it holds |
+| --- | --- | --- | --- |
+| `ns` (default) | 1 nanosecond | 1678 to 2262 | ±292 years |
+| `us` | 1 microsecond | about ±290,000 years around 1970 | ±292,000 years |
+| `ms` | 1 millisecond | about ±290 million years | ±292 million years |
+| `s` | 1 second | about ±290 billion years | ±292 billion years |
+
+Climate runs with model years outside 1678 to 2262 need `us` or coarser, for
+example `export EARTH2STUDIO_TIME_UNIT=us`. The setting is read each time a backend
+plans a template in `add_array`, so set it before creating a store. Units other
+than `ns` need Xarray 2025.01.2 or newer; older versions convert times to
+nanoseconds.
+
+Labels are never wrapped, truncated or stored in another unit. If a label does not
+fit the unit, for example the year 311 in `ns` or a 1.5 microsecond offset in `us`,
+`add_array` raises a `ValueError` before anything is created.
+
+Each store records the unit it wrote: netCDF through CF `units` such as
+`microseconds since 1970-01-01 00:00:00` with `calendar` `proleptic_gregorian` for
+dates and `microseconds` for durations, and Zarr through the array data type
+(`numpy.datetime64` or `numpy.timedelta64` with its `unit`). A reopened store keeps
+its recorded unit, whatever `EARTH2STUDIO_TIME_UNIT` says: labels given to
+`add_array`, `write` and `read` are converted to the stored unit, with the same
+errors. Opening a store directly with Xarray follows Xarray's own decoding; for
+example, `xr.open_dataset` decodes netCDF dates outside the nanosecond range as
+`cftime` dates.
+
+The setting applies to IO coordinates only. Data sources, models and DataFrame
+columns keep their own time types.
+
 ### Spatial Grids
 
 A `GridDefinition` describes geometry independently of field values or interpolation.

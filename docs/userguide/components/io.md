@@ -25,6 +25,12 @@ capabilities rather than requirements of the write interface.
 See [E2S-10: IO][io-spec] for template, label-based writing, metadata, and lifecycle
 requirements.
 
+Every backend stores time and lead time coordinates in the unit
+`EARTH2STUDIO_TIME_UNIT` selects (`ns` by default, or `us`, `ms`, `s` for dates
+outside 1678 to 2262) and records it in the store. See
+[Time Units in Stored Outputs](coordinates.md#time_unit_userguide) for the range
+and precision of each unit and the errors raised for labels that do not fit.
+
 [io-spec]: ../../specs/E2S-10_IO_SPEC.md
 [interface]: https://github.com/NVIDIA/earth2studio/blob/1.0.0-rc/earth2studio/io/base.py
 
