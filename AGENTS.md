@@ -72,6 +72,9 @@ select extras from `install_options.yml`, and give the user install and verifica
 
 ## Common tools
 
+Individual PRs do not need changelog edits; a nightly agent handles them. Follow
+[CONTRIBUTING.md](./CONTRIBUTING.md) and provide a descriptive PR title and summary.
+
 Use [uv](https://docs.astral.sh/uv/) or the project's virtualenv for Python commands.
 Follow the install skill for version selection, extras, and compatible GPU dependency wheels.
 

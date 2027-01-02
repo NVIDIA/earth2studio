@@ -489,7 +489,7 @@ class _ECMWFOpenDataSource(ABC):
                                 f"No GRIB messages found for ensemble member {m} "
                                 f"in {grib_file}"
                             )
-                        member_arrays.append(msgs[0].values)
+                        member_arrays.append(np.ma.filled(msgs[0].values, np.nan))
                     values = np.stack(member_arrays, axis=0)
                 else:
                     values = grbs[1].values

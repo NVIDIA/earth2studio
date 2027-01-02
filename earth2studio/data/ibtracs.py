@@ -421,7 +421,18 @@ class IBTrACS:
         if not frames:
             return pd.DataFrame(columns=schema.names)
 
-        result = pd.concat(frames, ignore_index=True)
+        # Storms that cross basins are in more than one region file
+        result = pd.concat(frames, ignore_index=True).drop_duplicates(
+            subset=["track_id", "time", "variable"], ignore_index=True
+        )
+
+        # Select observations in the window of any requested time
+        mask = pd.Series(False, index=result.index)
+        for t in time_list:
+            mask |= result["time"].between(
+                t + self._tolerance_lower, t + self._tolerance_upper
+            )
+        result = result[mask].reset_index(drop=True)
 
         # Return only requested fields
         return result[[name for name in schema.names if name in result.columns]]
@@ -483,8 +494,11 @@ class IBTrACS:
                     if np.ma.is_masked(t) or np.isnan(t):
                         continue
 
-                    # Convert time from days since epoch
-                    obs_time = IBTRACS_TIME_EPOCH + timedelta(days=float(t))
+                    # Convert time from days since epoch, stored times are off by
+                    # microseconds
+                    obs_time = IBTRACS_TIME_EPOCH + timedelta(
+                        seconds=round(float(t) * 86400)
+                    )
 
                     # Filter by time range
                     if obs_time < tmin or obs_time > tmax:

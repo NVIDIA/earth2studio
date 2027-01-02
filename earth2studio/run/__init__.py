@@ -51,7 +51,7 @@ from earth2studio.run._fields import (  # noqa: F401 - re-exported helpers
     _with_lead_time,
     map_field,
 )
-from earth2studio.run.pipeline import Pipeline, Scorer
+from earth2studio.run.pipeline import Pipeline, Scorer, stored_coords
 from earth2studio.run.reduce import LeadReduction, LeadWindow
 from earth2studio.run.runner import (
     DataRequest,
@@ -84,6 +84,7 @@ __all__ = [
     "WorkItem",
     "work_items",
     "map_field",
+    "stored_coords",
     "deterministic",
     "diagnostic",
     "ensemble",

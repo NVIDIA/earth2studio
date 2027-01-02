@@ -168,9 +168,7 @@ those coordinates.
 Runtime protocol membership checks method presence, not signatures, so it does not
 detect the execution API or whether `initialize`/`step` are implemented.
 `models.conformance` checks native DataArray signatures and the explicit-state
-execution API; dictionary signatures and initial-condition-first iterators fail. See
-`dev/examples/03_coordinate_signatures.py` for signature planning and
-`dev/examples/04_xarray_model_execution.py` for DataArray execution.
+execution API; dictionary signatures and initial-condition-first iterators fail.
 
 ### Model Interface
 
@@ -489,8 +487,7 @@ Forcing, `initialize`, `step` and hooks do not apply.
 A model whose spatial domain can be chosen implements the optional `DomainAdaptable`
 protocol (`earth2studio.models.base`) in addition to `PrognosticModel` or
 `DiagnosticModel`. Generic callers detect it with `isinstance`; fixed-domain models do
-not implement it. Design notes and wrapper guidance are in
-[flexible_domain.md](../../dev/scratch/flexible_domain.md).
+not implement it.
 
 ```python
 @runtime_checkable
@@ -871,9 +868,8 @@ The checker implements this contract. Wrappers and consumers migrate separately:
   its construction-time `hrrr_lat_lim` / `hrrr_lon_lim`; cBottleSR's constructor
   and `load_model` take a `region`.
   `StormCast` stays fixed-domain: its additive positional embedding and invariants
-  cover only its 512×640 window. See
-  [flexible_domain.md](../../dev/scratch/flexible_domain.md).
-- **Examples and drivers.** `earth2studio.run`, `examples/` and `dev/examples/` call
+  cover only its 512×640 window.
+- **Examples and drivers.** `earth2studio.run` and `examples/` call
   `create_iterator` and count `nsteps + 1` yields; they move to `nsteps` yields,
   writing `initial_condition(x)` where they publish the initial condition.
 

@@ -422,6 +422,18 @@ body .md-grid {
   transform: translateY(-0.06em);
 }
 
+/* Earth2Academy tab: the course's graduation cap before the label. */
+.md-tabs__link[href="https://nvidia.github.io/earth2academy/"]::before,
+.md-nav__link[href="https://nvidia.github.io/earth2academy/"]::before {
+  display: inline-block;
+  margin-right: 0.32rem;
+  color: var(--nv-green-2);
+  content: "\f19d";
+  font-family: "Font Awesome 6 Free";
+  font-size: 0.86em;
+  font-weight: 900;
+}
+
 .md-typeset h1,
 .md-typeset h2,
 .md-typeset h3 {

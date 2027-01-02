@@ -510,8 +510,3 @@ class SourceName:
 # 3. docs/modules/datasources_analysis.md (or _forecast.md, _dataframe.md)
 #    Add class to the {% autosummary %} block in alphabetical order.
 #    (DataFrameSource goes in datasources_dataframe.md.)
-#
-# 4. CHANGELOG.md
-#    Under the current unreleased version, add:
-#      ### Added
-#      - Added SourceName DataSource for <description> (`SourceName`)

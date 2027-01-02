@@ -431,12 +431,8 @@ def model() -> StormCast:
 
 
 @pytest.mark.package
-@pytest.mark.parametrize(
-    "cond_dims",
-    [["time", "variable", "lat", "lon"], ["variable", "time", "lat", "lon"]],
-)
 @pytest.mark.parametrize("device", ["cuda:0"])
-def test_stormcast_package(cond_dims, device, model):
+def test_stormcast_package(device, model):
     torch.cuda.empty_cache()
     time = np.array([np.datetime64("2020-04-05T00:00")])
     # Test the cached model package StormCast
@@ -452,12 +448,6 @@ def test_stormcast_package(cond_dims, device, model):
     )
     r = Random(dc)
 
-    # returns dimensions in a different order
-    class _RandomWithSpecifiedOrder(Random):
-        def __call__(self, time, variable):
-            x = super().__call__(time, variable)
-            return x.transpose(*cond_dims)
-
     # Decrease the number of edm sampling steps to speed up the test
     p.sampler_steps = 2
 
@@ -467,7 +457,7 @@ def test_stormcast_package(cond_dims, device, model):
     x = fetch_data(r, time, np.asarray(variable), np.asarray(lead_time), device=device)
     x = x.assign_coords(p.grid.coords())
     x.attrs = dict(p.grid.attrs, earth2studio_crs=p.grid.crs)
-    out = p(x)
+    out = p(x, _conditioning(p, x))
     out_coords = out
     coords = x
 

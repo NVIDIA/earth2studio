@@ -138,21 +138,22 @@ class ARCO_ERA5:
         zstore, ml_zstore = self._zarr_stores()
 
         # Pressure/surface store
-        self.zarr_group = await zarr.api.asynchronous.open(store=zstore, mode="r")
+        zarr_group = await zarr.api.asynchronous.open(store=zstore, mode="r")
 
-        if "valid_time_stop" in self.zarr_group.attrs:
+        if "valid_time_stop" in zarr_group.attrs:
             ARCO_ERA5.ARCO_TIME_STOP = datetime.strptime(
-                self.zarr_group.attrs["valid_time_stop"], "%Y-%m-%d"
+                zarr_group.attrs["valid_time_stop"], "%Y-%m-%d"
             )
 
-        self.level_coords = await (await self.zarr_group.get("level")).getitem(
-            slice(None)
-        )
+        self.level_coords = await (await zarr_group.get("level")).getitem(slice(None))
         # Model-level store
         self.ml_zarr_group = await zarr.api.asynchronous.open(store=ml_zstore, mode="r")
         self.ml_level_coords = await (await self.ml_zarr_group.get("hybrid")).getitem(
             slice(None)
         )
+        # Set last: fetch() skips this method once zarr_group is set, so setting
+        # it first let a concurrent fetch() run with ml_zarr_group still None.
+        self.zarr_group = zarr_group
 
     def __call__(
         self,

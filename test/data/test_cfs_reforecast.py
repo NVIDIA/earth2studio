@@ -16,7 +16,7 @@
 
 import pathlib
 from datetime import datetime, timedelta
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import numpy as np
 import pytest
@@ -24,6 +24,7 @@ import pytest
 from earth2studio.data import CFS_Reforecast_FX, CFS_Reforecast_FX_Flux
 from earth2studio.data.cfs_reforecast import (
     _NCEP_TO_PARAM_NAME,
+    _decode_cfs_reforecast_grib,
     _resolve_pygrib_filter,
 )
 from earth2studio.lexicon import CFSFluxLexicon, CFSLexicon
@@ -170,6 +171,18 @@ def test_cfs_reforecast_call_mock(tmp_path, monkeypatch):
     np.testing.assert_allclose(data.sel(variable="msl").values[0, 0], fake_grid)
     # z500 picks up the HGT geopotential modifier (* 9.81).
     np.testing.assert_allclose(data.sel(variable="z500").values[0, 0], fake_grid * 9.81)
+
+
+@pytest.mark.timeout(5)
+def test_cfs_reforecast_decode_missing_points():
+    grb = Mock(parameterName="Snow depth", typeOfLevel="surface", level=0)
+    grb.values = np.ma.masked_equal([[1.0, 9999.0]], 9999.0)
+    grbs = MagicMock()
+    grbs.__iter__.return_value = [grb]
+    variables = [(0, "Snow depth", "surface", 0, lambda x: x)]
+    with patch("earth2studio.data.cfs_reforecast.pygrib.open", return_value=grbs):
+        ((_, values),) = _decode_cfs_reforecast_grib("test.grb2", variables)
+    np.testing.assert_array_equal(values, [[1.0, np.nan]])
 
 
 @pytest.mark.timeout(15)

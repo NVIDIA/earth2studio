@@ -69,6 +69,10 @@ def test_rank0_first_checked_returns_the_result_of_one_call() -> None:
 
     assert rank0_first_checked(work) == "store"
     assert calls == [1]
+    # Rank 0 runs fn exactly once whether or not it is marked first.
+    for first in (True, False):
+        assert rank0_first_checked(work, first) == "store"
+    assert calls == [1, 1, 1]
 
     def failing() -> None:
         raise ValueError("nope")

@@ -176,12 +176,11 @@ def test_prepare_reopening_a_store_is_a_no_op(tmp_path: Any) -> None:
 def test_prepare_on_two_backends_of_one_store(tmp_path: Any, backend_type: str) -> None:
     # Each rank builds its backend before rank 0 creates the arrays.
     path = str(tmp_path / "forecast.zarr")
-    times = np.array([TIME_A, TIME_B], dtype="datetime64[ns]")
 
     def build() -> Any:
         if backend_type == "zarr":
             return ZarrBackend(file_name=path)
-        return AsyncZarrBackend(path, parallel_coords={"time": times}, blocking=True)
+        return AsyncZarrBackend(path, parallel_dims=("time",), blocking=True)
 
     rank0, rank1 = build(), build()
     prepared(rank0)
@@ -258,12 +257,11 @@ def test_close_returns_the_first_failure_after_closing_the_rest() -> None:
 
 
 def test_default_layouts_pass(tmp_path: Any, warnings_log: list[str]) -> None:
-    times = np.array([TIME_A, TIME_B], dtype="datetime64[ns]")
     backends = [
         ZarrBackend(file_name=str(tmp_path / "a.zarr")),
         AsyncZarrBackend(
             str(tmp_path / "b.zarr"),
-            parallel_coords={"time": times, "ensemble": np.arange(4)},
+            parallel_dims=("time", "ensemble"),
             shard_coords={"lead_time": 2},
             blocking=True,
         ),
@@ -300,14 +298,9 @@ def test_zarr_rejects_blocks_wider_than_one(
 def test_async_zarr_rejects_blocks_wider_than_one(
     tmp_path: Any, parallel: tuple[str, ...], shards: dict[str, int]
 ) -> None:
-    labels = {
-        "time": np.array([TIME_A, TIME_B], dtype="datetime64[ns]"),
-        "ensemble": np.arange(4),
-        "lead_time": LEADS,
-    }
     backend = AsyncZarrBackend(
         str(tmp_path / "forecast.zarr"),
-        parallel_coords={dim: labels[dim] for dim in parallel},
+        parallel_dims=parallel,
         shard_coords=shards,
         blocking=True,
     )
@@ -321,7 +314,7 @@ def test_reopened_stores_are_checked_by_their_stored_layout(tmp_path: Any) -> No
     zarr_path, async_path = str(tmp_path / "a.zarr"), str(tmp_path / "b.zarr")
     ZarrBackend(file_name=zarr_path, chunks={"time": 2}).add_array(template)
     created = AsyncZarrBackend(
-        async_path, parallel_coords={"time": times}, shard_coords={"time": 2}
+        async_path, parallel_dims=("time",), shard_coords={"time": 2}
     )
     created.add_array(template)
     created.close()
@@ -329,7 +322,7 @@ def test_reopened_stores_are_checked_by_their_stored_layout(tmp_path: Any) -> No
     # Reopened with safe settings, each store still writes its stored blocks.
     for backend in (
         ZarrBackend(file_name=zarr_path, chunks={"time": 1}),
-        AsyncZarrBackend(async_path, parallel_coords={"time": times}, blocking=True),
+        AsyncZarrBackend(async_path, parallel_dims=("time",), blocking=True),
     ):
         with pytest.raises(ValueError, match="blocks"):
             prepared(backend).check_distributed()

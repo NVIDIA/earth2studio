@@ -28,10 +28,11 @@ import os
 import socket
 import subprocess
 import sys
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 import torch
 import torch.distributed as dist
@@ -40,7 +41,7 @@ from loguru import logger
 from test_runner import _model, _Ones, _stochastic_model, _WindSpeed, _Zeros
 
 from earth2studio.grids import BilinearRegridder, LatLonGrid
-from earth2studio.io import KVBackend, ZarrBackend
+from earth2studio.io import KVBackend, ParquetBackend, ZarrBackend
 from earth2studio.models.dx import Identity
 from earth2studio.run import (
     DiagnosticRunner,
@@ -51,7 +52,7 @@ from earth2studio.run import (
     work_items,
 )
 from earth2studio.run.work import rank0_first, rank_info
-from earth2studio.utils.type import CoordinateSystem
+from earth2studio.utils.type import CoordinateSystem, FrameSchema
 
 T0 = np.datetime64("2026-01-01T00")
 T1 = np.datetime64("2026-01-02T00")
@@ -102,8 +103,13 @@ class _Scorer:
     def begin_item(self, item: WorkItem) -> None:
         self.calls.append(("begin", item.time))
 
-    def update(self, item: WorkItem, stream: str, x: xr.DataArray) -> None:
-        self.calls.append(("update", stream, tuple(x.dims), float(x.values.max())))
+    def update(
+        self, item: WorkItem, stream: str, x: xr.DataArray | pd.DataFrame
+    ) -> None:
+        if isinstance(x, pd.DataFrame):
+            self.calls.append(("update", stream, tuple(x.columns)))
+        else:
+            self.calls.append(("update", stream, tuple(x.dims), float(x.values.max())))
 
     def finish_item(self, item: WorkItem) -> None:
         self.calls.append(("finish", item.time))
@@ -365,6 +371,36 @@ def test_failed_item_is_not_marked_and_resume_reruns_it(tmp_path: Path) -> None:
     assert again.ran == []
 
 
+class _Rerunning(Pipeline):
+    """Run every item, then its first item once more, as found during the run."""
+
+    def run_items(self, items: Iterable[WorkItem]) -> None:
+        mine = list(items)
+        super().run_items(iter(mine + mine[:1]))
+
+
+def test_run_items_can_add_items_found_during_the_run(
+    tmp_path: Path, info_log: list[str]
+) -> None:
+    items = work_items([T0, T1], H12)
+    runner = _Recording(_runner())
+    progress = ProgressStore(tmp_path / "progress")
+    store = KVBackend()
+    _Rerunning(runner, output={"forecast": store}, progress=progress, device="cpu").run(
+        items
+    )
+    assert runner.ran == [T0, T1, T0]
+    np.testing.assert_array_equal(store["u10m"][0, :, 0, 0], np.arange(3))
+    # an iterable without length is logged without a total
+    assert any("finished work item 3 (time" in message for message in info_log)
+    # the added run is marked done like the others, so a resume runs nothing
+    again = _Recording(_runner())
+    Pipeline(
+        again, output={"forecast": KVBackend()}, progress=progress, device="cpu"
+    ).run(items)
+    assert again.ran == []
+
+
 class _FailingClose(ProgressStore):
     def close(self) -> None:
         super().close()
@@ -486,6 +522,118 @@ def test_manifest_records_streams_seed_and_tags(tmp_path: Path) -> None:
     assert len(forecast["labels"]["lead_time"]) == 3
     assert forecast["written"] and not manifest["streams"]["copy"]["written"]
     assert forecast["dtype"] == "float32"
+
+
+# -- DataFrame streams --------------------------------------------------------
+
+_TRACKS = FrameSchema(
+    lead_time=np.empty(0, dtype="timedelta64[ns]"),
+    value=np.empty(0, dtype=np.float32),
+)
+
+
+class _Tracks(_Recording):
+    """Also yield a ``tracks`` frame per step: one row per member, holding the max."""
+
+    def __init__(self, schema: FrameSchema = _TRACKS, to_cudf: bool = False) -> None:
+        super().__init__(_runner())
+        self.schema = schema
+        self.to_cudf = to_cudf
+
+    def output_coords(
+        self, final_lead_time: np.timedelta64
+    ) -> Mapping[str, CoordinateSystem | FrameSchema]:
+        return {**self.inner.output_coords(final_lead_time), "tracks": self.schema}
+
+    def run_item(
+        self, item: WorkItem
+    ) -> Iterator[Mapping[str, xr.DataArray | pd.DataFrame]]:
+        for step in super().run_item(item):
+            x = step["forecast"]
+            frame = pd.DataFrame(
+                {
+                    "lead_time": x["lead_time"].values[0],
+                    "value": np.float32(x.max()),
+                    "extra": "dropped",
+                },
+                index=range(max(len(item.member_ids), 1)),
+            )
+            if len(item.member_ids) > 1:
+                frame["ensemble"] = item.member_ids
+            if self.to_cudf:
+                frame = pytest.importorskip("cudf").from_pandas(frame)
+            yield {**step, "tracks": frame}
+
+
+@pytest.mark.parametrize("to_cudf", [False, True], ids=["pandas", "cudf"])
+@pytest.mark.parametrize("member_batch", [1, 2])
+def test_frame_streams_write_one_file_per_time_and_member(
+    tmp_path: Path, member_batch: int, to_cudf: bool
+) -> None:
+    if to_cudf:
+        pytest.importorskip("cudf")
+    Pipeline(
+        _Tracks(to_cudf=to_cudf),
+        output={"tracks": ParquetBackend(tmp_path / "tracks")},
+        progress=ProgressStore(tmp_path / "progress"),
+        device="cpu",
+    ).run(work_items([T0, T1], H12, members=[3, 5], member_batch=member_batch))
+
+    files = sorted(path.name for path in (tmp_path / "tracks").iterdir())
+    assert files == [
+        f"{day}T000000_ens{member}.parquet"
+        for day in ("20260101", "20260102")
+        for member in (3, 5)
+    ]
+    tracks = pd.read_parquet(tmp_path / "tracks/20260102T000000_ens5.parquet")
+    assert list(tracks.columns) == ["ensemble", "time", "lead_time", "value"]
+    assert (tracks["time"] == T1).all() and (tracks["ensemble"] == 5).all()
+    assert tracks["value"].tolist() == [0.0, 1.0, 2.0]
+    manifest = json.loads((tmp_path / "progress/manifest.json").read_text())
+    assert manifest["streams"]["tracks"]["columns"] == {
+        "lead_time": "timedelta64[ns]",
+        "value": "float32",
+    }
+    assert manifest["streams"]["tracks"]["final_lead_times"] == ["43200 seconds"]
+
+    # A rerun at a shorter horizon would replace the finished items' files.
+    with pytest.raises(ValueError, match="differing keys: streams"):
+        Pipeline(
+            _Tracks(),
+            output={"tracks": ParquetBackend(tmp_path / "tracks")},
+            progress=ProgressStore(tmp_path / "progress"),
+            device="cpu",
+        ).run(
+            work_items(
+                [T0], np.timedelta64(6, "h"), members=[3, 5], member_batch=member_batch
+            )
+        )
+
+
+def test_scorer_receives_frames_with_time() -> None:
+    scorer = _Scorer()
+    Pipeline(_Tracks(), scorer=scorer, device="cpu").run(work_items([T0], H12))
+    frames = [call for call in scorer.calls if call[:2] == ("update", "tracks")]
+    assert [call[2] for call in frames] == [("lead_time", "value", "time")] * 3
+
+
+@pytest.mark.parametrize(
+    "schema, kwargs, match",
+    [
+        (_TRACKS, {"output_variables": {"tracks": ["value"]}}, "does not apply"),
+        (_TRACKS, {"output": {"tracks": KVBackend()}}, "must be a FrameIOBackend"),
+        (FrameSchema(value=_TRACKS["value"]), {}, "no 'lead_time' column"),
+        (FrameSchema(time=_TRACKS["lead_time"], **_TRACKS), {}, "Pipeline adds"),
+        (FrameSchema(missing=_TRACKS["value"], **_TRACKS), {}, "lacks columns"),
+    ],
+    ids=["setting", "backend", "lead-time", "reserved", "missing-column"],
+)
+def test_frame_stream_misconfiguration_raises(
+    schema: FrameSchema, kwargs: dict, match: str
+) -> None:
+    kwargs = {"scorer": _Scorer(), **kwargs}
+    with pytest.raises(ValueError, match=match):
+        Pipeline(_Tracks(schema), device="cpu", **kwargs).run(work_items([T0], H12))
 
 
 # -- integration check 6: resume across a world-size change ------------------

@@ -21,7 +21,8 @@ from earth2studio.lexicon import CDS_ERA5Lexicon
 
 
 @pytest.mark.parametrize(
-    "variable", [["t2m"], ["u10m", "v200"], ["msl", "t150", "q700"]]
+    "variable",
+    [["t2m"], ["u10m", "v200"], ["msl", "t150", "q700"], ["t137k", "w1k", "cswc60k"]],
 )
 @pytest.mark.parametrize("device", ["cpu", "cuda:0"])
 def test_cds_lexicon(variable, device):
@@ -42,3 +43,14 @@ def test_cds_lexicon_deprecation_warning():
         data_source_lexicon = lexicon.CDSLexicon
 
     assert data_source_lexicon is CDS_ERA5Lexicon
+
+
+def test_cds_lexicon_model_levels():
+    """Model level variables map to the complete dataset by parameter id."""
+    assert CDS_ERA5Lexicon["t137k"][0] == "reanalysis-era5-complete::130::137"
+    assert CDS_ERA5Lexicon["u1k"][0] == "reanalysis-era5-complete::131::1"
+    for name in ("u", "v", "w", "t", "q", "clwc", "ciwc", "crwc", "cswc"):
+        assert all(
+            f"{name}{level}k" in CDS_ERA5Lexicon.VOCAB for level in range(1, 138)
+        )
+    assert "z137k" not in CDS_ERA5Lexicon.VOCAB and "t138k" not in CDS_ERA5Lexicon.VOCAB

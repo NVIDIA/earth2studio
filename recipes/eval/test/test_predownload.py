@@ -369,17 +369,21 @@ def test_manifests_from_before_the_source_keys_still_resume(cfg, monkeypatch) ->
 
     run(cfg)
     manifest = progress_path(cfg, "progress_predownload_data") / MANIFEST_NAME
-    stored = json.loads(manifest.read_text())
-    added = {"source", "grid", "attrs"}
-    assert added <= set(stored)
-    for key in added:
-        stored.pop(key)
-    manifest.write_text(json.dumps(stored))
+    current = json.loads(manifest.read_text())
+    added = {"source", "grid"}
+    assert added <= set(current)
+    # Before the source keys, and while it recorded (empty) store attributes.
+    stored = {k: v for k, v in current.items() if k not in added}
+    manifest.write_text(json.dumps({**stored, "attrs": {}}))
     calls: list[np.datetime64] = []
     monkeypatch.setattr(module, "_fetch_field", lambda store, time: calls.append(time))
     run(cfg)
     assert calls == [], "an old manifest with matching keys resumes without fetching"
-    assert added <= set(json.loads(manifest.read_text()))
+    assert json.loads(manifest.read_text()) == current
+    # A retired key holding a value described another store: no resume.
+    manifest.write_text(json.dumps({**current, "attrs": {"window_means": "12h"}}))
+    with pytest.raises(ValueError, match="predownload.overwrite=true"):
+        run(cfg)
 
 
 def test_changed_source_requires_overwrite(cfg) -> None:

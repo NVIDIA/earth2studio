@@ -208,3 +208,42 @@ def test_arco_time_statistics_mock(mock_statistic_zarr, monkeypatch):
     # Regular hourly sampling rejects windows not divisible by its cadence.
     with pytest.raises(ValueError):
         ds(time, ["t2m:mean:90m"])
+
+
+def test_arco_init_publishes_zarr_group_last(monkeypatch):
+    # fetch skips initialization once zarr_group is set; a concurrent first
+    # fetch must never see it before the model-level store and levels.
+    class _Array:
+        async def getitem(self, _):
+            await asyncio.sleep(0)
+            return np.arange(3)
+
+    class _Group:
+        attrs: dict = {}
+
+        async def get(self, _):
+            await asyncio.sleep(0)
+            return _Array()
+
+    async def _open(store, mode):
+        await asyncio.sleep(0)
+        return _Group()
+
+    monkeypatch.setattr("zarr.api.asynchronous.open", _open)
+    ds = ARCO_ERA5(cache=False)
+    monkeypatch.setattr(ds, "_zarr_stores", lambda: (None, None))
+
+    async def run() -> int:
+        task = asyncio.ensure_future(ds._async_init())
+        steps = 0
+        while not task.done():
+            if ds.zarr_group is not None:
+                assert ds.ml_zarr_group is not None
+                assert ds.ml_level_coords is not None
+            steps += 1
+            await asyncio.sleep(0)
+        await task
+        return steps
+
+    assert asyncio.run(run()) > 1
+    assert ds.zarr_group is not None and ds.ml_level_coords is not None

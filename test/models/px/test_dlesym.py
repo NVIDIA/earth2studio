@@ -1209,4 +1209,5 @@ def test_dlesym_component_package(device):
     assert hours(streams["atmos"][1]) == list(range(6, 97, 6))
     assert hours(streams["ocean"][1]) == [48, 96]
     assert "tp06" in streams["atmos"][1]["variable"].values
-    assert not np.isnan(streams["ocean"][1].values).any()
+    ocean_output, _ = streams["ocean"][1].e2s.to_torch()
+    assert not torch.isnan(ocean_output).any()

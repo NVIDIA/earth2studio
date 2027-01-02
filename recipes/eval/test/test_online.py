@@ -30,8 +30,12 @@ import os
 import socket
 import subprocess
 import sys
+import threading
+import time
 from collections import OrderedDict
+from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -51,9 +55,14 @@ from src.online import (  # noqa: E402
     MultiRefScorer,
     OnlineRun,
     OnlineScorer,
+    PairwiseExchange,
+    _abs_diff_weighted_sum,
+    _ParallelZarrBackend,
+    _sorted_pair_sum,
     build_group_comm,
     build_statistics,
     check_verification_coverage,
+    crps_kernel_for,
     finalize_online_stats,
     finalize_stats,
     group_for_rank,
@@ -63,7 +72,9 @@ from src.online import (  # noqa: E402
     order_items,
     parse_online_settings,
     plan_groups,
+    split_read_units,
     stats_array_groups,
+    variable_family,
     verification_source_names,
 )
 from src.output import build_regridders, progress_path, stream_variables  # noqa: E402
@@ -155,6 +166,77 @@ class FixedSource:
 
     async def fetch(self, time, variable) -> xr.DataArray:
         return self(time, variable)
+
+
+class IndexSource:
+    """Source whose field for a variable is ``10 * its index in names`` plus lat/lon.
+
+    Parameters
+    ----------
+    names : list[str]
+        Every variable it serves; the index makes each field distinct.
+    units : list[list[str]] | None, optional
+        Returned by ``read_units`` when given, by default None
+    fail : np.datetime64 | None, optional
+        A valid time whose read raises, by default None
+    delay : float, optional
+        Seconds each call sleeps, by default 0
+    lon_first : bool, optional
+        Return ``lon`` before ``lat``, by default False
+    """
+
+    def __init__(
+        self, names, units=None, fail=None, delay=0.0, lon_first=False
+    ) -> None:
+        self.names = list(names)
+        self.lon_first = lon_first
+        self.fail = None if fail is None else np.datetime64(fail, "ns")
+        self.delay = delay
+        self.calls: list[list[str]] = []
+        self.active = 0
+        self.most_active = 0
+        self._lock = threading.Lock()
+        if units is not None:
+            self.read_units = lambda variables: units
+
+    def __call__(self, time_, variable) -> xr.DataArray:
+        times = np.atleast_1d(np.asarray(time_, dtype="datetime64[ns]"))
+        variables = [str(v) for v in np.atleast_1d(np.asarray(variable))]
+        with self._lock:
+            self.calls.append(variables)
+            self.active += 1
+            self.most_active = max(self.most_active, self.active)
+        try:
+            time.sleep(self.delay)
+            if self.fail is not None and (times == self.fail).any():
+                raise OSError(f"cannot read {self.fail}")
+            lat = SMALL_LAT[:, None] / 100.0
+            lon = SMALL_LON[None, :] / 1000.0
+            data = np.stack(
+                [
+                    np.stack(
+                        [10.0 * self.names.index(v) + lat + lon for v in variables]
+                    )
+                    for _ in times
+                ]
+            ).astype(np.float32)
+        finally:
+            with self._lock:
+                self.active -= 1
+        da = xr.DataArray(
+            data,
+            dims=("time", "variable", "lat", "lon"),
+            coords={
+                "time": times,
+                "variable": variables,
+                "lat": SMALL_LAT,
+                "lon": SMALL_LON,
+            },
+        )
+        return da.transpose("time", "variable", "lon", "lat") if self.lon_first else da
+
+    async def fetch(self, time_, variable) -> xr.DataArray:
+        return self(time_, variable)
 
 
 def _single_comm(ensemble_size: int) -> GroupComm:
@@ -282,8 +364,10 @@ class TestSettings:
         assert settings.members_per_rank == 1
         assert settings.ensemble_group_size is None
         assert settings.stats_store == "stats.zarr"
+        assert settings.stats_write_workers == 16
         assert settings.scores_store is None
         assert settings.pairwise_comm_dtype is torch.bfloat16
+        assert settings.crps_kernel == "auto"
         assert settings.moment_comm_dtype is torch.float64
         assert settings.crps and not settings.mae and not settings.lsd
         assert settings.defer_pairwise_one_step
@@ -300,7 +384,9 @@ class TestSettings:
         "override,match",
         [
             ("scoring.online.members_per_rank=0", "members_per_rank"),
+            ("scoring.online.stats_write_workers=0", "stats_write_workers"),
             ("scoring.online.pairwise_comm_dtype=int8", "pairwise_comm_dtype"),
+            ("scoring.online.crps_kernel=fast", "crps_kernel"),
             ("scoring.online.moment_comm_dtype=bfloat16", "moment_comm_dtype"),
             ("scoring.online.variable_chunk=-1", "variable_chunk"),
             ("scoring.online.pairwise_member_tile=0", "pairwise_member_tile"),
@@ -453,9 +539,13 @@ class TestAccumulation:
 
     OFFSETS = [1.0, 3.0]
 
-    def test_ensemble_scores_match_closed_forms(self, tmp_path) -> None:
+    @pytest.mark.parametrize("kernel", ["sorted", "pairwise"])
+    def test_ensemble_scores_match_closed_forms(self, tmp_path, kernel) -> None:
         cfg, settings = _settings(
-            tmp_path, pairwise_comm_dtype="float64", members_per_rank=2
+            tmp_path,
+            pairwise_comm_dtype="float64",
+            members_per_rank=2,
+            crps_kernel=kernel,
         )
         source = FixedSource(rate_per_hour=0.5)
         scorer, _ = _make_scorer(tmp_path, cfg, settings, 2, source)
@@ -541,12 +631,14 @@ class TestAccumulation:
                 ds_one[name].values, ds_two[name].values, rtol=1e-9
             )
 
+    @pytest.mark.parametrize("kernel", ["sorted", "pairwise"])
     @pytest.mark.parametrize("defer", [True, False])
     def test_pairwise_deferral_and_chunking_are_transparent(
-        self, tmp_path, defer
+        self, tmp_path, defer, kernel
     ) -> None:
         cfg, settings = _settings(
             tmp_path,
+            crps_kernel=kernel,
             pairwise_comm_dtype="float64",
             members_per_rank=3,
             defer_pairwise_one_step=str(defer).lower(),
@@ -567,8 +659,51 @@ class TestAccumulation:
             ds["crps_t1__z500"].values, sum(offsets) * N_POINTS, rtol=1e-6
         )
 
-    def test_bfloat16_exchange_stays_close(self, tmp_path) -> None:
-        cfg, settings = _settings(tmp_path, members_per_rank=2)
+    @pytest.mark.parametrize(
+        "offsets, sorts",
+        [([5.0, 0.0, 7.0, 1.0, 3.0, 6.0, 2.0, 4.0], True), ([4.0, 0.0, 1.0], False)],
+    )
+    def test_auto_kernel_sorts_from_eight_members(
+        self, tmp_path, monkeypatch, offsets, sorts
+    ) -> None:
+        """The default kernel end to end: sorted from 8 members, all pairs below."""
+        import src.online as online
+
+        calls = []
+        sorted_pair_sum = online._sorted_pair_sum
+
+        def spy(*args, **kwargs):
+            calls.append(1)
+            return sorted_pair_sum(*args, **kwargs)
+
+        monkeypatch.setattr(online, "_sorted_pair_sum", spy)
+        members = len(offsets)
+        cfg, settings = _settings(
+            tmp_path, pairwise_comm_dtype="float64", members_per_rank=members
+        )
+        assert settings.crps_kernel == "auto"
+        source = FixedSource()
+        scorer, path = _make_scorer(tmp_path, cfg, settings, members, source)
+        _score_offsets(scorer, source, offsets)
+        scorer._store.close()
+        assert bool(calls) is sorts
+        ds = xr.open_zarr(path, consolidated=False).sel(time=T0)
+        pairs = sum(abs(a - b) for i, a in enumerate(offsets) for b in offsets[i + 1 :])
+        np.testing.assert_allclose(
+            ds["crps_t2__t2m"].values, pairs * N_POINTS, rtol=1e-6
+        )
+        np.testing.assert_allclose(
+            ds["crps_t1__z500"].values, sum(offsets) * N_POINTS, rtol=1e-6
+        )
+
+    @pytest.mark.parametrize("kernel", ["sorted", "pairwise"])
+    def test_bfloat16_exchange_stays_close(self, tmp_path, kernel) -> None:
+        cfg, settings = _settings(
+            tmp_path,
+            members_per_rank=2,
+            crps_kernel=kernel,
+            pairwise_comm_dtype="bfloat16",
+        )
         source = FixedSource()
         scorer, path = _make_scorer(tmp_path, cfg, settings, 2, source)
         _score_offsets(scorer, source, [0.1, 0.35])
@@ -577,6 +712,9 @@ class TestAccumulation:
         np.testing.assert_allclose(
             ds["crps_t2__t2m"].values, 0.25 * N_POINTS, rtol=2e-2
         )
+        # The members cross the wire in bfloat16: 0.1 and 0.35 are not
+        # representable, so the sum is close but not exact.
+        assert not np.allclose(ds["crps_t2__t2m"].values, 0.25 * N_POINTS, rtol=1e-6)
 
     def test_pairwise_variables_narrow_crps(self, tmp_path) -> None:
         cfg, settings = _settings(
@@ -600,13 +738,15 @@ class TestAccumulation:
         with pytest.raises(ValueError, match="pairwise_variables"):
             build_statistics(2, False, settings, VARIABLES)
 
-    def test_regions_add_a_labelled_axis(self, tmp_path) -> None:
+    @pytest.mark.parametrize("kernel", ["sorted", "pairwise"])
+    def test_regions_add_a_labelled_axis(self, tmp_path, kernel) -> None:
         cfg = compose_cfg(
             tmp_path,
             [
                 "scoring.mode=online",
                 "scoring.lat_weights=false",
                 "scoring.online.members_per_rank=2",
+                f"scoring.online.crps_kernel={kernel}",
                 "scoring.online.pairwise_comm_dtype=float64",
                 "scoring.regions={global: null, north: {lat: [0, 90]}}",
             ],
@@ -855,6 +995,406 @@ class TestVerification:
         check_verification_coverage(
             FixedSource(), [T0, T1], LEADS, VARIABLES
         )  # unknown coverage
+
+
+def _exchange_pairs(
+    kernel: str,
+    wire: torch.dtype,
+    d_local: torch.Tensor,
+    comm: GroupComm,
+    weights: torch.Tensor,
+    w_flat: torch.Tensor | None = None,
+    defer: bool = False,
+    member_tile: int = 8,
+) -> torch.Tensor:
+    """One :class:`PairwiseExchange` step over ``d_local`` (one variable per chunk)."""
+    settings = SimpleNamespace(
+        crps_kernel=kernel,
+        pairwise_comm_dtype=wire,
+        defer_pairwise_one_step=defer,
+        variable_chunk=1,
+        pairwise_member_tile=member_tile,
+    )
+    exchange = PairwiseExchange(settings)
+    ctx = SimpleNamespace(
+        d_local=d_local,
+        valid=torch.ones_like(d_local, dtype=torch.bool),
+        comm=comm,
+        lead_index=0,
+        weights=weights,
+        n_spatial=2,
+        w_flat=w_flat,
+        n_regions=0 if w_flat is None else w_flat.shape[-1],
+        ensemble_size=d_local.shape[0] * comm.group.group_size,
+    )
+    positions = list(range(d_local.shape[1]))
+    done = exchange.step(ctx, positions, positions)
+    if done is None:
+        done = exchange.drain(ctx)
+    return done[2]
+
+
+def _all_pairs(members: torch.Tensor, weights, w_flat=None) -> torch.Tensor:
+    m = members.double()
+    return 0.5 * _abs_diff_weighted_sum(m, m, weights, 2, w_flat=w_flat)
+
+
+class TestSortedPairSum:
+    def _members(self, m: int = 7, seed: int = 0) -> torch.Tensor:
+        gen = torch.Generator().manual_seed(seed)
+        return torch.randn(m, 3, 5, 6, generator=gen)
+
+    @pytest.mark.parametrize("member_tile", [1, 8])
+    def test_matches_all_pairs(self, member_tile) -> None:
+        members = self._members()
+        weights = torch.rand(5, 1, generator=torch.Generator().manual_seed(1)).double()
+        # Two blocks, as two ranks would gather them; member_tile 1 forces
+        # several gridpoint tiles.
+        out = _sorted_pair_sum(
+            [members[:3], members[3:]], weights, 2, member_tile=member_tile
+        )
+        torch.testing.assert_close(out, _all_pairs(members, weights), rtol=1e-6, atol=0)
+
+    def test_point_shares_sum_to_the_whole(self) -> None:
+        members = self._members(m=16)
+        weights = torch.ones(5, 6, dtype=torch.float64)
+        whole = _sorted_pair_sum([members], weights, 2)
+        shares = sum(
+            _sorted_pair_sum([members], weights, 2, points=(lo, hi))
+            for lo, hi in ((0, 7), (7, 7), (7, 30))
+        )
+        torch.testing.assert_close(shares, whole, rtol=1e-12, atol=0)
+
+    def test_regional_weights(self) -> None:
+        members = self._members()
+        w_flat = torch.rand(30, 2, generator=torch.Generator().manual_seed(2))
+        w_flat = w_flat.double()
+        out = _sorted_pair_sum([members], torch.ones(1), 2, w_flat=w_flat)
+        expected = _all_pairs(members, torch.ones(1), w_flat=w_flat)
+        assert out.shape == (3, 2)
+        torch.testing.assert_close(out, expected, rtol=1e-6, atol=0)
+
+    def test_bfloat16_wire_matches_all_pairs_on_the_same_values(self) -> None:
+        wire = self._members(m=12).to(torch.bfloat16)
+        weights = torch.ones(5, 6, dtype=torch.float64)
+        out = _sorted_pair_sum([wire], weights, 2)
+        torch.testing.assert_close(out, _all_pairs(wire, weights), rtol=1e-6, atol=0)
+
+    def test_nan_propagates_and_single_member_is_zero(self) -> None:
+        members = self._members()
+        members[2, 1, 0, 0] = float("nan")
+        out = _sorted_pair_sum([members], torch.ones(5, 6, dtype=torch.float64), 2)
+        assert torch.isnan(out[1]) and torch.isfinite(out[[0, 2]]).all()
+        one = _sorted_pair_sum([members[:1]], torch.ones(5, 6, dtype=torch.float64), 2)
+        assert torch.count_nonzero(one) == 0
+
+    def test_identical_members_give_exactly_zero(self) -> None:
+        members = torch.full((5, 2, 3, 4), 287.123456, dtype=torch.float32)
+        out = _sorted_pair_sum([members], torch.ones(3, 4, dtype=torch.float64), 2)
+        assert torch.count_nonzero(out) == 0
+
+    def test_auto_kernel_follows_ensemble_size(self) -> None:
+        assert crps_kernel_for("auto", 4) == "pairwise"
+        assert crps_kernel_for("auto", 64) == "sorted"
+        assert crps_kernel_for("pairwise", 64) == "pairwise"
+        assert crps_kernel_for("sorted", 2) == "sorted"
+
+    @pytest.mark.parametrize("kernel", ["sorted", "pairwise"])
+    @pytest.mark.parametrize("wire", [torch.float32, torch.bfloat16])
+    def test_exchange_on_one_rank(self, kernel, wire) -> None:
+        members = self._members(m=6)
+        weights = torch.rand(5, 1, generator=torch.Generator().manual_seed(1)).double()
+        out = _exchange_pairs(kernel, wire, members, _single_comm(6), weights)
+        expected = _all_pairs(members.to(wire), weights)
+        torch.testing.assert_close(out, expected, rtol=1e-6, atol=0)
+
+
+class TestParallelStatsWrite:
+    NAMES = [f"v{i}" for i in range(40)]
+
+    @staticmethod
+    def _field(values, times, leads=(0, 1, 2)):
+        names = TestParallelStatsWrite.NAMES
+        return xr.DataArray(
+            values,
+            dims=("time", "lead_time", "variable"),
+            coords={"time": times, "lead_time": list(leads), "variable": names},
+        )
+
+    def _backend(self, cls, path, **kwargs):
+        times = np.array([T0, T1], dtype="datetime64[ns]")
+        backend = cls(str(path), chunks={"time": 1}, **kwargs)
+        backend.add_array(self._field(np.full((2, 3, len(self.NAMES)), np.nan), times))
+        return backend
+
+    @pytest.mark.parametrize("workers", [1, 16])
+    def test_matches_the_serial_backend(self, tmp_path, workers) -> None:
+        from earth2studio.io import ZarrBackend
+
+        rng = np.random.default_rng(0)
+        t1 = np.array([T1], dtype="datetime64[ns]")
+        first = self._field(rng.normal(size=(1, 3, len(self.NAMES))), t1)
+        # A label subset (orthogonal indexing), then a second write to the
+        # same chunks before any flush: the later one must win, as serially.
+        subset = self._field(rng.normal(size=(1, 2, len(self.NAMES))), t1, (0, 2))
+        stores = []
+        for cls, kwargs in (
+            (ZarrBackend, {}),
+            (_ParallelZarrBackend, {"workers": workers}),
+        ):
+            backend = self._backend(cls, tmp_path / cls.__name__, **kwargs)
+            buffer = first.copy()
+            backend.write(buffer)
+            buffer.values[:] = 0.0  # the caller reuses its buffer
+            backend.write(subset)
+            stores.append(backend.to_xarray().load())
+        xr.testing.assert_identical(stores[0], stores[1])
+
+    def test_flush_waits_for_every_write_and_raises(self, tmp_path) -> None:
+        backend = self._backend(_ParallelZarrBackend, tmp_path / "s", workers=4)
+        store = backend._store
+
+        def failing(name, selection, data):
+            if name in ("v3", "v7"):
+                raise OSError(f"disk full writing {name}")
+            store(name, selection, data)
+
+        backend._store = failing
+        t1 = np.array([T1], dtype="datetime64[ns]")
+        backend.write(self._field(np.ones((1, 3, len(self.NAMES))), t1))
+        with pytest.raises(OSError, match="disk full writing v3"):
+            backend.flush()
+        assert backend._writes == []
+        backend._store = store
+        written = backend.to_xarray().load()
+        for name in self.NAMES:
+            expected = 1.0 if name not in ("v3", "v7") else np.nan
+            np.testing.assert_array_equal(written[name].values[1], expected)
+
+    def test_close_flushes_and_stops_the_pool(self, tmp_path) -> None:
+        backend = self._backend(_ParallelZarrBackend, tmp_path / "s", workers=4)
+        pool = backend._pool
+        t1 = np.array([T1], dtype="datetime64[ns]")
+        backend.write(self._field(np.ones((1, 3, len(self.NAMES))), t1))
+        backend.close()
+        assert backend._pool is None and pool._shutdown
+        assert float(backend["v0"][1, 0]) == 1.0
+        with pytest.raises(RuntimeError, match="closed"):
+            backend.write(self._field(np.ones((1, 3, len(self.NAMES))), t1))
+
+    def test_layout_follows_arrays_added_by_another_process(self, tmp_path) -> None:
+        from earth2studio.io import ZarrBackend
+
+        backend = self._backend(_ParallelZarrBackend, tmp_path / "s", workers=4)
+        times = np.array([T0, T1], dtype="datetime64[ns]")
+        t1 = times[1:]
+        backend.write(self._field(np.ones((1, 3, len(self.NAMES))), t1))
+        backend.flush()  # the layout is cached now
+        extra = xr.DataArray(
+            np.full((2, 3, 1), np.nan),
+            dims=("time", "lead_time", "variable"),
+            coords={"time": times, "lead_time": [0, 1, 2], "variable": ["extra"]},
+        )
+        ZarrBackend(str(tmp_path / "s"), chunks={"time": 1}).add_array(extra)
+        backend.add_array(extra)  # sees it exists, does not recreate it
+        backend.write(extra.isel(time=[1]).fillna(2.0))
+        backend.flush()
+        assert float(backend["extra"][1, 0]) == 2.0
+        assert float(backend["v0"][1, 0]) == 1.0
+
+
+class TestReadSplit:
+    NAMES = [
+        "msl",
+        "q50",
+        "q500",
+        "t2m",
+        "t50",
+        "t500",
+        "u10m",
+        "u100m",
+        "u500",
+        "z500",
+    ]
+
+    def test_families(self) -> None:
+        assert [
+            variable_family(n) for n in ("q50", "z1000", "t2m", "u100m", "msl")
+        ] == [
+            "q",
+            "z",
+            "t2m",
+            "u100m",
+            "msl",
+        ]
+
+    @pytest.mark.parametrize("mode", ["variable", "family"])
+    @pytest.mark.parametrize("n_ranks", [1, 2, 3, 4])
+    def test_shares_cover_every_variable_once(self, mode, n_ranks) -> None:
+        shares = split_read_units(self.NAMES, n_ranks, mode)
+        assert len(shares) == n_ranks
+        assert sorted(i for share in shares for i in share) == list(
+            range(len(self.NAMES))
+        )
+
+    def test_family_keeps_levels_together(self) -> None:
+        shares = split_read_units(self.NAMES, 3, "family")
+        owner = {self.NAMES[i]: r for r, share in enumerate(shares) for i in share}
+        for family in ("q", "t", "u", "z"):
+            members = [n for n in self.NAMES if variable_family(n) == family]
+            assert len({owner[n] for n in members}) == 1
+
+    def test_read_units_hint_and_off(self) -> None:
+        shares = split_read_units(self.NAMES, 3, "family", [self.NAMES])
+        assert shares[0] == list(range(len(self.NAMES))) and shares[1:] == [[], []]
+        assert split_read_units(self.NAMES, 2, "off")[1] == []
+
+    def test_prefetch_matches_inline_read(self) -> None:
+        source = FixedSource()
+        inline = FieldCache(source, VARIABLES, GRID, SPATIAL, torch.device("cpu"))
+        ahead = FieldCache(
+            source, VARIABLES, GRID, SPATIAL, torch.device("cpu"), prefetch=True
+        )
+        ahead.prefetch(T0)
+        assert torch.equal(ahead.get(T0), inline.get(T0))
+        assert len(source.calls) == 2  # one read each, the prefetched one reused
+
+    def test_deeper_read_ahead_is_bounded_ordered_and_identical(self) -> None:
+        times = [T0 + np.timedelta64(6 * k, "h") for k in range(6)]
+        inline = FieldCache(
+            FixedSource(), VARIABLES, GRID, SPATIAL, torch.device("cpu")
+        )
+        source = FixedSource()
+        ahead = FieldCache(
+            source,
+            VARIABLES,
+            GRID,
+            SPATIAL,
+            torch.device("cpu"),
+            max_size=1,
+            prefetch=3,
+        )
+        assert ahead.prefetch_depth == 3
+        for t in times:
+            ahead.prefetch(t)
+        # Only three reads in flight; the fourth and later are not started.
+        assert sorted(ahead._pending) == [
+            int(np.datetime64(t, "ns").astype("int64")) for t in times[:3]
+        ]
+        for k, t in enumerate(times):
+            assert torch.equal(ahead.get(t), inline.get(t))
+            for later in times[k + 1 : k + 4]:
+                ahead.prefetch(later)
+            assert len(ahead._pending) <= 3 and len(ahead._cache) == 1
+        assert len(source.calls) == len(times)  # each time read exactly once
+        # Reads for times the scorer has passed are dropped.
+        ahead.prefetch(times[-1] + np.timedelta64(6, "h"))
+        ahead.get(times[-1] + np.timedelta64(12, "h"))
+        assert not ahead._pending
+
+    def test_deep_read_ahead_refuses_sources_without_concurrent_calls(self) -> None:
+        from earth2studio.data import GFS, IFS
+
+        gfs = object.__new__(GFS)  # no network: only the type and cache flag matter
+        gfs._cache = False
+        ifs = object.__new__(IFS)
+        cpu = torch.device("cpu")
+        for source in (gfs, ifs):
+            with pytest.raises(ValueError, match="verification_prefetch=2"):
+                FieldCache(source, VARIABLES, GRID, SPATIAL, cpu, prefetch=2)
+            # Depth 1 calls the source from one thread at a time: allowed.
+            FieldCache(source, VARIABLES, GRID, SPATIAL, cpu, prefetch=1)
+        gfs._cache = True  # keeps its directory between calls: allowed
+        FieldCache(gfs, VARIABLES, GRID, SPATIAL, cpu, prefetch=2)
+        FieldCache(FixedSource(), VARIABLES, GRID, SPATIAL, cpu, prefetch=4)
+
+    @pytest.mark.parametrize(
+        ("value", "depth"), [(True, 1), (False, 0), (None, 0), (0, 0), (3, 3)]
+    )
+    def test_prefetch_depth_setting(self, value, depth) -> None:
+        from src.online import _prefetch_depth
+
+        assert _prefetch_depth(value) == depth
+
+
+class TestReadAhead:
+    NAMES = ["u50", "u500", "t2m", "z500", "z50", "z1000", "msl"]
+    TIMES = [T0 + np.timedelta64(6 * k, "h") for k in range(4)]
+
+    def _cache(self, source, **kwargs) -> FieldCache:
+        return FieldCache(
+            source, self.NAMES, GRID, SPATIAL, torch.device("cpu"), **kwargs
+        )
+
+    @pytest.mark.parametrize(
+        "units",
+        [
+            [["u50", "u500"], ["t2m"]],  # missing names
+            [NAMES, ["t2m"]],  # t2m twice
+            [NAMES + ["sst"]],  # unknown name
+        ],
+    )
+    def test_read_units_must_partition_the_variables(self, units) -> None:
+        with pytest.raises(ValueError, match="read_units"):
+            self._cache(IndexSource(self.NAMES, units=units))
+
+    def test_deeper_read_ahead_reads_concurrently(self) -> None:
+        source = IndexSource(self.NAMES, delay=0.2)
+        cache = self._cache(source, prefetch=3)
+        reference = self._cache(IndexSource(self.NAMES))
+        for t in self.TIMES[:3]:
+            cache.prefetch(t)
+        for t in self.TIMES[:3]:
+            assert torch.equal(cache.get(t), reference.get(t))
+        assert source.most_active > 1
+        cache.close()
+
+    def test_skipped_time_waits_for_the_read_under_way(self) -> None:
+        # Depth 1 never calls the source twice at once, also when the time
+        # read ahead is skipped and the next one is read inline.
+        source = IndexSource(self.NAMES, delay=0.2)
+        cache = self._cache(source, prefetch=1)
+        reference = self._cache(IndexSource(self.NAMES))
+        cache.prefetch(self.TIMES[0])
+        assert torch.equal(cache.get(self.TIMES[1]), reference.get(self.TIMES[1]))
+        assert source.most_active == 1
+        cache.close()
+
+    def test_miss_after_a_dropped_read_waits_for_it(self) -> None:
+        # An item ends with its read under way; the next item's first get is
+        # a miss.  Depth 1 still calls the source from one thread at a time.
+        source = IndexSource(self.NAMES, delay=0.2)
+        cache = self._cache(source, prefetch=1)
+        reference = self._cache(IndexSource(self.NAMES))
+        cache.prefetch(self.TIMES[0])
+        cache.discard_pending()
+        assert torch.equal(cache.get(self.TIMES[1]), reference.get(self.TIMES[1]))
+        assert source.most_active == 1
+        cache.close()
+
+    def test_failed_read_ahead_raises_on_get(self) -> None:
+        cache = self._cache(IndexSource(self.NAMES, fail=self.TIMES[1]), prefetch=1)
+        cache.prefetch(self.TIMES[1])
+        with pytest.raises(OSError, match="cannot read"):
+            cache.get(self.TIMES[1])
+        assert cache.get(self.TIMES[2]).shape[0] == len(self.NAMES)
+
+    def test_discard_and_close_release_reads(self) -> None:
+        source = IndexSource(self.NAMES, delay=0.2)
+        cache = self._cache(source, prefetch=1)
+        cache.prefetch(self.TIMES[0])
+        cache.discard_pending()  # under way: released, not cancelled
+        cache.prefetch(self.TIMES[1])  # queued behind the dropped read
+        queued = cache._pending[int(np.datetime64(self.TIMES[1], "ns").astype("int64"))]
+        cache.discard_pending()
+        assert not cache._pending and queued.cancelled()
+        cache.prefetch(self.TIMES[2])
+        cache.close()
+        assert cache._pool is None and not cache._pending
+        cache.prefetch(self.TIMES[3])  # a no-op once closed
+        assert not cache._pending
+        assert cache.get(self.TIMES[3]).shape[0] == len(self.NAMES)
+        cache.close()  # idempotent
 
 
 class TestStoreSchema:
@@ -1251,8 +1791,8 @@ def test_two_rank_mask_agrees_across_the_group() -> None:
     assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
 
 
-def _run_two_ranks(*args: str, env_extra: dict | None = None) -> None:
-    """Run this file on two gloo ranks with ``args`` and assert it succeeds."""
+def _run_two_ranks(*args: str, env_extra: dict | None = None, nproc: int = 2) -> None:
+    """Run this file on ``nproc`` gloo ranks with ``args`` and assert it succeeds."""
     env = {**os.environ, "OMP_NUM_THREADS": "1", "CUDA_VISIBLE_DEVICES": ""}
     env.update(env_extra or {})
     env["PYTHONPATH"] = os.pathsep.join(
@@ -1270,7 +1810,7 @@ def _run_two_ranks(*args: str, env_extra: dict | None = None) -> None:
             "-m",
             "torch.distributed.run",
             "--nnodes=1",
-            "--nproc_per_node=2",
+            f"--nproc_per_node={nproc}",
             "--master_addr=127.0.0.1",
             f"--master_port={_free_port()}",
             __file__,
@@ -1290,6 +1830,161 @@ def _run_two_ranks(*args: str, env_extra: dict | None = None) -> None:
 def test_two_rank_share_computes_on_the_root_only() -> None:
     """The root computes once, both ranks get its field, and a failure raises."""
     _run_two_ranks("--share-check")
+
+
+@pytest.mark.skipif(
+    os.environ.get("E2S_EVAL_SKIP_MULTIRANK") == "1", reason="multi-rank test disabled"
+)
+def test_two_rank_crps_exchange_matches_all_pairs() -> None:
+    """Distinct members, one variable per chunk: every rank's share reaches the root."""
+    _run_two_ranks("--crps-check")
+
+
+def _torchrun_crps_check() -> int:
+    """Both kernels and wire dtypes on two ranks against single-process all-pairs."""
+    import torch.distributed as dist
+
+    dist.init_process_group("gloo")
+    try:
+        rank = dist.get_rank()
+        group = EnsembleGroup(
+            block=0, group_rank=rank, group_size=2, members_per_rank=3, ranks=(0, 1)
+        )
+        comm = GroupComm(group, dist.group.WORLD, device="cpu")
+        gen = torch.Generator().manual_seed(0)
+        members = torch.randn(6, 3, 5, 7, generator=gen)  # 35 points: uneven split
+        weights = torch.rand(5, 1, generator=gen).double()
+        w_flat = torch.rand(35, 2, generator=gen).double()
+        local = members[3 * rank : 3 * rank + 3]
+        for kernel in ("sorted", "pairwise"):
+            for wire in (torch.float32, torch.bfloat16):
+                for regional in (None, w_flat):
+                    for defer in (False, True):
+                        out = _exchange_pairs(
+                            kernel, wire, local, comm, weights, regional, defer, 1
+                        )
+                        if rank != 0:
+                            continue
+                        expected = _all_pairs(members.to(wire), weights, regional)
+                        assert bool((expected > 0).all()), expected
+                        torch.testing.assert_close(out, expected, rtol=1e-6, atol=0)
+    finally:
+        dist.barrier()
+        dist.destroy_process_group()
+    return 0
+
+
+@pytest.mark.skipif(
+    os.environ.get("E2S_EVAL_SKIP_MULTIRANK") == "1", reason="multi-rank test disabled"
+)
+def test_four_rank_verification_reads_match_an_inline_read() -> None:
+    """Split reads on two groups (one rooted at rank 2) and on one group of four."""
+    _run_two_ranks("--read-check", nproc=4)
+
+
+def _torchrun_read_check() -> int:
+    """Every split path of :class:`FieldCache` against a whole read on one rank."""
+    import torch.distributed as dist
+
+    dist.init_process_group("gloo", timeout=timedelta(seconds=120))
+    cpu = torch.device("cpu")
+    try:
+        rank = dist.get_rank()
+        pairs = [dist.new_group([0, 1]), dist.new_group([2, 3])]
+        whole = dist.new_group([0, 1, 2, 3])
+        block, member = divmod(rank, 2)
+        group = EnsembleGroup(
+            block=block,
+            group_rank=member,
+            group_size=2,
+            members_per_rank=1,
+            ranks=(2 * block, 2 * block + 1),
+        )
+        comm = GroupComm(group, pairs[block], device="cpu")
+        names = TestReadAhead.NAMES
+        times = TestReadAhead.TIMES[:3]
+
+        def check(cache_names, comm_, split, prefetch=1, **source_kwargs):
+            source = IndexSource(names, **source_kwargs)
+            cache = FieldCache(
+                source,
+                cache_names,
+                GRID,
+                SPATIAL,
+                cpu,
+                comm=comm_,
+                prefetch=prefetch,
+                split=split,
+            )
+            reference = FieldCache(IndexSource(names), cache_names, GRID, SPATIAL, cpu)
+            for t in times:
+                cache.prefetch(t)
+                field = cache.get(t)
+                assert torch.equal(field, reference.get(t)), (rank, split, t)
+            cache.close()
+            return sorted({v for call in source.calls for v in call})
+
+        # family: uneven shares, padding, rows reordered (u | z on the roots).
+        read = check(names, comm, "family")
+        assert len(read) < len(names), (rank, read)
+        check(names, comm, "variable", prefetch=0)
+        # One read unit: the group root reads everything and broadcasts.
+        read = check(names, comm, "family", units=[names])
+        assert read == (sorted(names) if member == 0 else []), (rank, read)
+        # The broadcast sends (variable, lat, lon) also from a lon-first source.
+        check(names, comm, "family", units=[names], lon_first=True)
+        # A read failing on one rank fails both ranks of its group, no hang,
+        # also when the read is not split.
+        for split in ("family", "off"):
+            cache = FieldCache(
+                IndexSource(names, fail=times[1] if member == 1 else None),
+                names,
+                GRID,
+                SPATIAL,
+                cpu,
+                comm=comm,
+                prefetch=1,
+                split=split,
+            )
+            cache.prefetch(times[0])
+            cache.get(times[0])
+            cache.prefetch(times[1])
+            try:
+                cache.get(times[1])
+            except (OSError, RuntimeError) as error:
+                expected = "cannot read" if member == 1 else "another rank"
+                assert expected in str(error), (rank, split, error)
+            else:
+                raise AssertionError(f"rank {rank}: the failed read did not raise")
+            cache.close()
+        # read_units that depend on the rank are refused on every rank.
+        units = [names] if member == 0 else [[n] for n in names]
+        try:
+            FieldCache(
+                IndexSource(names, units=units), names, GRID, SPATIAL, cpu, comm=comm
+            )
+        except ValueError as error:
+            assert "split the read differently" in str(error), (rank, error)
+        else:
+            raise AssertionError(f"rank {rank}: differing shares were accepted")
+        # One group of four with three read units: rank 3 reads nothing.
+        four = GroupComm(
+            EnsembleGroup(
+                block=0,
+                group_rank=rank,
+                group_size=4,
+                members_per_rank=1,
+                ranks=(0, 1, 2, 3),
+            ),
+            whole,
+            device="cpu",
+        )
+        read = check(["z500", "z50", "t2m", "msl"], four, "family")
+        assert (read == []) == (rank == 3), (rank, read)
+    finally:
+        dist.barrier()
+        dist.destroy_process_group()
+    return 0
 
 
 def _da_online_cfg(tmp_path: Path, members_per_rank: int) -> DictConfig:
@@ -1457,6 +2152,11 @@ def _torchrun_main() -> int:
         return _torchrun_mask_check()
     if sys.argv[1] == "--share-check":
         return _torchrun_share_check()
+    if sys.argv[1] == "--crps-check":
+        return _torchrun_crps_check()
+
+    if sys.argv[1] == "--read-check":
+        return _torchrun_read_check()
     if "latlon-small" not in list_grids():
         register_grid("latlon-small", GRID)
     if sys.argv[1] == "--da-share":

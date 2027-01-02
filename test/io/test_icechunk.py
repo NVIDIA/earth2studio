@@ -201,7 +201,7 @@ def test_icechunk_with_async_zarr_backend() -> None:
 
         io = AsyncZarrBackend(
             "unused",
-            parallel_coords=OrderedDict({"time": times, "lead_time": lead_times}),
+            parallel_dims=("time", "lead_time"),
             store=session.store,
         )
         io.add_array(coord_array(tuple(coords), coords, name="t2m"))

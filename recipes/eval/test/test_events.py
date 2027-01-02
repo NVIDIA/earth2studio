@@ -549,6 +549,21 @@ class TestExportEvents:
         assert rmse[0] == pytest.approx(np.sqrt(np.mean([22.0, 23.0])), rel=1e-4)
         assert list(splits["events"]["runs"]) == ["toy_2025_events"]
 
+    def test_export_groups_06z_and_18z(self, export_mod, tmp_path):
+        # ICs at 00/06/12/18 UTC carry MSE 1/2/3/4: the 06Z+18Z group
+        # averages the second and fourth.
+        run = tmp_path / "toy_2025_scorecard"
+        _write_scores(run, None)
+        doc, splits = export_mod.export("toy", run)
+        assert doc["hour_groups"] == ["06Z+18Z"]
+        hourly = splits["hourly"]
+        assert hourly["hours"] == ["00Z", "06Z", "12Z", "18Z", "06Z+18Z"]
+        group = hourly["metrics_by_hour"]["06Z+18Z"]
+        assert group["rmse"]["values"]["t2m"] == pytest.approx(
+            [np.sqrt(3.0)] * 4, rel=1e-4
+        )
+        assert group["crps"]["values"]["t2m"] == pytest.approx([1.5] * 4, rel=1e-4)
+
     def test_export_without_events_is_unchanged(self, export_mod, tmp_path):
         run = tmp_path / "toy_2025_scorecard"
         _write_scores(run, None)

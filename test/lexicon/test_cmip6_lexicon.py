@@ -16,6 +16,8 @@
 
 """Unit tests for the CMIP6 lexicon."""
 
+import warnings
+
 import numpy as np
 import pytest
 import torch
@@ -76,3 +78,28 @@ def test_cmip6_lexicon_z_modifier():
     x = np.array([1.0, 2.0, 3.5], dtype=np.float32)
     out = mod(x.copy())
     assert np.allclose(out, x * 9.80665)
+
+
+def test_cmip6_cover_fractions():
+    for variable, cmip6_id in [("tcc", "clt"), ("sic", "siconc")]:
+        (var_id, level), mod = CMIP6Lexicon[variable]
+        assert (var_id, level) == (cmip6_id, -1)
+
+        x = np.array([0.0, 25.0, 100.0], dtype=np.float32)
+        out = mod(x.copy())
+        assert out.dtype == np.float32
+        assert np.allclose(out, [0.0, 0.25, 1.0])
+
+        x = np.zeros(100, dtype=np.float32)
+        x[0] = 50.0
+        out = mod(x.copy())
+        assert out.dtype == np.float32
+        assert np.allclose(out[0], 0.5) and np.allclose(out[1:], 0.0)
+
+        x = np.array([0.0, 0.25, 1.0], dtype=np.float32)
+        assert np.allclose(mod(x.copy()), x)
+
+        x = np.full(4, np.nan, dtype=np.float32)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert np.isnan(mod(x.copy())).all()

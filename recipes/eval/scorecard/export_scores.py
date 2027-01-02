@@ -28,7 +28,7 @@ spanning more than one calendar month, other than event campaigns, get
 ``eval_scores_<model>_monthly.json`` (individual months plus DJF/MAM/JJA/SON
 season blocks); runs with more than
 one initialization hour get ``eval_scores_<model>_hourly.json`` (per synoptic
-hour); and every run gets ``eval_scores_<model>_heatmap.json`` with per-IC
+hour, plus the hour groups of ``HOUR_GROUPS``); and every run gets ``eval_scores_<model>_heatmap.json`` with per-IC
 skill grids for every scored variable.  Runs with ``scoring.events``, or a
 sibling events campaign (``--events-run``, found by default at
 ``models/<model>/outputs/<model>_2025_events``), get
@@ -101,6 +101,10 @@ METRICS: dict[str, tuple[str, tuple[str, ...]]] = {
 # member, not the average of member scores (which describes a forecast nobody
 # issued). The ensemble-as-a-whole is what ensemble_mean_mse / crps measure.
 SINGLE_MEMBER = {"rmse", "mae", "acc", "lsd"}
+# Initialization-hour groups exported beside the single hours: name ->
+# hours. The docs plot opens HealDA and IFS runs on 06Z+18Z
+# (initializations.<key>.default_hour in docs/scorecard/config/default.md).
+HOUR_GROUPS: dict[str, tuple[int, ...]] = {"06Z+18Z": (6, 18)}
 
 # Spectral metrics are global by construction: the online path stores them
 # only in the whole-grid region, so the regional exports skip them.
@@ -213,7 +217,7 @@ def curve(
     single: bool,
     region: str | None = None,
     months: tuple[int, ...] | None = None,
-    hour: int | None = None,
+    hour: int | tuple[int, ...] | None = None,
     window: Window | None = None,
 ) -> np.ndarray | None:
     """Aggregated-over-ICs curve for one stored metric/variable.
@@ -226,9 +230,9 @@ def curve(
     months : tuple[int, ...] | None
         Restrict the IC average to these calendar months (1-12) — one
         month or a season block.
-    hour : int | None
+    hour : int | tuple[int, ...] | None
         Restrict the IC average to initial conditions at this synoptic
-        hour (0/6/12/18).
+        hour (0/6/12/18), or at any hour of a tuple.
     window : Window | None
         An event's ``(start, end, kind)`` window, inclusive at both ends.
         ``kind="init"`` keeps the initial conditions inside it;
@@ -256,7 +260,7 @@ def curve(
         if da.sizes.get("time", 0) == 0:
             return None
     if hour is not None:
-        da = da.sel(time=da.time.dt.hour == hour)
+        da = da.sel(time=da.time.dt.hour.isin(list(np.atleast_1d(hour))))
         if da.sizes.get("time", 0) == 0:
             return None
     if window is not None:
@@ -377,7 +381,7 @@ def build_metrics(
     lead_h: list[float | int],
     region: str | None = None,
     months: tuple[int, ...] | None = None,
-    hour: int | None = None,
+    hour: int | tuple[int, ...] | None = None,
     window: Window | None = None,
 ) -> dict:
     """The ``metrics`` block for one (region, months, hour, window) slice."""
@@ -689,8 +693,17 @@ def export(
             metrics = build_metrics(ds, variables, lead_h, hour=h)
             if metrics:
                 hourly[f"{h:02d}Z"] = metrics
+        groups = []
+        for name, group in HOUR_GROUPS.items():
+            if set(group) < set(hours_present):
+                metrics = build_metrics(ds, variables, lead_h, hour=group)
+                if metrics:
+                    hourly[name] = metrics
+                    groups.append(name)
         if hourly:
             splits["hourly"] = {"hours": list(hourly), "metrics_by_hour": hourly}
+        if groups:
+            doc["hour_groups"] = groups
 
     heatmap = build_heatmap(ds, variables, lead_h)
     if heatmap:
@@ -899,6 +912,7 @@ def main() -> int:
                 "regions",
                 "has_monthly",
                 "has_hourly",
+                "hour_groups",
                 "has_heatmap",
                 "has_events",
                 "events",

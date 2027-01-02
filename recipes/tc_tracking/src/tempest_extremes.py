@@ -61,8 +61,8 @@ class TempestExtremes:
     ----------
     detect_cmd : str
         DetectNodes command with arguments, e.g. "DetectNodes --mergedist 6
-        --closedcontourcmd _DIFF(z300,z500),-58.8,6.5,0;msl,200.,5.5,0
-        --searchbymin msl --outputcmd msl,min,0;_VECMAG(u10m,v10m),max,5"
+        --closedcontourcmd _DIFF(z300,z500),-58.8,6.5,1.0;msl,200.,5.5,0
+        --searchbymin msl --outputcmd msl,min,0;_VECMAG(u10m,v10m),max,2"
     stitch_cmd : str
         StitchNodes command with arguments, e.g. "StitchNodes --in_fmt
         lon,lat,msl,wind_speed --range 8.0 --mintime 54h --maxgap 4

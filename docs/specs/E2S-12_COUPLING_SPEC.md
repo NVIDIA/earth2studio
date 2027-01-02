@@ -10,8 +10,7 @@ mutates them, so every component also runs alone and under its conformance
 checker.
 
 Status: `earth2studio.coupling` exports `Connector`, `CoupledRunner` and
-`CouplingError`. Tests are in `test/coupling/`; the tutorials are
-`dev/examples/10_coupling.py` and `dev/examples/11_stormscope_coupling.py`.
+`CouplingError`. Tests are in `test/coupling/`.
 `DLESyMAtmos` and `DLESyMOcean` are the atmosphere and ocean of the fused
 `DLESyM` as standalone models; `examples/06_seasonal/02_dlesym_example.py`
 couples them.
@@ -249,7 +248,10 @@ when to run, so the runner rejects its DataFrame slots. It fits elsewhere:
   seeding when they are stochastic.
 - Components that run on a fixed cadence from sources alone, such as
   observation-only analyses.
-- DataFrame payloads through connectors, and DataFrame-valued streams.
+- DataFrame payloads through connectors, and DataFrame output slots on coupled
+  components. `Runner` and `Pipeline` accept DataFrame streams (see
+  [E2S-11_EXECUTION_CONTRACT_SPEC.md](E2S-11_EXECUTION_CONTRACT_SPEC.md#dataframe-streams)),
+  but `CoupledRunner` does not yet publish them.
 - Output slots that advance at different lead times; split them, as for DLESyM.
 - Mid-item checkpoints and iterator hooks on coupled models.
 - Fields with a `level` dimension. Levels are encoded in variable names; a
@@ -261,5 +263,7 @@ when to run, so the runner rejects its DataFrame slots. It fits elsewhere:
 
 1. **Units.** Connected slots exchange lexicon units. A lexicon units table
    would let connectors reject renames across units and sums over rates.
-2. **DataFrame streams.** `Runner.run_item` yields DataArrays only, which blocks
-   tabular products such as TC tracks as coupled outputs.
+2. **DataFrame outputs of components.** `Runner` and `Pipeline` carry
+   DataFrame streams, but `CoupledRunner` stream signatures and connectors are
+   DataArray-only, which blocks tabular products such as TC tracks as coupled
+   outputs.

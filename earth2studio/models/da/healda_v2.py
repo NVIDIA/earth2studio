@@ -271,7 +271,7 @@ class HealDAv2(torch.nn.Module, AutoModelMixin):
             Model package pointing to the HuggingFace repository
         """
         return Package(
-            "hf://nvidia/healda-v2",
+            "hf://nvidia/healda-v2@e6a7ed5ef168c9d681a46b1e46644884829f923c",
             cache_options={"same_names": True},
         )
 
@@ -280,7 +280,7 @@ class HealDAv2(torch.nn.Module, AutoModelMixin):
     def load_model(
         cls,
         package: Package,
-        checkpoint_name: str = "healda_v2.checkpoint",
+        checkpoint_name: str = "healda_v2_muon.checkpoint",
     ) -> AssimilationModel:
         """Load HealDA v2 from a model package.
 
@@ -292,7 +292,9 @@ class HealDAv2(torch.nn.Module, AutoModelMixin):
         package : Package
             Package containing a ``healda-train`` checkpoint
         checkpoint_name : str, optional
-            Checkpoint filename, by default "healda_v2.checkpoint"
+            Checkpoint filename, by default "healda_v2_muon.checkpoint" (trained with a
+            Muon optimizer based recipe). "healda_v2.checkpoint" is the earlier,
+            AdamW-trained checkpoint.
 
         Returns
         -------

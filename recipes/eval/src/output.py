@@ -17,8 +17,9 @@
 """Output stores: paths, IO backends and per-stream variable selection.
 
 :class:`earth2studio.run.Pipeline` owns the store lifecycle; this module only
-turns the ``output`` config block into backends and decides which of a runner's
-streams carry the requested variables.  Every stream writes into the same
+turns the ``output`` config block into backends, decides which of a runner's
+streams carry the requested variables, and plans any lead-time reduction of
+them (``output.lead_window``).  Every stream writes into the same
 ``forecast.zarr`` group, so prognostic and diagnostic variables sit side by
 side.
 """
@@ -28,7 +29,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -50,9 +50,14 @@ from earth2studio.grids import (
     select_subset,
 )
 from earth2studio.io import AsyncZarrBackend, IOBackend, ZarrBackend
-from earth2studio.run import ProgressStore, WorkItem
+from earth2studio.run import (
+    LeadReduction,
+    LeadWindow,
+    ProgressStore,
+    WorkItem,
+    stored_coords,
+)
 from earth2studio.run.work import MANIFEST_NAME, broadcast
-from earth2studio.utils.coords import CoordSystem
 from earth2studio.utils.type import CoordinateSystem
 
 from .regions import spatial_axes
@@ -81,32 +86,6 @@ def retain_raw_output(cfg: DictConfig) -> bool:
     if retain not in ("all", "none"):
         raise ValueError(f"output.retain must be 'all' or 'none', got {retain!r}")
     return retain == "all"
-
-
-def parallel_coords(items: Sequence[WorkItem], lead_time: np.ndarray) -> CoordSystem:
-    """Full labels of the dimensions written one slice at a time.
-
-    Parameters
-    ----------
-    items : Sequence[WorkItem]
-        Every item of the run.
-    lead_time : np.ndarray
-        Lead times of the stream schema.
-
-    Returns
-    -------
-    CoordSystem
-        ``ensemble`` (ensemble runs only), ``time`` and ``lead_time`` labels.
-    """
-    coords: CoordSystem = OrderedDict()
-    members = sorted({int(m) for item in items for m in item.member_ids})
-    if members:
-        coords["ensemble"] = np.array(members, dtype=np.int64)
-    coords["time"] = np.unique(
-        np.array([item.time for item in items], dtype="datetime64[ns]")
-    )
-    coords["lead_time"] = np.asarray(lead_time).astype("timedelta64[ns]")
-    return coords
 
 
 def remove_store(path: str) -> None:
@@ -245,7 +224,6 @@ def prepare_store(
 def build_backend(
     cfg: DictConfig,
     path: str,
-    parallel: CoordSystem,
     overwrite: bool,
     rank: int,
     chunks: Mapping[str, int] | None = None,
@@ -264,8 +242,6 @@ def build_backend(
         ``thread_writers``, ``shard_coords``, ``max_inflight_shards``).
     path : str
         Store path.
-    parallel : CoordSystem
-        Labels of the iteration dimensions, see :func:`parallel_coords`.
     overwrite : bool
         Whether rank 0 clears an existing store first.
     rank : int
@@ -294,8 +270,7 @@ def build_backend(
     # Ranks write different time/ensemble positions, so those dimensions and
     # the per-step lead_time axis get chunk size 1 (see EXECUTION_CONTRACT X14).
     for dim in _ITERATION_DIMS:
-        if dim in parallel:
-            chunk_sizes.setdefault(dim, 1)
+        chunk_sizes.setdefault(dim, 1)
     threads = int(output.get("thread_writers", 0) or 0)
     shards = {
         str(k): int(v) for k, v in dict(output.get("shard_coords", {}) or {}).items()
@@ -315,18 +290,16 @@ def build_backend(
         return ZarrBackend(
             path, chunks=chunk_sizes, backend_kwargs={"overwrite": False}
         )
-    bad = sorted(
-        d for d in _ITERATION_DIMS if d in parallel and chunk_sizes.get(d, 1) != 1
-    )
+    bad = sorted(d for d in _ITERATION_DIMS if chunk_sizes[d] != 1)
     if bad:
         raise ValueError(
             f"output.chunks must use chunk size 1 for {bad} with "
             "io_backend=async_zarr; use output.shard_coords to cut file count."
         )
-    chunked = {d: s for d, s in chunk_sizes.items() if d not in parallel}
+    chunked = {d: s for d, s in chunk_sizes.items() if d not in _ITERATION_DIMS}
     return AsyncZarrBackend(
         path,
-        parallel_coords=parallel,
+        parallel_dims=_ITERATION_DIMS,
         blocking=threads == 0,
         pool_size=max(1, threads),
         chunked_coords=chunked,
@@ -476,6 +449,148 @@ def stream_variables(
             f"{available}"
         )
     return selected
+
+
+def lead_window(cfg: DictConfig) -> LeadWindow | None:
+    """Build the ``output.lead_window`` reduction, or ``None`` when unset.
+
+    Configured as::
+
+        output:
+            lead_window:
+                window: 30D      # a whole number of model output steps
+                method: mean     # mean | sum | min | max
+                ends: null       # window ends; default window, 2 * window, ...
+
+    Parameters
+    ----------
+    cfg : DictConfig
+        Config with the ``output`` block.
+
+    Returns
+    -------
+    LeadWindow | None
+        The reduction applied to every written stream.
+
+    Raises
+    ------
+    ValueError
+        If the block is not a mapping with a ``window`` or names unknown keys.
+    """
+    spec: Any = cfg.output.get("lead_window", None)
+    if spec is None:
+        return None
+    if isinstance(spec, DictConfig):
+        spec = OmegaConf.to_container(spec, resolve=True)
+    if not isinstance(spec, dict) or "window" not in spec:
+        raise ValueError("output.lead_window must be a mapping with a 'window'")
+    unknown = sorted(set(spec).difference({"window", "method", "ends"}))
+    if unknown:
+        raise ValueError(f"output.lead_window has unknown keys {unknown}")
+    return LeadWindow(**spec)
+
+
+def output_settings(
+    cfg: DictConfig, schemas: Mapping[str, CoordinateSystem]
+) -> tuple[dict[str, list[str]], dict[str, LeadReduction]]:
+    """The ``output_variables`` and ``reduction`` the run's Pipeline is built with.
+
+    Parameters
+    ----------
+    cfg : DictConfig
+        Config with the ``output`` block.
+    schemas : Mapping[str, CoordinateSystem]
+        Stream schemas from ``runner.output_coords``.
+
+    Returns
+    -------
+    tuple[dict[str, list[str]], dict[str, LeadReduction]]
+        Runner variables kept per written stream (:func:`stream_variables`),
+        and the ``output.lead_window`` reduction of each, empty without one.
+    """
+    variables = stream_variables(schemas, list(cfg.output.variables))
+    window = lead_window(cfg)
+    # Pipeline copies the reduction per stream.
+    reduction: dict[str, LeadReduction] = (
+        {} if window is None else dict.fromkeys(variables, window)
+    )
+    return variables, reduction
+
+
+def stored_streams(
+    schemas: Mapping[str, CoordinateSystem],
+    variables: Mapping[str, Sequence[str]],
+    reduction: Mapping[str, LeadReduction],
+) -> dict[str, CoordinateSystem]:
+    """Stored signature of each written stream before regridding.
+
+    Parameters
+    ----------
+    schemas : Mapping[str, CoordinateSystem]
+        Stream schemas from ``runner.output_coords``.
+    variables, reduction
+        The run's settings from :func:`output_settings`.
+
+    Returns
+    -------
+    dict[str, CoordinateSystem]
+        Kept variables per written stream, reduced and relabelled (such as
+        ``t2m:mean:168h``) under a reduction; see
+        :func:`earth2studio.run.stored_coords`.
+    """
+    stored = stored_coords(schemas, variables, reduction)
+    return {stream: stored[stream] for stream in variables}
+
+
+def stored_variables(stored: Mapping[str, CoordinateSystem]) -> dict[str, list[str]]:
+    """Variable labels per stream as stored, from :func:`stored_streams`."""
+    return {
+        stream: [str(v) for v in np.asarray(schema["variable"].values)]
+        for stream, schema in stored.items()
+    }
+
+
+def check_scored_labels(
+    cfg: DictConfig,
+    variables: Mapping[str, Sequence[str]],
+    stored: Mapping[str, CoordinateSystem],
+) -> None:
+    """Require ``scoring.variables`` to name stored labels under a lead window.
+
+    ``scoring.variables`` defaults to ``output.variables``, the runner's
+    names; under ``output.lead_window`` the store holds relabelled means
+    instead, which verification must fetch by the same labels.
+
+    Parameters
+    ----------
+    cfg : DictConfig
+        Config with the ``output`` and ``scoring`` blocks.
+    variables : Mapping[str, Sequence[str]]
+        Runner variables kept per stream, from :func:`output_settings`.
+    stored : Mapping[str, CoordinateSystem]
+        Stored signatures, from :func:`stored_streams`.
+
+    Raises
+    ------
+    ValueError
+        If a scored variable is a runner name the lead window relabelled.
+    """
+    labels = stored_variables(stored)
+    renamed = {
+        name: label
+        for stream, names in variables.items()
+        for name, label in zip(names, labels[stream])
+        if name != label
+    }
+    scoring = cfg.get("scoring", None) or {}
+    scored = [str(v) for v in scoring.get("variables", None) or []]
+    stale = [v for v in scored if v in renamed]
+    if stale:
+        raise ValueError(
+            f"scoring.variables {stale} name runner variables, but "
+            f"output.lead_window stores them as {[renamed[v] for v in stale]}; "
+            "set scoring.variables to the stored labels."
+        )
 
 
 def _target_grid(spec: Any) -> str | LatLonGrid:

@@ -78,8 +78,8 @@ helpers.
    assert the exact expected skips. Mock tests require no downloads;
    real-weight tests use `@pytest.mark.package`.
 8. **Contributor only: integrate public models.** Add alphabetical exports in
-   `earth2studio/models/px/__init__.py`, API entries in
-   `docs/modules/models_px.md`, and `CHANGELOG.md`. For extras, update
+   `earth2studio/models/px/__init__.py` and API entries in
+   `docs/modules/models_px.md`. For extras, update
    `docs/userguide/about/install_options.yml` with install notes and `api_refs`.
 9. **Verify** local wrappers with the project's relevant smoke/contract checks.
    For contributions, run the new component's test suite, relevant regression tests
@@ -105,7 +105,7 @@ or single-frame wording from older wrappers.
 Only for confirmed contributions, follow [CONTRIBUTING.md](../../CONTRIBUTING.md)
 and the [developer guide](../../docs/userguide/developer/overview.md):
 
-- Register approved extras, exports, API/catalog entries and changelog updates.
+- Register approved extras, exports and API/catalog entries.
 - Apply repository style and SPDX requirements; preserve copied licenses.
 - Add and run component tests and relevant regressions, plus `make format`, `make lint`,
   `make license`; report unavailable dependencies and skipped coverage.

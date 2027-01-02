@@ -222,23 +222,28 @@ def build_coupled_stepper():
 
 
 @pytest.fixture(autouse=True)
-def fme_distributed():
+def fme_distributed(request):
     """Enter fme's distributed context around each test."""
     if not FME_AVAILABLE:
         yield
         return
+    from fme.core.device import force_cpu
     from fme.core.distributed.distributed import Distributed
 
-    try:
-        Distributed.get_instance()
-        entered = True
-    except RuntimeError:
-        entered = False
-    if entered:
-        yield
-    else:
-        with Distributed.context():
+    device = (
+        request.getfixturevalue("device") if "device" in request.fixturenames else "cpu"
+    )
+    with force_cpu(device == "cpu"):
+        try:
+            Distributed.get_instance()
+            entered = True
+        except RuntimeError:
+            entered = False
+        if entered:
             yield
+        else:
+            with Distributed.context():
+                yield
 
 
 @pytest.fixture

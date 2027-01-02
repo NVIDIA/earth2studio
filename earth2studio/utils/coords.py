@@ -1153,7 +1153,7 @@ def split_coords(
     reduced_coords = coords.copy()
     dim_index = list(reduced_coords).index(dim)
     values = reduced_coords.pop(dim)
-    xs = [xi.squeeze(dim_index) for xi in x.split(1, dim=dim_index)]
+    xs = list(x.unbind(dim=dim_index))
     return xs, reduced_coords, values
 
 
