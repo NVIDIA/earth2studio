@@ -146,6 +146,37 @@ def test_obs_coords_grid_corners(device):
     assert c.device.type == torch.device(device).type
 
 
+def test_obs_coords_regular_grid_limits(device):
+    """Keep exact endpoints but reject the next float outside either axis."""
+    lat = np.linspace(90.0, -90.0, 1801, dtype=np.float32)
+    m = ObsGridMapping(VARS, lat, LON_1D, device=device)
+    south = np.nextafter(lat[-1], np.float32(-np.inf))
+    east = np.nextafter(LON_1D[-1], np.float32(np.inf))
+
+    _, i, j, valid = m.obs_coords(
+        np.array(["t2m"] * 3),
+        np.array([lat[-1], south, lat[-1]]),
+        np.array([LON_1D[-1], LON_1D[-1], east]),
+    )
+    assert valid.tolist() == [True, False, False]
+    assert i.item() == len(lat) - 1
+    assert j.item() == len(LON_1D) - 1
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_obs_coords_across_zero_longitude(device, reverse):
+    """The arc between 350 and 5 degrees does not include 180 degrees."""
+    lon = np.array([350, 355, 0, 5], dtype=np.float32)
+    if reverse:
+        lon = lon[::-1].copy()
+    m = ObsGridMapping(VARS, LAT_1D, lon, device=device)
+    _, _, j, valid = m.obs_coords(
+        np.array(["t2m"] * 5), np.full(5, LAT_1D[0]), np.append(lon, 180.0)
+    )
+    assert valid.tolist() == [True, True, True, True, False]
+    assert j.tolist() == pytest.approx([0, 1, 2, 3])
+
+
 def test_obs_coords_unknown_variable_filtered(device):
     """Observations with a variable not in grid_variables are removed."""
     m = make_mapping("regular", device)
@@ -243,6 +274,28 @@ def test_obs_to_grid_single_obs(device):
     assert mask.sum().item() == 1
     assert y[0, 0, 3, 5].item() == pytest.approx(42.0, abs=1e-4)
     assert y.device.type == torch.device(device).type
+
+
+def test_obs_to_grid_last_regular_cell(device):
+    """Equivalent longitudes at the last grid node must both contribute."""
+    m = make_mapping(device=device)
+    obs = make_obs_df(["t2m", "t2m"], [LAT_1D[-1]] * 2, [300.0, -60.0], [10.0, 20.0])
+    y, mask = m.obs_to_grid(obs)
+    assert y is not None and mask is not None
+    assert mask[0, 0, -1, -1].item() == 1.0
+    assert y[0, 0, -1, -1].item() == 15.0
+
+
+def test_obs_to_grid_float64_endpoint(device):
+    """Rounding 270.6 to float32 moves an on-grid observation past the edge."""
+    lon = np.linspace(230.0, 270.6, 10)
+    m = ObsGridMapping(VARS, LAT_1D, lon, device=device)
+    obs = make_obs_df(
+        ["t2m"] * 2, [35.0] * 2, [lon[-1], np.nextafter(lon[-1], np.inf)], [1.0, 3.0]
+    )
+    y, mask = m.obs_to_grid(obs)
+    assert y is not None and mask is not None
+    assert y.sum().item() == 1.0
 
 
 def test_obs_to_grid_averaging(device):

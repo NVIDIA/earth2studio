@@ -188,6 +188,40 @@ class ObsGridMapping:
                 )
             elif grid_lat.ndim != 1:
                 raise ValueError("grid_lat and grid_lon must be either 1D or 2D.")
+            else:
+                # A regular longitude axis crossing zero has a jump greater
+                # than 180 degrees. With two points, use their given order.
+                lon = self.grid_lon.astype(np.float64, copy=False)
+                self._wrap_lon = self.W > 2 and bool(
+                    self.xp.any(self.xp.abs(self.xp.diff(lon)) > 180)
+                )
+
+    def _regular_axis_indices(
+        self, values: np.ndarray, axis: np.ndarray, wrap: bool = False
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Map a regular axis in either direction, including both endpoints."""
+        dtype = np.result_type(values.dtype, axis.dtype, np.float32)
+        first = axis[0].astype(dtype, copy=False)
+        last = axis[-1].astype(dtype, copy=False)
+        if axis.size == 1:
+            return self.xp.zeros_like(values, dtype=dtype), values == first
+
+        # A rounded first step accumulates error across the grid. Compare the
+        # coordinates themselves, as an out-of-range index may round in-bounds.
+        lower = self.xp.minimum(first, last)
+        upper = self.xp.maximum(first, last)
+        offset = values - first
+        span = last - first
+        if wrap:
+            direction = self.xp.sign(first - last)
+            offset = (offset * direction) % 360
+            span = (span * direction) % 360
+            valid = ((0 <= values) & (values <= lower)) | (
+                (upper <= values) & (values < 360)
+            )
+        else:
+            valid = (values >= lower) & (values <= upper)
+        return offset / span * (axis.size - 1), valid
 
     def obs_coords(
         self,
@@ -229,25 +263,24 @@ class ObsGridMapping:
             obs_c = self.xp.asarray([self.var_to_idx.get(str(v), -1) for v in obs_var])
 
             if self.grid_type == "regular":
-                obs_i = (obs_lat - self.grid_lat[0]) / (
-                    self.grid_lat[1] - self.grid_lat[0]
+                obs_i, lat_valid = self._regular_axis_indices(obs_lat, self.grid_lat)
+                obs_j, lon_valid = self._regular_axis_indices(
+                    obs_lon, self.grid_lon, wrap=self._wrap_lon
                 )
-                obs_j = (obs_lon - self.grid_lon[0]) / (
-                    self.grid_lon[1] - self.grid_lon[0]
-                )
+                obs_in_bounds = (obs_c != -1) & lat_valid & lon_valid
             else:
                 obs_latlon = self.xp.stack((obs_lat.ravel(), obs_lon.ravel()), axis=-1)
                 to_np = cp.asnumpy if cp is not None else np.asarray
                 obs_i = self.xp.asarray(self.i_interp(to_np(obs_latlon)))
                 obs_j = self.xp.asarray(self.j_interp(to_np(obs_latlon)))
 
-            obs_in_bounds = (
-                (obs_c != -1)
-                & (obs_i >= 0)
-                & (obs_i <= self.H - 1)
-                & (obs_j >= 0)
-                & (obs_j <= self.W - 1)
-            )
+                obs_in_bounds = (
+                    (obs_c != -1)
+                    & (obs_i >= 0)
+                    & (obs_i <= self.H - 1)
+                    & (obs_j >= 0)
+                    & (obs_j <= self.W - 1)
+                )
             if remove_out_of_bounds:
                 obs_c = obs_c[obs_in_bounds]
                 obs_i = obs_i[obs_in_bounds]
@@ -337,10 +370,15 @@ class ObsGridMapping:
             "variable"
         ].values  # string dtype - must stay on CPU, never convert to CuPy
         with self.cupy_context:
-            obs_lat = self.xp.asarray(obs["lat"].values, dtype=np.float32)
-            obs_lon = (
-                self.xp.asarray(obs["lon"].values, dtype=np.float32) % 360.0
-            )  # Normalize lon to 0-360 to match HRRR grid
+            # Rounding a regular-grid endpoint to float32 can move it outside.
+            dtype = (
+                np.float64
+                if self.grid_type == "regular"
+                and np.float64 in (obs["lat"].dtype, obs["lon"].dtype)
+                else np.float32
+            )
+            obs_lat = self.xp.asarray(obs["lat"].values, dtype=dtype)
+            obs_lon = self.xp.asarray(obs["lon"].values, dtype=dtype) % 360.0
 
         obs_c, obs_i, obs_j, valid = self.obs_coords(obs_var, obs_lat, obs_lon)
 
